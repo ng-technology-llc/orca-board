@@ -3,7 +3,7 @@ import { constants as fsConstants } from "node:fs";
 import { access, readFile, realpath, stat } from "node:fs/promises";
 import { delimiter, join } from "node:path";
 import { z } from "zod";
-import { parseJson } from "../src/parse-json.ts";
+import { parseJson } from "@orca-board/contract";
 
 export const DEFAULT_GITLEAKS_CONFIG_TOML = "[extend]\nuseDefault = true\n";
 export const GITLEAKS_LEAK_EXIT_CODE = 2;

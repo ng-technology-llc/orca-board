@@ -1,4 +1,4 @@
-# 每次推送和 PR 在 GitHub 自带测试机上跑类型检查、代码检查、测试、过渡做法记号检查、ADR 格式检查与词汇表禁用词检查，并核对装依赖后钩子已自动启用。
+# 每次推送和 PR 在 GitHub 自带测试机上跑类型检查、代码检查、测试、目录骨架与边界检查、过渡做法记号检查、ADR 格式检查与词汇表禁用词检查，并核对装依赖后钩子已自动启用。
 name: ci
 
 on:
@@ -34,6 +34,10 @@ jobs:
         run: pnpm run lint
       - name: Test
         run: pnpm run test
+      - name: Check directory layout
+        run: pnpm run check:layout
+      - name: Check module boundaries
+        run: pnpm run check:deps
       - name: Check stopgap markers
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

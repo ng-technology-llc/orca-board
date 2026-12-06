@@ -1,0 +1,174 @@
+/** @type {import("dependency-cruiser").IConfiguration} */
+export default {
+  forbidden: [
+    {
+      name: "no-circular",
+      severity: "error",
+      comment:
+        "禁止循环依赖：模块之间不能形成环。请把双方共用的类型或纯逻辑下沉到更底层（如 packages/contract 或下一层模块），拆断引用环（见 docs/adr/0012-code-standards-layout-docs.md）。",
+      from: {},
+      to: {
+        circular: true,
+      },
+    },
+    {
+      name: "no-relative-cross-package-import",
+      severity: "error",
+      comment:
+        "不准用相对路径引到自己包外：跨包只能通过包名（如 @orca-board/contract）从对方 package.json 的 exports 公开入口导入；如果目标在另一个应用包（apps/*），请先把共用部分抽到 packages/*（见 docs/adr/0012-code-standards-layout-docs.md）。",
+      from: {
+        path: "^(apps|packages)/([^/]+)/",
+      },
+      to: {
+        pathNot: "^$1/$2/",
+        dependencyTypes: ["local"],
+      },
+    },
+    {
+      name: "no-tools-relative-escape",
+      severity: "error",
+      comment:
+        "tools/ 下不准用相对路径引到 tools/ 之外：需要共用模块请通过包名（如 @orca-board/contract）从公开入口导入，不准偷引子包内部文件（见 docs/adr/0012-code-standards-layout-docs.md）。",
+      from: {
+        path: "^tools/",
+      },
+      to: {
+        pathNot: "^tools/",
+        dependencyTypes: ["local"],
+      },
+    },
+    {
+      name: "no-cross-package-internal-bypass",
+      severity: "error",
+      comment:
+        "不准绕过 package.json 的 exports 偷引子包内部路径：请改为从包根入口导入（如 @orca-board/contract），确需对外暴露时请先在对方 src/index.ts 显式导出（见 docs/adr/0012-code-standards-layout-docs.md）。",
+      from: {},
+      to: {
+        path: "^@orca-board/[^/]+/.+",
+      },
+    },
+    {
+      name: "no-cross-app-imports",
+      severity: "error",
+      comment:
+        "apps/* 之间互不引用：应用层（apps/server、apps/board、apps/cli）只能引用 packages/* 的公开入口。需要共用的数据结构或文案请放进 packages/contract 或 packages/i18n，不要跨应用直接导入（见 docs/adr/0012-code-standards-layout-docs.md）。",
+      from: {
+        path: "^apps/([^/]+)/",
+      },
+      to: {
+        path: "^(?:apps/(?!$1/)|@orca-board/(?!$1(?:/|$))(?:server|board|cli)(?:/|$))",
+      },
+    },
+    {
+      name: "apps-no-tools-import",
+      severity: "error",
+      comment:
+        "apps/* 不能引用 tools/*：tools/ 只放仓库自用的检查脚本。需要运行时共用的能力请放到 packages/*（见 docs/adr/0012-code-standards-layout-docs.md）。",
+      from: {
+        path: "^apps/",
+      },
+      to: {
+        path: "^tools/",
+      },
+    },
+    {
+      name: "packages-no-apps-or-tools-import",
+      severity: "error",
+      comment:
+        "packages/* 是底层共用包，不能反向引用 apps/* 或 tools/*。请保持单向依赖 apps/* → packages/*（见 docs/adr/0012-code-standards-layout-docs.md）。",
+      from: {
+        path: "^packages/",
+      },
+      to: {
+        path: "^(?:apps/|tools/|@orca-board/(?:server|board|cli)(?:/|$))",
+      },
+    },
+    {
+      name: "tools-no-apps-import",
+      severity: "error",
+      comment:
+        "tools/* 不能引用 apps/*：仓库检查脚本需要共用逻辑时请从 packages/* 公开入口导入，不要依赖具体应用包（见 docs/adr/0012-code-standards-layout-docs.md）。",
+      from: {
+        path: "^tools/",
+      },
+      to: {
+        path: "^(?:apps/|@orca-board/(?:server|board|cli)(?:/|$))",
+      },
+    },
+    {
+      name: "board-no-node-core",
+      severity: "error",
+      comment:
+        "apps/board 运行在浏览器中，禁止引用 Node 内置模块（node:*）。涉及本机文件、进程或后端逻辑请移到 apps/server，通过 packages/contract 定义接口调用（见 docs/adr/0012-code-standards-layout-docs.md）。",
+      from: {
+        path: "^apps/board/",
+      },
+      to: {
+        dependencyTypes: ["core"],
+      },
+    },
+    {
+      name: "server-adapters-no-upward-import",
+      severity: "error",
+      comment:
+        "后台分层违规：外部适配层（apps/server/src/adapters/）位于最底层，不准反向引用业务层（service/）、接口层（api/）或入口文件（index.ts）。请按 接口层 → 业务层 → 外部适配层 单向引用，共用类型可放在 adapters/ 自身或 packages/contract（见 docs/adr/0012-code-standards-layout-docs.md）。",
+      from: {
+        path: "^apps/server/src/adapters/",
+      },
+      to: {
+        path: "^apps/server/src/(?:api/|service/|index\\.ts$)",
+      },
+    },
+    {
+      name: "server-service-no-upward-import",
+      severity: "error",
+      comment:
+        "后台分层违规：业务层（apps/server/src/service/）不准反向引用接口层（api/）或入口文件（index.ts）。请把业务规则留在 service/，只向下引用 adapters/ 或共用包 packages/*（见 docs/adr/0012-code-standards-layout-docs.md）。",
+      from: {
+        path: "^apps/server/src/service/",
+      },
+      to: {
+        path: "^apps/server/src/(?:api/|index\\.ts$)",
+      },
+    },
+    {
+      name: "server-api-no-direct-adapters-import",
+      severity: "error",
+      comment:
+        "后台分层违规：接口层（apps/server/src/api/）不准跳过业务层直接引用外部适配层（adapters/）或入口文件（index.ts）。请先经由业务层（apps/server/src/service/）编排，依赖组装放在 apps/server/src/index.ts（见 docs/adr/0012-code-standards-layout-docs.md）。",
+      from: {
+        path: "^apps/server/src/api/",
+        pathNot: "\\.test\\.ts$",
+      },
+      to: {
+        path: "^apps/server/src/(?:adapters/|index\\.ts$)",
+      },
+    },
+    {
+      name: "no-prod-import-test",
+      severity: "error",
+      comment:
+        "生产代码不准引用测试文件（*.test.ts / *.test.tsx）。如需复用辅助逻辑，请提取到正式模块。",
+      from: {
+        pathNot: "\\.test\\.tsx?$",
+      },
+      to: {
+        path: "\\.test\\.tsx?$",
+      },
+    },
+  ],
+  options: {
+    doNotFollow: {
+      path: "node_modules",
+    },
+    tsPreCompilationDeps: true,
+    tsConfig: {
+      fileName: "tsconfig.json",
+    },
+    enhancedResolveOptions: {
+      exportsFields: ["exports"],
+      conditionNames: ["import", "types", "default"],
+      mainFields: ["module", "main", "types", "typings"],
+    },
+  },
+};

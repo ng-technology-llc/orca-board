@@ -4,7 +4,7 @@ import { lstat, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
-import { parseJson } from "../src/parse-json.ts";
+import { parseJson } from "@orca-board/contract";
 
 const MARKER_KEYWORD = ["STOP", "GAP"].join("");
 const ALLOWED_PLACEHOLDER = `${MARKER_KEYWORD}(#工单号)`;

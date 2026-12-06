@@ -4,7 +4,7 @@ import tseslint from "typescript-eslint";
 
 export default defineConfig(
   {
-    ignores: ["dist/**", "node_modules/**", "coverage/**"],
+    ignores: ["**/dist/**", "**/node_modules/**", "**/coverage/**"],
   },
   {
     linterOptions: {
@@ -42,5 +42,9 @@ export default defineConfig(
         },
       ],
     },
+  },
+  {
+    files: [".dependency-cruiser.mjs"],
+    ...tseslint.configs.disableTypeChecked,
   },
 );
