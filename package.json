@@ -13,7 +13,8 @@
     "lint": "eslint --max-warnings=0 .",
     "test": "vitest run",
     "check:stopgap": "node tools/check-stopgap.ts",
-    "check": "pnpm run typecheck && pnpm run lint && pnpm run test && pnpm run check:stopgap"
+    "check:adr": "node tools/check-adr.ts",
+    "check": "pnpm run typecheck && pnpm run lint && pnpm run test && pnpm run check:stopgap && pnpm run check:adr"
   },
   "dependencies": {
     "zod": "4.6.7"
