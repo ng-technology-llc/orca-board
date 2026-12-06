@@ -2,7 +2,7 @@
 
 指挥一群 AI 编程助手干活的工具：每个人在自己的机器上装一套，指挥自己的 AI。底层用 herdr-core（`hc`），前后台都用 TypeScript。
 
-已定的事见 `docs/decisions.md`，架构决定见 `docs/adr/`。
+已定的事见 `docs/decisions.md`，架构决定见 `docs/adr/`。进度和下一步看规划图（GitHub 工单 #5）和其中已被认领的单；正在跑的 AI 用 `hc ls` 查。没有单独的交接文档。
 
 ## 做事的规矩
 
