@@ -1,0 +1,4 @@
+engineStrict: true
+minimumReleaseAge: 20160
+saveExact: true
+strictPeerDependencies: true
