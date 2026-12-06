@@ -1,11 +1,78 @@
 import { spawn } from "node:child_process";
-import { mkdir, symlink } from "node:fs/promises";
+import { chmod, mkdir, symlink, writeFile } from "node:fs/promises";
 import { delimiter, join } from "node:path";
 import { findRealGitBinary } from "./check-git-push.ts";
 import { isExecutableFile } from "./guard-shared.ts";
 
 const DEFAULT_POSIX_TOOLS = ["bash", "env", "dirname", "readlink", "cat"] as const;
 const FALLBACK_SYSTEM_PATH = "/usr/bin:/bin";
+
+export async function writeExecutableScript(
+  filePath: string,
+  content: string,
+): Promise<void> {
+  await writeFile(filePath, content, "utf8");
+  await chmod(filePath, 0o755);
+}
+
+export async function runRealGit(
+  realGitPath: string,
+  cwd: string,
+  args: readonly string[],
+  env: Readonly<Record<string, string | undefined>>,
+): Promise<string> {
+  const res = await spawnCommand({ bin: realGitPath, args, cwd, env });
+  if (res.code !== 0) {
+    throw new Error(
+      `git ${args.join(" ")} 失败（exit=${String(res.code)}）：${res.stderr}`,
+    );
+  }
+  return res.stdout.trim();
+}
+
+export async function commitTestFile(params: {
+  readonly realGitPath: string;
+  readonly repoDir: string;
+  readonly env: Readonly<Record<string, string | undefined>>;
+  readonly fileName: string;
+  readonly content: string;
+  readonly message: string;
+  readonly authorName?: string;
+  readonly authorEmail?: string;
+}): Promise<string> {
+  await writeFile(join(params.repoDir, params.fileName), params.content, "utf8");
+  await runRealGit(params.realGitPath, params.repoDir, ["add", params.fileName], params.env);
+  await runRealGit(
+    params.realGitPath,
+    params.repoDir,
+    [
+      "-c",
+      `user.name=${params.authorName ?? "Test"}`,
+      "-c",
+      `user.email=${params.authorEmail ?? "test@example.invalid"}`,
+      "commit",
+      "-q",
+      "-m",
+      params.message,
+    ],
+    params.env,
+  );
+  return runRealGit(params.realGitPath, params.repoDir, ["rev-parse", "HEAD"], params.env);
+}
+
+export async function createWarningGitDir(
+  dir: string,
+  realGitPath: string,
+  warningText = "warning: simulated stderr",
+): Promise<string> {
+  await mkdir(dir, { recursive: true });
+  const warnGit = join(dir, "git");
+  await writeExecutableScript(
+    warnGit,
+    `#!/usr/bin/env bash\necho "${warningText}" >&2\nexec "${realGitPath}" "$@"\n`,
+  );
+  return warnGit;
+}
 
 /**
  * 运行时拼装假 GitHub PAT，避免测试源码本身命中仓库的 gitleaks 扫描。
@@ -81,7 +148,7 @@ export function spawnCommand(params: {
   });
 }
 
-export async function findExecutableInPath(
+async function findExecutableInPath(
   name: string,
   pathValue: string | undefined,
 ): Promise<string | null> {

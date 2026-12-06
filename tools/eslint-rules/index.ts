@@ -1,0 +1,37 @@
+import { noCoverageIgnoreCommentRule } from "./no-coverage-ignore-comment.ts";
+import { noDirectJsonParseRule } from "./no-direct-json-parse.ts";
+import { noFixedSleepInTestRule } from "./no-fixed-sleep-in-test.ts";
+import { noMockOwnModulesRule } from "./no-mock-own-modules.ts";
+import { noSwallowedErrorRule } from "./no-swallowed-error.ts";
+import { noTestRetryRule } from "./no-test-retry.ts";
+import { noTodoCommentRule } from "./no-todo-comment.ts";
+
+/**
+ * 与 typescript-eslint 的 CompatiblePlugin 保持一致：
+ * ESLint 10 defineConfig 的通用 Plugin.rules 类型与 @typescript-eslint/utils 的
+ * TSESLint.RuleModule 存在逆变差异，因此对外暴露结构兼容的插件元数据接口。
+ */
+export interface LocalEslintPlugin {
+  readonly meta: {
+    readonly name: string;
+    readonly version: string;
+  };
+}
+
+const localPlugin = {
+  meta: {
+    name: "@orca-board/eslint-plugin-local",
+    version: "0.0.0",
+  },
+  rules: {
+    "no-coverage-ignore-comment": noCoverageIgnoreCommentRule,
+    "no-direct-json-parse": noDirectJsonParseRule,
+    "no-fixed-sleep-in-test": noFixedSleepInTestRule,
+    "no-mock-own-modules": noMockOwnModulesRule,
+    "no-swallowed-error": noSwallowedErrorRule,
+    "no-test-retry": noTestRetryRule,
+    "no-todo-comment": noTodoCommentRule,
+  },
+};
+
+export const orcaPlugin: LocalEslintPlugin = localPlugin;

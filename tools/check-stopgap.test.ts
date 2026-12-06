@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { expect, it } from "vitest";
 import { z } from "zod";
 import {
   checkStopgaps,
@@ -14,9 +14,6 @@ import {
 const TEST_REPO: RepoSlug = { owner: "ng-technology-llc", repo: "orca-board" };
 const TEST_TOKEN = "test-token-value";
 
-/**
- * 拼装待测记号字符串，让本测试文件自身同样接受全仓扫描而不必整文件跳过。
- */
 function sg(suffix = ""): string {
   return ["STOP", "GAP", suffix].join("");
 }
@@ -36,10 +33,8 @@ function createMemorySource(options: {
 } {
   const queriedIssues: number[] = [];
   let credentialsCalls = 0;
-
-  const defaultFetch: FetchLike = () =>
-    Promise.reject(new Error("测试未配置模拟 fetch"));
-  const fetchImpl = options.fetchImpl ?? defaultFetch;
+  const fetchImpl: FetchLike =
+    options.fetchImpl ?? (() => Promise.reject(new Error("测试未配置模拟 fetch")));
 
   const source: StopgapCheckSource = {
     listTrackedFiles: () => Promise.resolve(Object.keys(options.files)),
@@ -53,20 +48,10 @@ function createMemorySource(options: {
     },
     lookupIssue: ({ repo, token, issueNumber }) => {
       queriedIssues.push(issueNumber);
-      return fetchGitHubIssueStatus({
-        repo,
-        token,
-        issueNumber,
-        fetchImpl,
-      });
+      return fetchGitHubIssueStatus({ repo, token, issueNumber, fetchImpl });
     },
   };
-
-  return {
-    source,
-    queriedIssues,
-    getCredentialsCallCount: () => credentialsCalls,
-  };
+  return { source, queriedIssues, getCredentialsCallCount: () => credentialsCalls };
 }
 
 function jsonResponse(body: unknown, status = 200): Response {
@@ -76,275 +61,185 @@ function jsonResponse(body: unknown, status = 200): Response {
   });
 }
 
-describe("checkStopgaps", () => {
-  it("正常通过：记号格式合法且指向未关闭工单，同行多记号与重复记号去重查询", async () => {
-    const requestedUrls: string[] = [];
-    const { source, queriedIssues } = createMemorySource({
-      files: {
-        "src/temp-guard.ts": [
-          `// ${sg("(#2)")} 等长期方案就位后拆除`,
-          `const x = 1; // ${sg("(#2)")} 同工单另一处；以及 ${sg("(#5)")}`,
-        ].join("\n"),
-        "docs/adr/0004-example.md": [
-          "讲解记号写法：`STOPGAP` 与 `STOPGAP(#工单号)` 不算真记号。",
-          "路径 0004-no-stopgaps-rules.md、tools/check-stopgap.ts、checkStopgap 不误报。",
-        ].join("\n"),
-        "assets/logo.png": null,
-      },
-      fetchImpl: (url) => {
-        requestedUrls.push(url);
-        if (url.endsWith("/issues/2")) {
-          return Promise.resolve(
-            jsonResponse({ number: 2, state: "open", title: "过渡做法记号检查" }),
-          );
-        }
-        if (url.endsWith("/issues/5")) {
-          return Promise.resolve(
-            jsonResponse({ number: 5, state: "open", title: "后续拆除任务" }),
-          );
-        }
-        return Promise.resolve(jsonResponse({ message: "Not Found" }, 404));
-      },
-    });
-
-    const result = await checkStopgaps(source);
-    expect(result.ok).toBe(true);
-    expect(result.checkedFiles).toBe(3);
-    expect(result.markerCount).toBe(3);
-    expect(result.violations).toEqual([]);
-    expect(queriedIssues).toEqual([2, 5]);
-    expect(requestedUrls).toHaveLength(2);
+it("正常通过：记号格式合法且指向未关闭工单，同行多记号与重复记号去重查询", async () => {
+  const requestedUrls: string[] = [];
+  const { source, queriedIssues } = createMemorySource({
+    files: {
+      "src/temp-guard.ts": [
+        `// ${sg("(#2)")} 等长期方案就位后拆除`,
+        `const x = 1; // ${sg("(#2)")} 同工单另一处；以及 ${sg("(#5)")}`,
+      ].join("\n"),
+      "docs/adr/0004-example.md": [
+        "讲解记号写法：`STOPGAP` 与 `STOPGAP(#工单号)` 不算真记号。",
+        "路径 0004-no-stopgaps-rules.md、tools/check-stopgap.ts、checkStopgap 不误报。",
+      ].join("\n"),
+      "assets/logo.png": null,
+    },
+    fetchImpl: (url) => {
+      requestedUrls.push(url);
+      if (url.endsWith("/issues/2")) {
+        return Promise.resolve(jsonResponse({ number: 2, state: "open", title: "过渡做法记号检查" }));
+      }
+      if (url.endsWith("/issues/5")) {
+        return Promise.resolve(jsonResponse({ number: 5, state: "open", title: "后续拆除任务" }));
+      }
+      return Promise.resolve(jsonResponse({ message: "Not Found" }, 404));
+    },
   });
 
-  it("仓库无真记号且仅有文档讲解写法时，不请求凭证也不连接口", async () => {
-    const { source, queriedIssues, getCredentialsCallCount } =
-      createMemorySource({
-        files: {
-          "docs/adr/0004.md":
-            "必须在旁边写记号 `STOPGAP(#工单号)`，裸写 `STOPGAP` 会被拦下。",
-        },
-      });
-
-    const result = await checkStopgaps(source);
-    expect(result.ok).toBe(true);
-    expect(result.markerCount).toBe(0);
-    expect(getCredentialsCallCount()).toBe(0);
-    expect(queriedIssues).toEqual([]);
-  });
-
-  it("没写工单号或记号格式、大小写不合法时失败并指出文件与行号", async () => {
-    const { source } = createMemorySource({
-      files: {
-        "src/bad-markers.ts": [
-          `// ${sg()}`,
-          `// ${sg(": 先凑合")}`,
-          `// ${sg("()")}`,
-          `// ${sg("(#)")}`,
-          `// ${sg("(12)")}`,
-          `// ${sg(" (#12)")}`,
-          `// ${sg("(#0)")}`,
-          `// ${sg("(#02)")}`,
-          `// ${sgMixed("stop", "(#2)")}`,
-          `// ${sgMixed("Stop", " #2")}`,
-          "`foo`" + sg() + "`bar`",
-          "`// " + sg() + "`",
-          "说明 `STOPGAP` 但同行漏写了 " + sg(),
-        ].join("\n"),
-      },
-    });
-
-    const result = await checkStopgaps(source);
-    expect(result.ok).toBe(false);
-    expect(
-      result.violations.map((v) => ({ file: v.file, line: v.line })),
-    ).toEqual([
-      { file: "src/bad-markers.ts", line: 1 },
-      { file: "src/bad-markers.ts", line: 2 },
-      { file: "src/bad-markers.ts", line: 3 },
-      { file: "src/bad-markers.ts", line: 4 },
-      { file: "src/bad-markers.ts", line: 5 },
-      { file: "src/bad-markers.ts", line: 6 },
-      { file: "src/bad-markers.ts", line: 7 },
-      { file: "src/bad-markers.ts", line: 8 },
-      { file: "src/bad-markers.ts", line: 9 },
-      { file: "src/bad-markers.ts", line: 10 },
-      { file: "src/bad-markers.ts", line: 11 },
-      { file: "src/bad-markers.ts", line: 12 },
-      { file: "src/bad-markers.ts", line: 13 },
-    ]);
-    const report = formatViolationReport(result.violations);
-    expect(report).toContain("src/bad-markers.ts:1:4:");
-    expect(report).toContain("src/bad-markers.ts:9:4:");
-  });
-
-  it("工单不存在（404/410）或编号指向 PR 时失败并指出文件与行号", async () => {
-    const { source } = createMemorySource({
-      files: {
-        "src/missing.ts": [
-          "const ok = true;",
-          `// ${sg("(#999)")}`,
-          `// ${sg("(#10)")}`,
-          `// ${sg("(#888)")}`,
-        ].join("\n"),
-      },
-      fetchImpl: (url) => {
-        if (url.endsWith("/issues/999")) {
-          return Promise.resolve(jsonResponse({ message: "Not Found" }, 404));
-        }
-        if (url.endsWith("/issues/888")) {
-          return Promise.resolve(jsonResponse({ message: "Gone" }, 410));
-        }
-        if (url.endsWith("/issues/10")) {
-          return Promise.resolve(
-            jsonResponse({
-              number: 10,
-              state: "open",
-              title: "某个 PR",
-              pull_request: { url: "https://api.github.com/repos/x/y/pulls/10" },
-            }),
-          );
-        }
-        return Promise.resolve(jsonResponse({ message: "Unexpected" }, 500));
-      },
-    });
-
-    const result = await checkStopgaps(source);
-    expect(result.ok).toBe(false);
-    expect(result.violations).toHaveLength(3);
-    expect(result.violations[0]).toMatchObject({
-      file: "src/missing.ts",
-      line: 2,
-    });
-    expect(result.violations[0]?.message).toContain("不存在");
-    expect(result.violations[1]).toMatchObject({
-      file: "src/missing.ts",
-      line: 3,
-    });
-    expect(result.violations[1]?.message).toContain("Pull Request");
-    expect(result.violations[2]).toMatchObject({
-      file: "src/missing.ts",
-      line: 4,
-    });
-    expect(result.violations[2]?.message).toContain("不存在");
-  });
-
-  it("工单已关时失败并指出文件与行号（包括反引号内写了具体数字的情况）", async () => {
-    const { source } = createMemorySource({
-      files: {
-        "tools/legacy.ts": `const a = 1;\n// ${sg("(#1)")}\n`,
-        "docs/note.md": `临时手工步骤（\`${sg("(#1)")}\`）\n`,
-      },
-      fetchImpl: () =>
-        Promise.resolve(
-          jsonResponse({
-            number: 1,
-            state: "closed",
-            title: "TypeScript 项目骨架",
-          }),
-        ),
-    });
-
-    const result = await checkStopgaps(source);
-    expect(result.ok).toBe(false);
-    expect(result.violations).toHaveLength(2);
-    expect(result.violations[0]).toMatchObject({
-      file: "tools/legacy.ts",
-      line: 2,
-    });
-    expect(result.violations[0]?.message).toContain("已关闭");
-    expect(result.violations[1]).toMatchObject({
-      file: "docs/note.md",
-      line: 1,
-    });
-    expect(result.violations[1]?.message).toContain("已关闭");
-  });
-
-  it("接口出错（断网、HTTP 5xx/401、响应结构异常、缺凭证）时必须失败并说明原因", async () => {
-    // 1. 断网异常
-    const networkFail = createMemorySource({
-      files: { "src/net.ts": `// ${sg("(#2)")}` },
-      fetchImpl: () => Promise.reject(new TypeError("fetch failed")),
-    });
-    const netResult = await checkStopgaps(networkFail.source);
-    expect(netResult.ok).toBe(false);
-    expect(netResult.violations[0]).toMatchObject({
-      file: "src/net.ts",
-      line: 1,
-    });
-    expect(netResult.violations[0]?.message).toContain("fetch failed");
-
-    // 2. HTTP 401 / 503 错误状态码
-    const httpFail = createMemorySource({
-      files: { "src/http.ts": `// ${sg("(#2)")}` },
-      fetchImpl: () =>
-        Promise.resolve(jsonResponse({ message: "Bad credentials" }, 401)),
-    });
-    const httpResult = await checkStopgaps(httpFail.source);
-    expect(httpResult.ok).toBe(false);
-    expect(httpResult.violations[0]?.message).toContain("HTTP 401");
-    expect(httpResult.violations[0]?.message).toContain("Bad credentials");
-
-    // 3. 返回 JSON 不符合 Zod schema
-    const schemaFail = createMemorySource({
-      files: { "src/schema.ts": `// ${sg("(#2)")}` },
-      fetchImpl: () =>
-        Promise.resolve(
-          jsonResponse({ number: 2, state: "archived", title: "坏数据" }),
-        ),
-    });
-    const schemaResult = await checkStopgaps(schemaFail.source);
-    expect(schemaResult.ok).toBe(false);
-    expect(schemaResult.violations[0]?.message).toContain("校验失败");
-
-    // 4. 凭证获取失败
-    const authFail = createMemorySource({
-      files: { "src/auth.ts": `// ${sg("(#2)")}` },
-      credentialsError: new Error("gh 未登录"),
-    });
-    const authResult = await checkStopgaps(authFail.source);
-    expect(authResult.ok).toBe(false);
-    expect(authResult.violations[0]?.message).toContain("gh 未登录");
-  });
+  const result = await checkStopgaps(source);
+  expect(result.ok).toBe(true);
+  expect(result.checkedFiles).toBe(3);
+  expect(result.markerCount).toBe(3);
+  expect(result.violations).toEqual([]);
+  expect(queriedIssues).toEqual([2, 5]);
+  expect(requestedUrls).toHaveLength(2);
 });
 
-describe("外部输入解析与 Zod 校验", () => {
-  it("parseGitHubRepoSlug 支持 GITHUB_REPOSITORY、HTTPS 与 SSH 远端地址", () => {
-    expect(parseGitHubRepoSlug("ng-technology-llc/orca-board")).toEqual({
-      owner: "ng-technology-llc",
-      repo: "orca-board",
-    });
-    expect(
-      parseGitHubRepoSlug("https://github.com/ng-technology-llc/orca-board.git\n"),
-    ).toEqual({
-      owner: "ng-technology-llc",
-      repo: "orca-board",
-    });
-    expect(
-      parseGitHubRepoSlug("git@github.com:ng-technology-llc/orca-board.git"),
-    ).toEqual({
-      owner: "ng-technology-llc",
-      repo: "orca-board",
-    });
-    expect(
-      parseGitHubRepoSlug("ssh://git@github.com/ng-technology-llc/orca-board"),
-    ).toEqual({
-      owner: "ng-technology-llc",
-      repo: "orca-board",
-    });
-    expect(() => parseGitHubRepoSlug("https://example.com/a/b")).toThrow();
+it("仓库无真记号且仅有文档讲解写法时，不请求凭证也不连接口", async () => {
+  const { source, queriedIssues, getCredentialsCallCount } = createMemorySource({
+    files: {
+      "docs/adr/0004.md": "必须在旁边写记号 `STOPGAP(#工单号)`，裸写 `STOPGAP` 会被拦下。",
+    },
+  });
+  const result = await checkStopgaps(source);
+  expect(result.ok).toBe(true);
+  expect(result.markerCount).toBe(0);
+  expect(getCredentialsCallCount()).toBe(0);
+  expect(queriedIssues).toEqual([]);
+});
+
+it("没写工单号或记号格式、大小写不合法时失败并指出文件与行号", async () => {
+  const lines = [
+    `// ${sg()}`,
+    `// ${sg(": 先凑合")}`,
+    `// ${sg("()")}`,
+    `// ${sg("(#)")}`,
+    `// ${sg("(12)")}`,
+    `// ${sg(" (#12)")}`,
+    `// ${sg("(#0)")}`,
+    `// ${sg("(#02)")}`,
+    `// ${sgMixed("stop", "(#2)")}`,
+    `// ${sgMixed("Stop", " #2")}`,
+    "`foo`" + sg() + "`bar`",
+    "`// " + sg() + "`",
+    "说明 `STOPGAP` 但同行漏写了 " + sg(),
+  ];
+  const { source } = createMemorySource({ files: { "src/bad-markers.ts": lines.join("\n") } });
+  const result = await checkStopgaps(source);
+  expect(result.ok).toBe(false);
+  const expectedLines = lines.map((lineText, idx) => ({
+    file: "src/bad-markers.ts",
+    line: lineText.length > 0 ? idx + 1 : 0,
+  }));
+  expect(result.violations.map((v) => ({ file: v.file, line: v.line }))).toEqual(expectedLines);
+  const report = formatViolationReport(result.violations);
+  expect(report).toContain("src/bad-markers.ts:1:4:");
+  expect(report).toContain("src/bad-markers.ts:9:4:");
+});
+
+it("工单不存在（404/410）或编号指向 PR 时失败并指出文件与行号", async () => {
+  const { source } = createMemorySource({
+    files: {
+      "src/missing.ts": ["const ok = true;", `// ${sg("(#999)")}`, `// ${sg("(#10)")}`, `// ${sg("(#888)")}`].join("\n"),
+    },
+    fetchImpl: (url) => {
+      if (url.endsWith("/issues/999")) return Promise.resolve(jsonResponse({ message: "Not Found" }, 404));
+      if (url.endsWith("/issues/888")) return Promise.resolve(jsonResponse({ message: "Gone" }, 410));
+      if (url.endsWith("/issues/10")) {
+        return Promise.resolve(
+          jsonResponse({
+            number: 10,
+            state: "open",
+            title: "某个 PR",
+            pull_request: { url: "https://api.github.com/repos/x/y/pulls/10" },
+          }),
+        );
+      }
+      return Promise.resolve(jsonResponse({ message: "Unexpected" }, 500));
+    },
   });
 
-  it("GitTrackedFilesSchema 拒绝空路径、绝对路径与 .. 越界路径", () => {
-    expect(GitTrackedFilesSchema.parse(["src/a.ts", "tools/b.ts"])).toEqual([
-      "src/a.ts",
-      "tools/b.ts",
-    ]);
-    expect(() => GitTrackedFilesSchema.parse([""])).toThrow(z.ZodError);
-    expect(() => GitTrackedFilesSchema.parse(["/etc/passwd"])).toThrow(
-      z.ZodError,
-    );
-    expect(() => GitTrackedFilesSchema.parse(["../outside.ts"])).toThrow(
-      z.ZodError,
-    );
+  const result = await checkStopgaps(source);
+  expect(result.ok).toBe(false);
+  expect(result.violations).toHaveLength(3);
+  expect(result.violations[0]).toMatchObject({ file: "src/missing.ts", line: 2 });
+  expect(result.violations[0]?.message).toContain("不存在");
+  expect(result.violations[1]).toMatchObject({ file: "src/missing.ts", line: 3 });
+  expect(result.violations[1]?.message).toContain("Pull Request");
+  expect(result.violations[2]).toMatchObject({ file: "src/missing.ts", line: 4 });
+  expect(result.violations[2]?.message).toContain("不存在");
+});
+
+it("工单已关时失败并指出文件与行号（包括反引号内写了具体数字的情况）", async () => {
+  const { source } = createMemorySource({
+    files: {
+      "tools/legacy.ts": `const a = 1;\n// ${sg("(#1)")}\n`,
+      "docs/note.md": `临时手工步骤（\`${sg("(#1)")}\`）\n`,
+    },
+    fetchImpl: () =>
+      Promise.resolve(jsonResponse({ number: 1, state: "closed", title: "TypeScript 项目骨架" })),
   });
+  const result = await checkStopgaps(source);
+  expect(result.ok).toBe(false);
+  expect(result.violations).toHaveLength(2);
+  expect(result.violations[0]).toMatchObject({ file: "tools/legacy.ts", line: 2 });
+  expect(result.violations[0]?.message).toContain("已关闭");
+  expect(result.violations[1]).toMatchObject({ file: "docs/note.md", line: 1 });
+  expect(result.violations[1]?.message).toContain("已关闭");
+});
+
+it("接口出错（断网、HTTP 401、响应结构异常、缺凭证）时必须失败并说明原因", async () => {
+  const net = await checkStopgaps(
+    createMemorySource({
+      files: { "src/net.ts": `// ${sg("(#2)")}` },
+      fetchImpl: () => Promise.reject(new TypeError("fetch failed")),
+    }).source,
+  );
+  expect(net.ok).toBe(false);
+  expect(net.violations[0]).toMatchObject({ file: "src/net.ts", line: 1 });
+  expect(net.violations[0]?.message).toContain("fetch failed");
+
+  const http = await checkStopgaps(
+    createMemorySource({
+      files: { "src/http.ts": `// ${sg("(#2)")}` },
+      fetchImpl: () => Promise.resolve(jsonResponse({ message: "Bad credentials" }, 401)),
+    }).source,
+  );
+  expect(http.ok).toBe(false);
+  expect(http.violations[0]?.message).toContain("HTTP 401");
+  expect(http.violations[0]?.message).toContain("Bad credentials");
+
+  const schema = await checkStopgaps(
+    createMemorySource({
+      files: { "src/schema.ts": `// ${sg("(#2)")}` },
+      fetchImpl: () => Promise.resolve(jsonResponse({ number: 2, state: "archived", title: "坏数据" })),
+    }).source,
+  );
+  expect(schema.ok).toBe(false);
+  expect(schema.violations[0]?.message).toContain("校验失败");
+
+  const auth = await checkStopgaps(
+    createMemorySource({
+      files: { "src/auth.ts": `// ${sg("(#2)")}` },
+      credentialsError: new Error("gh 未登录"),
+    }).source,
+  );
+  expect(auth.ok).toBe(false);
+  expect(auth.violations[0]?.message).toContain("gh 未登录");
+});
+
+it("parseGitHubRepoSlug 支持 GITHUB_REPOSITORY、HTTPS 与 SSH 远端地址", () => {
+  expect(parseGitHubRepoSlug("ng-technology-llc/orca-board")).toEqual(TEST_REPO);
+  expect(parseGitHubRepoSlug("https://github.com/ng-technology-llc/orca-board.git\n")).toEqual(TEST_REPO);
+  expect(parseGitHubRepoSlug("git@github.com:ng-technology-llc/orca-board.git")).toEqual(TEST_REPO);
+  expect(parseGitHubRepoSlug("ssh://git@github.com/ng-technology-llc/orca-board")).toEqual(TEST_REPO);
+  expect(() => parseGitHubRepoSlug("https://example.com/a/b")).toThrow();
+});
+
+it("GitTrackedFilesSchema 拒绝空路径、绝对路径与 .. 越界路径", () => {
+  expect(GitTrackedFilesSchema.parse(["src/a.ts", "tools/b.ts"])).toEqual(["src/a.ts", "tools/b.ts"]);
+  expect(() => GitTrackedFilesSchema.parse([""])).toThrow(z.ZodError);
+  expect(() => GitTrackedFilesSchema.parse(["/etc/passwd"])).toThrow(z.ZodError);
+  expect(() => GitTrackedFilesSchema.parse(["../outside.ts"])).toThrow(z.ZodError);
 });

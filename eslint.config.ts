@@ -1,6 +1,13 @@
 import eslint from "@eslint/js";
+import eslintReact from "@eslint-react/eslint-plugin";
+import vitest from "@vitest/eslint-plugin";
 import { defineConfig } from "eslint/config";
+import reactHooks from "eslint-plugin-react-hooks";
+import sonarjs from "eslint-plugin-sonarjs";
 import tseslint from "typescript-eslint";
+import { orcaPlugin } from "./tools/eslint-rules/index.ts";
+
+const reactRecommended = eslintReact.configs["recommended-type-checked"];
 
 export default defineConfig(
   {
@@ -15,6 +22,10 @@ export default defineConfig(
   eslint.configs.recommended,
   tseslint.configs.strictTypeChecked,
   {
+    plugins: {
+      orca: orcaPlugin,
+      sonarjs,
+    },
     languageOptions: {
       parserOptions: {
         projectService: true,
@@ -41,10 +52,106 @@ export default defineConfig(
           "ts-check": false,
         },
       ],
+      "@typescript-eslint/no-unused-vars": [
+        "error",
+        {
+          args: "all",
+          caughtErrors: "all",
+          ignoreRestSiblings: false,
+        },
+      ],
+      "@typescript-eslint/switch-exhaustiveness-check": [
+        "error",
+        { considerDefaultExhaustiveForUnions: false },
+      ],
+      "@typescript-eslint/strict-boolean-expressions": [
+        "error",
+        {
+          allowString: false,
+          allowNumber: false,
+          allowNullableObject: false,
+          allowNullableBoolean: false,
+          allowNullableString: false,
+          allowNullableNumber: false,
+          allowAny: false,
+        },
+      ],
+      "no-shadow": "off",
+      "@typescript-eslint/no-shadow": "error",
+      eqeqeq: ["error", "always"],
+      "@typescript-eslint/explicit-module-boundary-types": "error",
+      "sonarjs/cognitive-complexity": ["error", 15],
+      "max-depth": ["error", 3],
+      "max-lines-per-function": [
+        "error",
+        { max: 60, skipBlankLines: true, skipComments: true },
+      ],
+      "max-lines": [
+        "error",
+        { max: 300, skipBlankLines: true, skipComments: true },
+      ],
+      "orca/no-swallowed-error": "error",
+      "orca/no-direct-json-parse": "error",
+      "orca/no-coverage-ignore-comment": "error",
+      "orca/no-todo-comment": "error",
+    },
+  },
+  {
+    files: ["packages/contract/src/parse-json.ts"],
+    rules: {
+      "orca/no-direct-json-parse": "off",
+    },
+  },
+  {
+    files: ["vitest.config.ts"],
+    rules: {
+      "orca/no-test-retry": "error",
+    },
+  },
+  {
+    files: ["**/*.test.{ts,tsx}"],
+    plugins: {
+      vitest,
+    },
+    rules: {
+      "vitest/no-disabled-tests": "error",
+      "vitest/no-focused-tests": "error",
+      "vitest/expect-expect": "error",
+      "vitest/no-conditional-expect": "error",
+      "orca/no-fixed-sleep-in-test": "error",
+      "orca/no-mock-own-modules": "error",
+      "orca/no-test-retry": "error",
+    },
+  },
+  {
+    ...reactRecommended,
+    files: ["apps/board/**/*.{ts,tsx}"],
+  },
+  {
+    files: ["apps/board/**/*.{ts,tsx}"],
+    plugins: reactHooks.configs.flat.recommended.plugins,
+    rules: {
+      ...reactHooks.configs.flat.recommended.rules,
+      "react-hooks/exhaustive-deps": "error",
+      "react-hooks/incompatible-library": "error",
+      "react-hooks/unsupported-syntax": "error",
+      "@eslint-react/rules-of-hooks": "off",
+      "@eslint-react/exhaustive-deps": "off",
+      "@eslint-react/error-boundaries": "off",
+      "@eslint-react/purity": "off",
+      "@eslint-react/set-state-in-effect": "off",
+      "@eslint-react/set-state-in-render": "off",
+      "@eslint-react/static-components": "off",
+      "@eslint-react/unsupported-syntax": "off",
+      "@eslint-react/use-memo": "off",
     },
   },
   {
     files: [".dependency-cruiser.mjs"],
     ...tseslint.configs.disableTypeChecked,
+    rules: {
+      ...tseslint.configs.disableTypeChecked.rules,
+      "@typescript-eslint/explicit-module-boundary-types": "off",
+    },
   },
 );

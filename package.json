@@ -12,23 +12,35 @@
     "typecheck": "tsc --noEmit && tsc -p apps/board/tsconfig.json --noEmit",
     "lint": "eslint --max-warnings=0 .",
     "test": "vitest run",
+    "test:coverage": "vitest run --coverage",
     "check:layout": "node tools/check-layout.ts",
     "check:deps": "depcruise --config .dependency-cruiser.mjs --output-type err-long apps packages tools",
+    "check:dup": "jscpd --config tools/jscpd.json apps packages tools",
+    "check:unused": "knip --config tools/knip.json",
     "check:stopgap": "node tools/check-stopgap.ts",
     "check:adr": "node tools/check-adr.ts",
     "check:glossary": "node tools/check-glossary.ts",
-    "check": "pnpm run typecheck && pnpm run lint && pnpm run test && pnpm run check:layout && pnpm run check:deps && pnpm run check:stopgap && pnpm run check:adr && pnpm run check:glossary"
+    "check": "pnpm run typecheck && pnpm run lint && pnpm run test && pnpm run check:layout && pnpm run check:deps && pnpm run check:dup && pnpm run check:unused && pnpm run check:stopgap && pnpm run check:adr && pnpm run check:glossary"
   },
   "dependencies": {
     "@orca-board/contract": "workspace:*",
     "zod": "catalog:"
   },
   "devDependencies": {
+    "@eslint-react/eslint-plugin": "catalog:",
     "@eslint/js": "catalog:",
     "@types/node": "catalog:",
+    "@typescript-eslint/rule-tester": "catalog:",
+    "@typescript-eslint/utils": "catalog:",
+    "@vitest/coverage-v8": "catalog:",
+    "@vitest/eslint-plugin": "catalog:",
     "dependency-cruiser": "catalog:",
     "eslint": "catalog:",
+    "eslint-plugin-react-hooks": "catalog:",
+    "eslint-plugin-sonarjs": "catalog:",
     "jiti": "catalog:",
+    "jscpd": "catalog:",
+    "knip": "catalog:",
     "typescript": "catalog:",
     "typescript-eslint": "catalog:",
     "vitest": "catalog:"
