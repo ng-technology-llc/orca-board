@@ -1,78 +1,51 @@
-# AI 往 GitHub 发文字前的防泄露钩子
+# AI 往 GitHub 发文字前的防泄露替身（`gh` 包装）
 
-`tools/check-outbound-github.ts` 供 Claude Code 与 Antigravity（`agy`）的 `PreToolUse` 钩子调用，在 AI 执行往 GitHub 发文字的 `gh` 命令前，用 `gitleaks stdin`（默认规则一遍 + 本机私人词配置一遍，均带 `--redact`）自动检查，命中即拦下。
+`tools/check-outbound-github.ts` 是 `gh` 的替身程序。把它挂到 `PATH` 里排在真 `gh`（如 `/usr/bin/gh`）前面后，无论是 Claude Code、`agy` 还是人在终端里调用 `gh`，都会先经过它：shell 已经把引号、heredoc、`$(...)`、变量全部展开成最终参数数组，替身只需要按参数检查，不需要做 shell 解析，也不需要分别登记两家 AI 的钩子。
 
-## 检查范围与原则
+## 检查范围与行为
 
-- **只拦往 GitHub 发文字的命令**：`gh issue create|comment|edit`、`gh issue close|reopen`（带 `-c`/`--comment`）、`gh pr create|comment|edit|review`、`gh pr close|reopen`（带 `-c`/`--comment`）、`gh pr merge`（带正文或标题参数）、`gh release create|new|edit`、`gh gist create|edit`，以及带写入方法或字段的 `gh api`。别的命令（包括只读 `gh` 命令、`--help`、普通 shell 命令）立刻放行。
-- **检查内容**：整条命令文本（含 heredoc 正文），加上命令引用的文件（`--body-file`、`-F`、`--notes-file`、`--input`、`@文件`、`< 文件` 以及 `cat 文件 | gh ... -F -`）。引用文件不存在、不可读、路径含未展开变量，或通过无法静态检查的管道喂给 `-` 时，一律拦下。
-- **缺工具或配置时的行为**：没装 `gitleaks` 或缺本机私人词配置（环境变量 `ORCA_BOARD_PRIVATE_GITLEAKS`，默认 `~/.config/orca-board/gitleaks-private.toml`）时，发文字命令一律拦下，别的命令不受影响。
+- **只拦往 GitHub 发文字的命令**：`gh issue create|comment|edit`、`gh issue close|reopen`（带 `-c`/`--comment`）、`gh pr create|comment|edit|review`、`gh pr close|reopen`（带 `-c`/`--comment`）、`gh pr merge`（带 `--body`/`--body-file`/`--subject`）、`gh release create|new|edit`、`gh gist create|edit`，以及写入方法或带字段的 `gh api`。别的命令（包括只读 `gh`、`--help`、`--version`）立刻交给真 `gh`。
+- **检查内容**：拼起 `--body`/`-b`、`--title`/`-t`、`--notes`/`-n`、`--comment`/`-c`、`--subject`、`--desc`/`-d`、`-f`/`-F`/`--field`/`--raw-field` 的值，加上 `--body-file`/`-F`/`--notes-file`/`--input`/`@文件`/`--add` 引用的文件内容；参数为 `-` 时读入标准输入，检查通过后再原样转交给真 `gh`。交互式用法（未指定 `-`）不会吃掉终端输入。
+- **查法与兜底**：用 `gitleaks stdin --redact` 扫两遍——默认规则一遍、本机私人词配置一遍（环境变量 `ORCA_BOARD_PRIVATE_GITLEAKS`，默认 `~/.config/orca-board/gitleaks-private.toml`）。命中时输出打码后的规则与位置并以非 0 退出，不调用真 `gh`；没装 `gitleaks`、缺私人词配置或引用文件读不了时，发文字命令同样拦下，别的命令不受影响。
+- **找真 `gh`**：自动在 `PATH` 里跳过替身自己找下一个可执行 `gh`，也支持用环境变量 `ORCA_BOARD_REAL_GH` 直接指定真 `gh` 的路径；内置递归保护，不会调到自己。真 `gh` 的输出与退出码原样透传。
 
 ## 前置准备
 
 1. 在 `orca-board` 仓库内执行一次 `pnpm install`（保证 `zod` 依赖就绪，Node 版本与 `.node-version` 一致）。
 2. 安装固定版本 `gitleaks`（`tools/install-gitleaks.sh`），确保 `gitleaks` 在 `PATH` 里。
 3. 按 [privacy-words.md](privacy-words.md) 在本机准备好 `~/.config/orca-board/gitleaks-private.toml`（或设置 `ORCA_BOARD_PRIVATE_GITLEAKS`）。
+4. 确认本机 `PATH` 中 `~/.local/bin` 排在真 `gh` 所在目录（如 `/usr/bin`）前面。
 
-## 登记到 Claude Code
+## 安装替身
 
-将以下配置合并进 `~/.claude/settings.json`（把 `/path/to/orca-board` 换成该仓库在本机的绝对路径；`--host claude` 可选，加上后即使钩子输入损坏也能按 Claude Code 格式拦下）：
-
-```json
-{
-  "hooks": {
-    "PreToolUse": [
-      {
-        "matcher": "Bash",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "node /path/to/orca-board/tools/check-outbound-github.ts --host claude"
-          }
-        ]
-      }
-    ]
-  }
-}
-```
-
-如果本机安装的 Claude Code 版本支持 `onFailure`，也可以在 handler 对象里加上 `"onFailure": "block"`，这样连 `node` 找不到或脚本超时都会默认拦下。
-
-## 登记到 Antigravity（`agy`）
-
-将以下条目合并进 `~/.gemini/config/hooks.json`（把 `/path/to/orca-board` 换成该仓库在本机的绝对路径；注意按官方说明，`~/.gemini/antigravity-cli/settings.json` 不会加载钩子）：
-
-```json
-{
-  "outbound-github-guard": {
-    "PreToolUse": [
-      {
-        "matcher": "run_command",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "node /path/to/orca-board/tools/check-outbound-github.ts --host agy",
-            "timeout": 30
-          }
-        ]
-      }
-    ]
-  }
-}
-```
-
-登记完成后，可在 `agy` 里输入 `/hooks` 确认钩子已加载。
-
-## 登记后自检
-
-用一条干净的假输入在终端直接试跑（不发真请求，不碰真私人词）：
+在 `~/.local/bin/gh` 写入启动文件（把 `/path/to/orca-board` 换成该仓库在本机的绝对路径）：
 
 ```bash
-printf '%s\n' '{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"git status"}}' \
-  | node /path/to/orca-board/tools/check-outbound-github.ts --host claude
-
-printf '%s\n' '{"hookEventName":"PreToolUse","toolCall":{"name":"run_command","args":{"CommandLine":"git status"}}}' \
-  | node /path/to/orca-board/tools/check-outbound-github.ts --host agy
+#!/usr/bin/env bash
+exec env ORCA_BOARD_GH_SHIM="$0" node /path/to/orca-board/tools/check-outbound-github.ts "$@"
 ```
 
-前者应退出码为 `0` 且无输出；后者应退出码为 `0` 且输出 `{"decision":"allow"}`。
+赋可执行权限：
+
+```bash
+chmod +x ~/.local/bin/gh
+```
+
+若真 `gh` 不在 `PATH` 里或想显式固定它的位置，可在启动文件里同时传 `ORCA_BOARD_REAL_GH=/usr/bin/gh`。
+
+## 安装后自检
+
+```bash
+# 确认命中的是替身
+command -v gh
+
+# 非发文字命令应直接透传给真 gh
+gh --version
+```
+
+## 已知绕过方式
+
+替身靠 `PATH` 拦截 `gh` 调用，以下方式不会经过它，需知晓边界：
+
+- 直接用绝对路径调用真 `gh`（例如 `/usr/bin/gh issue create ...`）。
+- 不用 `gh`，改用 `curl`、脚本或别的程序直接调 GitHub 接口。
