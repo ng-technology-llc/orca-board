@@ -12,7 +12,8 @@
     "typecheck": "tsc --noEmit",
     "lint": "eslint --max-warnings=0 .",
     "test": "vitest run",
-    "check": "pnpm run typecheck && pnpm run lint && pnpm run test"
+    "check:stopgap": "node tools/check-stopgap.ts",
+    "check": "pnpm run typecheck && pnpm run lint && pnpm run test && pnpm run check:stopgap"
   },
   "dependencies": {
     "zod": "4.6.7"

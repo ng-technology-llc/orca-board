@@ -1,4 +1,4 @@
-# 每次推送和 PR 在 GitHub 自带测试机上跑类型检查、代码检查、测试，并核对装依赖后钩子已自动启用。
+# 每次推送和 PR 在 GitHub 自带测试机上跑类型检查、代码检查、测试与过渡做法记号检查，并核对装依赖后钩子已自动启用。
 name: ci
 
 on:
@@ -7,6 +7,7 @@ on:
 
 permissions:
   contents: read
+  issues: read
 
 jobs:
   check:
@@ -29,3 +30,7 @@ jobs:
         run: pnpm run lint
       - name: Test
         run: pnpm run test
+      - name: Check stopgap markers
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: pnpm run check:stopgap
