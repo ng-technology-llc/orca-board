@@ -6,6 +6,7 @@
 
 ## 做事的规矩
 
+- 没经交办人点头，不加任何功能，OrcBoard 有过的也一样；功能定下后，实现从零设计，不照 OrcBoard 的做法。见 [ADR 0002](docs/adr/0002-new-project-orcboard-as-reference.md)。
 - 不打临时补丁，改东西按长期做法来。长期做法眼下做不了时怎么办，见 [ADR 0004](docs/adr/0004-no-stopgaps-rules-enforced-by-programs.md)。
 - 规矩能用程序检查的，一律做成自动检查，不靠记性。
 - 交办人的话分成目标和做法：目标照收；做法至少跟一个别的方案比过再推荐。交办人坚持就照做，并记下反对意见。见 [ADR 0005](docs/adr/0005-goal-vs-approach.md)。
