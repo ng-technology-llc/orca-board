@@ -1,31 +1,36 @@
 import { spawn } from "node:child_process";
-import { constants as fsConstants, realpathSync } from "node:fs";
-import { access, readFile, realpath, stat } from "node:fs/promises";
+import { realpathSync } from "node:fs";
+import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
-import { basename, delimiter, isAbsolute, join, resolve } from "node:path";
+import { basename, isAbsolute, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { z } from "zod";
-import { parseJson } from "../src/parse-json.ts";
+import {
+  ArgvSchema,
+  checkPrivateConfigReadable,
+  findRealBinary,
+  formatUnknownError,
+  GitleaksFindingSchema,
+  GitleaksReportSchema,
+  MAX_WRAPPER_DEPTH,
+  readStreamToBuffer,
+  redactHomePrefix,
+  resolvePrivateConfigPath,
+  runGitleaksProcess,
+  type GitleaksFinding,
+  type GitleaksScanOutcome,
+} from "./guard-shared.ts";
 
-const DEFAULT_GITLEAKS_CONFIG_TOML = "[extend]\nuseDefault = true\n";
-const GITLEAKS_LEAK_EXIT_CODE = 2;
-const GITLEAKS_TIMEOUT_MS = 20_000;
-const MAX_WRAPPER_DEPTH = 4;
+export {
+  ArgvSchema,
+  GitleaksFindingSchema,
+  GitleaksReportSchema,
+  resolvePrivateConfigPath,
+  type GitleaksFinding,
+  type GitleaksScanOutcome,
+};
+
 const SELF_SCRIPT_BASENAME = basename(fileURLToPath(import.meta.url));
 const GH_API_READ_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
-
-export const ArgvSchema = z.array(z.string());
-
-export const GitleaksFindingSchema = z.object({
-  RuleID: z.string().min(1),
-  Description: z.string().optional(),
-  StartLine: z.number().int().nonnegative().optional(),
-  Match: z.string().optional(),
-  Secret: z.string().optional(),
-});
-
-export const GitleaksReportSchema = z.array(GitleaksFindingSchema);
-export type GitleaksFinding = z.infer<typeof GitleaksFindingSchema>;
 
 export interface InlineTextItem {
   readonly label: string;
@@ -44,12 +49,6 @@ export interface OutboundCommandPlan {
   readonly fileRefs: readonly FileRefItem[];
   readonly readsStdin: boolean;
 }
-
-export type GitleaksScanOutcome =
-  | { readonly kind: "clean" }
-  | { readonly kind: "leaks"; readonly findings: readonly GitleaksFinding[] }
-  | { readonly kind: "missing_binary" }
-  | { readonly kind: "error"; readonly message: string };
 
 export type GuardResult =
   | { readonly action: "allow"; readonly stdinBytes: Buffer | null }
@@ -150,26 +149,6 @@ const STANDARD_RULES: Readonly<Record<string, SubcommandRule>> = {
   "release:new": RELEASE_RULE,
   "release:edit": RELEASE_RULE,
 };
-
-function formatUnknownError(err: unknown): string {
-  if (err instanceof Error) return err.message;
-  if (typeof err === "string") return err;
-  return err === undefined ? "未知错误" : JSON.stringify(err);
-}
-
-function getErrorCode(err: unknown): string | undefined {
-  if (typeof err === "object" && err !== null && "code" in err) {
-    return typeof err.code === "string" ? err.code : undefined;
-  }
-  return undefined;
-}
-
-function redactHomePrefix(filePath: string, homeDir: string): string {
-  const home = homeDir.endsWith("/") ? homeDir.slice(0, -1) : homeDir;
-  if (home.length === 0) return filePath;
-  if (filePath === home) return "~";
-  return filePath.startsWith(`${home}/`) ? `~/${filePath.slice(home.length + 1)}` : filePath;
-}
 
 function matchValueFlag(
   args: readonly string[],
@@ -423,156 +402,19 @@ export function analyzeGhArgs(
 }
 
 /**
- * 解析本机私人词配置路径，规则与 .githooks/lib.sh 一致。
- */
-export function resolvePrivateConfigPath(
-  env: Readonly<Record<string, string | undefined>>,
-  homeDir: string,
-): string {
-  const fromEnv = env["ORCA_BOARD_PRIVATE_GITLEAKS"]?.trim();
-  return fromEnv !== undefined && fromEnv.length > 0
-    ? fromEnv
-    : join(homeDir, ".config", "orca-board", "gitleaks-private.toml");
-}
-
-async function isSelfOrUnusableBinary(
-  candidatePath: string,
-  skipRealPaths: ReadonlySet<string>,
-): Promise<boolean> {
-  try {
-    const candidateReal = await realpath(candidatePath);
-    if (skipRealPaths.has(candidateReal)) return true;
-    const info = await stat(candidateReal);
-    if (!info.isFile()) return true;
-    await access(candidateReal, fsConstants.X_OK);
-    // 兜底：若启动脚本未传 ORCA_BOARD_GH_SHIM，跳过引用本脚本的轻量 #! 包装文件
-    if (info.size > 0 && info.size <= 4096) {
-      const head = (await readFile(candidateReal)).toString("utf8");
-      if (head.startsWith("#!") && head.includes(SELF_SCRIPT_BASENAME)) return true;
-    }
-    return false;
-  } catch {
-    return true;
-  }
-}
-
-/**
  * 查找真 gh：优先 ORCA_BOARD_REAL_GH，否则在 PATH 中跳过替身自身找下一个可执行 gh。
  */
 export async function findRealGhBinary(params: {
   readonly env: Readonly<Record<string, string | undefined>>;
   readonly selfScriptPath?: string;
 }): Promise<string | null> {
-  const skipRealPaths = new Set<string>();
-  const selfPath = params.selfScriptPath ?? fileURLToPath(import.meta.url);
-  for (const p of [selfPath, params.env["ORCA_BOARD_GH_SHIM"]?.trim()]) {
-    if (p !== undefined && p.length > 0) {
-      try {
-        skipRealPaths.add(await realpath(p));
-      } catch {
-        // 忽略无效路径
-      }
-    }
-  }
-
-  const explicit = params.env["ORCA_BOARD_REAL_GH"]?.trim();
-  if (explicit !== undefined && explicit.length > 0) {
-    return (await isSelfOrUnusableBinary(explicit, skipRealPaths)) ? null : explicit;
-  }
-
-  for (const dir of (params.env["PATH"] ?? "").split(delimiter)) {
-    if (dir.length === 0) continue;
-    const candidate = join(dir, "gh");
-    if (!(await isSelfOrUnusableBinary(candidate, skipRealPaths))) return candidate;
-  }
-  return null;
-}
-
-function runGitleaksStdinProcess(params: {
-  readonly input: Buffer;
-  readonly mode: "default" | "private";
-  readonly configPath?: string;
-  readonly env: Readonly<Record<string, string | undefined>>;
-  readonly gitleaksBin?: string;
-}): Promise<GitleaksScanOutcome> {
-  const args = [
-    "stdin", "--redact", "--no-banner",
-    "--exit-code", String(GITLEAKS_LEAK_EXIT_CODE),
-    "--report-format", "json", "--report-path", "-",
-  ];
-  const childEnv: Record<string, string | undefined> = { ...params.env };
-  delete childEnv["GITLEAKS_CONFIG"];
-  delete childEnv["GITLEAKS_CONFIG_TOML"];
-
-  if (params.mode === "default") {
-    childEnv["GITLEAKS_CONFIG_TOML"] = DEFAULT_GITLEAKS_CONFIG_TOML;
-  } else if (params.configPath !== undefined && params.configPath.length > 0) {
-    args.push("--config", params.configPath);
-  } else {
-    return Promise.resolve({ kind: "error", message: "缺少本机私人词配置路径" });
-  }
-
-  return new Promise<GitleaksScanOutcome>((resolvePromise) => {
-    let settled = false;
-    const finish = (outcome: GitleaksScanOutcome): void => {
-      if (!settled) {
-        settled = true;
-        resolvePromise(outcome);
-      }
-    };
-
-    const child = spawn(params.gitleaksBin ?? "gitleaks", args, { env: childEnv, stdio: ["pipe", "pipe", "pipe"] });
-    const stdoutChunks: Buffer[] = [];
-    const stderrChunks: Buffer[] = [];
-    const timer = setTimeout(() => {
-      child.kill("SIGKILL");
-      finish({ kind: "error", message: `gitleaks 扫描超时（超过 ${String(GITLEAKS_TIMEOUT_MS / 1000)} 秒）` });
-    }, GITLEAKS_TIMEOUT_MS);
-
-    child.stdout.on("data", (c: Buffer) => stdoutChunks.push(c));
-    child.stderr.on("data", (c: Buffer) => stderrChunks.push(c));
-    child.on("error", (err: unknown) => {
-      clearTimeout(timer);
-      finish(
-        getErrorCode(err) === "ENOENT"
-          ? { kind: "missing_binary" }
-          : { kind: "error", message: `调用 gitleaks 失败：${formatUnknownError(err)}` },
-      );
-    });
-    child.on("close", (code, signal) => {
-      clearTimeout(timer);
-      if (settled) return;
-      if (code === 0) {
-        finish({ kind: "clean" });
-        return;
-      }
-      if (code === GITLEAKS_LEAK_EXIT_CODE) {
-        const stdoutText = Buffer.concat(stdoutChunks).toString("utf8").trim();
-        try {
-          const findings = parseJson(stdoutText, GitleaksReportSchema);
-          finish(
-            findings.length > 0
-              ? { kind: "leaks", findings }
-              : { kind: "error", message: "gitleaks 报告命中但返回空列表，为防泄露已拦下" },
-          );
-        } catch (err: unknown) {
-          finish({ kind: "error", message: `gitleaks 结果解析失败（${formatUnknownError(err)}），为防泄露已拦下` });
-        }
-        return;
-      }
-      const stderrText = Buffer.concat(stderrChunks).toString("utf8").trim();
-      const detail =
-        stderrText.length > 0
-          ? stderrText.replace(/\r?\n/g, " | ").slice(0, 300)
-          : signal !== null
-            ? `收到信号 ${signal}`
-            : `退出码 ${String(code)}`;
-      finish({ kind: "error", message: `gitleaks 执行异常（${detail}）` });
-    });
-    child.stdin.on("error", () => {
-      // 子进程提前退出时忽略 EPIPE
-    });
-    child.stdin.end(params.input);
+  return findRealBinary({
+    binaryName: "gh",
+    env: params.env,
+    shimEnvVar: "ORCA_BOARD_GH_SHIM",
+    realEnvVar: "ORCA_BOARD_REAL_GH",
+    selfPaths: [params.selfScriptPath ?? fileURLToPath(import.meta.url)],
+    wrapperMarkers: [SELF_SCRIPT_BASENAME],
   });
 }
 
@@ -735,14 +577,6 @@ export async function runGhWrapper(
   return result.signal !== null ? 128 : result.exitCode;
 }
 
-async function readStreamToBuffer(stream: NodeJS.ReadableStream): Promise<Buffer> {
-  const chunks: Buffer[] = [];
-  for await (const chunk of stream) {
-    chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
-  }
-  return Buffer.concat(chunks);
-}
-
 export function createDefaultDeps(options?: {
   readonly env?: Readonly<Record<string, string | undefined>>;
   readonly homeDir?: string;
@@ -763,18 +597,10 @@ export function createDefaultDeps(options?: {
     stdinIsTTY,
     readStdinBytes: () => readStreamToBuffer(process.stdin),
     readFileBytes: (filePath) => readFile(filePath),
-    checkPrivateConfigReadable: async (filePath) => {
-      try {
-        const info = await stat(filePath);
-        if (!info.isFile()) return "路径不是普通文件";
-        await access(filePath, fsConstants.R_OK);
-        return null;
-      } catch (err: unknown) {
-        return getErrorCode(err) === "ENOENT" ? "文件不存在" : formatUnknownError(err);
-      }
-    },
+    checkPrivateConfigReadable,
     runGitleaksStdin: (params) =>
-      runGitleaksStdinProcess({
+      runGitleaksProcess({
+        subcommand: "stdin",
         input: params.input,
         mode: params.mode,
         env,

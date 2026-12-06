@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+set -euo pipefail
+self_dir="$(cd "$(dirname "$0")" && pwd)"
+exec "${ORCA_BOARD_NODE_BIN:-node}" "${self_dir}/../check-git-push.ts" --orca-pre-push-hook "$@"
