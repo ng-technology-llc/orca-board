@@ -17,7 +17,7 @@
 - **错误**：吞掉错误的 `catch` 和 `.catch` 一律拦（只写注释、`void e`、返回空值都算），要么重抛，要么返回错误；不准直接 `JSON.parse`，外部数据走 Zod 入口。
 - **类型**：`switch` 漏分支、布尔条件隐式转换、变量遮蔽、`==`、导出函数不写返回类型，都拦。
 - **测试**：禁 `skip`、`only`、没断言、条件断言；不准自动重跑；测试里不准按固定毫秒等；不准替换项目自己的模块；禁 `v8 ignore` 一类的覆盖率豁免注释。
-- **凑合的痕迹**：禁 TODO 一类的注释，过渡做法只能写 `STOPGAP(#工单)` 且工单开着（[ADR 0004](0004-no-stopgaps-rules-enforced-by-programs.md)）；认知复杂度、嵌套不超过 3 层、函数不超过 60 行、文件不超过 300 行；jscpd 查复制粘贴，knip 查没人用的代码。
+- **凑合的痕迹**：禁 TODO 一类的注释，过渡做法只能写 `STOPGAP(#工单号)` 且工单开着（[ADR 0004](0004-no-stopgaps-rules-enforced-by-programs.md)）；认知复杂度、嵌套不超过 3 层、函数不超过 60 行、文件不超过 300 行；jscpd 查复制粘贴，knip 查没人用的代码。
 - **生成物**：CI 从清单重新生成，跟仓库里的对不上就失败（[ADR 0010](0010-one-contract-cli-for-ai.md)）。
 - **看板**：React 用 `@eslint-react` 和 `eslint-plugin-react-hooks`。
 - **报错文字**：自己写的检查，报错里写明该改成什么。
