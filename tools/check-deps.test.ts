@@ -3,33 +3,21 @@ import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { parseJson } from "@orca-board/contract";
+import {
+  cruise,
+  format,
+  type ICruiseOptions,
+  type ICruiseResult,
+} from "dependency-cruiser";
+import extractDepcruiseOptions from "dependency-cruiser/config-utl/extract-depcruise-options";
 import ts from "typescript";
-import { describe, expect, it } from "vitest";
-import { z } from "zod";
+import { beforeAll, describe, expect, it } from "vitest";
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const DEPCRUISE_BIN = join(REPO_ROOT, "node_modules", ".bin", "depcruise");
 const DEPCRUISE_CONFIG = join(REPO_ROOT, ".dependency-cruiser.mjs");
 
-const DepCruiseViolationSchema = z.object({
-  from: z.string(),
-  to: z.string(),
-  rule: z.object({
-    name: z.string(),
-    severity: z.enum(["error", "warn", "info", "ignore"]),
-  }),
-  comment: z.string().optional(),
-});
-
-const DepCruiseJsonOutputSchema = z.object({
-  summary: z.object({
-    violations: z.array(DepCruiseViolationSchema),
-    error: z.number().int().nonnegative(),
-  }),
-});
-
-type DepCruiseJsonOutput = z.infer<typeof DepCruiseJsonOutputSchema>;
+let baseCruiseOptions: ICruiseOptions | undefined;
 
 interface CommandOutput {
   readonly exitCode: number;
@@ -37,10 +25,9 @@ interface CommandOutput {
   readonly stderr: string;
 }
 
-function runDepCruise(
+function runDepCruiseCli(
   cwd: string,
   targets: readonly string[],
-  outputType: "json" | "err-long" = "json",
 ): Promise<CommandOutput> {
   return new Promise<CommandOutput>((resolvePromise, rejectPromise) => {
     execFile(
@@ -49,7 +36,7 @@ function runDepCruise(
         "--config",
         DEPCRUISE_CONFIG,
         "--output-type",
-        outputType,
+        "err-long",
         ...targets,
       ],
       { cwd, maxBuffer: 64 * 1024 * 1024 },
@@ -137,28 +124,45 @@ async function cruiseTempWorkspace(
   targets: readonly string[] = ["apps", "packages", "tools"],
 ): Promise<{
   readonly exitCode: number;
-  readonly json: DepCruiseJsonOutput;
+  readonly result: ICruiseResult;
   readonly errLongOutput: string;
 }> {
+  if (baseCruiseOptions === undefined) {
+    throw new Error("未初始化 dependency-cruiser 配置");
+  }
   const tempDir = await createTempWorkspace(files);
   try {
-    const jsonRun = await runDepCruise(tempDir, targets, "json");
-    const json = parseJson(jsonRun.stdout, DepCruiseJsonOutputSchema);
-    const errLongRun = await runDepCruise(tempDir, targets, "err-long");
+    const options: ICruiseOptions = {
+      ...baseCruiseOptions,
+      baseDir: tempDir,
+      tsConfig: { fileName: join(tempDir, "tsconfig.json") },
+      validate: true,
+    };
+    const cruised = await cruise([...targets], options);
+    if (typeof cruised.output === "string") {
+      throw new Error("预期 cruise 返回结构化结果对象，实际返回了字符串");
+    }
+    const formatted = await format(cruised.output, { outputType: "err-long" });
     return {
-      exitCode: errLongRun.exitCode,
-      json,
-      errLongOutput: `${errLongRun.stdout}\n${errLongRun.stderr}`,
+      exitCode: formatted.exitCode,
+      result: cruised.output,
+      errLongOutput:
+        typeof formatted.output === "string" ? formatted.output : "",
     };
   } finally {
     await rm(tempDir, { recursive: true, force: true });
   }
 }
 
+/**
+ * 仅对给定的最小虚拟样例文件按真实 tsconfig 选项做类型检查，
+ * 避免全量编译仓库全部文件导致单测耗时受仓库规模拖累。
+ * 按文件路径分别返回各自诊断，方便同一次 Program 内同时验证正反例。
+ */
 function typecheckVirtualFiles(
   tsconfigPath: string,
   virtualFiles: ReadonlyMap<string, string>,
-): readonly ts.Diagnostic[] {
+): ReadonlyMap<string, readonly ts.Diagnostic[]> {
   const configFile = ts.readConfigFile(tsconfigPath, (path) =>
     ts.sys.readFile(path),
   );
@@ -186,37 +190,38 @@ function typecheckVirtualFiles(
   host.fileExists = (fileName) =>
     virtualFiles.has(fileName) || originalFileExists(fileName);
 
-  const rootNames = [...parsed.fileNames, ...virtualFiles.keys()];
-  const program = ts.createProgram(rootNames, parsed.options, host);
-  return ts
-    .getPreEmitDiagnostics(program)
-    .filter(
-      (diag) =>
-        diag.file !== undefined && virtualFiles.has(diag.file.fileName),
+  const probePaths = [...virtualFiles.keys()];
+  const program = ts.createProgram(probePaths, parsed.options, host);
+  const byFile = new Map<string, readonly ts.Diagnostic[]>();
+  for (const probePath of probePaths) {
+    const sourceFile = program.getSourceFile(probePath);
+    byFile.set(
+      probePath,
+      sourceFile === undefined
+        ? []
+        : ts.getPreEmitDiagnostics(program, sourceFile),
     );
+  }
+  return byFile;
 }
 
 describe("dependency-cruiser 边界与分层规则", () => {
-  it("真实仓库全仓扫描零报错", async () => {
-    const jsonRun = await runDepCruise(
-      REPO_ROOT,
-      ["apps", "packages", "tools"],
-      "json",
-    );
-    const parsed = parseJson(jsonRun.stdout, DepCruiseJsonOutputSchema);
-    expect(parsed.summary.error).toBe(0);
-    expect(parsed.summary.violations).toEqual([]);
+  beforeAll(async () => {
+    baseCruiseOptions = await extractDepcruiseOptions(DEPCRUISE_CONFIG);
+  });
 
-    const errLongRun = await runDepCruise(
-      REPO_ROOT,
-      ["apps", "packages", "tools"],
-      "err-long",
-    );
-    expect(errLongRun.exitCode).toBe(0);
+  it("真实仓库全仓 CLI 扫描零报错", async () => {
+    const cliRun = await runDepCruiseCli(REPO_ROOT, [
+      "apps",
+      "packages",
+      "tools",
+    ]);
+    expect(cliRun.exitCode).toBe(0);
+    expect(cliRun.stdout).toContain("no dependency violations found");
   });
 
   it("正例：apps 只通过包名引 packages，tools 通过包名引 packages，后台分层只向下引用", async () => {
-    const result = await cruiseTempWorkspace({
+    const outcome = await cruiseTempWorkspace({
       "packages/contract/src/index.ts": 'export const VERSION = "1";\n',
       "packages/i18n/src/index.ts": 'export const LABEL = "ok";\n',
       "apps/server/src/adapters/store.ts":
@@ -237,12 +242,12 @@ describe("dependency-cruiser 边界与分层规则", () => {
         'import { VERSION } from "@orca-board/contract";\nexport const checked = VERSION;\n',
     });
 
-    expect(result.exitCode).toBe(0);
-    expect(result.json.summary.violations).toEqual([]);
+    expect(outcome.exitCode).toBe(0);
+    expect(outcome.result.summary.violations).toEqual([]);
   });
 
   it("反例：apps 之间互引会被拦，且报错写明怎么改", async () => {
-    const result = await cruiseTempWorkspace({
+    const outcome = await cruiseTempWorkspace({
       "apps/server/src/index.ts": 'export const serverSecret = "s";\n',
       "apps/board/src/index.ts":
         'import { serverSecret } from "@orca-board/server";\nexport const leak = serverSecret;\n',
@@ -250,14 +255,14 @@ describe("dependency-cruiser 边界与分层规则", () => {
         'import { leak } from "@orca-board/board";\nexport const x = leak;\n',
     });
 
-    expect(result.exitCode).not.toBe(0);
-    const rules = result.json.summary.violations.map((v) => v.rule.name);
+    expect(outcome.exitCode).not.toBe(0);
+    const rules = outcome.result.summary.violations.map((v) => v.rule.name);
     expect(rules).toContain("no-cross-app-imports");
-    expect(result.errLongOutput).toContain("packages/");
+    expect(outcome.errLongOutput).toContain("packages/");
   });
 
   it("反例：用相对路径引到自己包外会被拦（含 apps、packages、tools）", async () => {
-    const result = await cruiseTempWorkspace({
+    const outcome = await cruiseTempWorkspace({
       "packages/contract/src/internal.ts": 'export const secret = "internal";\n',
       "apps/server/src/index.ts":
         'import { secret } from "../../../packages/contract/src/internal.ts";\nexport const a = secret;\n',
@@ -267,15 +272,15 @@ describe("dependency-cruiser 边界与分层规则", () => {
         'import { secret } from "../packages/contract/src/internal.ts";\nexport const c = secret;\n',
     });
 
-    expect(result.exitCode).not.toBe(0);
-    const rules = result.json.summary.violations.map((v) => v.rule.name);
+    expect(outcome.exitCode).not.toBe(0);
+    const rules = outcome.result.summary.violations.map((v) => v.rule.name);
     expect(rules).toContain("no-relative-cross-package-import");
     expect(rules).toContain("no-tools-relative-escape");
-    expect(result.errLongOutput).toContain("@orca-board/contract");
+    expect(outcome.errLongOutput).toContain("@orca-board/contract");
   });
 
   it("反例：apps 引 tools、packages 反引 apps/tools、tools 引 apps 都会被拦", async () => {
-    const result = await cruiseTempWorkspace({
+    const outcome = await cruiseTempWorkspace({
       "tools/helper.ts": "export const helper = 1;\n",
       "apps/server/src/index.ts":
         'import { helper } from "../../../tools/helper.ts";\nexport const a = helper;\n',
@@ -285,42 +290,50 @@ describe("dependency-cruiser 边界与分层规则", () => {
         'import { a } from "@orca-board/server";\nexport const c = a;\n',
     });
 
-    expect(result.exitCode).not.toBe(0);
-    const rules = result.json.summary.violations.map((v) => v.rule.name);
+    expect(outcome.exitCode).not.toBe(0);
+    const rules = outcome.result.summary.violations.map((v) => v.rule.name);
     expect(rules).toContain("apps-no-tools-import");
     expect(rules).toContain("packages-no-apps-or-tools-import");
     expect(rules).toContain("tools-no-apps-import");
   });
 
   it("反例：绕过 package.json exports 偷引子包内部路径会被 dependency-cruiser 和 tsc 双重拦下", async () => {
-    const result = await cruiseTempWorkspace({
+    const outcome = await cruiseTempWorkspace({
       "packages/contract/src/internal.ts": 'export const secret = "s";\n',
       "apps/server/src/index.ts":
         'import { secret } from "@orca-board/contract/src/internal.ts";\nexport const x = secret;\n',
     });
 
-    expect(result.exitCode).not.toBe(0);
-    const rules = result.json.summary.violations.map((v) => v.rule.name);
+    expect(outcome.exitCode).not.toBe(0);
+    const rules = outcome.result.summary.violations.map((v) => v.rule.name);
     expect(rules).toContain("no-cross-package-internal-bypass");
-    expect(result.errLongOutput).toContain("src/index.ts");
+    expect(outcome.errLongOutput).toContain("src/index.ts");
 
-    // 同时验证真实仓库 tsconfig + package.json exports 下 tsc 拦住内部子路径
-    const probePath = join(REPO_ROOT, "apps/server/src/__exports-probe.ts");
-    const diags = typecheckVirtualFiles(
-      join(REPO_ROOT, "tsconfig.json"),
+    // 同时验证真实仓库 tsconfig + package.json exports 下 tsc 拦住内部子路径、放行公开入口
+    const rootTsconfig = join(REPO_ROOT, "tsconfig.json");
+    const badProbePath = join(REPO_ROOT, "apps/server/src/__exports-bad.ts");
+    const goodProbePath = join(REPO_ROOT, "apps/server/src/__exports-good.ts");
+    const diagsByFile = typecheckVirtualFiles(
+      rootTsconfig,
       new Map([
         [
-          probePath,
+          badProbePath,
           'import { parseJson } from "@orca-board/contract/src/parse-json.ts";\nexport const ref = parseJson;\n',
+        ],
+        [
+          goodProbePath,
+          'import { parseJson } from "@orca-board/contract";\nexport const ref = parseJson;\n',
         ],
       ]),
     );
-    expect(diags.length).toBeGreaterThan(0);
-    expect(diags.some((d) => d.code === 2307)).toBe(true);
+    const badDiags = diagsByFile.get(badProbePath) ?? [];
+    expect(badDiags.length).toBeGreaterThan(0);
+    expect(badDiags.some((d) => d.code === 2307)).toBe(true);
+    expect(diagsByFile.get(goodProbePath) ?? []).toEqual([]);
   });
 
   it("反例：循环引用会被拦（包内循环与跨包循环）", async () => {
-    const result = await cruiseTempWorkspace({
+    const outcome = await cruiseTempWorkspace({
       "apps/server/src/service/a.ts":
         'import { b } from "./b.ts";\nexport const a = b + 1;\n',
       "apps/server/src/service/b.ts":
@@ -331,8 +344,8 @@ describe("dependency-cruiser 边界与分层规则", () => {
         'import { contractVal } from "@orca-board/contract";\nexport const label = contractVal;\n',
     });
 
-    expect(result.exitCode).not.toBe(0);
-    const circularViolations = result.json.summary.violations.filter(
+    expect(outcome.exitCode).not.toBe(0);
+    const circularViolations = outcome.result.summary.violations.filter(
       (v) => v.rule.name === "no-circular",
     );
     expect(
@@ -341,24 +354,24 @@ describe("dependency-cruiser 边界与分层规则", () => {
     expect(
       circularViolations.some((v) => v.from.startsWith("packages/")),
     ).toBe(true);
-    expect(result.errLongOutput).toContain("循环依赖");
+    expect(outcome.errLongOutput).toContain("循环依赖");
   });
 
   it("反例：生产代码引用测试文件会被拦", async () => {
-    const result = await cruiseTempWorkspace({
+    const outcome = await cruiseTempWorkspace({
       "packages/contract/src/sample.test.ts": "export const fixture = 1;\n",
       "packages/contract/src/index.ts":
         'import { fixture } from "./sample.test.ts";\nexport const leaked = fixture;\n',
     });
 
-    expect(result.exitCode).not.toBe(0);
-    const rules = result.json.summary.violations.map((v) => v.rule.name);
+    expect(outcome.exitCode).not.toBe(0);
+    const rules = outcome.result.summary.violations.map((v) => v.rule.name);
     expect(rules).toContain("no-prod-import-test");
-    expect(result.errLongOutput).toContain("测试文件");
+    expect(outcome.errLongOutput).toContain("测试文件");
   });
 
   it("反例：后台内部分层越界全部被拦（adapters→service、adapters→api、service→api、api→adapters）", async () => {
-    const result = await cruiseTempWorkspace({
+    const outcome = await cruiseTempWorkspace({
       "apps/server/src/adapters/a.ts":
         'import { s } from "../service/s.ts";\nimport { r } from "../api/r.ts";\nexport const a = s + r;\n',
       "apps/server/src/service/s.ts":
@@ -367,51 +380,47 @@ describe("dependency-cruiser 边界与分层规则", () => {
         'import { a } from "../adapters/a.ts";\nexport const r = a + 1;\n',
     });
 
-    expect(result.exitCode).not.toBe(0);
-    const rules = result.json.summary.violations.map((v) => v.rule.name);
+    expect(outcome.exitCode).not.toBe(0);
+    const rules = outcome.result.summary.violations.map((v) => v.rule.name);
     expect(rules).toContain("server-adapters-no-upward-import");
     expect(rules).toContain("server-service-no-upward-import");
     expect(rules).toContain("server-api-no-direct-adapters-import");
-    expect(result.errLongOutput).toContain("外部适配层");
-    expect(result.errLongOutput).toContain("业务层");
-    expect(result.errLongOutput).toContain("接口层");
+    expect(outcome.errLongOutput).toContain("外部适配层");
+    expect(outcome.errLongOutput).toContain("业务层");
+    expect(outcome.errLongOutput).toContain("接口层");
   });
 
   it("反例：看板代码引用 Node 内置模块或 Node 全局类型会被 dependency-cruiser 和 tsconfig 双重拦下", async () => {
-    const depResult = await cruiseTempWorkspace({
+    const depOutcome = await cruiseTempWorkspace({
       "apps/board/src/index.ts":
         'import { readFile } from "node:fs/promises";\nexport const bad = readFile;\n',
     });
 
-    expect(depResult.exitCode).not.toBe(0);
-    const rules = depResult.json.summary.violations.map((v) => v.rule.name);
+    expect(depOutcome.exitCode).not.toBe(0);
+    const rules = depOutcome.result.summary.violations.map((v) => v.rule.name);
     expect(rules).toContain("board-no-node-core");
-    expect(depResult.errLongOutput).toContain("apps/server");
+    expect(depOutcome.errLongOutput).toContain("apps/server");
 
     // 同时验证真实 apps/board/tsconfig.json 不带 Node 类型（先红），DOM 类型正常通过（变绿）
     const boardTsconfig = join(REPO_ROOT, "apps/board/tsconfig.json");
     const badBoardFile = join(REPO_ROOT, "apps/board/src/__node-probe.ts");
-    const badDiags = typecheckVirtualFiles(
+    const goodBoardFile = join(REPO_ROOT, "apps/board/src/__dom-probe.ts");
+    const boardDiags = typecheckVirtualFiles(
       boardTsconfig,
       new Map([
         [
           badBoardFile,
           'import { readFile } from "node:fs";\nexport const a = process.cwd();\nexport const b = Buffer.from("x");\nexport const c = readFile;\n',
         ],
-      ]),
-    );
-    expect(badDiags.length).toBeGreaterThanOrEqual(3);
-
-    const goodBoardFile = join(REPO_ROOT, "apps/board/src/__dom-probe.ts");
-    const goodDiags = typecheckVirtualFiles(
-      boardTsconfig,
-      new Map([
         [
           goodBoardFile,
           "export function getBoardTitle(): string { return document.title + window.location.pathname; }\n",
         ],
       ]),
     );
-    expect(goodDiags).toEqual([]);
+    expect((boardDiags.get(badBoardFile) ?? []).length).toBeGreaterThanOrEqual(
+      3,
+    );
+    expect(boardDiags.get(goodBoardFile) ?? []).toEqual([]);
   });
 });
