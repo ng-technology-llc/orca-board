@@ -55,6 +55,13 @@ const GIT_GLOBAL_EXIT_FLAGS = new Set([
   "--exec-path",
 ]);
 
+const GIT_PUSH_VALUE_FLAGS = new Set([
+  "-o",
+  "--push-option",
+  "--repo",
+  "--receive-pack",
+  "--exec",
+]);
 export type GitCommandPlan =
   | { readonly kind: "passthrough" }
   | {
@@ -101,25 +108,49 @@ export function analyzeGitArgs(rawArgs: readonly string[]): GitCommandPlan {
     return { kind: "passthrough" };
   }
 
+  const pushArgs = args.slice(subcommandIndex + 1);
   const sanitizedPushArgs: string[] = [];
   let skipRepoHook = false;
   let afterDoubleDash = false;
 
-  for (const arg of args.slice(subcommandIndex + 1)) {
+  for (let i = 0; i < pushArgs.length; ) {
+    const arg = pushArgs[i];
+    if (arg === undefined) break;
     if (!afterDoubleDash) {
       if (arg === "--") {
         afterDoubleDash = true;
         sanitizedPushArgs.push(arg);
+        i += 1;
+        continue;
+      }
+      const isPushValueFlag =
+        GIT_PUSH_VALUE_FLAGS.has(arg) ||
+        (arg.startsWith("-") &&
+          !arg.startsWith("--") &&
+          arg.length > 2 &&
+          arg.endsWith("o") &&
+          /^[A-Za-z]+$/.test(arg.slice(1)));
+      if (isPushValueFlag) {
+        sanitizedPushArgs.push(arg);
+        const val = pushArgs[i + 1];
+        if (val !== undefined) {
+          sanitizedPushArgs.push(val);
+          i += 2;
+        } else {
+          i += 1;
+        }
         continue;
       }
       if (arg === "-h" || arg === "--help") return { kind: "passthrough" };
       if (arg === "--no-verify") {
         skipRepoHook = true;
+        i += 1;
         continue;
       }
       if (arg === "--verify") skipRepoHook = false;
     }
     sanitizedPushArgs.push(arg);
+    i += 1;
   }
 
   return {

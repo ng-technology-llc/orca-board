@@ -105,6 +105,40 @@ describe("git 参数识别、pre-push 输入解析与配置参数清理", () => 
       sanitizedPushArgs: ["origin", "--", "--no-verify"],
       skipRepoHook: false,
     });
+
+    // -o / --push-option / --repo / --receive-pack / --exec 后跟 -h 或 --help 时是参数值，不是看帮助（#51 第 8 条）
+    expect(
+      analyzeGitArgs(["push", "-o", "-h", "--no-verify", "origin", "main"]),
+    ).toEqual({
+      kind: "push",
+      globalArgs: [],
+      sanitizedPushArgs: ["-o", "-h", "origin", "main"],
+      skipRepoHook: true,
+    });
+    expect(
+      analyzeGitArgs(["push", "--push-option", "--help", "--no-verify", "origin", "main"]),
+    ).toEqual({
+      kind: "push",
+      globalArgs: [],
+      sanitizedPushArgs: ["--push-option", "--help", "origin", "main"],
+      skipRepoHook: true,
+    });
+    expect(
+      analyzeGitArgs(["push", "-fo", "-h", "--no-verify", "origin", "main"]),
+    ).toEqual({
+      kind: "push",
+      globalArgs: [],
+      sanitizedPushArgs: ["-fo", "-h", "origin", "main"],
+      skipRepoHook: true,
+    });
+    expect(
+      analyzeGitArgs(["push", "--repo", "-h", "origin", "main"]),
+    ).toEqual({
+      kind: "push",
+      globalArgs: [],
+      sanitizedPushArgs: ["--repo", "-h", "origin", "main"],
+      skipRepoHook: false,
+    });
   });
 
   it("parsePrePushUpdates 用 Zod 校验 4 列格式与合法 SHA", () => {
@@ -408,6 +442,25 @@ describe("本地裸仓库 + 真实 git 与 gitleaks 端到端测试", () => {
       });
       expect(blockedNoVerify.code).not.toBe(0);
       expect(blockedNoVerify.stderr).toContain("github-pat");
+      expect(
+        await runRealGit(realGitPath, remoteRepo, ["rev-parse", "refs/heads/main"], baseEnv),
+      ).toBe(remoteBefore);
+
+      // 即使传 -o -h --no-verify 也不能把 -h 误判为帮助绕过（#51 第 8 条）
+      await runRealGit(
+        realGitPath,
+        remoteRepo,
+        ["config", "receive.advertisePushOptions", "true"],
+        baseEnv,
+      );
+      const blockedPushOptHelp = await spawnCommand({
+        bin: shimGit,
+        args: ["push", "-o", "-h", "--no-verify", "origin", "main"],
+        cwd: localRepo,
+        env: baseEnv,
+      });
+      expect(blockedPushOptHelp.code).not.toBe(0);
+      expect(blockedPushOptHelp.stderr).toContain("github-pat");
       expect(
         await runRealGit(realGitPath, remoteRepo, ["rev-parse", "refs/heads/main"], baseEnv),
       ).toBe(remoteBefore);
