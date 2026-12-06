@@ -1,6 +1,6 @@
 # OrcBoard 功能拆成 Herdr mod 的对照
 
-> 背景资料：这是当初考虑在 Herdr app 上写 mod 时整理的，mod 路线后来放弃了，见 [ADR 0001](adr/0001-core-without-herdr-app.md)。
+> 背景资料：这是当初考虑在 Herdr app 上写 mod 时整理的，mod 路线后来放弃了，见 [ADR 0001](../adr/0001-core-without-herdr-app.md)。
 
 整理日期：2026-12-05。依据：OrcBoard 的 `README.md`、`GLOSSARY.md`、`docs/blueprint.md`、ADR 0009/0010；Herdr app 的 mod 手册（见 [herdr-mod-guidelines.md](herdr-mod-guidelines.md)）。
 
