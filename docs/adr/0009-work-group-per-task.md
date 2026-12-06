@@ -19,18 +19,19 @@
 
 起步配置表：
 
-| 角色 | 模型 |
-| :- | :- |
-| 对接 | Claude Opus 5.5 |
-| 规划 | Claude Opus 5.5 |
-| 工人 | Gemini 4 Neon（agy） |
-| 验收 | Claude Opus 5.5 |
-| 审计 | Gemini 4 Carbon（agy） |
-| 计划盲审 | Gemini 4 Carbon（agy） |
-| 诊断 | Claude Fable 5.2，只在停下以后用 |
+| 角色 | 模型 | 同时几个 |
+| :- | :- | :- |
+| 对接 | Claude Opus 5.5 | 每个项目 1 个 |
+| 规划 | Claude Opus 5.5 | 每个工作组 1 个 |
+| 工人 | Gemini 4 Neon（agy） | 每个工作组最多 10 个 |
+| 验收 | Claude Opus 5.5 | 每张小工单同时 1 个 |
+| 审计 | Gemini 4 Carbon（agy） | 每个工作组同时 1 个 |
+| 计划盲审 | Gemini 4 Carbon（agy） | |
+| 诊断 | Claude Fable 5.2，只在停下以后用 | |
 
 - 中枢每次起角色时现读这张表，改了表，下一次起角色就按新的来。
 - 程序在起角色时检查查人的和被查的不同家：验收和工人、审计和规划、计划盲审和规划。
+- 「同时几个」也由程序在起角色时检查，超了不让起；工人上限是防出事的，设宽（2026-12-06 交办人在「接口设计规范」里补定）。AI 卡死、被重起时，名额自动放出来（[ADR 0010](0010-one-contract-cli-for-ai.md)）。
 
 ## 一件活怎么走
 
