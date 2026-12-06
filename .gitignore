@@ -1,0 +1,6 @@
+# 会话之间交接用的，含本机路径和终端编号，不进仓库
+docs/HANDOFF.md
+node_modules/
+dist/
+.env
+.env.*
