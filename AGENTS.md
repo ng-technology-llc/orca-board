@@ -1,6 +1,6 @@
 # orca-board
 
-一个人指挥一群 AI 编程助手干活的工具。底层用 herdr-core（`hc`），前后台都用 TypeScript。
+指挥一群 AI 编程助手干活的工具：每个人在自己的机器上装一套，指挥自己的 AI。底层用 herdr-core（`hc`），前后台都用 TypeScript。
 
 已定的事见 `docs/decisions.md`，架构决定见 `docs/adr/`。
 
