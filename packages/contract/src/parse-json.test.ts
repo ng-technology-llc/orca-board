@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
-import { parseJson } from "./parse-json.ts";
+import { parseJson } from "./index.ts";
 
 const ExternalMessageSchema = z.object({
   id: z.number().int().positive(),
