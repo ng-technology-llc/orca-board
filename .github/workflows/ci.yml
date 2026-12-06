@@ -1,4 +1,4 @@
-# 每次推送和 PR 在 GitHub 自带测试机上跑类型检查、代码检查、测试、过渡做法记号检查与 ADR 格式检查，并核对装依赖后钩子已自动启用。
+# 每次推送和 PR 在 GitHub 自带测试机上跑类型检查、代码检查、测试、过渡做法记号检查、ADR 格式检查与词汇表禁用词检查，并核对装依赖后钩子已自动启用。
 name: ci
 
 on:
@@ -36,3 +36,5 @@ jobs:
         run: pnpm run check:stopgap
       - name: Check ADR format
         run: pnpm run check:adr
+      - name: Check glossary forbidden terms
+        run: pnpm run check:glossary

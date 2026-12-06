@@ -1,6 +1,6 @@
 # Herdr 新版（app + herdr-core）mod 开发规范摘要
 
-> 背景资料：这是当初考虑在 Herdr app 上写 mod 时整理的，mod 路线后来放弃了，见 [ADR 0001](adr/0001-core-without-herdr-app.md)。
+> 背景资料：这是当初考虑在 Herdr app 上写 mod 时整理的，mod 路线后来放弃了，见 [ADR 0001](../adr/0001-core-without-herdr-app.md)。
 
 整理日期：2026-12-05。来源：`herdrdev/herdr-app` 仓库的 `defaults/AGENTS.md`（app 每次启动写进 `~/.config/herdr-app/AGENTS.md` 的官方 mod 手册）、`docs/mods.md`、`docs/security.md`、`CONTRIBUTING.md`；`herdrdev/herdr-core` 的 `CONTRIBUTING.md`。
 
