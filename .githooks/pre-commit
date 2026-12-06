@@ -1,4 +1,4 @@
 #!/usr/bin/env bash
 # 提交前扫这次要提交的改动：仓库自带的密钥规则一遍，本机私人词一遍，扫出就拦下。
 set -euo pipefail
-exec "${ORCA_BOARD_NODE_BIN:-node}" "$(dirname "$0")/../tools/guard-shared.ts" scan-git --staged --config .gitleaks.toml --private
+exec node "$(dirname "$0")/../tools/guard-shared.ts" scan-git --staged --config .gitleaks.toml --private

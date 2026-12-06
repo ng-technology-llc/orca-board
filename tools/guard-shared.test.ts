@@ -336,7 +336,7 @@ describe(".githooks 与 .github/workflows/secrets.yml 端到端防绕过测试�
 
     // 让测试仓库里执行 node tools/guard-shared.ts 时可直接找到仓库代码与依赖（未跟踪，不影响 git 历史）
     await symlink(join(REPO_ROOT, "tools"), join(repoDir, "tools"));
-    await symlink(join(REPO_ROOT, "src"), join(repoDir, "src"));
+    await symlink(join(REPO_ROOT, "packages"), join(repoDir, "packages"));
     await symlink(join(REPO_ROOT, "node_modules"), join(repoDir, "node_modules"));
   });
 
@@ -585,6 +585,320 @@ describe(".githooks 与 .github/workflows/secrets.yml 端到端防绕过测试�
           })
         ).code,
       ).not.toBe(0);
+    },
+    E2E_TIMEOUT_MS,
+  );
+
+  it(
+    "复现并拦截 PR #43 审查第 1、2、3、6、7 条：++ 开头行、二进制/UTF-16/.gitattributes、路径规则与文件名、固定分隔串与扩展标点、/bin/true 与空私人词配置（#51）",
+    async () => {
+      const fakeToken = buildFakeGitHubToken();
+      const fakeStripe = buildFakeStripeKey();
+      const runPreCommit = (env: Record<string, string | undefined> = baseEnv) =>
+        spawnCommand({
+          bin: PRE_COMMIT_HOOK,
+          args: [],
+          cwd: repoDir,
+          env,
+        });
+
+      // 1. 新增行本身以 "++ " 开头（diff 里变成 "+++ "）以及同 hunk 后续行
+      await writeFile(
+        join(repoDir, "plus.txt"),
+        `++ prefix\ntoken=${fakeToken}\n`,
+        "utf8",
+      );
+      await git(["add", "plus.txt"]);
+      expect((await runPreCommit()).code, "++ 开头行后面的密钥应被拦").not.toBe(0);
+      await writeFile(join(repoDir, "plus.txt"), `++ token=${fakeToken}\n`, "utf8");
+      await git(["add", "plus.txt"]);
+      expect((await runPreCommit()).code, "++ 开头行自身含密钥应被拦").not.toBe(0);
+      await git(["reset", "-q", "HEAD", "--", "plus.txt"]);
+      await rm(join(repoDir, "plus.txt"));
+
+      // 2. 含 NUL 字节、UTF-16LE、.gitattributes 标 binary/-diff 的文件
+      await writeFile(
+        join(repoDir, ".gitattributes"),
+        "*.dat binary\n*.nodiff -diff\n",
+        "utf8",
+      );
+      await git(["add", ".gitattributes"]);
+      for (const [name, content] of [
+        ["nul.txt", Buffer.from(`abc\0token=${fakeToken}\n`)],
+        ["utf16.txt", Buffer.from(`token=${fakeToken}\n`, "utf16le")],
+        ["secret.dat", Buffer.from(`token=${fakeToken}\n`)],
+        ["secret.nodiff", Buffer.from(`token=${fakeToken}\n`)],
+      ] as const) {
+        await writeFile(join(repoDir, name), content);
+        await git(["add", name]);
+        expect((await runPreCommit()).code, `${name} 应被拦`).not.toBe(0);
+        await git(["reset", "-q", "HEAD", "--", name]);
+        await rm(join(repoDir, name));
+      }
+      await git(["reset", "-q", "HEAD", "--", ".gitattributes"]);
+      await rm(join(repoDir, ".gitattributes"));
+
+      // 3. 按路径匹配的内置规则（pkcs12-file、nuget-config-password）、私人词路径规则与文件名含私人词
+      await writeFile(join(repoDir, "cert.p12"), "dummy\n", "utf8");
+      await git(["add", "cert.p12"]);
+      expect((await runPreCommit()).code, "cert.p12 应命中 pkcs12-file").not.toBe(0);
+      await git(["reset", "-q", "HEAD", "--", "cert.p12"]);
+      await rm(join(repoDir, "cert.p12"));
+
+      await writeFile(
+        join(repoDir, "nuget.config"),
+        '<configuration><packageSourceCredentials><f><add key="ClearTextPassword" value="SuperSecretPass123!" /></f></packageSourceCredentials></configuration>\n',
+        "utf8",
+      );
+      await git(["add", "nuget.config"]);
+      expect((await runPreCommit()).code, "nuget.config 应命中 nuget-config-password").not.toBe(0);
+      await git(["reset", "-q", "HEAD", "--", "nuget.config"]);
+      await rm(join(repoDir, "nuget.config"));
+
+      await writeFile(join(repoDir, "fake-host-alpha-88.txt"), "干净内容\n", "utf8");
+      await git(["add", "fake-host-alpha-88.txt"]);
+      expect((await runPreCommit()).code, "文件名含私人词应被拦").not.toBe(0);
+      await git(["reset", "-q", "HEAD", "--", "fake-host-alpha-88.txt"]);
+      await rm(join(repoDir, "fake-host-alpha-88.txt"));
+
+      const pathPrivConfig = join(tempDir, "path-priv.toml");
+      await writeFile(
+        pathPrivConfig,
+        `[[rules]]\nid = "priv-path-rule"\npath = '''(?i)secret-notes\\.txt$'''\n`,
+        "utf8",
+      );
+      await writeFile(join(repoDir, "secret-notes.txt"), "干净内容\n", "utf8");
+      await git(["add", "secret-notes.txt"]);
+      expect(
+        (
+          await runPreCommit({
+            ...baseEnv,
+            ORCA_BOARD_PRIVATE_GITLEAKS: pathPrivConfig,
+          })
+        ).code,
+        "私人词路径规则应生效",
+      ).not.toBe(0);
+      await git(["reset", "-q", "HEAD", "--", "secret-notes.txt"]);
+      await rm(join(repoDir, "secret-notes.txt"));
+
+      // 6. 扩展标点 | * ~ / & = 以及提交说明里伪造旧固定分隔串
+      for (const line of [
+        `|${fakeStripe}|`,
+        `**${fakeStripe}**`,
+        `~${fakeStripe}~`,
+        `https://example.com/${fakeStripe}/path`,
+        `https://example.com/?k=${fakeStripe}&a=1`,
+        `k=${fakeStripe}=end`,
+      ]) {
+        await writeFile(join(repoDir, "p6.md"), `${line}\n`, "utf8");
+        await git(["add", "p6.md"]);
+        expect((await runPreCommit()).code, `标点场景应被拦：${line}`).not.toBe(0);
+      }
+      await git(["reset", "-q", "HEAD", "--", "p6.md"]);
+      await rm(join(repoDir, "p6.md"));
+
+      const baseSha = await git(["rev-parse", "HEAD"]);
+      const forgedSha = await commitFile(
+        "forged.txt",
+        "干净内容\n",
+        `标题\n\x1eORCA_MSG_END\n泄漏 ${fakeToken}\n`,
+      );
+      const forgedRes = await spawnCommand({
+        bin: PRE_PUSH_HOOK,
+        args: ["origin", "https://example.invalid/repo.git"],
+        cwd: repoDir,
+        env: baseEnv,
+        stdin: `refs/heads/main ${forgedSha} refs/heads/main ${baseSha}\n`,
+      });
+      expect(forgedRes.code, "含旧固定分隔串的提交说明仍应被拦").not.toBe(0);
+      await git(["reset", "--hard", baseSha]);
+
+      // 7. /bin/true 替换 node/gitleaks/git 或空私人词配置，一律拦下不空跑放行
+      await writeFile(join(repoDir, "t7.txt"), `token=${fakeToken}\n`, "utf8");
+      await git(["add", "t7.txt"]);
+      expect(
+        (await runPreCommit({ ...baseEnv, ORCA_BOARD_NODE_BIN: "/bin/true" })).code,
+        "ORCA_BOARD_NODE_BIN=/bin/true 不应绕过 pre-commit",
+      ).not.toBe(0);
+      expect(
+        (await runPreCommit({ ...baseEnv, ORCA_BOARD_GITLEAKS_BIN: "/bin/true" })).code,
+        "ORCA_BOARD_GITLEAKS_BIN=/bin/true 不应空跑放行",
+      ).not.toBe(0);
+      expect(
+        (await runPreCommit({ ...baseEnv, ORCA_BOARD_REAL_GIT: "/bin/true" })).code,
+        "ORCA_BOARD_REAL_GIT=/bin/true 不应空跑放行",
+      ).not.toBe(0);
+
+      const emptyPriv = join(tempDir, "empty-priv.toml");
+      await writeFile(emptyPriv, "# 只有注释，没有规则\n", "utf8");
+      await writeFile(join(repoDir, "t7.txt"), "干净内容\n", "utf8");
+      await git(["add", "t7.txt"]);
+      expect(
+        (await runPreCommit({ ...baseEnv, ORCA_BOARD_PRIVATE_GITLEAKS: emptyPriv })).code,
+        "不含任何规则的空私人词配置应被拦下",
+      ).not.toBe(0);
+    },
+    E2E_TIMEOUT_MS,
+  );
+
+  it(
+    "复现并拦截 PR #43 审查第 4、5 条：多远端/直推网址、作者/提交者隐私、附注标签说明与直指文件对象的标签（#51）",
+    async () => {
+      const fakeToken = buildFakeGitHubToken();
+      const privateRemote = join(tempDir, "private.git");
+      const publicRemote = join(tempDir, "public.git");
+      await mkdir(privateRemote);
+      await mkdir(publicRemote);
+      await git(["init", "--bare", "-q", "-b", "main"], privateRemote);
+      await git(["init", "--bare", "-q", "-b", "main"], publicRemote);
+      await git(["remote", "add", "private", privateRemote]);
+      await git(["remote", "add", "public", publicRemote]);
+      await git(["push", "-q", "private", "main"]);
+      await git(["push", "-q", "public", "main"]);
+
+      const zeroSha = "0".repeat(40);
+      const baseSha = await git(["rev-parse", "HEAD"]);
+
+      // 4. 含假密钥的提交先推到 private，再以新分支推到 public 或直接推网址 -> 必须拦下
+      await git(["checkout", "-q", "-b", "secret-branch"]);
+      const secretSha = await commitFile("s4.txt", `token=${fakeToken}\n`, "only on private");
+      await git(["push", "-q", "private", "secret-branch"]);
+
+      const pushToPublic = await spawnCommand({
+        bin: PRE_PUSH_HOOK,
+        args: ["public", publicRemote],
+        cwd: repoDir,
+        env: baseEnv,
+        stdin: `refs/heads/secret-branch ${secretSha} refs/heads/secret-branch ${zeroSha}\n`,
+      });
+      expect(pushToPublic.code, "已在 private 远端的提交推到 public 时应被拦").not.toBe(0);
+
+      const pushToDirectUrl = await spawnCommand({
+        bin: PRE_PUSH_HOOK,
+        args: [publicRemote, publicRemote],
+        cwd: repoDir,
+        env: baseEnv,
+        stdin: `refs/heads/secret-branch ${secretSha} refs/heads/secret-branch ${zeroSha}\n`,
+      });
+      expect(pushToDirectUrl.code, "直接推网址时应全扫并拦下").not.toBe(0);
+
+      await git(["checkout", "-q", "main"]);
+
+      // 5a. 提交作者名/邮箱含假私人词 -> 必须拦下
+      await writeFile(join(repoDir, "clean5.txt"), "完全干净\n", "utf8");
+      await git(["add", "clean5.txt"]);
+      await git([
+        "-c",
+        "user.name=fake-host-alpha-88",
+        "-c",
+        "user.email=clean@example.invalid",
+        "commit",
+        "-q",
+        "-m",
+        "clean message",
+      ]);
+      const authorSha = await git(["rev-parse", "HEAD"]);
+      const pushAuthor = await spawnCommand({
+        bin: PRE_PUSH_HOOK,
+        args: ["public", publicRemote],
+        cwd: repoDir,
+        env: baseEnv,
+        stdin: `refs/heads/main ${authorSha} refs/heads/main ${baseSha}\n`,
+      });
+      expect(pushAuthor.code, "提交作者名含私人词应被拦").not.toBe(0);
+      await git(["reset", "--hard", baseSha]);
+
+      // 5b. 附注标签指向已有提交，但标签说明含假密钥 -> 必须拦下
+      await git([
+        "-c",
+        "user.name=Test",
+        "-c",
+        "user.email=test@example.invalid",
+        "tag",
+        "-a",
+        "v-secret-msg",
+        baseSha,
+        "-m",
+        `release note token=${fakeToken}`,
+      ]);
+      const tagMsgSha = await git(["rev-parse", "refs/tags/v-secret-msg"]);
+      const pushTagMsg = await spawnCommand({
+        bin: PRE_PUSH_HOOK,
+        args: ["public", publicRemote],
+        cwd: repoDir,
+        env: baseEnv,
+        stdin: `refs/tags/v-secret-msg ${tagMsgSha} refs/tags/v-secret-msg ${zeroSha}\n`,
+      });
+      expect(pushTagMsg.code, "附注标签说明含假密钥应被拦").not.toBe(0);
+
+      // 5c. 标签直接指向含假密钥的 blob 对象 -> 必须拦下
+      const blobRes = await spawnCommand({
+        bin: realGitPath,
+        args: ["hash-object", "-w", "--stdin"],
+        cwd: repoDir,
+        env: baseEnv,
+        stdin: `token=${fakeToken}\n`,
+      });
+      expect(blobRes.code).toBe(0);
+      const blobSha = blobRes.stdout.trim();
+      await git([
+        "-c",
+        "user.name=Test",
+        "-c",
+        "user.email=test@example.invalid",
+        "tag",
+        "-a",
+        "v-secret-blob",
+        blobSha,
+        "-m",
+        "clean tag msg",
+      ]);
+      const tagBlobSha = await git(["rev-parse", "refs/tags/v-secret-blob"]);
+      const pushTagBlob = await spawnCommand({
+        bin: PRE_PUSH_HOOK,
+        args: ["public", publicRemote],
+        cwd: repoDir,
+        env: baseEnv,
+        stdin: `refs/tags/v-secret-blob ${tagBlobSha} refs/tags/v-secret-blob ${zeroSha}\n`,
+      });
+      expect(pushTagBlob.code, "直指含密钥 blob 对象的标签应被拦").not.toBe(0);
+
+      // 4b. 分支 rebase 到远端已有 main 后强推：不应重复拦该远端 main 上已有的旧提交
+      await git(["checkout", "-q", "-b", "feat-rebase", baseSha]);
+      const oldBranchSha = await commitFile("r1.txt", "分支原提交\n", "feat old");
+      await git(["push", "-q", "public", "feat-rebase"]);
+
+      // 远端 public/main 新增一个含假私人词作者的旧提交（直接推上 public，模拟他人已合入）
+      await git(["checkout", "-q", "main"]);
+      await writeFile(join(repoDir, "upstream.txt"), "上游已合入\n", "utf8");
+      await git(["add", "upstream.txt"]);
+      await git([
+        "-c",
+        "user.name=fake-host-alpha-88",
+        "-c",
+        "user.email=clean@example.invalid",
+        "commit",
+        "-q",
+        "-m",
+        "already on public main",
+      ]);
+      await git(["push", "-q", "public", "main"]);
+
+      // 把 feat-rebase 变基到新的 public/main 上（自身改动完全干净）再强推
+      await git(["checkout", "-q", "feat-rebase"]);
+      await git(["-c", "user.name=Test", "-c", "user.email=test@example.invalid", "rebase", "-q", "main"]);
+      const rebasedSha = await git(["rev-parse", "HEAD"]);
+      const forcePushRebased = await spawnCommand({
+        bin: PRE_PUSH_HOOK,
+        args: ["public", publicRemote],
+        cwd: repoDir,
+        env: baseEnv,
+        stdin: `refs/heads/feat-rebase ${rebasedSha} refs/heads/feat-rebase ${oldBranchSha}\n`,
+      });
+      expect(
+        forcePushRebased.code,
+        `rebase 后强推不应重扫远端 main 已有提交：${forcePushRebased.stderr}`,
+      ).toBe(0);
     },
     E2E_TIMEOUT_MS,
   );

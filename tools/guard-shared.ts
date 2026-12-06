@@ -1,8 +1,18 @@
 import { spawn } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import { constants as fsConstants, realpathSync } from "node:fs";
-import { access, mkdtemp, readFile, realpath, rm, stat } from "node:fs/promises";
+import {
+  access,
+  mkdir,
+  mkdtemp,
+  readFile,
+  realpath,
+  rm,
+  stat,
+  writeFile,
+} from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
-import { delimiter, dirname, join, resolve } from "node:path";
+import { delimiter, dirname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
 import { parseJson } from "@orca-board/contract";
@@ -16,8 +26,6 @@ export const MAX_WRAPPER_DEPTH = 4;
 
 const SELF_SCRIPT_PATH = fileURLToPath(import.meta.url);
 const SELF_SCRIPT_DIR = dirname(SELF_SCRIPT_PATH);
-const COMMIT_MARKER = "\x1eORCA_COMMIT:";
-const MSG_END_MARKER = "\x1eORCA_MSG_END";
 
 export const ArgvSchema = z.array(z.string());
 
@@ -54,6 +62,14 @@ export type PrePushUpdate = z.infer<typeof PrePushUpdateSchema>;
 export interface ScanSourceLine {
   readonly location: string;
   readonly text: string;
+}
+
+export interface ScanVirtualFile {
+  /** 相对路径（如 "cert.p12"、"src/a.ts"）；用于按路径匹配的规则，元信息文件可省略。 */
+  readonly relPath?: string;
+  /** 来源位置前缀（如 "提交 12345678，文件 src/a.ts"）。 */
+  readonly locationPrefix: string;
+  readonly lines: readonly ScanSourceLine[];
 }
 
 export type LinesScanResult =
@@ -108,6 +124,11 @@ export async function checkPrivateConfigReadable(
     const info = await stat(filePath);
     if (!info.isFile()) return "路径不是普通文件";
     await access(filePath, fsConstants.R_OK);
+    const content = await readFile(filePath, "utf8");
+    const hasRule = content
+      .split(/\r?\n/)
+      .some((line) => /^\s*\[\[rules\]\]\s*(?:#.*)?$/.test(line));
+    if (!hasRule) return "配置未包含任何 [[rules]] 规则";
     return null;
   } catch (err: unknown) {
     return getErrorCode(err) === "ENOENT"
@@ -226,19 +247,47 @@ export async function findRealBinary(params: {
 
 /**
  * 为仅用于扫描的副本在常见标点与非 ASCII 字符交界处补空格，
- * 避免 gitleaks 规则因紧贴句号、逗号、括号或中文而漏检；
+ * 避免 gitleaks 规则因紧贴句号、逗号、括号、Markdown/URL 符号或中文而漏检；
  * 原行照常保留，不影响含内部点/冒号的 JWT、邮箱或私人词。
  */
 export function normalizeLineForScan(line: string): string {
   return line
+    .replace(/[\ufeff\ufffe]/g, " ")
     .replace(/(?<![A-Za-z0-9_-])\.|\.(?![A-Za-z0-9_-])/g, " . ")
-    .replace(/[,()[\]{}:!?<>]/g, " $& ")
+    .replace(/[,()[\]{}:!?<>|*~/&=]/g, " $& ")
     .replace(/([\x21-\x7e])(\P{ASCII})/gu, "$1 $2")
     .replace(/(\P{ASCII})([\x21-\x7e])/gu, "$1 $2");
 }
 
+function expandScanVariants(raw: string): readonly string[] {
+  const clean = raw.endsWith("\r") ? raw.slice(0, -1) : raw;
+  if (clean.length === 0) return [];
+  const candidates: string[] = [];
+  if (clean.includes("\0")) {
+    // 剥离 NUL 字节，既避免触发 gitleaks 二进制跳过，又还原 UTF-16 与 NUL 混排文本
+    candidates.push(clean.replace(/\0/g, " "), clean.replace(/\0/g, ""));
+  } else {
+    candidates.push(clean);
+  }
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const item of candidates) {
+    if (item.length === 0) continue;
+    if (!seen.has(item)) {
+      seen.add(item);
+      out.push(item);
+    }
+    const normalized = normalizeLineForScan(item);
+    if (normalized.length > 0 && !seen.has(normalized)) {
+      seen.add(normalized);
+      out.push(normalized);
+    }
+  }
+  return out;
+}
+
 /**
- * 把待查行拼成喂给 gitleaks stdin 的缓冲，同时附带标点规整副本并保留精确来源位置。
+ * 把待查行拼成喂给 gitleaks 的缓冲，附带标点与 NUL/UTF-16 规整副本并保留精确来源位置。
  */
 export function buildScanPayload(lines: readonly ScanSourceLine[]): {
   readonly buffer: Buffer;
@@ -247,13 +296,8 @@ export function buildScanPayload(lines: readonly ScanSourceLine[]): {
   const outLines: string[] = [];
   const locations: string[] = [];
   for (const entry of lines) {
-    const clean = entry.text.endsWith("\r") ? entry.text.slice(0, -1) : entry.text;
-    if (clean.length === 0) continue;
-    outLines.push(clean);
-    locations.push(entry.location);
-    const normalized = normalizeLineForScan(clean);
-    if (normalized !== clean) {
-      outLines.push(normalized);
+    for (const variant of expandScanVariants(entry.text)) {
+      outLines.push(variant);
       locations.push(entry.location);
     }
   }
@@ -267,21 +311,23 @@ export function buildScanPayload(lines: readonly ScanSourceLine[]): {
 }
 
 /**
- * 全仓库唯一调用 gitleaks 的入口：
- * - 一律走 stdin（避免 gitleaks git 在 git 写 stderr 时静默返回 0）；
+ * 全仓库唯一调用 gitleaks 的底层入口（支持 stdin 与 dir）：
  * - 一律加 --ignore-gitleaks-allow（禁止行内放行标记）；
- * - 一律在空临时目录内执行（避免当前目录或目标仓库的 .gitleaksignore 生效）。
+ * - 一律在空临时目录作为 cwd 执行（阻断外部 .gitleaksignore）；
+ * - 退出码 0 时必须核对标准输出为合法 JSON 空数组 []，防止 /bin/true 空跑放行。
  */
-export async function runGitleaksStdin(params: {
+async function spawnGitleaksProcess(params: {
+  readonly subcommand: "stdin" | "dir";
+  readonly targetDir?: string;
   readonly mode: "default" | "private";
   readonly configPath?: string;
-  readonly input: Buffer;
+  readonly input?: Buffer;
   readonly env: Readonly<Record<string, string | undefined>>;
   readonly gitleaksBin?: string;
   readonly timeoutMs?: number;
 }): Promise<GitleaksScanOutcome> {
   const args = [
-    "stdin",
+    params.subcommand,
     "--redact",
     "--no-banner",
     GITLEAKS_IGNORE_ALLOW_FLAG,
@@ -308,6 +354,10 @@ export async function runGitleaksStdin(params: {
     return { kind: "error", message: "缺少本机私人词配置路径" };
   }
 
+  if (params.subcommand === "dir" && params.targetDir !== undefined) {
+    args.push(params.targetDir);
+  }
+
   const emptyCwd = await mkdtemp(join(tmpdir(), "orca-gl-cwd-"));
   const timeoutMs = params.timeoutMs ?? DEFAULT_GITLEAKS_TIMEOUT_MS;
 
@@ -324,7 +374,7 @@ export async function runGitleaksStdin(params: {
       const child = spawn(params.gitleaksBin ?? "gitleaks", args, {
         cwd: emptyCwd,
         env: childEnv,
-        stdio: ["pipe", "pipe", "pipe"],
+        stdio: [params.subcommand === "stdin" ? "pipe" : "ignore", "pipe", "pipe"],
       });
       const stdoutChunks: Buffer[] = [];
       const stderrChunks: Buffer[] = [];
@@ -336,8 +386,8 @@ export async function runGitleaksStdin(params: {
         });
       }, timeoutMs);
 
-      child.stdout.on("data", (c: Buffer) => stdoutChunks.push(c));
-      child.stderr.on("data", (c: Buffer) => stderrChunks.push(c));
+      child.stdout?.on("data", (c: Buffer) => stdoutChunks.push(c));
+      child.stderr?.on("data", (c: Buffer) => stderrChunks.push(c));
       child.on("error", (err: unknown) => {
         clearTimeout(timer);
         finish(
@@ -349,12 +399,24 @@ export async function runGitleaksStdin(params: {
       child.on("close", (code, signal) => {
         clearTimeout(timer);
         if (settled) return;
+        const stdoutText = Buffer.concat(stdoutChunks).toString("utf8").trim();
         if (code === 0) {
-          finish({ kind: "clean" });
+          try {
+            const parsed = parseJson(stdoutText, GitleaksReportSchema);
+            finish(
+              parsed.length === 0
+                ? { kind: "clean" }
+                : { kind: "leaks", findings: parsed },
+            );
+          } catch {
+            finish({
+              kind: "error",
+              message: "gitleaks 返回 0 但未输出合法空报告，怀疑二进制无效，为防泄露已拦下",
+            });
+          }
           return;
         }
         if (code === GITLEAKS_LEAK_EXIT_CODE) {
-          const stdoutText = Buffer.concat(stdoutChunks).toString("utf8").trim();
           try {
             const findings = parseJson(stdoutText, GitleaksReportSchema);
             finish(
@@ -380,14 +442,27 @@ export async function runGitleaksStdin(params: {
         finish({ kind: "error", message: `gitleaks 执行异常（${detail}）` });
       });
 
-      child.stdin.on("error", () => {
-        // 子进程提前退出时忽略 EPIPE
-      });
-      child.stdin.end(params.input);
+      if (params.subcommand === "stdin" && child.stdin !== null) {
+        child.stdin.on("error", () => {
+          // 子进程提前退出时忽略 EPIPE
+        });
+        child.stdin.end(params.input ?? Buffer.alloc(0));
+      }
     });
   } finally {
     await rm(emptyCwd, { recursive: true, force: true });
   }
+}
+
+export function runGitleaksStdin(params: {
+  readonly mode: "default" | "private";
+  readonly configPath?: string;
+  readonly input: Buffer;
+  readonly env: Readonly<Record<string, string | undefined>>;
+  readonly gitleaksBin?: string;
+  readonly timeoutMs?: number;
+}): Promise<GitleaksScanOutcome> {
+  return spawnGitleaksProcess({ subcommand: "stdin", ...params });
 }
 
 /**
@@ -415,21 +490,86 @@ export function parsePrePushUpdates(stdinText: string): readonly PrePushUpdate[]
 }
 
 /**
- * 从 unified diff / combined merge diff 中仅提取新增行并还原精确文件名与行号（不扫删除行）。
+ * 从 unified diff / combined merge diff 中按文件提取新增行与触及文件路径（跳过删除行），
+ * 严格跟踪 hunk 行数计数，避免新增行内容以 "++ " / "--- " / "@@ " 开头被误判为文件头。
  */
-export function parseDiffAddedLines(
+export function parseDiffEntries(
   diffText: string,
   locationPrefix: string,
-): readonly ScanSourceLine[] {
-  const lines: ScanSourceLine[] = [];
+): readonly ScanVirtualFile[] {
+  const files: ScanVirtualFile[] = [];
   let currentFile: string | null = null;
+  let currentLines: ScanSourceLine[] = [];
+  let pendingNewFile: string | null = null;
   let currentLine = 0;
   let prefixLen = 0;
+  let remainingParents: number[] = [];
+  let remainingNew = 0;
+
+  const flush = (): void => {
+    if (currentFile !== null) {
+      files.push({
+        relPath: currentFile,
+        locationPrefix: `${locationPrefix}文件 ${currentFile}`,
+        lines: currentLines,
+      });
+    }
+    currentFile = null;
+    currentLines = [];
+  };
+
+  const hunkRe = /^(@{2,})\s+((?:-\d+(?:,\d+)?\s+)+)\+(\d+)(?:,(\d+))?\s+\1/;
 
   for (const rawLine of diffText.split("\n")) {
-    if (rawLine.startsWith("diff --git ") || rawLine.startsWith("diff --cc ")) {
-      currentFile = null;
+    const inHunk =
+      prefixLen > 0 &&
+      (remainingNew > 0 || remainingParents.some((n) => n > 0));
+    if (inHunk) {
+      if (rawLine === "\\ No newline at end of file") continue;
+      if (rawLine.length >= prefixLen) {
+        const prefix = rawLine.slice(0, prefixLen);
+        const content = rawLine.slice(prefixLen);
+        for (let j = 0; j < remainingParents.length; j += 1) {
+          const ch = prefix[j];
+          if (ch === "-" || ch === " ") {
+            const cur = remainingParents[j];
+            if (cur !== undefined && cur > 0) remainingParents[j] = cur - 1;
+          }
+        }
+        if (!prefix.includes("-")) {
+          if (remainingNew > 0) remainingNew -= 1;
+          if (prefix.includes("+") && currentFile !== null) {
+            currentLines.push({
+              location: `${locationPrefix}文件 ${currentFile} 第 ${String(currentLine)} 行`,
+              text: content,
+            });
+          }
+          currentLine += 1;
+        }
+      }
+      continue;
+    }
+
+    if (rawLine.startsWith("diff --git ")) {
+      flush();
       prefixLen = 0;
+      const m = /^diff --git a\/.+ b\/(.+)$/.exec(rawLine);
+      pendingNewFile = m?.[1] ?? null;
+      continue;
+    }
+    if (rawLine.startsWith("diff --cc ")) {
+      flush();
+      prefixLen = 0;
+      pendingNewFile = rawLine.slice("diff --cc ".length).trim();
+      continue;
+    }
+    if (rawLine.startsWith("new file mode ") && pendingNewFile !== null) {
+      currentFile = pendingNewFile;
+      continue;
+    }
+    if (rawLine.startsWith("deleted file mode ")) {
+      currentFile = null;
+      pendingNewFile = null;
       continue;
     }
     if (rawLine.startsWith("+++ ")) {
@@ -445,30 +585,34 @@ export function parseDiffAddedLines(
     }
     if (rawLine.startsWith("--- ")) continue;
 
-    const hunk = /^(@{2,})\s.*?\+(\d+)(?:,\d+)?\s+\1/.exec(rawLine);
-    if (hunk?.[1] !== undefined && hunk[2] !== undefined) {
+    const hunk = hunkRe.exec(rawLine);
+    if (
+      hunk?.[1] !== undefined &&
+      hunk[2] !== undefined &&
+      hunk[3] !== undefined
+    ) {
       prefixLen = hunk[1].length - 1;
-      currentLine = Number(hunk[2]);
-      continue;
-    }
-
-    if (currentFile === null || prefixLen <= 0) continue;
-    if (rawLine === "\\ No newline at end of file") continue;
-    if (rawLine.length < prefixLen) continue;
-
-    const prefix = rawLine.slice(0, prefixLen);
-    const content = rawLine.slice(prefixLen);
-    if (prefix.includes("+")) {
-      lines.push({
-        location: `${locationPrefix}文件 ${currentFile} 第 ${String(currentLine)} 行`,
-        text: content,
-      });
-      currentLine += 1;
-    } else if (!prefix.includes("-")) {
-      currentLine += 1;
+      remainingParents = [];
+      for (const m of hunk[2].matchAll(/-(\d+)(?:,(\d+))?/g)) {
+        remainingParents.push(m[2] !== undefined ? Number(m[2]) : 1);
+      }
+      currentLine = Number(hunk[3]);
+      remainingNew = hunk[4] !== undefined ? Number(hunk[4]) : 1;
     }
   }
-  return lines;
+
+  flush();
+  return files;
+}
+
+/**
+ * 兼容导出：只提取新增行列表。
+ */
+export function parseDiffAddedLines(
+  diffText: string,
+  locationPrefix: string,
+): readonly ScanSourceLine[] {
+  return parseDiffEntries(diffText, locationPrefix).flatMap((f) => f.lines);
 }
 
 function captureCommand(
@@ -503,14 +647,32 @@ function formatGitFailure(cmd: string, exitCode: number, stderr: string): string
     : `${cmd} 执行失败（退出码 ${String(exitCode)}）`;
 }
 
-export async function extractGitStagedLines(params: {
+/**
+ * 核对 git 二进制确为 git（防止 ORCA_BOARD_REAL_GIT=/bin/true 空跑放行）。
+ */
+export async function verifyGitBinary(
+  gitBin: string,
+  cwd: string,
+  env: Readonly<Record<string, string | undefined>>,
+): Promise<string | null> {
+  const res = await captureCommand(gitBin, ["--version"], cwd, env);
+  if (res.exitCode !== 0 || !/^git version\b/i.test(res.stdout.trim())) {
+    return "指定的 git 可执行文件无效（--version 校验失败）";
+  }
+  return null;
+}
+
+export async function extractGitStagedFiles(params: {
   readonly gitBin: string;
   readonly cwd: string;
   readonly env: Readonly<Record<string, string | undefined>>;
 }): Promise<
-  | { readonly ok: true; readonly lines: readonly ScanSourceLine[] }
+  | { readonly ok: true; readonly files: readonly ScanVirtualFile[] }
   | { readonly ok: false; readonly message: string }
 > {
+  const gitErr = await verifyGitBinary(params.gitBin, params.cwd, params.env);
+  if (gitErr !== null) return { ok: false, message: gitErr };
+
   const res = await captureCommand(
     params.gitBin,
     [
@@ -520,6 +682,7 @@ export async function extractGitStagedLines(params: {
       "diff.noprefix=false",
       "diff",
       "--cached",
+      "-a",
       "--no-color",
       "--no-ext-diff",
       "--no-textconv",
@@ -532,18 +695,22 @@ export async function extractGitStagedLines(params: {
   if (res.exitCode !== 0) {
     return { ok: false, message: formatGitFailure("git diff --cached", res.exitCode, res.stderr) };
   }
-  return { ok: true, lines: parseDiffAddedLines(res.stdout, "") };
+  return { ok: true, files: parseDiffEntries(res.stdout, "") };
 }
 
-export async function extractGitCommitLines(params: {
+export async function extractGitCommitFiles(params: {
   readonly gitBin: string;
   readonly cwd: string;
   readonly env: Readonly<Record<string, string | undefined>>;
   readonly revArgs: readonly string[];
 }): Promise<
-  | { readonly ok: true; readonly lines: readonly ScanSourceLine[] }
+  | { readonly ok: true; readonly files: readonly ScanVirtualFile[] }
   | { readonly ok: false; readonly message: string }
 > {
+  const nonce = randomBytes(16).toString("hex");
+  const commitMarker = `\x1eORCA_COMMIT_${nonce}:`;
+  const msgEndMarker = `\x1eORCA_MSG_END_${nonce}`;
+
   const res = await captureCommand(
     params.gitBin,
     [
@@ -553,6 +720,7 @@ export async function extractGitCommitLines(params: {
       "diff.noprefix=false",
       "log",
       "-p",
+      "-a",
       "--cc",
       "--root",
       "--no-color",
@@ -560,7 +728,7 @@ export async function extractGitCommitLines(params: {
       "--no-textconv",
       "--unified=0",
       "--no-renames",
-      `--format=${COMMIT_MARKER}%H%n%B${MSG_END_MARKER}`,
+      `--format=${commitMarker}%H%n%an <%ae>%n%cn <%ce>%n%B${msgEndMarker}`,
       ...params.revArgs,
     ],
     params.cwd,
@@ -570,36 +738,277 @@ export async function extractGitCommitLines(params: {
     return { ok: false, message: formatGitFailure("git log", res.exitCode, res.stderr) };
   }
 
-  const lines: ScanSourceLine[] = [];
-  for (const chunk of res.stdout.split(COMMIT_MARKER)) {
+  const files: ScanVirtualFile[] = [];
+  for (const chunk of res.stdout.split(commitMarker)) {
     if (chunk.length === 0) continue;
     const firstNl = chunk.indexOf("\n");
     if (firstNl === -1) continue;
     const shortSha = chunk.slice(0, firstNl).trim().slice(0, 8);
     const bodyAndDiff = chunk.slice(firstNl + 1);
-    const msgEndIdx = bodyAndDiff.indexOf(MSG_END_MARKER);
+    const msgEndIdx = bodyAndDiff.indexOf(msgEndMarker);
     if (msgEndIdx === -1) continue;
 
-    const msgText = bodyAndDiff.slice(0, msgEndIdx);
-    const diffText = bodyAndDiff.slice(msgEndIdx + MSG_END_MARKER.length);
-    for (const [idx, msgLine] of msgText.split("\n").entries()) {
+    const headerAndMsg = bodyAndDiff.slice(0, msgEndIdx).split("\n");
+    const authorLine = headerAndMsg[0] ?? "";
+    const committerLine = headerAndMsg[1] ?? "";
+    const msgLines = headerAndMsg.slice(2);
+
+    const metaLines: ScanSourceLine[] = [];
+    if (authorLine.trim().length > 0) {
+      metaLines.push({ location: `提交 ${shortSha}，作者`, text: authorLine });
+    }
+    if (committerLine.trim().length > 0) {
+      metaLines.push({ location: `提交 ${shortSha}，提交者`, text: committerLine });
+    }
+    for (const [idx, msgLine] of msgLines.entries()) {
       if (msgLine.trim().length > 0) {
-        lines.push({
+        metaLines.push({
           location: `提交 ${shortSha}，提交说明 第 ${String(idx + 1)} 行`,
           text: msgLine,
         });
       }
     }
-    lines.push(...parseDiffAddedLines(diffText, `提交 ${shortSha}，`));
+    if (metaLines.length > 0) {
+      files.push({ locationPrefix: `提交 ${shortSha} 元信息`, lines: metaLines });
+    }
+
+    const diffText = bodyAndDiff.slice(msgEndIdx + msgEndMarker.length);
+    files.push(...parseDiffEntries(diffText, `提交 ${shortSha}，`));
   }
-  return { ok: true, lines };
+  return { ok: true, files };
 }
 
 /**
- * 统一对一批带来源位置的文本行跑默认规则（可选仓库配置）和可选私人词规则。
+ * 提取一次 pre-push 涉及的全部待查内容：
+ * - 按指定远端名收窄新分支范围（--remotes=<name>）；直接推网址时全扫；
+ * - 附注标签扫标签自身（标签者与说明），并剥离指向目标（commit / blob / tree）。
  */
-export async function scanLinesWithGitleaks(params: {
-  readonly lines: readonly ScanSourceLine[];
+export async function extractPrePushFiles(params: {
+  readonly updates: readonly PrePushUpdate[];
+  readonly remoteName?: string;
+  readonly gitBin: string;
+  readonly cwd: string;
+  readonly env: Readonly<Record<string, string | undefined>>;
+}): Promise<
+  | { readonly ok: true; readonly files: readonly ScanVirtualFile[] }
+  | { readonly ok: false; readonly message: string }
+> {
+  const gitErr = await verifyGitBinary(params.gitBin, params.cwd, params.env);
+  if (gitErr !== null) return { ok: false, message: gitErr };
+
+  const remoteName = params.remoteName?.trim() ?? "";
+  const isConfiguredRemote =
+    remoteName.length > 0 &&
+    (
+      await captureCommand(
+        params.gitBin,
+        ["config", "--get", `remote.${remoteName}.url`],
+        params.cwd,
+        params.env,
+      )
+    ).exitCode === 0;
+
+  const files: ScanVirtualFile[] = [];
+  const seenRanges = new Set<string>();
+  const seenObjects = new Set<string>();
+
+  for (const u of params.updates) {
+    if (isZeroSha(u.localSha)) continue;
+
+    let targetSha = u.localSha;
+    let objTypeRes = await captureCommand(
+      params.gitBin,
+      ["cat-file", "-t", targetSha],
+      params.cwd,
+      params.env,
+    );
+    if (objTypeRes.exitCode !== 0) {
+      return {
+        ok: false,
+        message: formatGitFailure("git cat-file -t", objTypeRes.exitCode, objTypeRes.stderr),
+      };
+    }
+
+    // 剥离附注标签（含多层标签），每层标签自身文本都要扫
+    while (objTypeRes.stdout.trim() === "tag") {
+      if (!seenObjects.has(targetSha)) {
+        seenObjects.add(targetSha);
+        const tagRes = await captureCommand(
+          params.gitBin,
+          ["cat-file", "tag", targetSha],
+          params.cwd,
+          params.env,
+        );
+        if (tagRes.exitCode !== 0) {
+          return {
+            ok: false,
+            message: formatGitFailure("git cat-file tag", tagRes.exitCode, tagRes.stderr),
+          };
+        }
+        const tagLines: ScanSourceLine[] = tagRes.stdout.split("\n").map((text, idx) => ({
+          location: `标签 ${u.localRef}（${targetSha.slice(0, 8)}）第 ${String(idx + 1)} 行`,
+          text,
+        }));
+        files.push({
+          locationPrefix: `标签 ${u.localRef}（${targetSha.slice(0, 8)}）`,
+          lines: tagLines,
+        });
+      }
+      const peelRes = await captureCommand(
+        params.gitBin,
+        ["rev-parse", `${targetSha}^{}`],
+        params.cwd,
+        params.env,
+      );
+      if (peelRes.exitCode !== 0) {
+        return {
+          ok: false,
+          message: formatGitFailure("git rev-parse", peelRes.exitCode, peelRes.stderr),
+        };
+      }
+      const nextSha = peelRes.stdout.trim();
+      if (nextSha === targetSha) break;
+      targetSha = nextSha;
+      objTypeRes = await captureCommand(
+        params.gitBin,
+        ["cat-file", "-t", targetSha],
+        params.cwd,
+        params.env,
+      );
+      if (objTypeRes.exitCode !== 0) {
+        return {
+          ok: false,
+          message: formatGitFailure("git cat-file -t", objTypeRes.exitCode, objTypeRes.stderr),
+        };
+      }
+    }
+
+    const finalType = objTypeRes.stdout.trim();
+    if (finalType === "blob") {
+      if (!seenObjects.has(targetSha)) {
+        seenObjects.add(targetSha);
+        const blobRes = await captureCommand(
+          params.gitBin,
+          ["cat-file", "blob", targetSha],
+          params.cwd,
+          params.env,
+        );
+        if (blobRes.exitCode !== 0) {
+          return {
+            ok: false,
+            message: formatGitFailure("git cat-file blob", blobRes.exitCode, blobRes.stderr),
+          };
+        }
+        files.push({
+          locationPrefix: `文件对象 ${u.localRef}（${targetSha.slice(0, 8)}）`,
+          lines: blobRes.stdout.split("\n").map((text, idx) => ({
+            location: `文件对象 ${u.localRef}（${targetSha.slice(0, 8)}）第 ${String(idx + 1)} 行`,
+            text,
+          })),
+        });
+      }
+      continue;
+    }
+
+    if (finalType === "tree") {
+      if (!seenObjects.has(targetSha)) {
+        seenObjects.add(targetSha);
+        const lsRes = await captureCommand(
+          params.gitBin,
+          ["ls-tree", "-r", "-z", targetSha],
+          params.cwd,
+          params.env,
+        );
+        if (lsRes.exitCode !== 0) {
+          return {
+            ok: false,
+            message: formatGitFailure("git ls-tree", lsRes.exitCode, lsRes.stderr),
+          };
+        }
+        for (const entry of lsRes.stdout.split("\0")) {
+          if (entry.length === 0) continue;
+          const tabIdx = entry.indexOf("\t");
+          if (tabIdx === -1) continue;
+          const metaParts = entry.slice(0, tabIdx).split(/\s+/);
+          const blobSha = metaParts[2];
+          const relPath = entry.slice(tabIdx + 1);
+          if (metaParts[1] !== "blob" || blobSha === undefined) continue;
+          const blobRes = await captureCommand(
+            params.gitBin,
+            ["cat-file", "blob", blobSha],
+            params.cwd,
+            params.env,
+          );
+          if (blobRes.exitCode !== 0) {
+            return {
+              ok: false,
+              message: formatGitFailure("git cat-file blob", blobRes.exitCode, blobRes.stderr),
+            };
+          }
+          files.push({
+            relPath,
+            locationPrefix: `目录对象 ${u.localRef}，文件 ${relPath}`,
+            lines: blobRes.stdout.split("\n").map((text, idx) => ({
+              location: `目录对象 ${u.localRef}，文件 ${relPath} 第 ${String(idx + 1)} 行`,
+              text,
+            })),
+          });
+        }
+      }
+      continue;
+    }
+
+    if (finalType !== "commit") {
+      return { ok: false, message: `无法识别的 git 对象类型：${finalType}` };
+    }
+
+    const hasRemoteCommit =
+      !isZeroSha(u.remoteSha) &&
+      (
+        await captureCommand(
+          params.gitBin,
+          ["cat-file", "-e", `${u.remoteSha}^{commit}`],
+          params.cwd,
+          params.env,
+        )
+      ).exitCode === 0;
+    const revArgs: readonly string[] = isConfiguredRemote
+      ? hasRemoteCommit
+        ? [targetSha, "--not", u.remoteSha, `--remotes=${remoteName}`]
+        : [targetSha, "--not", `--remotes=${remoteName}`]
+      : hasRemoteCommit
+        ? [`${u.remoteSha}..${targetSha}`]
+        : [targetSha];
+    const key = revArgs.join("\0");
+    if (!seenRanges.has(key)) {
+      seenRanges.add(key);
+      const extracted = await extractGitCommitFiles({
+        gitBin: params.gitBin,
+        cwd: params.cwd,
+        env: params.env,
+        revArgs,
+      });
+      if (!extracted.ok) return extracted;
+      files.push(...extracted.files);
+    }
+  }
+
+  return { ok: true, files };
+}
+
+function toSafeRelPath(relPath: string): string {
+  const parts = relPath
+    .split(/[/\\]+/)
+    .filter((p) => p.length > 0 && p !== "." && p !== "..");
+  return parts.length > 0 ? parts.join("/") : "__unnamed__";
+}
+
+/**
+ * 统一通过临时目录 + gitleaks dir 扫描一批虚拟文件（保留文件路径以命中路径规则、
+ * 文件名本身也纳入文本扫描以命中私人词规则，同时保留精确来源位置与标点规整）。
+ */
+export async function scanVirtualFilesWithGitleaks(params: {
+  readonly files: readonly ScanVirtualFile[];
   readonly env: Readonly<Record<string, string | undefined>>;
   readonly gitleaksBin: string;
   readonly defaultConfigPath?: string;
@@ -610,96 +1019,161 @@ export async function scanLinesWithGitleaks(params: {
     return { kind: "missing_binary" };
   }
 
-  const payload = buildScanPayload(params.lines);
-  if (payload.buffer.length === 0) return { kind: "clean" };
+  const scanRoot = await mkdtemp(join(tmpdir(), "orca-gl-scan-"));
+  const fileMap = new Map<
+    string,
+    { readonly locationPrefix: string; readonly locate: (line: number | undefined) => string }
+  >();
 
-  const tasks: Array<
-    Promise<{ readonly source: string; readonly outcome: GitleaksScanOutcome }>
-  > = [
-    runGitleaksStdin({
-      mode: "default",
-      input: payload.buffer,
-      env: params.env,
-      gitleaksBin: params.gitleaksBin,
-      ...(params.defaultConfigPath !== undefined
-        ? { configPath: params.defaultConfigPath }
-        : {}),
-      ...(params.timeoutMs !== undefined ? { timeoutMs: params.timeoutMs } : {}),
-    }).then((outcome) => ({ source: "默认密钥规则", outcome })),
-  ];
+  try {
+    const pathMetaLines: ScanSourceLine[] = [];
+    for (const [idx, entry] of params.files.entries()) {
+      const slotDir = join(scanRoot, String(idx));
+      const payload = buildScanPayload(entry.lines);
+      const safeRel =
+        entry.relPath !== undefined
+          ? toSafeRelPath(entry.relPath)
+          : "__orca_meta__.txt";
+      const targetPath = resolve(slotDir, safeRel);
+      if (!targetPath.startsWith(`${slotDir}${sep}`)) {
+        return { kind: "error", message: `非法扫描路径：${safeRel}` };
+      }
+      await mkdir(dirname(targetPath), { recursive: true });
+      await writeFile(targetPath, payload.buffer);
+      fileMap.set(targetPath, {
+        locationPrefix: entry.locationPrefix,
+        locate: payload.locate,
+      });
 
-  if (params.privateConfigPath !== undefined) {
-    tasks.push(
-      runGitleaksStdin({
-        mode: "private",
-        configPath: params.privateConfigPath,
-        input: payload.buffer,
-        env: params.env,
-        gitleaksBin: params.gitleaksBin,
-        ...(params.timeoutMs !== undefined ? { timeoutMs: params.timeoutMs } : {}),
-      }).then((outcome) => ({ source: "本机私人词规则", outcome })),
-    );
-  }
-
-  const results = await Promise.all(tasks);
-  const findings: string[] = [];
-  const seen = new Set<string>();
-
-  for (const { source, outcome } of results) {
-    if (outcome.kind === "clean") continue;
-    if (outcome.kind === "missing_binary") return { kind: "missing_binary" };
-    if (outcome.kind === "error") {
-      return { kind: "error", message: `${source}扫描失败（${outcome.message}）` };
-    }
-    for (const f of outcome.findings) {
-      const desc =
-        f.Description !== undefined && f.Description.trim().length > 0
-          ? `（${f.Description.trim()}）`
-          : "";
-      const line = `- [${source}] 规则 ${f.RuleID}${desc}，位置：${payload.locate(f.StartLine)}（匹配内容已打码）`;
-      if (!seen.has(line)) {
-        seen.add(line);
-        findings.push(line);
+      if (entry.relPath !== undefined) {
+        pathMetaLines.push({
+          location: `${entry.locationPrefix}（文件名）`,
+          text: entry.relPath,
+        });
       }
     }
-  }
 
-  return findings.length > 0 ? { kind: "leaks", findings } : { kind: "clean" };
+    if (pathMetaLines.length > 0) {
+      const metaDir = join(scanRoot, "__paths__");
+      const metaPath = join(metaDir, "paths.txt");
+      const metaPayload = buildScanPayload(pathMetaLines);
+      await mkdir(metaDir, { recursive: true });
+      await writeFile(metaPath, metaPayload.buffer);
+      fileMap.set(metaPath, {
+        locationPrefix: "文件路径清单",
+        locate: metaPayload.locate,
+      });
+    }
+
+    if (fileMap.size === 0) {
+      // 即使无待查文件，也跑一次空目录扫描以核对 gitleaks 二进制有效（挡 /bin/true）
+      const probeDir = join(scanRoot, "empty");
+      await mkdir(probeDir, { recursive: true });
+      const probe = await spawnGitleaksProcess({
+        subcommand: "dir",
+        targetDir: probeDir,
+        mode: "default",
+        env: params.env,
+        gitleaksBin: params.gitleaksBin,
+        ...(params.defaultConfigPath !== undefined
+          ? { configPath: params.defaultConfigPath }
+          : {}),
+        ...(params.timeoutMs !== undefined ? { timeoutMs: params.timeoutMs } : {}),
+      });
+      if (probe.kind === "missing_binary") return { kind: "missing_binary" };
+      if (probe.kind === "error") return { kind: "error", message: probe.message };
+      return { kind: "clean" };
+    }
+
+    const tasks: Array<
+      Promise<{ readonly source: string; readonly outcome: GitleaksScanOutcome }>
+    > = [
+      spawnGitleaksProcess({
+        subcommand: "dir",
+        targetDir: scanRoot,
+        mode: "default",
+        env: params.env,
+        gitleaksBin: params.gitleaksBin,
+        ...(params.defaultConfigPath !== undefined
+          ? { configPath: params.defaultConfigPath }
+          : {}),
+        ...(params.timeoutMs !== undefined ? { timeoutMs: params.timeoutMs } : {}),
+      }).then((outcome) => ({ source: "默认密钥规则", outcome })),
+    ];
+
+    if (params.privateConfigPath !== undefined) {
+      tasks.push(
+        spawnGitleaksProcess({
+          subcommand: "dir",
+          targetDir: scanRoot,
+          mode: "private",
+          configPath: params.privateConfigPath,
+          env: params.env,
+          gitleaksBin: params.gitleaksBin,
+          ...(params.timeoutMs !== undefined ? { timeoutMs: params.timeoutMs } : {}),
+        }).then((outcome) => ({ source: "本机私人词规则", outcome })),
+      );
+    }
+
+    const results = await Promise.all(tasks);
+    const findings: string[] = [];
+    const seen = new Set<string>();
+
+    for (const { source, outcome } of results) {
+      if (outcome.kind === "clean") continue;
+      if (outcome.kind === "missing_binary") return { kind: "missing_binary" };
+      if (outcome.kind === "error") {
+        return { kind: "error", message: `${source}扫描失败（${outcome.message}）` };
+      }
+      for (const f of outcome.findings) {
+        const desc =
+          f.Description !== undefined && f.Description.trim().length > 0
+            ? `（${f.Description.trim()}）`
+            : "";
+        const mapped = f.File !== undefined ? fileMap.get(resolve(f.File)) : undefined;
+        const loc =
+          mapped !== undefined
+            ? f.StartLine !== undefined && f.StartLine > 0
+              ? mapped.locate(f.StartLine)
+              : `${mapped.locationPrefix}（路径命中）`
+            : "位置未知";
+        const line = `- [${source}] 规则 ${f.RuleID}${desc}，位置：${loc}（匹配内容已打码）`;
+        if (!seen.has(line)) {
+          seen.add(line);
+          findings.push(line);
+        }
+      }
+    }
+
+    return findings.length > 0 ? { kind: "leaks", findings } : { kind: "clean" };
+  } finally {
+    await rm(scanRoot, { recursive: true, force: true });
+  }
 }
 
-/**
- * 解析 pre-push 钩子输入的每个引用更新对应的 git log 范围参数列表。
- */
-export async function resolvePrePushRevArgsList(params: {
-  readonly updates: readonly PrePushUpdate[];
-  readonly gitBin: string;
-  readonly cwd: string;
+export function scanLinesWithGitleaks(params: {
+  readonly lines: readonly ScanSourceLine[];
   readonly env: Readonly<Record<string, string | undefined>>;
-}): Promise<ReadonlyArray<readonly string[]>> {
-  const ranges: Array<readonly string[]> = [];
-  const seen = new Set<string>();
-  for (const u of params.updates) {
-    if (isZeroSha(u.localSha)) continue;
-    const hasRemoteLocally =
-      !isZeroSha(u.remoteSha) &&
-      (
-        await captureCommand(
-          params.gitBin,
-          ["cat-file", "-e", `${u.remoteSha}^{commit}`],
-          params.cwd,
-          params.env,
-        )
-      ).exitCode === 0;
-    const revArgs: readonly string[] = hasRemoteLocally
-      ? [`${u.remoteSha}..${u.localSha}`]
-      : [u.localSha, "--not", "--remotes"];
-    const key = revArgs.join("\0");
-    if (!seen.has(key)) {
-      seen.add(key);
-      ranges.push(revArgs);
-    }
-  }
-  return ranges;
+  readonly gitleaksBin: string;
+  readonly defaultConfigPath?: string;
+  readonly privateConfigPath?: string;
+  readonly timeoutMs?: number;
+}): Promise<LinesScanResult> {
+  return scanVirtualFilesWithGitleaks({
+    files:
+      params.lines.length > 0
+        ? [{ locationPrefix: "文本", lines: params.lines }]
+        : [],
+    env: params.env,
+    gitleaksBin: params.gitleaksBin,
+    ...(params.defaultConfigPath !== undefined
+      ? { defaultConfigPath: params.defaultConfigPath }
+      : {}),
+    ...(params.privateConfigPath !== undefined
+      ? { privateConfigPath: params.privateConfigPath }
+      : {}),
+    ...(params.timeoutMs !== undefined ? { timeoutMs: params.timeoutMs } : {}),
+  });
 }
 
 export async function readStreamToBuffer(
@@ -719,9 +1193,14 @@ async function runScanGitCli(args: readonly string[]): Promise<number> {
   let mode: "staged" | "pre-push" | "all" | null = null;
   let configPath: string | undefined;
   let usePrivate = false;
+  let remoteName: string | undefined;
 
   for (let i = 0; i < args.length; ) {
     const arg = args[i];
+    if (arg === "--") {
+      remoteName = args[i + 1];
+      break;
+    }
     if (arg === "--staged") {
       mode = "staged";
       i += 1;
@@ -744,7 +1223,9 @@ async function runScanGitCli(args: readonly string[]): Promise<number> {
   }
 
   if (mode === null) {
-    process.stderr.write("用法：node tools/guard-shared.ts scan-git --staged|--pre-push|--all [--config <path>] [--private]\n");
+    process.stderr.write(
+      "用法：node tools/guard-shared.ts scan-git --staged|--pre-push|--all [--config <path>] [--private] [-- <remote>]\n",
+    );
     return 1;
   }
 
@@ -791,26 +1272,22 @@ async function runScanGitCli(args: readonly string[]): Promise<number> {
     return 1;
   }
 
-  const lines: ScanSourceLine[] = [];
+  let extracted:
+    | { readonly ok: true; readonly files: readonly ScanVirtualFile[] }
+    | { readonly ok: false; readonly message: string };
   if (mode === "staged") {
-    const extracted = await extractGitStagedLines({ gitBin: realGit, cwd, env });
-    if (!extracted.ok) {
-      process.stderr.write(`扫描失败：${extracted.message}\n`);
-      return 1;
-    }
-    lines.push(...extracted.lines);
+    extracted = await extractGitStagedFiles({ gitBin: realGit, cwd, env });
   } else if (mode === "all") {
-    const extracted = await extractGitCommitLines({
-      gitBin: realGit,
-      cwd,
-      env,
-      revArgs: ["--all"],
-    });
-    if (!extracted.ok) {
-      process.stderr.write(`扫描失败：${extracted.message}\n`);
-      return 1;
-    }
-    lines.push(...extracted.lines);
+    const gitErr = await verifyGitBinary(realGit, cwd, env);
+    extracted =
+      gitErr !== null
+        ? { ok: false, message: gitErr }
+        : await extractGitCommitFiles({
+            gitBin: realGit,
+            cwd,
+            env,
+            revArgs: ["--all"],
+          });
   } else {
     const stdinText = (await readStreamToBuffer(process.stdin)).toString("utf8");
     let updates: readonly PrePushUpdate[];
@@ -820,29 +1297,22 @@ async function runScanGitCli(args: readonly string[]): Promise<number> {
       process.stderr.write(`扫描失败：${formatUnknownError(err)}\n`);
       return 1;
     }
-    const revArgsList = await resolvePrePushRevArgsList({
+    extracted = await extractPrePushFiles({
       updates,
       gitBin: realGit,
       cwd,
       env,
+      ...(remoteName !== undefined ? { remoteName } : {}),
     });
-    for (const revArgs of revArgsList) {
-      const extracted = await extractGitCommitLines({
-        gitBin: realGit,
-        cwd,
-        env,
-        revArgs,
-      });
-      if (!extracted.ok) {
-        process.stderr.write(`扫描失败：${extracted.message}\n`);
-        return 1;
-      }
-      lines.push(...extracted.lines);
-    }
   }
 
-  const outcome = await scanLinesWithGitleaks({
-    lines,
+  if (!extracted.ok) {
+    process.stderr.write(`扫描失败：${extracted.message}\n`);
+    return 1;
+  }
+
+  const outcome = await scanVirtualFilesWithGitleaks({
+    files: extracted.files,
     env,
     gitleaksBin,
     timeoutMs: DEFAULT_GIT_GITLEAKS_TIMEOUT_MS,
@@ -876,7 +1346,9 @@ if (
 ) {
   const [subcmd, ...rest] = process.argv.slice(2);
   if (subcmd !== "scan-git") {
-    process.stderr.write("用法：node tools/guard-shared.ts scan-git --staged|--pre-push|--all [--config <path>] [--private]\n");
+    process.stderr.write(
+      "用法：node tools/guard-shared.ts scan-git --staged|--pre-push|--all [--config <path>] [--private] [-- <remote>]\n",
+    );
     process.exitCode = 1;
   } else {
     runScanGitCli(rest)

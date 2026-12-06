@@ -8,7 +8,7 @@ import {
   ArgvSchema,
   checkPrivateConfigReadable,
   DEFAULT_GIT_GITLEAKS_TIMEOUT_MS,
-  extractGitCommitLines,
+  extractPrePushFiles,
   findRealBinary,
   formatUnknownError,
   hasExecutableCommand,
@@ -19,11 +19,10 @@ import {
   PrePushUpdateSchema,
   readStreamToBuffer,
   redactHomePrefix,
-  resolvePrePushRevArgsList,
   resolvePrivateConfigPath,
-  scanLinesWithGitleaks,
+  scanVirtualFilesWithGitleaks,
+  verifyGitBinary,
   type PrePushUpdate,
-  type ScanSourceLine,
 } from "./guard-shared.ts";
 
 export { isZeroSha, parsePrePushUpdates, PrePushUpdateSchema, type PrePushUpdate };
@@ -301,6 +300,12 @@ export async function runGitWrapper(
     return 1;
   }
 
+  const gitErr = await verifyGitBinary(realGit, ctx.cwd, ctx.env);
+  if (gitErr !== null) {
+    ctx.writeStderr(`已拦下 git push：${gitErr}，不能查就不推。\n`);
+    return 1;
+  }
+
   const hookLookup = await captureStdout(
     realGit,
     [...plan.globalArgs, "rev-parse", "--path-format=absolute", "--git-path", "hooks/pre-push"],
@@ -351,30 +356,20 @@ export async function runPrePushHook(
   }
 
   const realGit = (await findRealGitBinary({ env: ctx.env })) ?? "git";
-  const revArgsList = await resolvePrePushRevArgsList({
+  const extracted = await extractPrePushFiles({
     updates,
     gitBin: realGit,
     cwd: ctx.cwd,
     env: ctx.env,
+    ...(hookArgs[0] !== undefined ? { remoteName: hookArgs[0] } : {}),
   });
-
-  const lines: ScanSourceLine[] = [];
-  for (const revArgs of revArgsList) {
-    const extracted = await extractGitCommitLines({
-      gitBin: realGit,
-      cwd: ctx.cwd,
-      env: ctx.env,
-      revArgs,
-    });
-    if (!extracted.ok) {
-      ctx.writeStderr(`已拦下 git push：${extracted.message}，不能查就不推。\n`);
-      return 1;
-    }
-    lines.push(...extracted.lines);
+  if (!extracted.ok) {
+    ctx.writeStderr(`已拦下 git push：${extracted.message}，不能查就不推。\n`);
+    return 1;
   }
 
-  const outcome = await scanLinesWithGitleaks({
-    lines,
+  const outcome = await scanVirtualFilesWithGitleaks({
+    files: extracted.files,
     env: ctx.env,
     gitleaksBin: ctx.gitleaksBin,
     privateConfigPath: prereq.privateConfigPath,
