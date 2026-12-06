@@ -8,5 +8,8 @@
 2. 2026-12-05：从零做新项目，OrcBoard 只做参考。见 [ADR 0002](adr/0002-new-project-orcboard-as-reference.md)。
 3. 2026-12-05：功能一个一个加，核心的先做，每做完一个给交办人看，再定下一个。
 4. 2026-12-05：前后台都用 TypeScript，后台跑在 Node 上，从第一天起开最严的类型检查。见 [ADR 0003](adr/0003-typescript-front-and-back.md)。
-5. 2026-12-05：工单记在 GitHub，仓库 `ng-technology-llc/orca-board` 设为公开，为的是能免费用 GitHub 自带的测试机跑 CI。公开意味着进仓库的东西外人都能看，推送前要过隐私检查。
+5. 2026-12-05：工单记在 GitHub，仓库 `ng-technology-llc/orca-board` 设为公开。理由：以后会有很多张工单同时跑 CI，瓶颈是能同时开几台测试机；公开仓库用 GitHub 自带的测试机，不限分钟、速度快、能同时开很多台，组织自己的测试机数量可能不够。比过的备选：私有仓库加组织自己的测试机，同样免费、隐私风险小，但能同时开的台数少。公开意味着进仓库的东西外人都能看，推送前要过隐私检查。
 6. 2026-12-05：用 gitleaks 扫密钥，两道：本机提交前一道（`.githooks/pre-commit`），GitHub 上每次推送和 PR 一道（`.github/workflows/secrets.yml`），版本固定。gitleaks 认不出机器名、路径、人名这类隐私，这些靠人工检查，以后交给防泄露功能。
+7. 2026-12-05：不打临时补丁；规矩能用程序检查的一律做成自动检查。见 [ADR 0004](adr/0004-no-stopgaps-rules-enforced-by-programs.md)。
+8. 2026-12-05：交办人的话分成目标和做法，做法要跟别的方案比过；交办人坚持就照做并记下反对意见；ADR 级别的决定找没看过交办人想法的 AI 盲审。见 [ADR 0005](adr/0005-goal-vs-approach.md)。
+9. 2026-12-05：机器名、路径、邮箱、人名这类隐私，改由每台机器自己的私人词配置拦，提交前和推送前各一道，配置不进仓库。取代第 6 条里「靠人工检查」那部分。见 [privacy-words.md](privacy-words.md)。

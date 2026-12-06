@@ -4,6 +4,14 @@
 
 已定的事见 `docs/decisions.md`，架构决定见 `docs/adr/`。
 
+## 做事的规矩
+
+- 不打临时补丁，改东西按长期做法来。长期做法眼下做不了时怎么办，见 [ADR 0004](docs/adr/0004-no-stopgaps-rules-enforced-by-programs.md)。
+- 规矩能用程序检查的，一律做成自动检查，不靠记性。
+- 交办人的话分成目标和做法：目标照收；做法至少跟一个别的方案比过再推荐。交办人坚持就照做，并记下反对意见。见 [ADR 0005](docs/adr/0005-goal-vs-approach.md)。
+- 每页 ADR 都要写「考虑过的做法」。
+- 仓库是公开的。提交前和推送前的钩子必须开着：`git config core.hooksPath .githooks`。没装 gitleaks 就先跑 `tools/install-gitleaks.sh`；本机私人词配置怎么放，见 `docs/privacy-words.md`。
+
 ## Agent skills
 
 ### Issue tracker

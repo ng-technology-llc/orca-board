@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# 提交前扫这次要提交的改动，扫出密钥就拦下。启用：git config core.hooksPath .githooks
+# 提交前扫这次要提交的改动：仓库自带的密钥规则一遍，本机私人词一遍，扫出就拦下。
 set -euo pipefail
-if ! command -v gitleaks >/dev/null; then
-  echo "没装 gitleaks，先跑 tools/install-gitleaks.sh" >&2
-  exit 1
-fi
-exec gitleaks git --pre-commit --staged --redact --no-banner --config .gitleaks.toml
+. "$(dirname "$0")/lib.sh"
+need_gitleaks
+priv=$(private_config)
+gitleaks git --pre-commit --staged --redact --no-banner --config .gitleaks.toml
+gitleaks git --pre-commit --staged --redact --no-banner --config "$priv"
