@@ -4,22 +4,30 @@ import { realpath } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { z } from "zod";
 import {
   ArgvSchema,
   checkPrivateConfigReadable,
+  DEFAULT_GIT_GITLEAKS_TIMEOUT_MS,
+  extractGitCommitLines,
   findRealBinary,
   formatUnknownError,
   hasExecutableCommand,
   isExecutableFile,
+  isZeroSha,
   MAX_WRAPPER_DEPTH,
+  parsePrePushUpdates,
+  PrePushUpdateSchema,
   readStreamToBuffer,
   redactHomePrefix,
+  resolvePrePushRevArgsList,
   resolvePrivateConfigPath,
-  runGitleaksProcess,
+  scanLinesWithGitleaks,
+  type PrePushUpdate,
+  type ScanSourceLine,
 } from "./guard-shared.ts";
 
-const GITLEAKS_GIT_TIMEOUT_MS = 60_000;
+export { isZeroSha, parsePrePushUpdates, PrePushUpdateSchema, type PrePushUpdate };
+
 const SELF_SCRIPT_PATH = fileURLToPath(import.meta.url);
 const SELF_SCRIPT_DIR = dirname(SELF_SCRIPT_PATH);
 const SHIM_SCRIPT_PATH = join(SELF_SCRIPT_DIR, "git-push-shim.sh");
@@ -48,17 +56,6 @@ const GIT_GLOBAL_EXIT_FLAGS = new Set([
   "--exec-path",
 ]);
 
-const GitShaSchema = z.string().regex(/^[0-9a-f]{40}([0-9a-f]{24})?$/i);
-
-export const PrePushUpdateSchema = z.object({
-  localRef: z.string().min(1),
-  localSha: GitShaSchema,
-  remoteRef: z.string().min(1),
-  remoteSha: GitShaSchema,
-});
-
-export type PrePushUpdate = z.infer<typeof PrePushUpdateSchema>;
-
 export type GitCommandPlan =
   | { readonly kind: "passthrough" }
   | {
@@ -75,10 +72,6 @@ export interface RunOptions {
   readonly gitleaksBin?: string;
   readonly stdinBytes?: Buffer;
   readonly writeStderr?: (text: string) => void;
-}
-
-export function isZeroSha(sha: string): boolean {
-  return /^0+$/.test(sha);
 }
 
 /**
@@ -136,30 +129,6 @@ export function analyzeGitArgs(rawArgs: readonly string[]): GitCommandPlan {
     sanitizedPushArgs,
     skipRepoHook,
   };
-}
-
-/**
- * 解析并校验 Git pre-push 钩子从标准输入传入的引用更新列表。
- */
-export function parsePrePushUpdates(stdinText: string): readonly PrePushUpdate[] {
-  const updates: PrePushUpdate[] = [];
-  for (const rawLine of stdinText.split(/\r?\n/)) {
-    const line = rawLine.trim();
-    if (line.length === 0) continue;
-    const parts = line.split(/\s+/);
-    if (parts.length !== 4) {
-      throw new Error(`pre-push 输入行格式无效（期望 4 列，实际 ${String(parts.length)} 列）`);
-    }
-    updates.push(
-      PrePushUpdateSchema.parse({
-        localRef: parts[0],
-        localSha: parts[1],
-        remoteRef: parts[2],
-        remoteSha: parts[3],
-      }),
-    );
-  }
-  return updates;
 }
 
 /**
@@ -382,84 +351,51 @@ export async function runPrePushHook(
   }
 
   const realGit = (await findRealGitBinary({ env: ctx.env })) ?? "git";
-  const logOptsList: string[] = [];
-  const seenRanges = new Set<string>();
-  for (const u of updates) {
-    if (isZeroSha(u.localSha)) continue;
-    const hasRemoteLocally =
-      !isZeroSha(u.remoteSha) &&
-      (await captureStdout(realGit, ["cat-file", "-e", `${u.remoteSha}^{commit}`], ctx.cwd, ctx.env))
-        .exitCode === 0;
-    const logOpts = hasRemoteLocally
-      ? `${u.remoteSha}..${u.localSha}`
-      : `${u.localSha} --not --remotes`;
-    if (!seenRanges.has(logOpts)) {
-      seenRanges.add(logOpts);
-      logOptsList.push(logOpts);
+  const revArgsList = await resolvePrePushRevArgsList({
+    updates,
+    gitBin: realGit,
+    cwd: ctx.cwd,
+    env: ctx.env,
+  });
+
+  const lines: ScanSourceLine[] = [];
+  for (const revArgs of revArgsList) {
+    const extracted = await extractGitCommitLines({
+      gitBin: realGit,
+      cwd: ctx.cwd,
+      env: ctx.env,
+      revArgs,
+    });
+    if (!extracted.ok) {
+      ctx.writeStderr(`已拦下 git push：${extracted.message}，不能查就不推。\n`);
+      return 1;
     }
+    lines.push(...extracted.lines);
   }
 
-  const findings: string[] = [];
-  const seenFindings = new Set<string>();
-  for (const logOpts of logOptsList) {
-    const [defaultOutcome, privateOutcome] = await Promise.all([
-      runGitleaksProcess({
-        subcommand: "git",
-        mode: "default",
-        env: ctx.env,
-        cwd: ctx.cwd,
-        extraArgs: [`--log-opts=${logOpts}`],
-        trailingArgs: ["."],
-        gitleaksBin: ctx.gitleaksBin,
-        timeoutMs: GITLEAKS_GIT_TIMEOUT_MS,
-      }),
-      runGitleaksProcess({
-        subcommand: "git",
-        mode: "private",
-        configPath: prereq.privateConfigPath,
-        env: ctx.env,
-        cwd: ctx.cwd,
-        extraArgs: [`--log-opts=${logOpts}`],
-        trailingArgs: ["."],
-        gitleaksBin: ctx.gitleaksBin,
-        timeoutMs: GITLEAKS_GIT_TIMEOUT_MS,
-      }),
-    ]);
+  const outcome = await scanLinesWithGitleaks({
+    lines,
+    env: ctx.env,
+    gitleaksBin: ctx.gitleaksBin,
+    privateConfigPath: prereq.privateConfigPath,
+    timeoutMs: DEFAULT_GIT_GITLEAKS_TIMEOUT_MS,
+  });
 
-    for (const [source, outcome] of [
-      ["默认密钥规则", defaultOutcome],
-      ["本机私人词规则", privateOutcome],
-    ] as const) {
-      if (outcome.kind === "clean") continue;
-      if (outcome.kind === "missing_binary") {
-        ctx.writeStderr(
-          "已拦下 git push：未找到 gitleaks，无法检查密钥和隐私。请先运行 tools/install-gitleaks.sh 安装后再推。\n",
-        );
-        return 1;
-      }
-      if (outcome.kind === "error") {
-        ctx.writeStderr(`已拦下 git push：${source}扫描失败（${outcome.message}），不能查就不推。\n`);
-        return 1;
-      }
-      for (const f of outcome.findings) {
-        const desc = f.Description?.trim() ? `（${f.Description.trim()}）` : "";
-        const commitPart = f.Commit ? `，提交 ${f.Commit.slice(0, 8)}` : "";
-        const filePart = f.File ? `，文件 ${f.File}` : "";
-        const linePart = f.StartLine !== undefined && f.StartLine > 0 ? ` 第 ${String(f.StartLine)} 行` : "";
-        const line = `- [${source}] 规则 ${f.RuleID}${desc}${commitPart}${filePart}${linePart}（匹配内容已打码）`;
-        if (!seenFindings.has(line)) {
-          seenFindings.add(line);
-          findings.push(line);
-        }
-      }
-    }
+  if (outcome.kind === "missing_binary") {
+    ctx.writeStderr(
+      "已拦下 git push：未找到 gitleaks，无法检查密钥和隐私。请先运行 tools/install-gitleaks.sh 安装后再推。\n",
+    );
+    return 1;
   }
-
-  if (findings.length > 0) {
+  if (outcome.kind === "error") {
+    ctx.writeStderr(`已拦下 git push：${outcome.message}，不能查就不推。\n`);
+    return 1;
+  }
+  if (outcome.kind === "leaks") {
     ctx.writeStderr(
       [
-        `已拦下 git push：gitleaks 检出 ${String(findings.length)} 处疑似密钥或隐私，请修改提交后再推：`,
-        ...findings,
+        `已拦下 git push：gitleaks 检出 ${String(outcome.findings.length)} 处疑似密钥或隐私，请修改提交后再推：`,
+        ...outcome.findings,
         "",
       ].join("\n"),
     );

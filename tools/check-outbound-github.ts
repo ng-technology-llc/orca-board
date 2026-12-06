@@ -6,6 +6,7 @@ import { basename, isAbsolute, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   ArgvSchema,
+  buildScanPayload,
   checkPrivateConfigReadable,
   findRealBinary,
   formatUnknownError,
@@ -15,9 +16,10 @@ import {
   readStreamToBuffer,
   redactHomePrefix,
   resolvePrivateConfigPath,
-  runGitleaksProcess,
+  runGitleaksStdin,
   type GitleaksFinding,
   type GitleaksScanOutcome,
+  type ScanSourceLine,
 } from "./guard-shared.ts";
 
 export {
@@ -424,29 +426,20 @@ function assembleScanPayload(
   readonly buffer: Buffer;
   readonly locate: (line: number | undefined) => string;
 } {
-  const chunks: string[] = [];
-  const segments: Array<{ readonly label: string; readonly start: number; readonly end: number }> = [];
-  let cursor = 1;
+  const lines: ScanSourceLine[] = [];
   for (const part of parts) {
     if (part.text.length === 0) continue;
-    const normalized = part.text.endsWith("\n") ? part.text : `${part.text}\n`;
-    const count = normalized.split("\n").length - 1;
-    segments.push({ label: part.label, start: cursor, end: cursor + count - 1 });
-    chunks.push(normalized);
-    cursor += count;
+    const rawLines = part.text.endsWith("\n")
+      ? part.text.slice(0, -1).split("\n")
+      : part.text.split("\n");
+    for (const [idx, text] of rawLines.entries()) {
+      lines.push({
+        location: `${part.label} 第 ${String(idx + 1)} 行`,
+        text,
+      });
+    }
   }
-  return {
-    buffer: Buffer.from(chunks.join(""), "utf8"),
-    locate: (line) => {
-      if (line === undefined || line <= 0) return "位置未知";
-      for (const seg of segments) {
-        if (line >= seg.start && line <= seg.end) {
-          return `${seg.label} 第 ${String(line - seg.start + 1)} 行`;
-        }
-      }
-      return `第 ${String(line)} 行`;
-    },
-  };
+  return buildScanPayload(lines);
 }
 
 /**
@@ -599,8 +592,7 @@ export function createDefaultDeps(options?: {
     readFileBytes: (filePath) => readFile(filePath),
     checkPrivateConfigReadable,
     runGitleaksStdin: (params) =>
-      runGitleaksProcess({
-        subcommand: "stdin",
+      runGitleaksStdin({
         input: params.input,
         mode: params.mode,
         env,

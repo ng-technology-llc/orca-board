@@ -8,7 +8,7 @@
 - **只在 `push` 时查提交**：
   - 先核对 `gitleaks` 与本机私人词配置（环境变量 `ORCA_BOARD_PRIVATE_GITLEAKS`，默认 `~/.config/orca-board/gitleaks-private.toml`）是否就绪；缺任何一样立刻拦下，别的 `git` 命令不受影响。
   - 推之前先查出当前仓库原本生效的 `pre-push` 钩子，再用 `-c core.hooksPath=...` 临时注入 `tools/git-push-hooks/pre-push` 调真 `git push`，让 Git 自己算出精确的 `(local_ref, local_sha, remote_ref, remote_sha)`。
-  - 查法同 `.githooks/pre-push`：删分支跳过；新分支查 `$local_sha --not --remotes`（只查远端还没有的提交）；更新分支查 `$remote_sha..$local_sha`（远端提交本地不存在时退回 `$local_sha --not --remotes`）。用 `gitleaks git --redact` 跑默认密钥规则和本机私人词规则各一遍，命中即输出打码后的规则、提交和文件位置并以非 0 退出中止推送。
+  - 查法同 `.githooks/pre-push`：删分支跳过；新分支查 `$local_sha --not --remotes`（只查远端还没有的提交）；更新分支查 `$remote_sha..$local_sha`（远端提交本地不存在时退回 `$local_sha --not --remotes`）。由 `tools/guard-shared.ts` 调真 `git log` 提取提交说明和新增改动行，再统一交给 `gitleaks stdin --redact --ignore-gitleaks-allow`（空工作目录隔离 `.gitleaksignore`，并附带标点规整副本）跑默认密钥规则和本机私人词规则各一遍，命中即输出打码后的规则、提交和文件位置并以非 0 退出中止推送。
 - **保留仓库自己的钩子**：
   - 非 `push` 命令完全不碰 `core.hooksPath`，仓库的 `pre-commit`、`commit-msg` 等钩子照常原生运行。
   - `push` 过完防泄露检查后，恢复 `GIT_CONFIG_PARAMETERS` 并把原参数与标准输入原样转交给仓库自己的 `pre-push` 钩子（无论是局部 `core.hooksPath` 如 `.githooks`/husky，还是默认 `.git/hooks/pre-push`）。

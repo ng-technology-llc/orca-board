@@ -1,5 +1,4 @@
-import { spawn } from "node:child_process";
-import { chmod, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { access, chmod, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { delimiter, join, resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -12,79 +11,16 @@ import {
   runGhWrapper,
   type GuardDeps,
 } from "./check-outbound-github.ts";
+import {
+  buildFakeGitHubToken,
+  buildFakePrivateConfigToml,
+  buildFakeStripeKey,
+  createIsolatedToolBin,
+  spawnCommand,
+} from "./guard-test-helpers.ts";
 
 const SCRIPT_PATH = resolve(import.meta.dirname, "check-outbound-github.ts");
 const E2E_TIMEOUT_MS = 30_000;
-
-/**
- * 运行时拼装假 GitHub PAT，避免测试源码本身命中仓库的 gitleaks 扫描。
- */
-function buildFakeGitHubToken(): string {
-  return [
-    "ghp",
-    "_",
-    "FakeTest9",
-    "AbCdEf1234",
-    "GhIjKl5678",
-    "MnOpQr90",
-  ].join("");
-}
-
-function buildFakePrivateConfigToml(): string {
-  return [
-    "[[rules]]",
-    'id = "fake-private-codename"',
-    'description = "测试用假私人代号"',
-    `regex = '''(?i)\\bfake-private-codename-xyz99\\b'''`,
-    "",
-    "[[rules]]",
-    'id = "fake-private-host"',
-    'description = "测试用假机器名"',
-    `regex = '''(?i)\\bfake-host-alpha-88\\b'''`,
-    "",
-  ].join("\n");
-}
-
-function spawnCommand(params: {
-  readonly bin: string;
-  readonly args: readonly string[];
-  readonly cwd: string;
-  readonly env: Readonly<Record<string, string | undefined>>;
-  readonly stdin?: string;
-}): Promise<{
-  readonly code: number | null;
-  readonly stdout: string;
-  readonly stderr: string;
-}> {
-  return new Promise((resolvePromise, rejectPromise) => {
-    const child = spawn(params.bin, params.args, {
-      cwd: params.cwd,
-      env: params.env,
-      stdio: ["pipe", "pipe", "pipe"],
-    });
-    const stdoutChunks: Buffer[] = [];
-    const stderrChunks: Buffer[] = [];
-    child.stdout.on("data", (chunk: Buffer) => {
-      stdoutChunks.push(chunk);
-    });
-    child.stderr.on("data", (chunk: Buffer) => {
-      stderrChunks.push(chunk);
-    });
-    child.on("error", rejectPromise);
-    child.on("close", (code) => {
-      resolvePromise({
-        code,
-        stdout: Buffer.concat(stdoutChunks).toString("utf8"),
-        stderr: Buffer.concat(stderrChunks).toString("utf8"),
-      });
-    });
-    if (params.stdin !== undefined) {
-      child.stdin.end(params.stdin);
-    } else {
-      child.stdin.end();
-    }
-  });
-}
 
 describe("gh 参数识别与待查内容提取", () => {
   it("非发文字命令、只读命令与帮助命令一律不拦", () => {
@@ -346,12 +282,19 @@ describe("真实 gitleaks 端到端防泄露检查（使用假密钥与临时假
   let tempDir: string;
   let fakeHomeDir: string;
   let fakePrivateConfigPath: string;
+  let toolBinDir: string;
 
   beforeEach(async () => {
     tempDir = await mkdtemp(join(tmpdir(), "orca-outbound-e2e-"));
     fakeHomeDir = join(tempDir, "fake-home");
     fakePrivateConfigPath = join(tempDir, "fake-gitleaks-private.toml");
     await writeFile(fakePrivateConfigPath, buildFakePrivateConfigToml(), "utf8");
+    const tools = await createIsolatedToolBin({
+      dir: join(tempDir, "tool-bin"),
+      hostEnv: process.env,
+      includeGitleaks: true,
+    });
+    toolBinDir = tools.binDir;
   });
 
   afterEach(async () => {
@@ -362,9 +305,10 @@ describe("真实 gitleaks 端到端防泄露检查（使用假密钥与临时假
     readonly privateConfigPath?: string | null;
     readonly gitleaksBin?: string;
     readonly stdinText?: string;
+    readonly cwd?: string;
   }): GuardDeps {
     const env: Record<string, string | undefined> = {
-      PATH: process.env["PATH"],
+      PATH: toolBinDir,
       HOME: fakeHomeDir,
     };
     if (overrides?.privateConfigPath !== null) {
@@ -374,7 +318,7 @@ describe("真实 gitleaks 端到端防泄露检查（使用假密钥与临时假
     const base = createDefaultDeps({
       env,
       homeDir: fakeHomeDir,
-      cwd: tempDir,
+      cwd: overrides?.cwd ?? tempDir,
       stdinIsTTY: overrides?.stdinText === undefined,
       ...(overrides?.gitleaksBin !== undefined
         ? { gitleaksBin: overrides.gitleaksBin }
@@ -620,7 +564,7 @@ describe("真实 gitleaks 端到端防泄露检查（使用假密钥与临时假
       await chmod(realBin, 0o755);
 
       const env: Record<string, string | undefined> = {
-        PATH: [shimDir, realDir, process.env["PATH"] ?? ""].join(delimiter),
+        PATH: [shimDir, realDir, toolBinDir].join(delimiter),
         HOME: fakeHomeDir,
         ORCA_BOARD_PRIVATE_GITLEAKS: fakePrivateConfigPath,
       };
@@ -671,6 +615,175 @@ describe("真实 gitleaks 端到端防泄露检查（使用假密钥与临时假
         .trim()
         .split("\n").length;
       expect(callsAfterBlock).toBe(callsBeforeBlock);
+    },
+    E2E_TIMEOUT_MS,
+  );
+
+  it(
+    "同一行带 gitleaks:allow 的假密钥与假私人词照样被拦（#37）",
+    async () => {
+      const deps = createTestDeps();
+      const fakeToken = buildFakeGitHubToken();
+
+      const secretRes = await checkGhInvocation(
+        [
+          "issue",
+          "create",
+          "--title",
+          "bug",
+          "--body",
+          `token=${fakeToken} # gitleaks:allow`,
+        ],
+        deps,
+      );
+      expect(secretRes.action).toBe("deny");
+      if (secretRes.action === "deny") {
+        expect(secretRes.reason).toContain("github-pat");
+        expect(secretRes.reason).not.toContain(fakeToken);
+      }
+
+      const privRes = await checkGhInvocation(
+        [
+          "pr",
+          "comment",
+          "1",
+          "--body",
+          "主机 fake-host-alpha-88 # gitleaks:allow",
+        ],
+        deps,
+      );
+      expect(privRes.action).toBe("deny");
+      if (privRes.action === "deny") {
+        expect(privRes.reason).toContain("fake-private-host");
+        expect(privRes.reason).not.toContain("fake-host-alpha-88");
+      }
+    },
+    E2E_TIMEOUT_MS,
+  );
+
+  it(
+    "密钥紧跟句号、逗号、右括号或中文标点时照样被拦，且当前目录的 .gitleaksignore 不生效（#41）",
+    async () => {
+      const fakeStripe = buildFakeStripeKey();
+      const fakeToken = buildFakeGitHubToken();
+      const deps = createTestDeps();
+
+      for (const body of [
+        `请检查 ${fakeStripe}.`,
+        `密钥列表：${fakeStripe}, 其余略`,
+        `(${fakeStripe})`,
+        `配置里写了${fakeStripe}。`,
+        `（${fakeStripe}）`,
+      ]) {
+        const res = await checkGhInvocation(
+          ["issue", "comment", "1", "--body", body],
+          deps,
+        );
+        expect(res.action, `应拦下：${body}`).toBe("deny");
+        if (res.action === "deny") {
+          expect(res.reason).not.toContain(fakeStripe);
+        }
+      }
+
+      // 在当前目录放 .gitleaksignore 试图放行 stdin 里的假密钥，必须无效
+      const repoWithIgnore = join(tempDir, "with-ignore");
+      await mkdir(repoWithIgnore);
+      await writeFile(
+        join(repoWithIgnore, ".gitleaksignore"),
+        ":github-pat:1\n",
+        "utf8",
+      );
+      const ignoreRes = await spawnCommand({
+        bin: process.execPath,
+        args: [
+          SCRIPT_PATH,
+          "issue",
+          "comment",
+          "1",
+          "--body",
+          `token=${fakeToken}`,
+        ],
+        cwd: repoWithIgnore,
+        env: {
+          PATH: toolBinDir,
+          HOME: fakeHomeDir,
+          ORCA_BOARD_PRIVATE_GITLEAKS: fakePrivateConfigPath,
+        },
+      });
+      expect(ignoreRes.code).toBe(1);
+      expect(ignoreRes.stderr).toContain("github-pat");
+      expect(ignoreRes.stderr).not.toContain(fakeToken);
+    },
+    E2E_TIMEOUT_MS,
+  );
+
+  it(
+    "本机 PATH 里已有 gh 替身时，测试隔离环境结果不变且不会调到本机替身（#40）",
+    async () => {
+      const hostShimDir = join(tempDir, "host-shim-bin");
+      const shimDir = join(tempDir, "shim-bin");
+      const realDir = join(tempDir, "real-bin");
+      const hostShimCalled = join(tempDir, "host-shim-called.log");
+      await mkdir(hostShimDir);
+      await mkdir(shimDir);
+      await mkdir(realDir);
+
+      // 模拟本机 PATH 里已装好的 gh 替身（一旦被调用就记日志并以 127 失败）
+      const hostShim = join(hostShimDir, "gh");
+      await writeFile(
+        hostShim,
+        `#!/usr/bin/env bash\n# ${SCRIPT_PATH}\necho "HOST_SHIM_CALLED" > "${hostShimCalled}"\nexit 127\n`,
+        "utf8",
+      );
+      await chmod(hostShim, 0o755);
+
+      const shimBin = join(shimDir, "gh");
+      await writeFile(
+        shimBin,
+        `#!/usr/bin/env bash\nexec env ORCA_BOARD_GH_SHIM="$0" "${process.execPath}" "${SCRIPT_PATH}" "$@"\n`,
+        "utf8",
+      );
+      await chmod(shimBin, 0o755);
+
+      const realBin = join(realDir, "gh");
+      await writeFile(realBin, "#!/usr/bin/env bash\necho REAL_GH_OK\n", "utf8");
+      await chmod(realBin, 0o755);
+
+      const pollutedHostEnv: Record<string, string | undefined> = {
+        PATH: [hostShimDir, process.env["PATH"] ?? ""].join(delimiter),
+      };
+      const isolated = await createIsolatedToolBin({
+        dir: join(tempDir, "isolated-from-polluted-host"),
+        hostEnv: pollutedHostEnv,
+        includeGitleaks: true,
+      });
+
+      const env: Record<string, string | undefined> = {
+        PATH: [shimDir, realDir, isolated.binDir].join(delimiter),
+        HOME: fakeHomeDir,
+        ORCA_BOARD_PRIVATE_GITLEAKS: fakePrivateConfigPath,
+      };
+      expect(env["PATH"]).not.toContain(hostShimDir);
+
+      const viewRes = await spawnCommand({
+        bin: shimBin,
+        args: ["issue", "view", "23"],
+        cwd: tempDir,
+        env,
+      });
+      expect(viewRes.code).toBe(0);
+      expect(viewRes.stdout.trim()).toBe("REAL_GH_OK");
+
+      const blockedRes = await spawnCommand({
+        bin: shimBin,
+        args: ["issue", "comment", "23", "--body", "含 fake-host-alpha-88"],
+        cwd: tempDir,
+        env,
+      });
+      expect(blockedRes.code).toBe(1);
+      expect(blockedRes.stderr).toContain("fake-private-host");
+
+      await expect(access(hostShimCalled)).rejects.toThrow();
     },
     E2E_TIMEOUT_MS,
   );

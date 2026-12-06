@@ -1,5 +1,5 @@
-import { spawn } from "node:child_process";
 import {
+  access,
   chmod,
   mkdir,
   mkdtemp,
@@ -18,81 +18,25 @@ import {
   runGitWrapper,
   stripInjectedHooksPathParam,
 } from "./check-git-push.ts";
+import {
+  buildFakeGitHubToken,
+  buildFakePrivateConfigToml,
+  buildFakeStripeKey,
+  createIsolatedToolBin,
+  spawnCommand,
+} from "./guard-test-helpers.ts";
 
 const SCRIPT_PATH = resolve(import.meta.dirname, "check-git-push.ts");
 const SHIM_SCRIPT_PATH = resolve(import.meta.dirname, "git-push-shim.sh");
 const E2E_TIMEOUT_MS = 30_000;
 
-/**
- * 运行时拼装假 GitHub PAT，避免测试源码本身命中仓库的 gitleaks 扫描。
- */
-function buildFakeGitHubToken(): string {
-  return [
-    "ghp",
-    "_",
-    "FakeTest9",
-    "AbCdEf1234",
-    "GhIjKl5678",
-    "MnOpQr90",
-  ].join("");
-}
-
-function buildFakePrivateConfigToml(): string {
-  return [
-    "[[rules]]",
-    'id = "fake-private-codename"',
-    'description = "测试用假私人代号"',
-    `regex = '''(?i)\\bfake-private-codename-xyz99\\b'''`,
-    "",
-    "[[rules]]",
-    'id = "fake-private-host"',
-    'description = "测试用假机器名"',
-    `regex = '''(?i)\\bfake-host-alpha-88\\b'''`,
-    "",
-  ].join("\n");
-}
-
-function spawnCommand(params: {
-  readonly bin: string;
-  readonly args: readonly string[];
-  readonly cwd: string;
-  readonly env: Readonly<Record<string, string | undefined>>;
-}): Promise<{
-  readonly code: number | null;
-  readonly stdout: string;
-  readonly stderr: string;
-}> {
-  return new Promise((resolvePromise, rejectPromise) => {
-    const child = spawn(params.bin, params.args, {
-      cwd: params.cwd,
-      env: params.env,
-      stdio: ["ignore", "pipe", "pipe"],
-    });
-    const stdoutChunks: Buffer[] = [];
-    const stderrChunks: Buffer[] = [];
-    child.stdout.on("data", (c: Buffer) => stdoutChunks.push(c));
-    child.stderr.on("data", (c: Buffer) => stderrChunks.push(c));
-    child.on("error", rejectPromise);
-    child.on("close", (code) => {
-      resolvePromise({
-        code,
-        stdout: Buffer.concat(stdoutChunks).toString("utf8"),
-        stderr: Buffer.concat(stderrChunks).toString("utf8"),
-      });
-    });
-  });
-}
-
 async function runRealGit(
+  realGitPath: string,
   cwd: string,
   args: readonly string[],
   env: Readonly<Record<string, string | undefined>>,
 ): Promise<string> {
-  const realGit = await findRealGitBinary({ env });
-  if (realGit === null) {
-    throw new Error("测试环境未找到真 git");
-  }
-  const res = await spawnCommand({ bin: realGit, args, cwd, env });
+  const res = await spawnCommand({ bin: realGitPath, args, cwd, env });
   if (res.code !== 0) {
     throw new Error(
       `git ${args.join(" ")} 失败（exit=${String(res.code)}）：${res.stderr}`,
@@ -273,6 +217,8 @@ describe("本地裸仓库 + 真实 git 与 gitleaks 端到端测试", () => {
   let tempDir: string;
   let fakeHomeDir: string;
   let fakePrivateConfigPath: string;
+  let toolBinDir: string;
+  let realGitPath: string;
   let shimDir: string;
   let shimGit: string;
   let remoteRepo: string;
@@ -286,8 +232,9 @@ describe("本地裸仓库 + 真实 git 与 gitleaks 端到端测试", () => {
     message: string,
   ): Promise<string> {
     await writeFile(join(repoDir, fileName), content, "utf8");
-    await runRealGit(repoDir, ["add", fileName], baseEnv);
+    await runRealGit(realGitPath, repoDir, ["add", fileName], baseEnv);
     await runRealGit(
+      realGitPath,
       repoDir,
       [
         "-c",
@@ -301,7 +248,7 @@ describe("本地裸仓库 + 真实 git 与 gitleaks 端到端测试", () => {
       ],
       baseEnv,
     );
-    return runRealGit(repoDir, ["rev-parse", "HEAD"], baseEnv);
+    return runRealGit(realGitPath, repoDir, ["rev-parse", "HEAD"], baseEnv);
   }
 
   beforeEach(async () => {
@@ -310,6 +257,18 @@ describe("本地裸仓库 + 真实 git 与 gitleaks 端到端测试", () => {
     await mkdir(fakeHomeDir);
     fakePrivateConfigPath = join(tempDir, "fake-gitleaks-private.toml");
     await writeFile(fakePrivateConfigPath, buildFakePrivateConfigToml(), "utf8");
+
+    const tools = await createIsolatedToolBin({
+      dir: join(tempDir, "tool-bin"),
+      hostEnv: process.env,
+      includeGit: true,
+      includeGitleaks: true,
+    });
+    toolBinDir = tools.binDir;
+    if (tools.realGitPath === null) {
+      throw new Error("测试环境未找到真 git");
+    }
+    realGitPath = tools.realGitPath;
 
     shimDir = join(tempDir, "shim-bin");
     await mkdir(shimDir);
@@ -322,7 +281,7 @@ describe("本地裸仓库 + 真实 git 与 gitleaks 端到端测试", () => {
     await chmod(shimGit, 0o755);
 
     baseEnv = {
-      PATH: [shimDir, process.env["PATH"] ?? ""].join(delimiter),
+      PATH: [shimDir, toolBinDir].join(delimiter),
       HOME: fakeHomeDir,
       GIT_CONFIG_GLOBAL: "/dev/null",
       GIT_CONFIG_NOSYSTEM: "1",
@@ -334,12 +293,12 @@ describe("本地裸仓库 + 真实 git 与 gitleaks 端到端测试", () => {
     localRepo = join(tempDir, "local-repo");
     await mkdir(remoteRepo);
     await mkdir(localRepo);
-    await runRealGit(remoteRepo, ["init", "--bare", "-q", "-b", "main"], baseEnv);
-    await runRealGit(localRepo, ["init", "-q", "-b", "main"], baseEnv);
-    await runRealGit(localRepo, ["remote", "add", "origin", remoteRepo], baseEnv);
+    await runRealGit(realGitPath, remoteRepo, ["init", "--bare", "-q", "-b", "main"], baseEnv);
+    await runRealGit(realGitPath, localRepo, ["init", "-q", "-b", "main"], baseEnv);
+    await runRealGit(realGitPath, localRepo, ["remote", "add", "origin", remoteRepo], baseEnv);
 
     await commitFile(localRepo, "README.md", "初始干净内容\n", "init");
-    await runRealGit(localRepo, ["push", "-q", "-u", "origin", "main"], baseEnv);
+    await runRealGit(realGitPath, localRepo, ["push", "-q", "-u", "origin", "main"], baseEnv);
   });
 
   afterEach(async () => {
@@ -384,7 +343,7 @@ describe("本地裸仓库 + 真实 git 与 gitleaks 端到端测试", () => {
       });
       expect(push1.code, push1.stderr).toBe(0);
       expect(
-        await runRealGit(remoteRepo, ["rev-parse", "refs/heads/main"], baseEnv),
+        await runRealGit(realGitPath, remoteRepo, ["rev-parse", "refs/heads/main"], baseEnv),
       ).toBe(sha1);
 
       const sha2 = await commitFile(localRepo, "clean2.txt", "干净提交二\n", "clean 2");
@@ -396,12 +355,12 @@ describe("本地裸仓库 + 真实 git 与 gitleaks 端到端测试", () => {
       });
       expect(push2.code, push2.stderr).toBe(0);
       expect(
-        await runRealGit(remoteRepo, ["rev-parse", "refs/heads/main"], baseEnv),
+        await runRealGit(realGitPath, remoteRepo, ["rev-parse", "refs/heads/main"], baseEnv),
       ).toBe(sha2);
 
       // 删远端分支跳过扫描、照常成功
-      await runRealGit(localRepo, ["checkout", "-q", "-b", "temp-del"], baseEnv);
-      await runRealGit(localRepo, ["push", "-q", "origin", "temp-del"], baseEnv);
+      await runRealGit(realGitPath, localRepo, ["checkout", "-q", "-b", "temp-del"], baseEnv);
+      await runRealGit(realGitPath, localRepo, ["push", "-q", "origin", "temp-del"], baseEnv);
       const delRes = await spawnCommand({
         bin: shimGit,
         args: ["push", "origin", "--delete", "temp-del"],
@@ -417,6 +376,7 @@ describe("本地裸仓库 + 真实 git 与 gitleaks 端到端测试", () => {
     "推送提交带假密钥或假私人词时被拦（含 --no-verify），不回显原值且远端不被更新",
     async () => {
       const remoteBefore = await runRealGit(
+        realGitPath,
         remoteRepo,
         ["rev-parse", "refs/heads/main"],
         baseEnv,
@@ -436,7 +396,7 @@ describe("本地裸仓库 + 真实 git 与 gitleaks 端到端测试", () => {
       expect(blockedSecret.stderr).toContain("已打码");
       expect(blockedSecret.stderr).not.toContain(fakeToken);
       expect(
-        await runRealGit(remoteRepo, ["rev-parse", "refs/heads/main"], baseEnv),
+        await runRealGit(realGitPath, remoteRepo, ["rev-parse", "refs/heads/main"], baseEnv),
       ).toBe(remoteBefore);
 
       // 即使加 --no-verify 也不能绕过防泄露检查
@@ -449,11 +409,11 @@ describe("本地裸仓库 + 真实 git 与 gitleaks 端到端测试", () => {
       expect(blockedNoVerify.code).not.toBe(0);
       expect(blockedNoVerify.stderr).toContain("github-pat");
       expect(
-        await runRealGit(remoteRepo, ["rev-parse", "refs/heads/main"], baseEnv),
+        await runRealGit(realGitPath, remoteRepo, ["rev-parse", "refs/heads/main"], baseEnv),
       ).toBe(remoteBefore);
 
       // 回退到远端位置，换测试假私人词
-      await runRealGit(localRepo, ["reset", "--hard", remoteBefore], baseEnv);
+      await runRealGit(realGitPath, localRepo, ["reset", "--hard", remoteBefore], baseEnv);
       await commitFile(
         localRepo,
         "notes.txt",
@@ -472,7 +432,7 @@ describe("本地裸仓库 + 真实 git 与 gitleaks 端到端测试", () => {
       expect(blockedPrivate.stderr).toContain("本机私人词规则");
       expect(blockedPrivate.stderr).not.toContain("fake-host-alpha-88");
       expect(
-        await runRealGit(remoteRepo, ["rev-parse", "refs/heads/main"], baseEnv),
+        await runRealGit(realGitPath, remoteRepo, ["rev-parse", "refs/heads/main"], baseEnv),
       ).toBe(remoteBefore);
     },
     E2E_TIMEOUT_MS,
@@ -484,10 +444,10 @@ describe("本地裸仓库 + 真实 git 与 gitleaks 端到端测试", () => {
       // 模拟远端历史上已经存在一个含假密钥的旧提交（直接用真 git 推到裸仓库）
       const fakeToken = buildFakeGitHubToken();
       await commitFile(localRepo, "legacy.txt", `legacy=${fakeToken}\n`, "legacy remote commit");
-      await runRealGit(localRepo, ["push", "-q", "origin", "main"], baseEnv);
+      await runRealGit(realGitPath, localRepo, ["push", "-q", "origin", "main"], baseEnv);
 
       // 从该提交切新分支，只新增一个干净提交 -> 推送新分支应放行
-      await runRealGit(localRepo, ["checkout", "-q", "-b", "feat/clean-new"], baseEnv);
+      await runRealGit(realGitPath, localRepo, ["checkout", "-q", "-b", "feat/clean-new"], baseEnv);
       const cleanNewSha = await commitFile(
         localRepo,
         "feature.txt",
@@ -503,11 +463,11 @@ describe("本地裸仓库 + 真实 git 与 gitleaks 端到端测试", () => {
       });
       expect(pushCleanNew.code, pushCleanNew.stderr).toBe(0);
       expect(
-        await runRealGit(remoteRepo, ["rev-parse", "refs/heads/feat/clean-new"], baseEnv),
+        await runRealGit(realGitPath, remoteRepo, ["rev-parse", "refs/heads/feat/clean-new"], baseEnv),
       ).toBe(cleanNewSha);
 
       // 再切一个新分支，新增含假私人词的提交 -> 必须拦下
-      await runRealGit(localRepo, ["checkout", "-q", "-b", "feat/dirty-new", "main"], baseEnv);
+      await runRealGit(realGitPath, localRepo, ["checkout", "-q", "-b", "feat/dirty-new", "main"], baseEnv);
       await commitFile(
         localRepo,
         "dirty.txt",
@@ -532,6 +492,7 @@ describe("本地裸仓库 + 真实 git 与 gitleaks 端到端测试", () => {
     "缺 gitleaks 或缺私人词配置时推送被拦，别的 git 命令不受影响",
     async () => {
       const remoteBefore = await runRealGit(
+        realGitPath,
         remoteRepo,
         ["rev-parse", "refs/heads/main"],
         baseEnv,
@@ -560,7 +521,7 @@ describe("本地裸仓库 + 真实 git 与 gitleaks 端到端测试", () => {
       expect(pushWithoutGitleaks.code).not.toBe(0);
       expect(pushWithoutGitleaks.stderr).toContain("未找到 gitleaks");
       expect(
-        await runRealGit(remoteRepo, ["rev-parse", "refs/heads/main"], baseEnv),
+        await runRealGit(realGitPath, remoteRepo, ["rev-parse", "refs/heads/main"], baseEnv),
       ).toBe(remoteBefore);
 
       // 2. 缺本机私人词配置
@@ -585,7 +546,7 @@ describe("本地裸仓库 + 真实 git 与 gitleaks 端到端测试", () => {
       expect(pushWithoutPriv.code).not.toBe(0);
       expect(pushWithoutPriv.stderr).toContain("缺本机私人词配置");
       expect(
-        await runRealGit(remoteRepo, ["rev-parse", "refs/heads/main"], baseEnv),
+        await runRealGit(realGitPath, remoteRepo, ["rev-parse", "refs/heads/main"], baseEnv),
       ).toBe(remoteBefore);
     },
     E2E_TIMEOUT_MS,
@@ -639,7 +600,7 @@ describe("本地裸仓库 + 真实 git 与 gitleaks 端到端测试", () => {
         "utf8",
       );
       await chmod(customHookPath, 0o755);
-      await runRealGit(localRepo, ["config", "core.hooksPath", ".my-hooks"], baseEnv);
+      await runRealGit(realGitPath, localRepo, ["config", "core.hooksPath", ".my-hooks"], baseEnv);
 
       const subDir = join(localRepo, "nested");
       await mkdir(subDir);
@@ -653,7 +614,7 @@ describe("本地裸仓库 + 真实 git 与 gitleaks 端到端测试", () => {
       expect(resB.code, resB.stderr).toBe(0);
       expect((await readFile(customHookMarker, "utf8")).trim()).toBe("CUSTOM_RAN:origin");
       expect(
-        await runRealGit(remoteRepo, ["rev-parse", "refs/heads/main"], baseEnv),
+        await runRealGit(realGitPath, remoteRepo, ["rev-parse", "refs/heads/main"], baseEnv),
       ).toBe(shaB);
 
       // 场景 C：仓库自己的 pre-push 钩子返回非 0 时，照样拦下推送
@@ -673,8 +634,230 @@ describe("本地裸仓库 + 真实 git 与 gitleaks 端到端测试", () => {
       expect(resC.code).not.toBe(0);
       expect(resC.stderr).toContain("REPO_HOOK_REJECTED");
       expect(
-        await runRealGit(remoteRepo, ["rev-parse", "refs/heads/main"], baseEnv),
+        await runRealGit(realGitPath, remoteRepo, ["rev-parse", "refs/heads/main"], baseEnv),
       ).toBe(shaB);
+    },
+    E2E_TIMEOUT_MS,
+  );
+
+  it(
+    "同一行带 gitleaks:allow 的假密钥与假私人词照样被拦（#37）",
+    async () => {
+      const remoteBefore = await runRealGit(
+        realGitPath,
+        remoteRepo,
+        ["rev-parse", "refs/heads/main"],
+        baseEnv,
+      );
+      const fakeToken = buildFakeGitHubToken();
+      await commitFile(
+        localRepo,
+        "allow-secret.txt",
+        `token=${fakeToken} # gitleaks:allow\n`,
+        "secret with allow marker",
+      );
+
+      const blockedSecret = await spawnCommand({
+        bin: shimGit,
+        args: ["push", "origin", "main"],
+        cwd: localRepo,
+        env: baseEnv,
+      });
+      expect(blockedSecret.code).not.toBe(0);
+      expect(blockedSecret.stderr).toContain("github-pat");
+      expect(blockedSecret.stderr).not.toContain(fakeToken);
+      expect(
+        await runRealGit(realGitPath, remoteRepo, ["rev-parse", "refs/heads/main"], baseEnv),
+      ).toBe(remoteBefore);
+
+      await runRealGit(realGitPath, localRepo, ["reset", "--hard", remoteBefore], baseEnv);
+      await commitFile(
+        localRepo,
+        "allow-priv.txt",
+        "主机 fake-host-alpha-88 # gitleaks:allow\n",
+        "private word with allow marker",
+      );
+
+      const blockedPriv = await spawnCommand({
+        bin: shimGit,
+        args: ["push", "origin", "main"],
+        cwd: localRepo,
+        env: baseEnv,
+      });
+      expect(blockedPriv.code).not.toBe(0);
+      expect(blockedPriv.stderr).toContain("fake-private-host");
+      expect(blockedPriv.stderr).not.toContain("fake-host-alpha-88");
+      expect(
+        await runRealGit(realGitPath, remoteRepo, ["rev-parse", "refs/heads/main"], baseEnv),
+      ).toBe(remoteBefore);
+    },
+    E2E_TIMEOUT_MS,
+  );
+
+  it(
+    "git 往 stderr 写警告、密钥紧跟标点、提交说明含密钥、仓库含 .gitleaksignore 时均不能绕过（#41）",
+    async () => {
+      const remoteBefore = await runRealGit(
+        realGitPath,
+        remoteRepo,
+        ["rev-parse", "refs/heads/main"],
+        baseEnv,
+      );
+      const fakeToken = buildFakeGitHubToken();
+      const fakeStripe = buildFakeStripeKey();
+
+      // 1. 仓库放 .gitleaksignore + git 往 stderr 打警告时，含假密钥的提交仍必须拦下
+      const shaSecret = await commitFile(
+        localRepo,
+        "s.txt",
+        `token=${fakeToken}\n`,
+        "secret commit",
+      );
+      await writeFile(
+        join(localRepo, ".gitleaksignore"),
+        `${shaSecret}:s.txt:github-pat:1\n`,
+        "utf8",
+      );
+
+      const blockedIgnore = await spawnCommand({
+        bin: shimGit,
+        args: ["push", "origin", "main"],
+        cwd: localRepo,
+        env: baseEnv,
+      });
+      expect(blockedIgnore.code).not.toBe(0);
+      expect(blockedIgnore.stderr).toContain("github-pat");
+      expect(
+        await runRealGit(realGitPath, remoteRepo, ["rev-parse", "refs/heads/main"], baseEnv),
+      ).toBe(remoteBefore);
+
+      await rm(join(localRepo, ".gitleaksignore"));
+
+      // 用会在 stderr 输出警告的 git 包装作为真 git（复现 gitleaks git 在 git 写 stderr 时静默返回 0）
+      const warnGitDir = join(tempDir, "warn-git-bin");
+      await mkdir(warnGitDir);
+      const warnGitBin = join(warnGitDir, "git");
+      await writeFile(
+        warnGitBin,
+        `#!/usr/bin/env bash\necho "warning: simulated git stderr warning" >&2\nexec "${realGitPath}" "$@"\n`,
+        "utf8",
+      );
+      await chmod(warnGitBin, 0o755);
+
+      const blockedWarn = await spawnCommand({
+        bin: shimGit,
+        args: ["push", "origin", "main"],
+        cwd: localRepo,
+        env: {
+          ...baseEnv,
+          PATH: [shimDir, warnGitDir, toolBinDir].join(delimiter),
+          ORCA_BOARD_REAL_GIT: warnGitBin,
+        },
+      });
+      expect(blockedWarn.code).not.toBe(0);
+      expect(blockedWarn.stderr).toContain("github-pat");
+      expect(
+        await runRealGit(realGitPath, remoteRepo, ["rev-parse", "refs/heads/main"], baseEnv),
+      ).toBe(remoteBefore);
+
+      // 2. 密钥紧跟句号/逗号/右括号时照样被拦
+      await runRealGit(realGitPath, localRepo, ["reset", "--hard", remoteBefore], baseEnv);
+      await commitFile(
+        localRepo,
+        "punct.md",
+        `请检查 (${fakeStripe}).\n`,
+        "secret with trailing punctuation",
+      );
+      const blockedPunct = await spawnCommand({
+        bin: shimGit,
+        args: ["push", "origin", "main"],
+        cwd: localRepo,
+        env: baseEnv,
+      });
+      expect(blockedPunct.code).not.toBe(0);
+      expect(blockedPunct.stderr).not.toContain(fakeStripe);
+      expect(
+        await runRealGit(realGitPath, remoteRepo, ["rev-parse", "refs/heads/main"], baseEnv),
+      ).toBe(remoteBefore);
+
+      // 3. 密钥只写在提交说明里时照样被拦
+      await runRealGit(realGitPath, localRepo, ["reset", "--hard", remoteBefore], baseEnv);
+      await commitFile(
+        localRepo,
+        "clean-body.txt",
+        "文件本身干净\n",
+        `提交说明误带 ${fakeStripe}.`,
+      );
+      const blockedMsg = await spawnCommand({
+        bin: shimGit,
+        args: ["push", "origin", "main"],
+        cwd: localRepo,
+        env: baseEnv,
+      });
+      expect(blockedMsg.code).not.toBe(0);
+      expect(blockedMsg.stderr).not.toContain(fakeStripe);
+      expect(
+        await runRealGit(realGitPath, remoteRepo, ["rev-parse", "refs/heads/main"], baseEnv),
+      ).toBe(remoteBefore);
+    },
+    E2E_TIMEOUT_MS,
+  );
+
+  it(
+    "本机 PATH 里已有 git 替身时，测试隔离环境结果不变且不会调到本机替身（#40）",
+    async () => {
+      const hostShimDir = join(tempDir, "host-shim-bin");
+      const hostShimCalled = join(tempDir, "host-shim-called.log");
+      await mkdir(hostShimDir);
+
+      // 模拟本机 PATH 里已装好的 git 替身（一旦被调用就记日志并以 127 失败）
+      const hostShim = join(hostShimDir, "git");
+      await writeFile(
+        hostShim,
+        `#!/usr/bin/env bash\n# ${SHIM_SCRIPT_PATH}\necho "HOST_SHIM_CALLED" > "${hostShimCalled}"\nexit 127\n`,
+        "utf8",
+      );
+      await chmod(hostShim, 0o755);
+
+      const pollutedHostEnv: Record<string, string | undefined> = {
+        PATH: [hostShimDir, process.env["PATH"] ?? ""].join(delimiter),
+      };
+      const isolated = await createIsolatedToolBin({
+        dir: join(tempDir, "isolated-from-polluted-host"),
+        hostEnv: pollutedHostEnv,
+        includeGit: true,
+        includeGitleaks: true,
+      });
+      expect(isolated.realGitPath).toBe(realGitPath);
+
+      const isolatedEnv: Record<string, string | undefined> = {
+        ...baseEnv,
+        PATH: [shimDir, isolated.binDir].join(delimiter),
+      };
+      expect(isolatedEnv["PATH"]).not.toContain(hostShimDir);
+
+      const revRes = await spawnCommand({
+        bin: shimGit,
+        args: ["rev-parse", "--is-inside-work-tree"],
+        cwd: localRepo,
+        env: isolatedEnv,
+      });
+      expect(revRes.code).toBe(0);
+      expect(revRes.stdout.trim()).toBe("true");
+
+      const cleanSha = await commitFile(localRepo, "polluted-host-ok.txt", "干净\n", "ok");
+      const pushRes = await spawnCommand({
+        bin: shimGit,
+        args: ["push", "origin", "main"],
+        cwd: localRepo,
+        env: isolatedEnv,
+      });
+      expect(pushRes.code, pushRes.stderr).toBe(0);
+      expect(
+        await runRealGit(realGitPath, remoteRepo, ["rev-parse", "refs/heads/main"], isolatedEnv),
+      ).toBe(cleanSha);
+
+      await expect(access(hostShimCalled)).rejects.toThrow();
     },
     E2E_TIMEOUT_MS,
   );

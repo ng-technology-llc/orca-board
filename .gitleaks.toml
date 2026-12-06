@@ -1,4 +1,4 @@
 # gitleaks 配置：先用 gitleaks 自带的默认规则。
-# 要补规则或放行误报，就在这份文件里加，写明是哪条规则、哪个路径、为什么；不整文件、整目录放行，不加 .gitleaksignore。
+# 所有检查均开启 --ignore-gitleaks-allow 且不读取 .gitleaksignore；要补规则或放行误报，就在这份文件里加（走 PR），写明是哪条规则、哪个路径、为什么。
 [extend]
 useDefault = true
