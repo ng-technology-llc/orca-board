@@ -2,5 +2,7 @@
 docs/HANDOFF.md
 node_modules/
 dist/
+coverage/
+*.tsbuildinfo
 .env
 .env.*
