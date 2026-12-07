@@ -98,13 +98,15 @@ export default defineConfig(
   },
   {
     files: ["apps/**/*.{ts,tsx}", "packages/**/*.{ts,tsx}"],
-    ignores: [
-      "packages/i18n/**",
-      "**/*.test.{ts,tsx}",
-      "**/*.spec.{ts,tsx}",
-    ],
+    ignores: ["packages/i18n/zh-CN/**", "**/*.test.{ts,tsx}"],
     rules: {
       "orca/no-chinese-in-source": "error",
+    },
+  },
+  {
+    files: ["apps/**/*.{ts,tsx}", "packages/**/*.{ts,tsx}"],
+    ignores: ["**/*.test.{ts,tsx}"],
+    rules: {
       "orca/no-hardcoded-jsx-text": "error",
     },
   },

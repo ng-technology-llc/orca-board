@@ -9,12 +9,17 @@ import {
 } from "./check-shared.ts";
 import {
   collectReferencedStringLiterals,
+  extractLocaleFeatures,
   formatPlaceholders,
   isProductSourceForKeyScan,
   parseIndexModule,
   type I18nViolation,
   type ParsedMessageEntry,
 } from "./i18n/ast-utils.ts";
+import {
+  checkDisallowedTestSuffixViolation,
+  checkI18nSubtreeViolation,
+} from "./layout-rules.ts";
 import { parseDictionaryModule } from "./i18n/parser.ts";
 
 export { GitTrackedFilesSchema, RepoRelativePathSchema, type I18nViolation };
@@ -22,7 +27,6 @@ export { GitTrackedFilesSchema, RepoRelativePathSchema, type I18nViolation };
 const FileTextSchema = z.string();
 const ZH_DIR_PREFIX = "packages/i18n/zh-CN/";
 const EN_DIR_PREFIX = "packages/i18n/en/";
-const VALID_FEATURE_FILE = /^([a-z][a-z0-9_]*)\.ts$/u;
 const HAN_CHAR_PATTERN = /\p{Script=Han}/u;
 
 export interface I18nCheckSource {
@@ -36,38 +40,6 @@ export interface I18nCheckResult {
   readonly keyCount: number;
   readonly scannedSourceFiles: number;
   readonly violations: readonly I18nViolation[];
-}
-
-function extractLocaleFeatures(
-  sortedFiles: readonly string[],
-  prefix: string,
-  violations: I18nViolation[],
-): ReadonlyMap<string, string> {
-  const features = new Map<string, string>();
-  for (const filePath of sortedFiles) {
-    if (!filePath.startsWith(prefix)) continue;
-    const rel = filePath.slice(prefix.length);
-    if (rel === "index.ts") continue;
-    if (rel.includes("/")) {
-      violations.push({
-        file: filePath,
-        line: 1,
-        message: `${prefix} 下按功能平铺 .ts 文件，不建嵌套子目录；请移到 ${prefix}<feature>.ts。`,
-      });
-      continue;
-    }
-    const feature = VALID_FEATURE_FILE.exec(rel)?.[1];
-    if (feature === undefined) {
-      violations.push({
-        file: filePath,
-        line: 1,
-        message: `词典功能文件名 "${rel}" 不合法；请命名为小写字母/数字/下划线（如 "errors.ts"）。`,
-      });
-      continue;
-    }
-    features.set(feature, filePath);
-  }
-  return features;
 }
 
 async function checkIndexAggregation(
@@ -251,11 +223,26 @@ function pairFeatureNames(
   return paired;
 }
 
+function checkI18nLayoutAndTestSuffixes(
+  sortedFiles: readonly string[],
+  violations: I18nViolation[],
+): void {
+  for (const filePath of sortedFiles) {
+    if (filePath.startsWith("apps/") || filePath.startsWith("packages/")) {
+      const suffixMsg = checkDisallowedTestSuffixViolation(filePath);
+      if (suffixMsg !== null) violations.push({ file: filePath, line: 1, message: suffixMsg });
+    }
+    const i18nMsg = checkI18nSubtreeViolation(filePath);
+    if (i18nMsg !== null) violations.push({ file: filePath, line: 1, message: i18nMsg });
+  }
+}
+
 export async function checkI18n(source: I18nCheckSource): Promise<I18nCheckResult> {
   const sortedFiles = [...GitTrackedFilesSchema.parse(await source.listTrackedFiles())].sort(
     compareCodeUnitOrder,
   );
   const violations: I18nViolation[] = [];
+  checkI18nLayoutAndTestSuffixes(sortedFiles, violations);
   const zhFeatures = extractLocaleFeatures(sortedFiles, ZH_DIR_PREFIX, violations);
   const enFeatures = extractLocaleFeatures(sortedFiles, EN_DIR_PREFIX, violations);
 

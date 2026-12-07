@@ -196,4 +196,43 @@ it("类型检查（tsc）拦下英文漏键、多键、少占位符、多占位�
   for (const snippet of invalidCases) {
     expect(typecheckVirtualSnippet(snippet).length).toBeGreaterThan(0);
   }
+
+  // 占位符不匹配时 tsc 直接展示 __placeholderMismatch（含 expected / actual）
+  const mismatchDiags = typecheckVirtualSnippet(
+    'import { defineTranslation } from "./types.ts"; const zh = { "a.x": "你好 {name}" } as const; export const en = defineTranslation<typeof zh>()({ "a.x": "Hello {username}" });',
+  );
+  expect(mismatchDiags.join("\n")).toContain("__placeholderMismatch");
+});
+
+it("拦下 packages/i18n/ 下未登记文件或子目录、index.ts 直接声明词条以及 *.spec.* 未登记测试后缀", async () => {
+  const result = await checkI18n(
+    createMemoryI18nSource({
+      ...VALID_MULTI_FEATURE_FILES,
+      "packages/i18n/stray.ts": "export const x = 1;\n",
+      "packages/i18n/extra/foo.ts": "export const y = 2;\n",
+      "packages/i18n/src/never-runs.spec.ts": 'throw new Error("never runs");\n',
+      "packages/i18n/zh-CN/index.ts": [
+        'import { zhCnCommon } from "./common.ts";',
+        'import { zhCnErrors } from "./errors.ts";',
+        "export const zhCnMessages = {",
+        "  ...zhCnCommon,",
+        "  ...zhCnErrors,",
+        '  BadKeyInIndex: "直接塞进 index.ts 的词条",',
+        "} as const;",
+      ].join("\n"),
+      "packages/i18n/en/index.ts": [
+        'import { enCommon } from "./common.ts";',
+        'import { enErrors } from "./errors.ts";',
+        'const localSneak = { "common.sneak": "Sneak" } as const;',
+        "export const enMessages = { ...enCommon, ...enErrors, ...localSneak } as const;",
+      ].join("\n"),
+    }),
+  );
+  expect(result.ok).toBe(false);
+  const report = result.violations.map((v) => v.message).join("\n");
+  expect(report).toContain("packages/i18n/stray.ts");
+  expect(report).toContain("packages/i18n/extra/foo.ts");
+  expect(report).toContain("*.test.");
+  expect(report).toContain("只允许展开已导入的功能词典模块");
+  expect(report).toContain("非功能模块标识符");
 });

@@ -35,10 +35,10 @@ function classifyProductSourceTarget(filePath: string): ScanTargetKind | null {
     filePath === "index.html" ||
     /^(?:src|web|apps|packages|public)\/(?:.+\/)?[^/]+\.html$/u.test(filePath)
   ) {
-    return /\.(?:test|spec)\.html$/u.test(filePath) ? null : "html";
+    return /\.test\.html$/u.test(filePath) ? null : "html";
   }
   if (/^(?:src|web|apps|packages)\/(?:.+\/)?[^/]+\.(?:ts|tsx|js|jsx)$/u.test(filePath)) {
-    if (filePath.endsWith(".d.ts") || /\.(?:test|spec)\.(?:ts|tsx|js|jsx)$/u.test(filePath)) {
+    if (filePath.endsWith(".d.ts") || /\.test\.(?:ts|tsx|js|jsx)$/u.test(filePath)) {
       return null;
     }
     return "code";
@@ -48,8 +48,7 @@ function classifyProductSourceTarget(filePath: string): ScanTargetKind | null {
 
 function classifyCharterTarget(filePath: string): ScanTargetKind | null {
   if (!filePath.startsWith("packages/charters/")) return null;
-  if (filePath.split("/").includes("__tests__")) return null;
-  if (/\.(?:test|spec)\.[^/]+$/u.test(filePath)) return null;
+  if (/\.test\.[^/]+$/u.test(filePath)) return null;
   if (filePath.endsWith(".md") || filePath.endsWith(".txt")) return "markdown";
   if (filePath.endsWith(".yml") || filePath.endsWith(".yaml")) return "yaml_template";
   return null;

@@ -71,23 +71,22 @@ type PlaceholdersExact<Expected extends string, Actual extends string> = [
     : false
   : false;
 
-type PlaceholderMismatchError<Expected extends string, Actual extends string> = {
-  readonly __placeholderMismatch: {
-    readonly expected: [Expected] extends [never] ? "(none)" : Expected;
-    readonly actual: [Actual] extends [never] ? "(none)" : Actual;
-  };
-};
-
 type ExactValuePlaceholders<SourceVal, TargetVal> = TargetVal extends string
   ? PlaceholdersExact<
       EntryPlaceholders<SourceVal>,
       ExtractPlaceholders<TargetVal>
     > extends true
     ? TargetVal
-    : PlaceholderMismatchError<
-        EntryPlaceholders<SourceVal>,
-        ExtractPlaceholders<TargetVal>
-      >
+    : {
+        readonly __placeholderMismatch: {
+          readonly expected: [EntryPlaceholders<SourceVal>] extends [never]
+            ? "(none)"
+            : EntryPlaceholders<SourceVal>;
+          readonly actual: [ExtractPlaceholders<TargetVal>] extends [never]
+            ? "(none)"
+            : ExtractPlaceholders<TargetVal>;
+        };
+      }
   : TargetVal extends { readonly other: string }
     ? {
         readonly [P in keyof TargetVal]: TargetVal[P] extends string
@@ -96,17 +95,23 @@ type ExactValuePlaceholders<SourceVal, TargetVal> = TargetVal extends string
               ExtractPlaceholders<TargetVal[P]>
             > extends true
             ? TargetVal[P]
-            : PlaceholderMismatchError<
-                EntryPlaceholders<SourceVal>,
-                ExtractPlaceholders<TargetVal[P]>
-              >
+            : {
+                readonly __placeholderMismatch: {
+                  readonly expected: [EntryPlaceholders<SourceVal>] extends [never]
+                    ? "(none)"
+                    : EntryPlaceholders<SourceVal>;
+                  readonly actual: [ExtractPlaceholders<TargetVal[P]>] extends [never]
+                    ? "(none)"
+                    : ExtractPlaceholders<TargetVal[P]>;
+                };
+              }
           : TargetVal[P];
       }
     : never;
 
 export type ExactTranslation<
   Source extends MessageDictionary,
-  Target extends LocaleMessages<Source>,
+  Target extends Readonly<Record<keyof Source, MessageValue>>,
 > = {
   readonly [K in keyof Source]: ExactValuePlaceholders<Source[K], Target[K]>;
 } & {
@@ -143,14 +148,15 @@ export interface LocaleBundle<
 
 /**
  * 约束英文词典满足中文词典推导出的精确键集与占位符集合：
- * 漏键、多键、少占位符、多占位符或占位符拼错都在类型检查阶段报错。
+ * 漏键、多键、少占位符、多占位符或占位符拼错都在类型检查阶段报错，
+ * 并在占位符不一致时直接暴露 `__placeholderMismatch`（expected / actual）。
  */
 export function defineTranslation<const Source extends MessageDictionary>(): <
-  const Target extends LocaleMessages<Source>,
+  const Target extends Readonly<Record<keyof Source, MessageValue>>,
 >(
   messages: Target & ExactTranslation<Source, Target>,
 ) => Target {
-  return <const Target extends LocaleMessages<Source>>(
+  return <const Target extends Readonly<Record<keyof Source, MessageValue>>>(
     messages: Target & ExactTranslation<Source, Target>,
   ): Target => messages;
 }

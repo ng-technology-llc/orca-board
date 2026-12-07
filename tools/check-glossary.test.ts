@@ -86,6 +86,8 @@ it("扫描范围边界：排除 docs/research/、tools/、测试文件与类型�
   expect(classifyScanTarget("packages/charters/worker.md")).toBe("markdown");
   expect(classifyScanTarget("packages/charters/roles/planner.yml")).toBe("yaml_template");
   expect(classifyScanTarget("packages/charters/worker.test.md")).toBeNull();
+  expect(classifyScanTarget("packages/charters/worker.spec.md")).toBe("markdown");
+  expect(classifyScanTarget("packages/contract/src/leak.spec.ts")).toBe("code");
   expect(classifyScanTarget(".github/ISSUE_TEMPLATE/bug.md")).toBe("markdown");
   expect(classifyScanTarget(".github/ISSUE_TEMPLATE/form.yml")).toBe("yaml_template");
   expect(classifyScanTarget(".github/pull_request_template.md")).toBe("markdown");

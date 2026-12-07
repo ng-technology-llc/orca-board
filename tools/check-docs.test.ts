@@ -137,3 +137,25 @@ it("拦下 AGENTS.md 与章程展开 @ 导入后超 150 行、失效导入与循
   );
   expect(codeExampleOk.ok).toBe(true);
 });
+
+it("拦下非 .md 章程超 150 行、packages/charters/ 下未登记后缀、*.spec.* 以及纯英文的中文指南", async () => {
+  const over200 = Array.from({ length: 160 }, (...args) => `rule_${String(args[1])}: ok`).join(
+    "\n",
+  );
+  const bad = await checkDocs(
+    createMemoryDocsSource({
+      ...VALID_DOCS_FIXTURE,
+      "docs/guide/en/setup.md": "# Setup\n\nRun install.\n",
+      "docs/guide/zh-CN/setup.md": "# Setup\n\nPure English pasted into zh-CN.\n",
+      "packages/charters/planner.yml": over200,
+      "packages/charters/run.sh": "#!/bin/sh\necho bad\n",
+      "packages/charters/worker.spec.md": "# Spec\n",
+    }),
+  );
+  expect(bad.ok).toBe(false);
+  const report = bad.violations.map((v) => v.message).join("\n");
+  expect(report).toContain("未包含中文正文");
+  expect(report).toContain("packages/charters/planner.yml 超过常读说明 150 行上限");
+  expect(report).toContain("未登记");
+  expect(report).toContain("*.test.");
+});

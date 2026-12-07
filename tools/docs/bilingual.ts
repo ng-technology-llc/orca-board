@@ -272,6 +272,13 @@ export async function checkBilingualGuides(
       continue;
     }
     checkEnglishDocHasNoChinese(enPath, enRaw, violations);
+    if (!HAN_CHAR_PATTERN.test(zhRaw)) {
+      violations.push({
+        file: zhPath,
+        line: 1,
+        message: `${zhPath} 未包含中文正文；请填写中文版使用指南，不要直接复制英文。`,
+      });
+    }
     compareHeadingStructure(enPath, enRaw, zhPath, zhRaw, violations);
   }
   return paired.length;

@@ -40,6 +40,12 @@ export function createSyntaxOnlyRepoEslint(): ESLint {
     overrideConfig: [
       tseslint.configs.disableTypeChecked,
       {
+        files: ["apps/**/*.{ts,tsx}", "packages/**/*.{ts,tsx}"],
+        rules: {
+          "orca/no-hardcoded-jsx-text": "off",
+        },
+      },
+      {
         files: ["apps/board/**/*.{ts,tsx}"],
         ...eslintReact.configs["disable-type-checked"],
       },
@@ -60,19 +66,22 @@ export async function lintRepoSnippetSyntaxOnly(
   );
 }
 
+export interface TypedJsxSampleInput {
+  readonly code: string;
+  readonly relativePath?: string;
+}
+
 async function runMinimalTypedLint(params: {
   readonly dir: string;
-  readonly targetDir: string;
-  readonly extension: "ts" | "tsx";
-  readonly samples: readonly string[];
+  readonly entries: readonly { readonly relativePath: string; readonly code: string }[];
   readonly compilerOptions: Readonly<Record<string, unknown>>;
   readonly include: readonly string[];
 }): Promise<readonly (readonly TypedJsxLintMessage[])[]> {
-  await mkdir(params.targetDir, { recursive: true });
   const filePaths: string[] = [];
-  for (const [idx, code] of params.samples.entries()) {
-    const samplePath = join(params.targetDir, `sample-${String(idx)}.${params.extension}`);
-    await writeFile(samplePath, code, "utf8");
+  for (const entry of params.entries) {
+    const samplePath = join(params.dir, entry.relativePath);
+    await mkdir(dirname(samplePath), { recursive: true });
+    await writeFile(samplePath, entry.code, "utf8");
     filePaths.push(samplePath);
   }
 
@@ -135,9 +144,10 @@ export async function lintMinimalTypedSamples(
   try {
     const results = await runMinimalTypedLint({
       dir,
-      targetDir: dir,
-      extension: "ts",
-      samples,
+      entries: samples.map((code, idx) => ({
+        relativePath: `sample-${String(idx)}.ts`,
+        code,
+      })),
       compilerOptions: { lib: ["ES5"] },
       include: ["sample-*.ts"],
     });
@@ -148,12 +158,12 @@ export async function lintMinimalTypedSamples(
 }
 
 /**
- * 加载仓库真实的 eslint.config.ts，在最小隔离目录中对 `apps/board/src/*.tsx`
+ * 加载仓库真实的 eslint.config.ts，在最小隔离目录中对指定 `.tsx` 文件
  * 启用完整类型检查（带仓库真实的 `packages/i18n/src/types.ts`），用于验证
- * `orca/no-hardcoded-jsx-text` 的 `LocalizedText` 类型区分与防伪造检查。
+ * `orca/no-hardcoded-jsx-text` 的 `LocalizedText` 类型区分、展开属性与防伪造检查。
  */
 export async function lintMinimalTypedJsxSamples(
-  samples: readonly string[],
+  samples: readonly (string | TypedJsxSampleInput)[],
 ): Promise<readonly (readonly TypedJsxLintMessage[])[]> {
   const dir = await mkdtemp(join(tmpdir(), "orca-eslint-jsx-"));
   try {
@@ -166,13 +176,24 @@ export async function lintMinimalTypedJsxSamples(
     await writeFile(i18nTypesTarget, i18nTypesSource, "utf8");
     await writeFile(join(dir, "jsx-env.d.ts"), MINIMAL_JSX_DECLARATIONS, "utf8");
 
+    const entries = samples.map((item, idx) =>
+      typeof item === "string"
+        ? { relativePath: `apps/board/src/sample-${String(idx)}.tsx`, code: item }
+        : {
+            relativePath:
+              item.relativePath ?? `apps/board/src/sample-${String(idx)}.tsx`,
+            code: item.code,
+          },
+    );
     return await runMinimalTypedLint({
       dir,
-      targetDir: join(dir, "apps", "board", "src"),
-      extension: "tsx",
-      samples,
+      entries,
       compilerOptions: { jsx: "preserve", lib: ["ES2022"] },
-      include: ["jsx-env.d.ts", "packages/i18n/src/types.ts", "apps/board/src/**/*.tsx"],
+      include: [
+        "jsx-env.d.ts",
+        "packages/i18n/src/types.ts",
+        ...entries.map((entry) => entry.relativePath),
+      ],
     });
   } finally {
     await rm(dir, { recursive: true, force: true });

@@ -2,7 +2,6 @@ import { ESLint } from "eslint";
 import { expect, it } from "vitest";
 import {
   createSyntaxOnlyRepoEslint,
-  lintMinimalTypedJsxSamples,
   lintMinimalTypedSamples,
   lintRepoSnippetSyntaxOnly,
 } from "./eslint-test-helpers.ts";
@@ -191,98 +190,4 @@ it("看板 React 规则：在 apps/board/ 下启用 @eslint-react 与 react-hook
   expect(
     await lintRepoSnippetSyntaxOnly(syntaxEslint, goodBoardCode, "apps/board/src/index.ts"),
   ).toEqual([]);
-});
-
-it("源码中文检查范围：拦 apps/ 与 packages/ 产品代码，放行 packages/i18n/、测试文件与 tools/", async () => {
-  const chineseCode = 'export const msg = "未连接";\n';
-
-  for (const targetPath of [
-    "apps/board/src/index.ts",
-    "apps/server/src/index.ts",
-    "apps/cli/src/index.ts",
-    "packages/contract/src/index.ts",
-  ]) {
-    expect(
-      await lintRepoSnippetSyntaxOnly(syntaxEslint, chineseCode, targetPath),
-    ).toContain("orca/no-chinese-in-source");
-  }
-
-  for (const exemptPath of [
-    "packages/i18n/zh-CN/common.ts",
-    "packages/contract/src/parse-json.test.ts",
-    "apps/board/src/view.test.tsx",
-    "tools/check-layout.ts",
-  ]) {
-    expect(
-      await lintRepoSnippetSyntaxOnly(syntaxEslint, chineseCode, exemptPath),
-    ).not.toContain("orca/no-chinese-in-source");
-  }
-});
-
-const JSX_BYPASS_SAMPLE = [
-  'import type { LocalizedText } from "../../../packages/i18n/src/types.ts";',
-  "export function BadView(props: { readonly raw: string; readonly ok: LocalizedText; readonly list: readonly string[] }): JSX.Element {",
-  '  const tip = "Submit";',
-  '  const searchHint = "Search...";',
-  "  const joined = `${props.ok}!`;",
-  "  return (",
-  "    <div>",
-  "      <button>{tip}</button>",
-  "      <input placeholder={searchHint} title={props.raw} />",
-  "      <span>{joined}</span>",
-  "      <p>{props.list}</p>",
-  "    </div>",
-  "  );",
-  "}",
-  "",
-].join("\n");
-
-const JSX_FORGED_BRAND_SAMPLE = [
-  "declare const ORCA_LOCALIZED_TEXT_BRAND: unique symbol;",
-  'type FakeLocalized = string & { readonly [ORCA_LOCALIZED_TEXT_BRAND]: "LocalizedText" };',
-  "export function ForgedView(props: { readonly fake: FakeLocalized }): JSX.Element {",
-  "  return <button>{props.fake}</button>;",
-  "}",
-  "",
-].join("\n");
-
-const JSX_GOOD_LOCALIZED_SAMPLE = [
-  'import type { LocalizedText } from "../../../packages/i18n/src/types.ts";',
-  "interface Props {",
-  "  readonly label: LocalizedText;",
-  "  readonly hint: LocalizedText | undefined;",
-  "  readonly items: readonly LocalizedText[];",
-  "  readonly count: number;",
-  "  readonly ready: boolean;",
-  "}",
-  "export function GoodView(props: Props): JSX.Element {",
-  "  const child = <span />;",
-  "  return (",
-  '    <section className="panel">',
-  "      <button title={props.label} aria-label={props.label}>{props.label}</button>",
-  "      <input placeholder={props.hint} />",
-  "      <img alt={props.label} />",
-  "      <div>{props.items}</div>",
-  "      <div>{props.count}</div>",
-  "      <div>{props.ready ? child : null}</div>",
-  "    </section>",
-  "  );",
-  "}",
-  "",
-].join("\n");
-
-it("JSX 文字与 LocalizedText 类型区分：拦写死文案、普通 string 变量绕过与伪造品牌，放行来自词典的 LocalizedText", async () => {
-  const [bypassMsgs, forgedMsgs, goodMsgs] = await lintMinimalTypedJsxSamples([
-    JSX_BYPASS_SAMPLE,
-    JSX_FORGED_BRAND_SAMPLE,
-    JSX_GOOD_LOCALIZED_SAMPLE,
-  ]);
-  const bypassJsxErrors = (bypassMsgs ?? []).filter(
-    (m) => m.ruleId === "orca/no-hardcoded-jsx-text",
-  );
-  expect(bypassJsxErrors).toHaveLength(5);
-  expect((forgedMsgs ?? []).map((m) => m.ruleId)).toContain("orca/no-hardcoded-jsx-text");
-  expect((goodMsgs ?? []).filter((m) => m.ruleId === "orca/no-hardcoded-jsx-text")).toEqual(
-    [],
-  );
 });

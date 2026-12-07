@@ -188,6 +188,26 @@ it("拦下子包 package.json 缺少 exports、暴露多入口、使用通配符
   expect(report).toContain("exports");
 });
 
+it("拦下非 *.test.* 的测试后缀（如 *.spec.*）与 packages/i18n/ 下未登记目录/文件", async () => {
+  const result = await checkLayout(
+    makeValidRepoFixture({
+      extraTrackedFiles: [
+        "packages/i18n/src/never-runs.spec.ts",
+        "packages/contract/src/leak.spec.ts",
+        "packages/i18n/stray.ts",
+        "packages/i18n/extra/foo.ts",
+      ],
+    }),
+  );
+  expect(result.ok).toBe(false);
+  const report = formatViolationReport(result.violations);
+  expect(report).toContain("packages/i18n/src/never-runs.spec.ts");
+  expect(report).toContain("packages/contract/src/leak.spec.ts");
+  expect(report).toContain("*.test.");
+  expect(report).toContain("packages/i18n/stray.ts");
+  expect(report).toContain("packages/i18n/extra/foo.ts");
+});
+
 it("GitTrackedFilesSchema 拒绝绝对路径和 .. 越界路径", () => {
   expect(() => GitTrackedFilesSchema.parse(["/etc/passwd"])).toThrow();
   expect(() => GitTrackedFilesSchema.parse(["../outside.ts"])).toThrow();

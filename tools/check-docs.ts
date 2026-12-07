@@ -6,6 +6,7 @@ import {
   readRepoTrackedFileText,
   runCliIfMain,
 } from "./check-shared.ts";
+import { checkDisallowedTestSuffixViolation } from "./layout-rules.ts";
 import {
   checkBilingualGuides,
   checkReadmePair,
@@ -34,20 +35,35 @@ export interface DocsCheckResult {
   readonly violations: readonly DocsViolation[];
 }
 
-function collectInstructionTargets(sortedFiles: readonly string[]): readonly string[] {
+const CHARTER_FILE_PATTERN = /\.(?:md|txt|ya?ml)$/u;
+
+function collectInstructionTargets(
+  sortedFiles: readonly string[],
+  violations: DocsViolation[],
+): readonly string[] {
   const targets: string[] = ["AGENTS.md"];
   if (sortedFiles.includes("CLAUDE.md")) {
     targets.push("CLAUDE.md");
   }
   for (const filePath of sortedFiles) {
-    if (
-      filePath.startsWith("packages/charters/") &&
-      filePath.endsWith(".md") &&
-      !filePath.split("/").includes("__tests__") &&
-      !/\.(?:test|spec)\.md$/u.test(filePath)
-    ) {
-      targets.push(filePath);
+    if (!filePath.startsWith("packages/charters/")) continue;
+    const suffixMsg = checkDisallowedTestSuffixViolation(filePath);
+    if (suffixMsg !== null) {
+      violations.push({ file: filePath, line: 1, message: suffixMsg });
+      continue;
     }
+    if (filePath === "packages/charters/package.json") continue;
+    if (/^packages\/charters\/src\/.+\.ts$/u.test(filePath)) continue;
+    if (/\.test\.[^/]+$/u.test(filePath)) continue;
+    if (CHARTER_FILE_PATTERN.test(filePath)) {
+      targets.push(filePath);
+      continue;
+    }
+    violations.push({
+      file: filePath,
+      line: 1,
+      message: `packages/charters/ 下出现未登记的章程文件后缀 "${filePath}"；章程源文件只允许 .md、.txt、.yml、.yaml（代码请放 packages/charters/src/*.ts，不许在章程目录放脚本或其他未登记格式，见 docs/adr/0008-role-charters.md）。`,
+    });
   }
   return targets;
 }
@@ -61,7 +77,7 @@ export async function checkDocs(source: DocsCheckSource): Promise<DocsCheckResul
   await checkReadmePair(source, violations);
   const pairedGuideCount = await checkBilingualGuides(sortedFiles, source, violations);
 
-  const instructionTargets = collectInstructionTargets(sortedFiles);
+  const instructionTargets = collectInstructionTargets(sortedFiles, violations);
   const instructionReports: ExpandedInstructionReport[] = [];
   for (const target of instructionTargets) {
     const report = await checkInstructionFileLimit(target, source, violations);

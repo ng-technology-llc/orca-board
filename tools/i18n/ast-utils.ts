@@ -116,11 +116,8 @@ export function formatPlaceholders(placeholders: readonly string[]): string {
 
 export function isProductSourceForKeyScan(filePath: string): boolean {
   if (filePath.startsWith("packages/i18n/")) return false;
-  if (filePath.split("/").includes("__tests__")) return false;
   if (!/^(?:apps|packages)\/.+\.(?:ts|tsx|js|jsx)$/u.test(filePath)) return false;
-  return !(
-    filePath.endsWith(".d.ts") || /\.(?:test|spec)\.(?:ts|tsx|js|jsx)$/u.test(filePath)
-  );
+  return !(filePath.endsWith(".d.ts") || /\.test\.(?:ts|tsx|js|jsx)$/u.test(filePath));
 }
 
 function collectFeatureImport(
@@ -148,24 +145,69 @@ function collectFeatureImport(
   }
 }
 
-function collectSpreadIdentifiers(
-  stmt: ts.VariableStatement,
+function validateIndexProperty(
+  file: string,
+  sourceFile: ts.SourceFile,
+  prop: ts.ObjectLiteralElementLike,
+  importedIdentifiers: ReadonlySet<string>,
   spreadIdentifiers: Set<string>,
+  violations: I18nViolation[],
+): void {
+  const line = getNodeLine(sourceFile, prop);
+  if (!ts.isSpreadAssignment(prop)) {
+    violations.push({
+      file,
+      line,
+      message: `${file} 只允许展开已导入的功能词典模块（...moduleMessages），禁止直接声明词条或属性；请将词条移到对应功能文件 <feature>.ts。`,
+    });
+    return;
+  }
+  if (!ts.isIdentifier(prop.expression)) {
+    violations.push({
+      file,
+      line,
+      message: `${file} 只允许展开已导入的功能词典模块标识符（...moduleMessages），禁止展开字面量或表达式。`,
+    });
+    return;
+  }
+  if (!importedIdentifiers.has(prop.expression.text)) {
+    violations.push({
+      file,
+      line,
+      message: `${file} 展开了非功能模块标识符 "${prop.expression.text}"；只允许展开从 "./<feature>.ts" 导入的词典模块。`,
+    });
+    return;
+  }
+  spreadIdentifiers.add(prop.expression.text);
+}
+
+function collectSpreadIdentifiers(
+  file: string,
+  sourceFile: ts.SourceFile,
+  stmt: ts.VariableStatement,
+  importedIdentifiers: ReadonlySet<string>,
+  spreadIdentifiers: Set<string>,
+  violations: I18nViolation[],
 ): void {
   for (const decl of stmt.declarationList.declarations) {
     if (decl.initializer === undefined) continue;
     const obj = unwrapDictionaryObject(decl.initializer);
     if (obj === null) continue;
     for (const prop of obj.properties) {
-      if (ts.isSpreadAssignment(prop) && ts.isIdentifier(prop.expression)) {
-        spreadIdentifiers.add(prop.expression.text);
-      }
+      validateIndexProperty(
+        file,
+        sourceFile,
+        prop,
+        importedIdentifiers,
+        spreadIdentifiers,
+        violations,
+      );
     }
   }
 }
 
 /**
- * 解析 `packages/i18n/<locale>/index.ts`，确认它导入并展开了全部功能模块。
+ * 解析 `packages/i18n/<locale>/index.ts`，确认它只通过 `...spread` 汇总已导入的功能模块。
  */
 export function parseIndexModule(file: string, content: string): ParsedIndexModule {
   const sourceFile = ts.createSourceFile(
@@ -183,12 +225,23 @@ export function parseIndexModule(file: string, content: string): ParsedIndexModu
   for (const stmt of sourceFile.statements) {
     if (ts.isImportDeclaration(stmt)) {
       collectFeatureImport(stmt, importedFeatures, featureToIdentifier);
-    } else if (isExportedVariableStatement(stmt)) {
-      collectSpreadIdentifiers(stmt, spreadIdentifiers);
+    }
+  }
+  const importedIdentifiers = new Set(featureToIdentifier.values());
+  for (const stmt of sourceFile.statements) {
+    if (isExportedVariableStatement(stmt)) {
+      collectSpreadIdentifiers(
+        file,
+        sourceFile,
+        stmt,
+        importedIdentifiers,
+        spreadIdentifiers,
+        violations,
+      );
     }
   }
 
-  if (spreadIdentifiers.size === 0) {
+  if (spreadIdentifiers.size === 0 && violations.length === 0) {
     violations.push({
       file,
       line: 1,
@@ -196,6 +249,40 @@ export function parseIndexModule(file: string, content: string): ParsedIndexModu
     });
   }
   return { importedFeatures, spreadIdentifiers, featureToIdentifier, violations };
+}
+
+const VALID_FEATURE_FILE = /^([a-z][a-z0-9_]*)\.ts$/u;
+
+export function extractLocaleFeatures(
+  sortedFiles: readonly string[],
+  prefix: string,
+  violations: I18nViolation[],
+): ReadonlyMap<string, string> {
+  const features = new Map<string, string>();
+  for (const filePath of sortedFiles) {
+    if (!filePath.startsWith(prefix)) continue;
+    const rel = filePath.slice(prefix.length);
+    if (rel === "index.ts") continue;
+    if (rel.includes("/")) {
+      violations.push({
+        file: filePath,
+        line: 1,
+        message: `${prefix} 下按功能平铺 .ts 文件，不建嵌套子目录；请移到 ${prefix}<feature>.ts。`,
+      });
+      continue;
+    }
+    const feature = VALID_FEATURE_FILE.exec(rel)?.[1];
+    if (feature === undefined) {
+      violations.push({
+        file: filePath,
+        line: 1,
+        message: `词典功能文件名 "${rel}" 不合法；请命名为小写字母/数字/下划线（如 "errors.ts"）。`,
+      });
+      continue;
+    }
+    features.set(feature, filePath);
+  }
+  return features;
 }
 
 function resolveScriptKind(file: string): ts.ScriptKind {

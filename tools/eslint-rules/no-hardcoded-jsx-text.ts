@@ -11,17 +11,19 @@ type MessageId =
   | "hardcodedJsxText"
   | "hardcodedJsxAttribute"
   | "unlocalizedJsxText"
-  | "unlocalizedJsxAttribute";
+  | "unlocalizedJsxAttribute"
+  | "unlocalizedJsxSpread";
 
 type RuleContext = Readonly<TSESLint.RuleContext<MessageId, []>>;
 
-const LOCALIZED_JSX_ATTRIBUTES = new Set<string>([
+const LOCALIZED_JSX_ATTRIBUTES: readonly string[] = [
   "placeholder",
   "title",
   "aria-label",
   "alt",
   "children",
-]);
+];
+const LOCALIZED_JSX_ATTRIBUTE_SET = new Set<string>(LOCALIZED_JSX_ATTRIBUTES);
 
 const BRAND_SYMBOL_PREFIX = "__@ORCA_LOCALIZED_TEXT_BRAND@";
 const OFFICIAL_BRAND_FILE_SUFFIX = "/packages/i18n/src/types.ts";
@@ -37,38 +39,28 @@ function isStringOrTemplateExpression(expr: TSESTree.Expression): boolean {
   return expr.type === AST_NODE_TYPES.TemplateLiteral;
 }
 
-function isOfficialBrandProperty(
-  prop: ts.Symbol,
-  checker: ts.TypeChecker,
-): boolean {
-  if (!String(prop.escapedName).startsWith(BRAND_SYMBOL_PREFIX)) {
-    return false;
-  }
+function isOfficialBrandProperty(prop: ts.Symbol, checker: ts.TypeChecker): boolean {
+  if (!String(prop.escapedName).startsWith(BRAND_SYMBOL_PREFIX)) return false;
   const propType = checker.getTypeOfSymbol(prop);
-  if (!propType.isStringLiteral() || propType.value !== "LocalizedText") {
-    return false;
-  }
+  if (!propType.isStringLiteral() || propType.value !== "LocalizedText") return false;
   const decl = prop.valueDeclaration ?? prop.declarations?.[0];
   const declFile = decl?.getSourceFile().fileName.replace(/\\/gu, "/");
   return declFile !== undefined && declFile.endsWith(OFFICIAL_BRAND_FILE_SUFFIX);
 }
 
-function isOfficialLocalizedTextBrand(
-  type: ts.Type,
-  checker: ts.TypeChecker,
-): boolean {
-  if (!type.isIntersection()) {
-    return false;
-  }
+function isOfficialLocalizedTextBrand(type: ts.Type, checker: ts.TypeChecker): boolean {
+  if (!type.isIntersection()) return false;
   const hasStringPart = type.types.some(
     (part) => (part.flags & ts.TypeFlags.StringLike) !== 0,
   );
-  if (!hasStringPart) {
-    return false;
-  }
+  if (!hasStringPart) return false;
   return checker
     .getPropertiesOfType(type)
     .some((prop) => isOfficialBrandProperty(prop, checker));
+}
+
+function isAnyOrUnknown(type: ts.Type): boolean {
+  return (type.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown)) !== 0;
 }
 
 function containsUnlocalizedStringType(
@@ -106,6 +98,72 @@ function containsUnlocalizedStringType(
   return false;
 }
 
+function isUnsafeSpreadValueType(type: ts.Type, checker: ts.TypeChecker): boolean {
+  return isAnyOrUnknown(type) || containsUnlocalizedStringType(type, checker, new Set());
+}
+
+interface SpreadCheckParams {
+  readonly context: RuleContext;
+  readonly node: TSESTree.JSXSpreadAttribute;
+  readonly tsNode: ts.Node;
+  readonly type: ts.Type;
+  readonly checker: ts.TypeChecker;
+  readonly seen: Set<ts.Type>;
+  readonly reportedAttrs: Set<string>;
+  readonly state: { reportedSpread: boolean };
+}
+
+function reportSpreadOnce(params: SpreadCheckParams): void {
+  if (params.state.reportedSpread) return;
+  params.state.reportedSpread = true;
+  params.context.report({ node: params.node, messageId: "unlocalizedJsxSpread" });
+}
+
+function checkSpreadNamedAttributes(params: SpreadCheckParams): void {
+  for (const attrName of LOCALIZED_JSX_ATTRIBUTES) {
+    if (params.reportedAttrs.has(attrName)) continue;
+    const prop = params.checker.getPropertyOfType(params.type, attrName);
+    if (prop === undefined) continue;
+    const propType = params.checker.getTypeOfSymbolAtLocation(prop, params.tsNode);
+    if (isUnsafeSpreadValueType(propType, params.checker)) {
+      params.reportedAttrs.add(attrName);
+      params.context.report({
+        node: params.node,
+        messageId: "unlocalizedJsxAttribute",
+        data: { attr: attrName },
+      });
+    }
+  }
+}
+
+function checkSpreadObjectType(params: SpreadCheckParams): void {
+  const { type, checker, seen } = params;
+  if (seen.has(type)) return;
+  seen.add(type);
+  if ((type.flags & (ts.TypeFlags.Null | ts.TypeFlags.Undefined | ts.TypeFlags.Never)) !== 0) {
+    return;
+  }
+  if (type.isUnion()) {
+    for (const member of type.types) checkSpreadObjectType({ ...params, type: member });
+    return;
+  }
+  if ((type.flags & ts.TypeFlags.TypeParameter) !== 0) {
+    const constraint = checker.getBaseConstraintOfType(type);
+    if (constraint !== undefined) checkSpreadObjectType({ ...params, type: constraint });
+    else reportSpreadOnce(params);
+    return;
+  }
+  const stringIndex = type.getStringIndexType();
+  if (
+    isAnyOrUnknown(type) ||
+    (stringIndex !== undefined && isUnsafeSpreadValueType(stringIndex, checker))
+  ) {
+    reportSpreadOnce(params);
+    return;
+  }
+  checkSpreadNamedAttributes(params);
+}
+
 type UnlocalizedCheck = (expr: TSESTree.Expression) => boolean;
 
 function reportJsxAttribute(
@@ -116,30 +174,16 @@ function reportJsxAttribute(
 ): void {
   if (value === null) return;
   if (value.type === AST_NODE_TYPES.Literal && typeof value.value === "string") {
-    context.report({
-      node: value,
-      messageId: "hardcodedJsxAttribute",
-      data: { attr: attrName },
-    });
+    context.report({ node: value, messageId: "hardcodedJsxAttribute", data: { attr: attrName } });
     return;
   }
   if (value.type !== AST_NODE_TYPES.JSXExpressionContainer) return;
   const expr = value.expression;
   if (expr.type === AST_NODE_TYPES.JSXEmptyExpression) return;
   if (isStringOrTemplateExpression(expr)) {
-    context.report({
-      node: expr,
-      messageId: "hardcodedJsxAttribute",
-      data: { attr: attrName },
-    });
-    return;
-  }
-  if (isUnlocalized(expr)) {
-    context.report({
-      node: expr,
-      messageId: "unlocalizedJsxAttribute",
-      data: { attr: attrName },
-    });
+    context.report({ node: expr, messageId: "hardcodedJsxAttribute", data: { attr: attrName } });
+  } else if (isUnlocalized(expr)) {
+    context.report({ node: expr, messageId: "unlocalizedJsxAttribute", data: { attr: attrName } });
   }
 }
 
@@ -150,7 +194,7 @@ export const noHardcodedJsxTextRule = createOrcaRule<[], MessageId>({
     defaultOptions: [],
     docs: {
       description:
-        "禁止在 JSX 正文与 placeholder/title/aria-label/alt 属性中写死文字或塞入非 LocalizedText 类型的字符串变量",
+        "禁止在 JSX 正文、属性及展开属性中写死文字或塞入非 LocalizedText 类型的字符串变量（要求启用 TypeScript 类型服务）",
     },
     schema: [],
     messages: {
@@ -162,13 +206,14 @@ export const noHardcodedJsxTextRule = createOrcaRule<[], MessageId>({
         "放进 JSX 界面的文字必须来自 @orca-board/i18n 词典（LocalizedText 类型），禁止先把普通 string 赋给变量或拼接后再塞进界面。请改为调用翻译函数或把参数类型改为 LocalizedText（见 docs/adr/0012-code-standards-layout-docs.md）。",
       unlocalizedJsxAttribute:
         "JSX 属性 {{attr}} 的值必须来自 @orca-board/i18n 词典（LocalizedText 类型），禁止传入普通 string 变量或拼接字符串。请改为调用翻译函数或把参数类型改为 LocalizedText（见 docs/adr/0012-code-standards-layout-docs.md）。",
+      unlocalizedJsxSpread:
+        "禁止在 JSX 中展开无法静态确认不含未翻译文字的对象（如 Record<string, string>、Record<string, unknown> 或未约束泛型）。请显式传入具名属性，并将界面文字属性类型限定为 @orca-board/i18n 的 LocalizedText（见 docs/adr/0012-code-standards-layout-docs.md）。",
     },
   },
   create(context) {
-    const parserServices = ESLintUtils.getParserServices(context, true);
-    const checker = parserServices.program?.getTypeChecker() ?? null;
+    const parserServices = ESLintUtils.getParserServices(context);
+    const checker = parserServices.program.getTypeChecker();
     const isUnlocalized: UnlocalizedCheck = (expr) => {
-      if (checker === null) return false;
       const tsNode = parserServices.esTreeNodeToTSNodeMap.get(expr);
       return containsUnlocalizedStringType(
         checker.getTypeAtLocation(tsNode),
@@ -185,9 +230,22 @@ export const noHardcodedJsxTextRule = createOrcaRule<[], MessageId>({
       },
       JSXAttribute(node) {
         const attrName = getJsxAttributeName(node);
-        if (attrName !== null && LOCALIZED_JSX_ATTRIBUTES.has(attrName)) {
+        if (attrName !== null && LOCALIZED_JSX_ATTRIBUTE_SET.has(attrName)) {
           reportJsxAttribute(context, attrName, node.value, isUnlocalized);
         }
+      },
+      JSXSpreadAttribute(node) {
+        const tsNode = parserServices.esTreeNodeToTSNodeMap.get(node.argument);
+        checkSpreadObjectType({
+          context,
+          node,
+          tsNode,
+          type: checker.getTypeAtLocation(tsNode),
+          checker,
+          seen: new Set<ts.Type>(),
+          reportedAttrs: new Set<string>(),
+          state: { reportedSpread: false },
+        });
       },
       JSXExpressionContainer(node) {
         const parentType = node.parent.type;
