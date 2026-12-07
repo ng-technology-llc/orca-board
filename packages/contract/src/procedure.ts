@@ -7,7 +7,7 @@ import {
   type HTTPPath,
 } from "@orpc/contract";
 import { z } from "zod";
-import { COMMON_ERRORS, ErrorCodeSchema } from "./errors.ts";
+import { AllErrorCodeSchema, COMMON_ERRORS } from "./errors.ts";
 import { IdentityKindSchema, type IdentityKind } from "./vocabulary.ts";
 
 export const BearerAccessSchema = z.strictObject({
@@ -193,10 +193,10 @@ function validateProcedureErrors(
   for (const [code, item] of Object.entries(errorMap).sort(([a], [b]) =>
     a < b ? -1 : a > b ? 1 : 0,
   )) {
-    if (!ErrorCodeSchema.safeParse(code).success) {
+    if (!AllErrorCodeSchema.safeParse(code).success) {
       violations.push({
         procedure: keyPath,
-        message: `Procedure "${keyPath}" declares unregistered error code "${code}"; register it in ERROR_CODES and ERROR_MESSAGE_I18N_KEYS`,
+        message: `Procedure "${keyPath}" declares unregistered error code "${code}"; register it in ALL_ERROR_CODES and ALL_ERROR_MESSAGE_I18N_KEYS`,
       });
       continue;
     }
@@ -219,11 +219,18 @@ function validateProcedureErrors(
 function validateProcedureRateLimit(
   keyPath: string,
   meta: unknown,
+  accessAuth: "bearer" | "one_time_code" | null,
   errorMap: unknown,
   violations: ContractMetadataViolation[],
 ): void {
   const rawRateLimit = readRecordProperty(meta, "rateLimit");
   if (rawRateLimit === undefined) {
+    if (accessAuth === "one_time_code") {
+      violations.push({
+        procedure: keyPath,
+        message: `Procedure "${keyPath}" uses auth="one_time_code" and must declare rateLimit metadata and RATE_LIMITED error (ADR 0014)`,
+      });
+    }
     return;
   }
   const parsedRateLimit = ProcedureRateLimitSchema.safeParse(rawRateLimit);
@@ -245,6 +252,7 @@ function validateProcedureRateLimit(
 function validateSingleProcedure(
   entry: ContractProcedureEntry,
   violations: ContractMetadataViolation[],
+  unauthenticatedProcedures: string[],
 ): void {
   const def = entry.procedure["~orpc"];
   const meta: unknown = def.meta;
@@ -256,6 +264,8 @@ function validateSingleProcedure(
       procedure: entry.keyPath,
       message: `Procedure "${entry.keyPath}" is missing valid access metadata; declare access via defineProcedure({ access, cli })`,
     });
+  } else if (parsedAccess.data.auth !== "bearer") {
+    unauthenticatedProcedures.push(entry.keyPath);
   }
   const parsedCli = ProcedureCliSchema.safeParse(
     readRecordProperty(meta, "cli"),
@@ -268,9 +278,7 @@ function validateSingleProcedure(
   } else if (parsedCli.data.exposeToAiCli && parsedAccess.success) {
     const allowsAi =
       parsedAccess.data.auth === "bearer" &&
-      parsedAccess.data.allowedIdentities.some(
-        (id) => id === "role" || id === "standalone_agent",
-      );
+      parsedAccess.data.allowedIdentities.some((id) => id === "role" || id === "standalone_agent");
     if (!allowsAi) {
       violations.push({
         procedure: entry.keyPath,
@@ -286,15 +294,23 @@ function validateSingleProcedure(
   }
   const errorMap: unknown = def.errorMap;
   validateProcedureErrors(entry.keyPath, errorMap, violations);
-  validateProcedureRateLimit(entry.keyPath, meta, errorMap, violations);
+  const accessAuth = parsedAccess.success ? parsedAccess.data.auth : null;
+  validateProcedureRateLimit(entry.keyPath, meta, accessAuth, errorMap, violations);
 }
 
 export function validateContractMetadata(
   router: AnyContractRouter,
 ): readonly ContractMetadataViolation[] {
   const violations: ContractMetadataViolation[] = [];
+  const unauthenticatedProcedures: string[] = [];
   for (const entry of listContractProcedures(router)) {
-    validateSingleProcedure(entry, violations);
+    validateSingleProcedure(entry, violations, unauthenticatedProcedures);
+  }
+  if (unauthenticatedProcedures.length > 1) {
+    violations.push({
+      procedure: unauthenticatedProcedures.join(", "),
+      message: `Contract router declares ${String(unauthenticatedProcedures.length)} unauthenticated procedures (${unauthenticatedProcedures.join(", ")}); ADR 0014 allows at most one unauthenticated exchange endpoint`,
+    });
   }
   return violations;
 }

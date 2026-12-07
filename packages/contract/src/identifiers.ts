@@ -18,7 +18,8 @@ const LOCAL_PROJECT_ID_PATTERN =
 const ONE_TIME_CODE_PATTERN = /^[A-Za-z0-9_-]+$/u;
 const BEARER_TOKEN_PATTERN = /^[A-Za-z0-9._~+/-]+$/u;
 const DEVICE_ID_PATTERN = /^dev:[A-Za-z0-9][A-Za-z0-9_-]{7,63}$/u;
-const DEVICE_NAME_PATTERN = /^\S(?:[^\r\n\t]*\S)?$/u;
+const DEVICE_NAME_PATTERN =
+  /^[^\s\p{Cc}\p{Cf}\p{Zl}\p{Zp}](?:[^\r\n\t\p{Cc}\p{Cf}\p{Zl}\p{Zp}]*[^\s\p{Cc}\p{Cf}\p{Zl}\p{Zp}])?$/u;
 const PAIRING_SHORT_CODE_PATTERN = /^[0-9A-HJKMNP-TV-Z]{8}$/u;
 
 /**

@@ -48,7 +48,7 @@ export const listAgentsProcedure = defineProcedure({
   path: "/agents",
   summary: "List all agents grouped by project",
   description:
-    "Returns active or recently errored agents managed by herdr-core grouped by non-empty projects (remote_repo projects merge same normalized origin across machines; local projects are separated by machine and hashed path). Results are scoped by caller identity: owner sees all projects, machineLabel, and activity; role sees only its bound projectId with machineLabel=null; standalone_agent sees only its own agentId with machineLabel=null.",
+    "Returns active or recently errored agents managed by herdr-core grouped by non-empty projects (remote_repo projects merge same normalized origin across machines; local projects are separated by machine and hashed path). Remote agents on an unreachable machine keep their last known status with machineReachable=false (omitted or true means reachable; local host m1 cannot be unreachable). Results are scoped by caller identity: owner sees all projects, machineLabel, and activity; role sees only its bound projectId with machineLabel=null; standalone_agent sees only its own agentId with machineLabel=null.",
   tags: ["agents"],
   access: {
     auth: "bearer",
@@ -109,14 +109,18 @@ export const exchangeCodeProcedure = defineProcedure({
   path: "/auth/exchange",
   summary: "Exchange a one-time code for an owner bearer credential",
   description:
-    "Consumes a short-lived one-time code issued by POST /auth/one-time-code and returns a bearer token bound strictly to the owner identity.",
+    "Segment 1 unauthenticated exchange endpoint (replaced by POST /pairing/exchange when #68 merges segment2Contract into contract so only one exchange endpoint exists). Globally rate-limited to 1 request per second (429 RATE_LIMITED) without invalidating the active code on wrong guesses. Consumes a short-lived one-time code issued by POST /auth/one-time-code and returns a bearer token bound strictly to the owner identity.",
   tags: ["auth"],
   access: {
     auth: "one_time_code",
   },
   cli: { exposeToAiCli: false },
+  rateLimit: PAIRING_EXCHANGE_RATE_LIMIT,
 })
-  .errors(INVALID_ONE_TIME_CODE_ERROR)
+  .errors({
+    ...INVALID_ONE_TIME_CODE_ERROR,
+    ...RATE_LIMITED_ERROR,
+  })
   .input(ExchangeCodeInputSchema)
   .output(ExchangeCodeOutputSchema);
 
@@ -142,7 +146,7 @@ export const exchangePairingProcedure = defineProcedure({
   summary:
     "Exchange a pairing code or short code for a device bearer credential",
   description:
-    "Unauthenticated pairing exchange endpoint (alongside Segment 1 POST /auth/exchange and the static board shell assets index_html/manifest/icons/service_worker carrying no business data, the only surface accessible without a bearer credential; loopback source addresses and proxy identity headers are never trusted). Globally rate-limited to 1 request per second (429 RATE_LIMITED) without invalidating the active pairing session on wrong guesses. Consumes either the one_time_code or canonical 8-character Crockford Base32 short_code and returns a non-expiring 256-bit owner device bearer token (expiresAt: null) and device summary.",
+    "The sole unauthenticated API endpoint in Segment 2 (replaces Segment 1 POST /auth/exchange when #68 merges segment2Contract into contract; shared by orca pair, orca open, and the board). Alongside static board shell assets (index_html/manifest/icons/service_worker/scripts/styles/fonts carrying no business data), no other route may bypass bearer auth; loopback source addresses and proxy identity headers are never trusted. Globally rate-limited to 1 request per second (429 RATE_LIMITED) without invalidating the active pairing session on wrong guesses. Consumes either one_time_code or canonical 8-character Crockford Base32 short_code and returns a non-expiring 256-bit owner device bearer token (expiresAt: null) and device summary.",
   tags: ["pairing"],
   access: {
     auth: "one_time_code",
@@ -188,6 +192,12 @@ export const revokeDeviceProcedure = defineProcedure({
   .input(RevokeDeviceInputSchema)
   .output(RevokeDeviceOutputSchema);
 
+/**
+ * Active Segment 1 contract router implemented by #55 (`apps/server`) and
+ * #56 (`apps/cli`). Segment 2 pairing and device procedures are exported
+ * separately via `segment2Contract` and will be merged into `contract` by #68
+ * (replacing `auth.createOneTimeCode` and `auth.exchangeCode`).
+ */
 export const contract = {
   agents: {
     list: listAgentsProcedure,
@@ -200,6 +210,20 @@ export const contract = {
     createOneTimeCode: createOneTimeCodeProcedure,
     exchangeCode: exchangeCodeProcedure,
   },
+} as const;
+
+export type Contract = typeof contract;
+export type ContractInputs = InferContractRouterInputs<Contract>;
+export type ContractOutputs = InferContractRouterOutputs<Contract>;
+
+export const CONTRACT_VERSION = computeContractVersion(contract);
+
+/**
+ * Segment 2 pairing and device management sub-contract (ADR 0014).
+ * Merged into `contract` by #68 while retiring Segment 1 `auth.*` so
+ * `pairing.exchange` remains the sole unauthenticated exchange endpoint.
+ */
+export const segment2Contract = {
   pairing: {
     create: createPairingProcedure,
     exchange: exchangePairingProcedure,
@@ -210,11 +234,11 @@ export const contract = {
   },
 } as const;
 
-export type Contract = typeof contract;
-export type ContractInputs = InferContractRouterInputs<Contract>;
-export type ContractOutputs = InferContractRouterOutputs<Contract>;
+export type Segment2Contract = typeof segment2Contract;
+export type Segment2ContractInputs = InferContractRouterInputs<Segment2Contract>;
+export type Segment2ContractOutputs = InferContractRouterOutputs<Segment2Contract>;
 
-export const CONTRACT_VERSION = computeContractVersion(contract);
+export const SEGMENT2_CONTRACT_VERSION = computeContractVersion(segment2Contract);
 
 export const CONTRACT_COMMON_SCHEMAS = {
   OwnerIdentity: { schema: OwnerIdentitySchema },
@@ -234,6 +258,9 @@ export const CONTRACT_COMMON_SCHEMAS = {
   CreateOneTimeCodeOutput: { schema: CreateOneTimeCodeOutputSchema },
   ExchangeCodeInput: { schema: ExchangeCodeInputSchema },
   ExchangeCodeOutput: { schema: ExchangeCodeOutputSchema },
+} as const;
+
+export const SEGMENT2_COMMON_SCHEMAS = {
   DeviceSummary: { schema: DeviceSummarySchema },
   CreatePairingInput: { schema: CreatePairingInputSchema },
   CreatePairingOutput: { schema: CreatePairingOutputSchema },

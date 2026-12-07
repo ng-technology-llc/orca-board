@@ -31,26 +31,29 @@ export const PAIRING_EXCHANGE_RATE_LIMIT = {
 
 /**
  * Exhaustive list of static board shell asset categories that may be served
- * without a bearer credential (ADR 0014). None may contain business data.
+ * without a bearer credential (ADR 0014). Includes Vite-built static JS/CSS
+ * and font bundles referenced by `index.html`; none may contain business data.
  */
 export const PUBLIC_BOARD_SHELL_ASSETS = [
   "index_html",
   "manifest",
   "icons",
   "service_worker",
+  "scripts",
+  "styles",
+  "fonts",
 ] as const;
 
 export const PublicBoardShellAssetSchema = z.enum(PUBLIC_BOARD_SHELL_ASSETS);
 export type PublicBoardShellAsset = z.infer<typeof PublicBoardShellAssetSchema>;
 
 /**
- * Exhaustive list of API procedures that do not require a bearer credential.
- * Every other procedure in the contract requires bearer authentication.
+ * Exhaustive list of Segment 2 API procedures that do not require a bearer
+ * credential (ADR 0014): `pairing.exchange` is the sole unauthenticated API
+ * endpoint (shared by `orca pair`, `orca open`, and the board once #68 merges
+ * `segment2Contract` into `contract` and retires Segment 1 `auth.*`).
  */
-export const UNAUTHENTICATED_API_PROCEDURES = [
-  "auth.exchangeCode",
-  "pairing.exchange",
-] as const;
+export const UNAUTHENTICATED_API_PROCEDURES = ["pairing.exchange"] as const;
 
 /**
  * Contract-level declaration of the complete unauthenticated surface (ADR 0014):

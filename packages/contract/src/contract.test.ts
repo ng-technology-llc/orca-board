@@ -6,7 +6,8 @@ import { z } from "zod";
 import {
   AGENT_PROVIDERS,
   AGENT_STATUSES,
-  AI_HINT_CODES,
+  ALL_AI_HINT_CODES,
+  ALL_ERROR_CODES,
   ERROR_CODES,
   EVENT_KINDS,
   GLOSSARY_TERMS,
@@ -15,7 +16,9 @@ import {
   PROJECT_KINDS,
   PUBLIC_BOARD_SHELL_ASSETS,
   ProcedureAccessSchema,
+  RATE_LIMITED_ERROR,
   ROLE_KINDS,
+  SEGMENT2_CONTRACT_VERSION,
   UNAUTHENTICATED_SURFACE_POLICY,
   WAITING_KINDS,
   WORK_GROUP_ROLE_KINDS,
@@ -23,6 +26,7 @@ import {
   contract,
   defineProcedure,
   listContractProcedures,
+  segment2Contract,
   validateContractMetadata,
   type AnyContractRouter,
 } from "./index.ts";
@@ -141,60 +145,120 @@ const INVALID_CONTRACT_CASES: readonly {
     },
     expected: "invalid rateLimit metadata",
   },
+  {
+    router: {
+      unthrottledExchange: defineProcedure({
+        method: "POST",
+        path: "/unthrottled-exchange",
+        summary: "Unthrottled exchange",
+        description: "Missing rateLimit on one_time_code endpoint",
+        tags: ["auth"],
+        access: { auth: "one_time_code" },
+        cli: { exposeToAiCli: false },
+      }).output(z.strictObject({})),
+    },
+    expected: "one_time_code",
+  },
+  {
+    router: {
+      exchangeOne: defineProcedure({
+        method: "POST",
+        path: "/exchange-one",
+        summary: "Exchange one",
+        description: "First exchange endpoint",
+        tags: ["auth"],
+        access: { auth: "one_time_code" },
+        cli: { exposeToAiCli: false },
+        rateLimit: PAIRING_EXCHANGE_RATE_LIMIT,
+      })
+        .errors(RATE_LIMITED_ERROR)
+        .output(z.strictObject({})),
+      exchangeTwo: defineProcedure({
+        method: "POST",
+        path: "/exchange-two",
+        summary: "Exchange two",
+        description: "Second unauthenticated exchange endpoint",
+        tags: ["pairing"],
+        access: { auth: "one_time_code" },
+        cli: { exposeToAiCli: false },
+        rateLimit: PAIRING_EXCHANGE_RATE_LIMIT,
+      })
+        .errors(RATE_LIMITED_ERROR)
+        .output(z.strictObject({})),
+    },
+    expected: "at most one",
+  },
 ];
 
-describe("contract structure, access, cli, and error metadata", () => {
-  it("exposes all Segment 1 and Segment 2 procedures with valid access, cli, rateLimit, route, and 4-field errors", () => {
+describe("Segment 1 contract structure and compatibility", () => {
+  it("keeps Segment 1 main contract at 5 procedures with rate-limited exchangeCode for #55/#56 compatibility", () => {
     const entries = listContractProcedures(contract);
     expect(entries.map((e) => e.keyPath)).toEqual([
       "agents.list",
       "agents.markRead",
       "auth.createOneTimeCode",
       "auth.exchangeCode",
-      "devices.list",
-      "devices.revoke",
       "events.subscribe",
-      "pairing.create",
-      "pairing.exchange",
     ]);
     expect(validateContractMetadata(contract)).toEqual([]);
     expect(contract.agents.list["~orpc"].meta.cli).toEqual({ exposeToAiCli: true });
     expect(contract.agents.markRead["~orpc"].meta.cli).toEqual({ exposeToAiCli: false });
     expect(contract.auth.createOneTimeCode["~orpc"].meta.cli).toEqual({ exposeToAiCli: false });
     expect(contract.auth.exchangeCode["~orpc"].meta.cli).toEqual({ exposeToAiCli: false });
+    expect(contract.auth.exchangeCode["~orpc"].meta.rateLimit).toEqual(PAIRING_EXCHANGE_RATE_LIMIT);
     expect(contract.events.subscribe["~orpc"].meta.cli).toEqual({ exposeToAiCli: false });
-    expect(contract.pairing.create["~orpc"].meta.access).toEqual({
-      auth: "bearer",
-      allowedIdentities: ["owner"],
-    });
-    expect(contract.pairing.create["~orpc"].meta.cli).toEqual({ exposeToAiCli: false });
-    expect(contract.pairing.exchange["~orpc"].meta.access).toEqual({ auth: "one_time_code" });
-    expect(contract.pairing.exchange["~orpc"].meta.cli).toEqual({ exposeToAiCli: false });
-    expect(contract.pairing.exchange["~orpc"].meta.rateLimit).toEqual(PAIRING_EXCHANGE_RATE_LIMIT);
-    expect(contract.devices.list["~orpc"].meta.access).toEqual({
-      auth: "bearer",
-      allowedIdentities: ["owner"],
-    });
-    expect(contract.devices.list["~orpc"].meta.cli).toEqual({ exposeToAiCli: false });
-    expect(contract.devices.revoke["~orpc"].meta.access).toEqual({
-      auth: "bearer",
-      allowedIdentities: ["owner"],
-    });
-    expect(contract.devices.revoke["~orpc"].meta.cli).toEqual({ exposeToAiCli: false });
+    expect(ERROR_CODES).toHaveLength(8);
   });
+});
 
-  it("restricts unauthenticated API procedures strictly to exchange endpoints and blocks invalid metadata", () => {
-    const unauthenticatedPaths = listContractProcedures(contract)
+describe("Segment 2 sub-contract and metadata validation", () => {
+  it("exports Segment 2 sub-contract separately and validates full replacement of auth.* with pairing.*", () => {
+    expect(listContractProcedures(segment2Contract).map((e) => e.keyPath)).toEqual([
+      "devices.list",
+      "devices.revoke",
+      "pairing.create",
+      "pairing.exchange",
+    ]);
+    expect(SEGMENT2_CONTRACT_VERSION).toMatch(/^v1-[0-9a-f]{16}$/u);
+    expect(validateContractMetadata(segment2Contract)).toEqual([]);
+    expect(segment2Contract.pairing.create["~orpc"].meta).toEqual({
+      access: { auth: "bearer", allowedIdentities: ["owner"] },
+      cli: { exposeToAiCli: false },
+    });
+    expect(segment2Contract.pairing.exchange["~orpc"].meta).toEqual({
+      access: { auth: "one_time_code" },
+      cli: { exposeToAiCli: false },
+      rateLimit: PAIRING_EXCHANGE_RATE_LIMIT,
+    });
+    expect(segment2Contract.devices.list["~orpc"].meta).toEqual({
+      access: { auth: "bearer", allowedIdentities: ["owner"] },
+      cli: { exposeToAiCli: false },
+    });
+    expect(segment2Contract.devices.revoke["~orpc"].meta).toEqual({
+      access: { auth: "bearer", allowedIdentities: ["owner"] },
+      cli: { exposeToAiCli: false },
+    });
+
+    const targetSegment2Router = {
+      agents: contract.agents,
+      events: contract.events,
+      ...segment2Contract,
+    };
+    expect(validateContractMetadata(targetSegment2Router)).toEqual([]);
+    const unauthenticatedPaths = listContractProcedures(targetSegment2Router)
       .filter((entry) => {
-        const meta = z
-          .object({ access: ProcedureAccessSchema })
-          .parse(entry.procedure["~orpc"].meta);
+        const meta = z.object({ access: ProcedureAccessSchema }).parse(entry.procedure["~orpc"].meta);
         return meta.access.auth !== "bearer";
       })
       .map((entry) => entry.keyPath);
-    expect(unauthenticatedPaths).toEqual([
-      ...UNAUTHENTICATED_SURFACE_POLICY.exchangeProcedures,
-    ]);
+    expect(unauthenticatedPaths).toEqual([...UNAUTHENTICATED_SURFACE_POLICY.exchangeProcedures]);
+  });
+
+  it("blocks duplicate unauthenticated exchange endpoints, unthrottled one_time_code, and invalid metadata", () => {
+    const naiveMergedRouter = { ...contract, ...segment2Contract };
+    expect(
+      validateContractMetadata(naiveMergedRouter).some((v) => v.message.includes("at most one")),
+    ).toBe(true);
     for (const entry of INVALID_CONTRACT_CASES) {
       const violations = validateContractMetadata(entry.router);
       expect(violations.some((v) => v.message.includes(entry.expected))).toBe(true);
@@ -236,8 +300,8 @@ describe("GLOSSARY.md alignment", () => {
       ...EVENT_KINDS,
       ...PROJECT_KINDS,
       ...PUBLIC_BOARD_SHELL_ASSETS,
-      ...ERROR_CODES,
-      ...AI_HINT_CODES,
+      ...ALL_ERROR_CODES,
+      ...ALL_AI_HINT_CODES,
     ].map((token) => token.toLowerCase());
 
     for (const token of allContractTokens) {
