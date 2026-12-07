@@ -32,20 +32,23 @@ const OWNER_AGENT: AgentSummary = {
 
 const ROLE_AGENT: AgentSummary = { ...OWNER_AGENT, machineLabel: null };
 
-interface FakeBackendContext {
+export interface FakeBackendContext {
   readonly authHeader: string | undefined;
   readonly versionHeader: string | undefined;
+}
+
+interface FakeBackendRequestRecord {
+  readonly method: string;
+  readonly url: string;
+  readonly authorization: string | undefined;
+  readonly contractVersion: string | undefined;
 }
 
 export interface FakeBackendHandle {
   readonly baseUrl: string;
   readonly apiBaseUrl: string;
-  readonly requests: Array<{
-    readonly method: string;
-    readonly url: string;
-    readonly authorization: string | undefined;
-    readonly contractVersion: string | undefined;
-  }>;
+  readonly port: number;
+  readonly requests: FakeBackendRequestRecord[];
   readonly close: () => Promise<void>;
 }
 
@@ -79,7 +82,7 @@ function buildListOutput(agent: AgentSummary): ListAgentsOutput {
 
 const os = implement(contract).$context<FakeBackendContext>();
 
-function assertMatchingVersion(
+export function assertMatchingVersion(
   versionHeader: string | undefined,
   serverVersion: string,
   mismatchFactory: (input: {
@@ -103,6 +106,42 @@ function assertMatchingVersion(
         retryable: false,
         aiHint: "restart_cli",
       },
+    });
+  }
+}
+
+export function assertOwnerAuth(
+  authHeader: string | undefined,
+  procedure: string,
+  errors: {
+    readonly FORBIDDEN: (input: {
+      readonly data: {
+        readonly params: { readonly identity: "role"; readonly procedure: string };
+        readonly retryable: false;
+        readonly aiHint: "request_owner_action";
+      };
+    }) => Error;
+    readonly UNAUTHORIZED: (input: {
+      readonly data: {
+        readonly params: Record<string, never>;
+        readonly retryable: false;
+        readonly aiHint: "check_credentials";
+      };
+    }) => Error;
+  },
+): void {
+  if (authHeader === `Bearer ${TEST_ROLE_TOKEN}`) {
+    throw errors.FORBIDDEN({
+      data: {
+        params: { identity: "role", procedure },
+        retryable: false,
+        aiHint: "request_owner_action",
+      },
+    });
+  }
+  if (authHeader !== `Bearer ${TEST_OWNER_TOKEN}`) {
+    throw errors.UNAUTHORIZED({
+      data: { params: {}, retryable: false, aiHint: "check_credentials" },
     });
   }
 }
@@ -142,20 +181,7 @@ function createFakeAuthHandlers(serverVersion: string) {
         serverVersion,
         errors.CONTRACT_VERSION_MISMATCH,
       );
-      if (context.authHeader === `Bearer ${TEST_ROLE_TOKEN}`) {
-        throw errors.FORBIDDEN({
-          data: {
-            params: { identity: "role", procedure: "auth.createOneTimeCode" },
-            retryable: false,
-            aiHint: "request_owner_action",
-          },
-        });
-      }
-      if (context.authHeader !== `Bearer ${TEST_OWNER_TOKEN}`) {
-        throw errors.UNAUTHORIZED({
-          data: { params: {}, retryable: false, aiHint: "check_credentials" },
-        });
-      }
+      assertOwnerAuth(context.authHeader, "auth.createOneTimeCode", errors);
       return {
         code: TEST_ONE_TIME_CODE,
         expiresAt: "2026-12-06T12:02:00Z",
@@ -190,13 +216,10 @@ function createFakeRouter(serverVersion: string) {
   });
 }
 
-export async function startFakeContractBackend(
-  options?: FakeBackendOptions,
+export async function startOpenApiHttpServer(
+  handler: OpenAPIHandler<FakeBackendContext>,
 ): Promise<FakeBackendHandle> {
-  const serverVersion = options?.serverContractVersion ?? CONTRACT_VERSION;
-  const handler = new OpenAPIHandler(createFakeRouter(serverVersion));
-  const requests: FakeBackendHandle["requests"] = [];
-
+  const requests: FakeBackendRequestRecord[] = [];
   const server = createServer((req: IncomingMessage, res: ServerResponse) => {
     const authHeader = readSingleHeader(req, AUTHORIZATION_HEADER);
     const versionHeader = readSingleHeader(req, CONTRACT_VERSION_HEADER);
@@ -239,6 +262,7 @@ export async function startFakeContractBackend(
   return {
     baseUrl,
     apiBaseUrl: `${baseUrl}/api`,
+    port: tcpAddr.port,
     requests,
     close: () =>
       new Promise<void>((resolveClose, rejectClose) => {
@@ -251,4 +275,13 @@ export async function startFakeContractBackend(
         });
       }),
   };
+}
+
+export async function startFakeContractBackend(
+  options?: FakeBackendOptions,
+): Promise<FakeBackendHandle> {
+  const serverVersion = options?.serverContractVersion ?? CONTRACT_VERSION;
+  return startOpenApiHttpServer(
+    new OpenAPIHandler(createFakeRouter(serverVersion)),
+  );
 }

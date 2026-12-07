@@ -1,11 +1,9 @@
 import {
-  AI_HINT_I18N_KEYS,
-  ERROR_MESSAGE_I18N_KEYS,
-  type AiHintCode,
-  type AiHintI18nKey,
-  type ApiError,
-  type ErrorCode,
-  type ErrorMessageI18nKey,
+  ALL_AI_HINT_I18N_KEYS,
+  ALL_ERROR_MESSAGE_I18N_KEYS,
+  type AllAiHintCode,
+  type AllApiError,
+  type AllErrorCode,
   type ErrorParams,
 } from "@orca-board/contract";
 import {
@@ -20,6 +18,7 @@ export const CLI_DETAIL_I18N_KEYS = {
   USAGE_HEADER: "cli.help.usage_header",
   COMMANDS_HEADING: "cli.help.commands_heading",
   BUILTIN_COMMANDS_HEADING: "cli.help.builtin_commands_heading",
+  SUBCOMMANDS_HEADING: "cli.help.subcommands_heading",
   GLOBAL_OPTIONS_HEADING: "cli.help.global_options_heading",
   OPTIONS_HEADING: "cli.help.options_heading",
   ENDPOINT: "cli.help.endpoint",
@@ -34,6 +33,8 @@ export const CLI_DETAIL_I18N_KEYS = {
   OPTION_PORT: "cli.help.option_port",
   OPTION_SERVICE_NAME: "cli.help.option_service_name",
   OPTION_TIMEOUT_MS: "cli.help.option_timeout_ms",
+  OPTION_DEVICE_NAME: "cli.help.option_device_name",
+  OPTION_DEVICE_ID: "cli.help.option_device_id",
   OPTION_INPUT_JSON: "cli.help.option_input_json",
   OPTION_HELP: "cli.help.option_help",
   OPTION_COMMAND_HELP: "cli.help.option_command_help",
@@ -41,6 +42,12 @@ export const CLI_DETAIL_I18N_KEYS = {
   COMMAND_OPEN_SUMMARY: "cli.help.command.open",
   COMMAND_SERVE_SUMMARY: "cli.help.command.serve",
   COMMAND_SERVICE_SUMMARY: "cli.help.command.service",
+  COMMAND_PAIR_SUMMARY: "cli.help.command.pair",
+  COMMAND_DEVICE_SUMMARY: "cli.help.command.device",
+  COMMAND_DEVICE_LS_SUMMARY: "cli.help.command.device.ls",
+  COMMAND_DEVICE_REVOKE_SUMMARY: "cli.help.command.device.revoke",
+  COMMAND_TAILSCALE_SUMMARY: "cli.help.command.tailscale",
+  COMMAND_TAILSCALE_CHECK_SUMMARY: "cli.help.command.tailscale.check",
   COMMAND_AGENTS_LIST_SUMMARY: "cli.help.command.agents.list",
   BACKEND_NOT_RUNNING: "cli.error.backend_not_running",
   CREDENTIAL_MISSING: "cli.error.credential_missing",
@@ -60,6 +67,11 @@ export const CLI_DETAIL_I18N_KEYS = {
   SERVICE_MANAGER_UNAVAILABLE: "cli.error.service_manager_unavailable",
   SERVICE_NOT_READY: "cli.error.service_not_ready",
   SERVICE_COMMAND_FAILED: "cli.error.service_command_failed",
+  PAIR_DISALLOWED_IN_TERMINAL: "cli.error.pair_disallowed_in_terminal",
+  PAIR_REQUIRES_TTY: "cli.error.pair_requires_tty",
+  DEVICE_DISALLOWED_IN_TERMINAL: "cli.error.device_disallowed_in_terminal",
+  TAILSCALE_DISALLOWED_IN_TERMINAL: "cli.error.tailscale_disallowed_in_terminal",
+  TAILSCALE_NOT_READY: "cli.error.tailscale_not_ready",
   SERVER_ENTRY_NOT_FOUND: "cli.error.server_entry_not_found",
   UNKNOWN_COMMAND: "cli.error.unknown_command",
   INVALID_OPTION: "cli.error.invalid_option",
@@ -84,14 +96,34 @@ export const CLI_DETAIL_I18N_KEYS = {
   CONFIG_HINT_INVALID_API_PREFIX: "cli.config.hint.invalid_api_prefix",
   CONFIG_HINT_UNRECOGNIZED_KEYS: "cli.config.hint.unrecognized_keys",
   CONFIG_HINT_CHECK_DEFAULTS: "cli.config.hint.check_defaults",
+  PAIR_SCREEN_TITLE: "cli.pair.screen_title",
+  PAIR_SCAN_HINT: "cli.pair.scan_hint",
+  PAIR_SHORT_CODE_LABEL: "cli.pair.short_code_label",
+  PAIR_BOARD_URL_LABEL: "cli.pair.board_url_label",
+  PAIR_EXPIRES_LABEL: "cli.pair.expires_label",
+  PAIR_EXIT_HINT: "cli.pair.exit_hint",
+  TAILSCALE_ISSUE_NOT_INSTALLED: "cli.tailscale.issue.not_installed",
+  TAILSCALE_ISSUE_STATUS_FAILED: "cli.tailscale.issue.status_failed",
+  TAILSCALE_ISSUE_NOT_RUNNING: "cli.tailscale.issue.not_running",
+  TAILSCALE_ISSUE_MAGIC_DNS_DISABLED: "cli.tailscale.issue.magic_dns_disabled",
+  TAILSCALE_ISSUE_HTTPS_DISABLED: "cli.tailscale.issue.https_disabled",
+  TAILSCALE_ISSUE_SERVE_STATUS_FAILED: "cli.tailscale.issue.serve_status_failed",
+  TAILSCALE_ISSUE_SERVE_NOT_CONFIGURED: "cli.tailscale.issue.serve_not_configured",
+  TAILSCALE_ISSUE_FUNNEL_ENABLED: "cli.tailscale.issue.funnel_enabled",
 } as const satisfies Readonly<Record<string, MessageKey>>;
 
 export type CliDetailKey =
   (typeof CLI_DETAIL_I18N_KEYS)[keyof typeof CLI_DETAIL_I18N_KEYS];
 
+type AllErrorMessageI18nKey =
+  (typeof ALL_ERROR_MESSAGE_I18N_KEYS)[AllErrorCode];
+
+type AllAiHintI18nKey =
+  (typeof ALL_AI_HINT_I18N_KEYS)[AllAiHintCode];
+
 export type CliMessageKey =
-  | ErrorMessageI18nKey
-  | AiHintI18nKey
+  | AllErrorMessageI18nKey
+  | AllAiHintI18nKey
   | CliDetailKey;
 
 export type CliTranslator = (
@@ -146,10 +178,10 @@ export const defaultCliTranslator: CliTranslator =
   createI18nCliTranslator("zh-CN");
 
 export interface CliErrorEnvelope {
-  readonly error: ApiError & {
-    readonly messageKey: ErrorMessageI18nKey;
+  readonly error: AllApiError & {
+    readonly messageKey: AllErrorMessageI18nKey;
     readonly message: string;
-    readonly aiHintKey: AiHintI18nKey;
+    readonly aiHintKey: AllAiHintI18nKey;
     readonly aiHintText: string;
     readonly detailKey?: CliDetailKey;
     readonly detail?: string;
@@ -162,18 +194,18 @@ export interface CliFailure {
 }
 
 export interface BuildCliFailureOptions {
-  readonly code: ErrorCode;
+  readonly code: AllErrorCode;
   readonly params: ErrorParams;
   readonly retryable: boolean;
-  readonly aiHint: AiHintCode;
+  readonly aiHint: AllAiHintCode;
   readonly detailKey?: CliDetailKey;
   readonly translator?: CliTranslator;
 }
 
 export function buildCliFailure(options: BuildCliFailureOptions): CliFailure {
   const translate = options.translator ?? defaultCliTranslator;
-  const messageKey = ERROR_MESSAGE_I18N_KEYS[options.code];
-  const aiHintKey = AI_HINT_I18N_KEYS[options.aiHint];
+  const messageKey = ALL_ERROR_MESSAGE_I18N_KEYS[options.code];
+  const aiHintKey = ALL_AI_HINT_I18N_KEYS[options.aiHint];
   return {
     exitCode: mapErrorCodeToExitCode(options.code),
     envelope: {

@@ -1,4 +1,8 @@
-import type { ErrorCode } from "@orca-board/contract";
+import {
+  ERROR_EXIT_CATEGORIES,
+  type AllErrorCode,
+  type ErrorExitCategory,
+} from "@orca-board/contract";
 
 /**
  * Coarse-grained CLI exit codes per ADR 0010.
@@ -16,21 +20,15 @@ export const CLI_EXIT_CODES = {
 
 export type CliExitCode = (typeof CLI_EXIT_CODES)[keyof typeof CLI_EXIT_CODES];
 
-export function mapErrorCodeToExitCode(code: ErrorCode): CliExitCode {
-  switch (code) {
-    case "INVALID_INPUT":
-      return CLI_EXIT_CODES.USAGE;
-    case "UNAUTHORIZED":
-    case "FORBIDDEN":
-    case "INVALID_ONE_TIME_CODE":
-      return CLI_EXIT_CODES.AUTH;
-    case "CONTRACT_VERSION_MISMATCH":
-      return CLI_EXIT_CODES.VERSION_MISMATCH;
-    case "BACKEND_UNAVAILABLE":
-      return CLI_EXIT_CODES.BACKEND_UNAVAILABLE;
-    case "INTERNAL_ERROR":
-      return CLI_EXIT_CODES.BACKEND_ERROR;
-    case "AGENT_NOT_FOUND":
-      return CLI_EXIT_CODES.ERROR;
-  }
+const EXIT_CODE_BY_CATEGORY: Readonly<Record<ErrorExitCategory, CliExitCode>> = {
+  error: CLI_EXIT_CODES.ERROR,
+  usage: CLI_EXIT_CODES.USAGE,
+  auth: CLI_EXIT_CODES.AUTH,
+  version_mismatch: CLI_EXIT_CODES.VERSION_MISMATCH,
+  backend_unavailable: CLI_EXIT_CODES.BACKEND_UNAVAILABLE,
+  backend_error: CLI_EXIT_CODES.BACKEND_ERROR,
+};
+
+export function mapErrorCodeToExitCode(code: AllErrorCode): CliExitCode {
+  return EXIT_CODE_BY_CATEGORY[ERROR_EXIT_CATEGORIES[code]];
 }

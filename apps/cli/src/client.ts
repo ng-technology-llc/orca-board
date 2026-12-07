@@ -2,11 +2,12 @@ import { ORPCError, isDefinedError } from "@orpc/client";
 import { OpenAPILink } from "@orpc/openapi-client/fetch";
 import {
   AUTHORIZATION_HEADER,
-  AiHintCodeSchema,
+  AllAiHintCodeSchema,
+  AllErrorCodeSchema,
   CONTRACT_VERSION,
   CONTRACT_VERSION_HEADER,
-  ErrorCodeSchema,
   ErrorParamsSchema,
+  segment2Contract,
   type AnyContractRouter,
   type BearerToken,
 } from "@orca-board/contract";
@@ -35,7 +36,7 @@ export interface OrcaClientOptions {
 const ContractErrorDataSchema = z.strictObject({
   params: ErrorParamsSchema,
   retryable: z.boolean(),
-  aiHint: AiHintCodeSchema,
+  aiHint: AllAiHintCodeSchema,
 });
 
 const NETWORK_ERROR_CODES = new Set([
@@ -50,7 +51,7 @@ const NETWORK_ERROR_CODES = new Set([
   "UND_ERR_SOCKET",
 ]);
 
-function extractErrorCode(err: unknown): string | null {
+export function extractErrorCode(err: unknown): string | null {
   if (typeof err !== "object" || err === null) {
     return null;
   }
@@ -84,17 +85,32 @@ function isNetworkUnavailableError(err: unknown): boolean {
 
 function mapStatusToFallbackCode(
   status: number,
-): "UNAUTHORIZED" | "FORBIDDEN" | "CONTRACT_VERSION_MISMATCH" | "INVALID_INPUT" | "BACKEND_UNAVAILABLE" | "INTERNAL_ERROR" {
+):
+  | "UNAUTHORIZED"
+  | "FORBIDDEN"
+  | "CONTRACT_VERSION_MISMATCH"
+  | "INVALID_INPUT"
+  | "RATE_LIMITED"
+  | "BACKEND_UNAVAILABLE"
+  | "INTERNAL_ERROR" {
   if (status === 401) return "UNAUTHORIZED";
   if (status === 403) return "FORBIDDEN";
   if (status === 426) return "CONTRACT_VERSION_MISMATCH";
+  if (status === 429) return "RATE_LIMITED";
   if (status === 400 || status === 422) return "INVALID_INPUT";
   if (status === 502 || status === 503 || status === 504) return "BACKEND_UNAVAILABLE";
   return "INTERNAL_ERROR";
 }
 
 function mapFallbackHint(
-  code: "UNAUTHORIZED" | "FORBIDDEN" | "CONTRACT_VERSION_MISMATCH" | "INVALID_INPUT" | "BACKEND_UNAVAILABLE" | "INTERNAL_ERROR",
+  code:
+    | "UNAUTHORIZED"
+    | "FORBIDDEN"
+    | "CONTRACT_VERSION_MISMATCH"
+    | "INVALID_INPUT"
+    | "RATE_LIMITED"
+    | "BACKEND_UNAVAILABLE"
+    | "INTERNAL_ERROR",
 ): "check_credentials" | "request_owner_action" | "restart_cli" | "fix_input" | "retry_with_backoff" | "report_internal_error" {
   switch (code) {
     case "UNAUTHORIZED":
@@ -105,6 +121,7 @@ function mapFallbackHint(
       return "restart_cli";
     case "INVALID_INPUT":
       return "fix_input";
+    case "RATE_LIMITED":
     case "BACKEND_UNAVAILABLE":
       return "retry_with_backoff";
     case "INTERNAL_ERROR":
@@ -118,7 +135,7 @@ export function normalizeTransportError(
   translator?: CliTranslator,
 ): CliFailure {
   if (isDefinedError(err) || err instanceof ORPCError) {
-    const parsedCode = ErrorCodeSchema.safeParse(err.code);
+    const parsedCode = AllErrorCodeSchema.safeParse(err.code);
     const parsedData = ContractErrorDataSchema.safeParse(err.data);
     if (parsedCode.success && parsedData.success) {
       return buildCliFailure({
@@ -182,6 +199,13 @@ export function createOrcaOpenApiLink(
   });
 }
 
+export function resolveSegment2Router(
+  router: AnyContractRouter,
+  groupKey: "pairing" | "devices",
+): AnyContractRouter {
+  return groupKey in router ? router : segment2Contract;
+}
+
 export async function callContractProcedure(
   options: OrcaClientOptions,
   pathSegments: readonly string[],
@@ -201,4 +225,30 @@ export async function callContractProcedure(
       ),
     };
   }
+}
+
+export async function callParsedContractProcedure<T>(
+  options: OrcaClientOptions,
+  pathSegments: readonly string[],
+  input: unknown,
+  outputSchema: z.ZodType<T>,
+): Promise<RpcCallResult<T>> {
+  const rpcResult = await callContractProcedure(options, pathSegments, input);
+  if (!rpcResult.ok) {
+    return rpcResult;
+  }
+  const parsed = outputSchema.safeParse(rpcResult.data);
+  if (!parsed.success) {
+    return {
+      ok: false,
+      failure: buildCliFailure({
+        code: "INTERNAL_ERROR",
+        params: {},
+        retryable: false,
+        aiHint: "report_internal_error",
+        ...(options.translator !== undefined ? { translator: options.translator } : {}),
+      }),
+    };
+  }
+  return { ok: true, data: parsed.data };
 }

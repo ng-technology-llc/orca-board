@@ -15,6 +15,7 @@
     "@orpc/client": "catalog:",
     "@orpc/openapi-client": "catalog:",
     "smol-toml": "catalog:",
+    "uqr": "catalog:",
     "zod": "catalog:"
   },
   "devDependencies": {
