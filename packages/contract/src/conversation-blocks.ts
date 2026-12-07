@@ -5,7 +5,13 @@ import {
   ConversationSessionIdSchema,
   OutboundMessageIdSchema,
   OutputRefIdSchema,
+  SanitizedFilePathSchema,
 } from "./segment3-identifiers.ts";
+
+export const CONVERSATION_INPUT_PREVIEW_MAX_CHARS = 4_000;
+export const CONVERSATION_OUTPUT_PREVIEW_MAX_CHARS = 16_000;
+export const CONVERSATION_TEXT_PREVIEW_MAX_CHARS = 32_000;
+export const CONVERSATION_DIFF_SIDE_MAX_CHARS = 16_000;
 
 export const INITIAL_MESSAGE_DELIVERY_STATES = ["queued", "delivered"] as const;
 export const InitialMessageDeliveryStateSchema = z.enum(
@@ -41,17 +47,45 @@ export const DIVIDER_REASONS = ["compacted", "session_switched"] as const;
 export const DividerReasonSchema = z.enum(DIVIDER_REASONS);
 export type DividerReason = z.infer<typeof DividerReasonSchema>;
 
+function checkTruncatedOutputRef(
+  truncated: boolean,
+  outputId: string | null,
+  ctx: z.RefinementCtx,
+  field: "outputId" | "inputOutputId" = "outputId",
+): void {
+  if (truncated && outputId === null) {
+    ctx.addIssue({
+      code: "custom",
+      path: [field],
+      message: `${field} is required when content is truncated`,
+    });
+  }
+  if (!truncated && outputId !== null) {
+    ctx.addIssue({
+      code: "custom",
+      path: [field],
+      message: `${field} must be null when content is not truncated`,
+    });
+  }
+}
+
 /**
  * Before/after file edit diff extracted only for common file-editing tools
- * whose parameters carry both old and new content (ADR 0015). Paths are
- * normalized with home directories scrubbed.
+ * whose parameters carry both old and new content (ADR 0015). `path` rejects
+ * control characters and unscrubbed OS home directory prefixes; when `truncated`
+ * is true, `outputId` references the full diff fetched via `conversations.getOutput`.
  */
-export const FileEditDiffSchema = z.strictObject({
-  path: z.string().min(1).max(500),
-  before: z.string(),
-  after: z.string(),
-  truncated: z.boolean(),
-});
+export const FileEditDiffSchema = z
+  .strictObject({
+    path: SanitizedFilePathSchema,
+    before: z.string().max(CONVERSATION_DIFF_SIDE_MAX_CHARS),
+    after: z.string().max(CONVERSATION_DIFF_SIDE_MAX_CHARS),
+    truncated: z.boolean(),
+    outputId: OutputRefIdSchema.nullable(),
+  })
+  .superRefine((diff, ctx) => {
+    checkTruncatedOutputRef(diff.truncated, diff.outputId, ctx);
+  });
 export type FileEditDiff = z.infer<typeof FileEditDiffSchema>;
 
 const ConversationBlockBaseFields = {
@@ -60,50 +94,41 @@ const ConversationBlockBaseFields = {
   timestamp: IsoTimestampSchema.nullable(),
 } as const;
 
-export const OwnerMessageBlockSchema = z.strictObject({
-  ...ConversationBlockBaseFields,
-  kind: z.literal("owner_message"),
-  text: z.string(),
-  imageCount: z.number().int().nonnegative(),
-  deliveryState: MessageDeliveryStateSchema.optional(),
-  outboundMessageId: OutboundMessageIdSchema.optional(),
-});
+export const OwnerMessageBlockSchema = z
+  .strictObject({
+    ...ConversationBlockBaseFields,
+    kind: z.literal("owner_message"),
+    text: z.string().max(CONVERSATION_TEXT_PREVIEW_MAX_CHARS),
+    imageCount: z.number().int().nonnegative(),
+    truncated: z.boolean(),
+    outputId: OutputRefIdSchema.nullable(),
+    deliveryState: MessageDeliveryStateSchema.optional(),
+    outboundMessageId: OutboundMessageIdSchema.optional(),
+  })
+  .superRefine((block, ctx) => {
+    checkTruncatedOutputRef(block.truncated, block.outputId, ctx);
+  });
 export type OwnerMessageBlock = z.infer<typeof OwnerMessageBlockSchema>;
 
-export const AssistantReplyBlockSchema = z.strictObject({
-  ...ConversationBlockBaseFields,
-  kind: z.literal("assistant_reply"),
-  text: z.string(),
-  isError: z.boolean(),
-});
+export const AssistantReplyBlockSchema = z
+  .strictObject({
+    ...ConversationBlockBaseFields,
+    kind: z.literal("assistant_reply"),
+    text: z.string().max(CONVERSATION_TEXT_PREVIEW_MAX_CHARS),
+    isError: z.boolean(),
+    truncated: z.boolean(),
+    outputId: OutputRefIdSchema.nullable(),
+  })
+  .superRefine((block, ctx) => {
+    checkTruncatedOutputRef(block.truncated, block.outputId, ctx);
+  });
 export type AssistantReplyBlock = z.infer<typeof AssistantReplyBlockSchema>;
-
-function checkTruncatedOutputRef(
-  truncated: boolean,
-  outputId: string | null,
-  ctx: z.RefinementCtx,
-): void {
-  if (truncated && outputId === null) {
-    ctx.addIssue({
-      code: "custom",
-      path: ["outputId"],
-      message: "outputId is required when output is truncated",
-    });
-  }
-  if (!truncated && outputId !== null) {
-    ctx.addIssue({
-      code: "custom",
-      path: ["outputId"],
-      message: "outputId must be null when output is not truncated",
-    });
-  }
-}
 
 export const ThinkingBlockSchema = z
   .strictObject({
     ...ConversationBlockBaseFields,
     kind: z.literal("thinking"),
-    text: z.string(),
+    text: z.string().max(CONVERSATION_TEXT_PREVIEW_MAX_CHARS),
     truncated: z.boolean(),
     outputId: OutputRefIdSchema.nullable(),
   })
@@ -120,14 +145,28 @@ export const ToolCallBlockSchema = z
     toolName: z.string().min(1).max(120),
     status: ToolCallStatusSchema,
     summary: z.string().min(1).max(500).nullable(),
-    inputPreview: z.string().max(4000).nullable(),
+    inputPreview: z
+      .string()
+      .max(CONVERSATION_INPUT_PREVIEW_MAX_CHARS)
+      .nullable(),
+    inputTruncated: z.boolean(),
+    inputOutputId: OutputRefIdSchema.nullable(),
     fileDiff: FileEditDiffSchema.nullable(),
-    outputPreview: z.string().nullable(),
+    outputPreview: z
+      .string()
+      .max(CONVERSATION_OUTPUT_PREVIEW_MAX_CHARS)
+      .nullable(),
     outputTruncated: z.boolean(),
     outputTotalBytes: z.number().int().nonnegative().nullable(),
     outputId: OutputRefIdSchema.nullable(),
   })
   .superRefine((block, ctx) => {
+    checkTruncatedOutputRef(
+      block.inputTruncated,
+      block.inputOutputId,
+      ctx,
+      "inputOutputId",
+    );
     checkTruncatedOutputRef(block.outputTruncated, block.outputId, ctx);
   });
 export type ToolCallBlock = z.infer<typeof ToolCallBlockSchema>;

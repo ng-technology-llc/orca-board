@@ -31,6 +31,8 @@ const OWNER_BLOCK: ConversationBlock = {
   timestamp: TS1,
   text: "Please check the failing test",
   imageCount: 1,
+  truncated: false,
+  outputId: null,
   deliveryState: "read",
   outboundMessageId: "msg:0194b8c2a1f04e7b",
 };
@@ -55,11 +57,14 @@ const EDIT_TOOL_BLOCK: ConversationBlock = {
   status: "succeeded",
   summary: "src/app.ts",
   inputPreview: "replace line 10",
+  inputTruncated: false,
+  inputOutputId: null,
   fileDiff: {
     path: "src/app.ts",
     before: "const ok = false;",
     after: "const ok = true;",
     truncated: false,
+    outputId: null,
   },
   outputPreview: "Updated 1 line",
   outputTruncated: false,
@@ -77,6 +82,8 @@ const BASH_TOOL_BLOCK: ConversationBlock = {
   status: "succeeded",
   summary: "pnpm test",
   inputPreview: null,
+  inputTruncated: false,
+  inputOutputId: null,
   fileDiff: null,
   outputPreview: "PASS ... (truncated)",
   outputTruncated: true,
@@ -91,6 +98,8 @@ const REPLY_BLOCK: ConversationBlock = {
   timestamp: TS2,
   text: "Fixed and verified.",
   isError: false,
+  truncated: false,
+  outputId: null,
 };
 
 const COMPACT_DIVIDER: ConversationBlock = {
@@ -125,7 +134,11 @@ describe("Segment 3 opaque identifiers and normalized conversation blocks", () =
   it("accepts safe opaque ids and rejects path traversal, slashes, whitespace, and bad prefixes", () => {
     expect(ConversationSessionIdSchema.safeParse("550e8400-e29b-41d4-a716-446655440000").success).toBe(true);
     expect(ConversationBlockIdSchema.safeParse("blk_1:0").success).toBe(true);
-    expect(ConversationCursorSchema.safeParse("eyJvZmZzZXQiOjEwMjR9").success).toBe(true);
+    expect(
+      ConversationCursorSchema.safeParse(
+        "cur1.opaqueHandle1234.0123456789abcdef0123456789abcdef",
+      ).success,
+    ).toBe(true);
     expect(OutputRefIdSchema.safeParse("tool-out_42").success).toBe(true);
     expect(ImageAttachmentIdSchema.safeParse("img:0194b8c2a1f04e7b").success).toBe(true);
     expect(OutboundMessageIdSchema.safeParse("msg:0194b8c2a1f04e7b").success).toBe(true);
@@ -165,7 +178,10 @@ describe("conversations.get positive and negative schemas", () => {
   it("validates empty, paged conversation, and terminal_fallback modes", () => {
     expect(
       GetConversationInputSchema.safeParse({
-        agentId: "m1:t1", sessionId: SESSION_1, beforeCursor: "cur_123", limit: CONVERSATION_MAX_PAGE_LIMIT,
+        agentId: "m1:t1",
+        sessionId: SESSION_1,
+        beforeCursor: "cur1.opaqueHandle1234.0123456789abcdef0123456789abcdef",
+        limit: CONVERSATION_MAX_PAGE_LIMIT,
       }).success,
     ).toBe(true);
     expect(GetConversationInputSchema.safeParse({ agentId: "m1:t1", limit: CONVERSATION_MAX_PAGE_LIMIT + 1 }).success).toBe(false);
@@ -180,7 +196,9 @@ describe("conversations.get positive and negative schemas", () => {
       GetConversationOutputSchema.safeParse({
         mode: "conversation", agentId: "m1:t1", serverTime: TS2, conversationSeq: 9,
         sessionId: SESSION_2, isCurrentSession: true, hasPreviousSessions: true,
-        blocks: VALID_BLOCKS, olderCursor: "cur_prev_4096", hasMoreOlder: true,
+        blocks: VALID_BLOCKS,
+        olderCursor: "cur1.prevPage4096.0123456789abcdef0123456789abcdef",
+        hasMoreOlder: true,
       }).success,
     ).toBe(true);
     expect(
@@ -249,13 +267,15 @@ describe("conversations.listSessions and getOutput schemas", () => {
     expect(
       GetConversationOutputOutputSchema.safeParse({
         agentId: "m1:t1", sessionId: SESSION_2, outputId: "out-bash-2", content: "chunk",
-        byteOffset: 0, totalBytes: 120_000, hasMore: true, nextCursor: "cur_next",
+        byteOffset: 0, totalBytes: 120_000, hasMore: true,
+        nextCursor: "cur1.nextChunk8192.0123456789abcdef0123456789abcdef",
       }).success,
     ).toBe(true);
     expect(
       GetConversationOutputOutputSchema.safeParse({
         agentId: "m1:t1", sessionId: SESSION_2, outputId: "out-1", content: "x",
-        byteOffset: 0, totalBytes: 1, hasMore: false, nextCursor: "stale",
+        byteOffset: 0, totalBytes: 1, hasMore: false,
+        nextCursor: "cur1.staleChunk01.0123456789abcdef0123456789abcdef",
       }).success,
     ).toBe(false);
   });

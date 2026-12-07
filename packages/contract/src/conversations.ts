@@ -6,7 +6,9 @@ import {
   IsoTimestampSchema,
   TerminalIdSchema,
   extractMachineCode,
+  type AgentId,
 } from "./identifiers.ts";
+import type { Identity } from "./identity.ts";
 import {
   ConversationCursorSchema,
   ConversationSessionIdSchema,
@@ -17,6 +19,37 @@ export const CONVERSATION_DEFAULT_PAGE_LIMIT = 50;
 export const CONVERSATION_MAX_PAGE_LIMIT = 200;
 export const CONVERSATION_OUTPUT_MIN_BYTES = 1024;
 export const CONVERSATION_OUTPUT_MAX_BYTES = 524_288;
+
+/**
+ * Contract access-scope policy for reading agent conversations (ADR 0009,
+ * ADR 0010, ADR 0015, decisions #47): conversation content is not masked for
+ * secrets, so non-owner callers (`role` and `standalone_agent`) are strictly
+ * limited to `self_only` and may never read other work groups, liaison,
+ * verifier/auditor, or owner-launched agents by `projectId`.
+ */
+export const CONVERSATION_READ_ACCESS_POLICY = {
+  ownerScope: "all",
+  roleScope: "self_only",
+  standaloneAgentScope: "self_only",
+  forbidsCrossAgentByProjectId: true,
+  forbidsReadingOtherWorkGroups: true,
+  forbidsVerifierReadingWorker: true,
+  containsUnmaskedSecrets: true,
+} as const;
+
+export function canIdentityReadAgentConversation(
+  identity: Identity,
+  targetAgentId: AgentId,
+  callerAgentId?: AgentId | null,
+): boolean {
+  if (identity.kind === "owner") {
+    return true;
+  }
+  if (identity.kind === "standalone_agent") {
+    return identity.agentId === targetAgentId;
+  }
+  return callerAgentId !== undefined && callerAgentId === targetAgentId;
+}
 
 export const CONVERSATION_FALLBACK_REASONS = [
   "unreadable_format",

@@ -18,6 +18,7 @@ export const SEGMENT3_ERROR_CODES = [
   "CONVERSATION_OUTPUT_NOT_FOUND",
   "INVALID_CURSOR",
   "AGENT_STATUS_NOT_SENDABLE",
+  "AGENT_NOT_RUNNING",
   "TERMINAL_NOT_READY",
   "IMAGE_ATTACHMENT_NOT_FOUND",
   "IMAGE_TOO_LARGE",
@@ -33,6 +34,7 @@ export const SEGMENT3_AI_HINT_CODES = [
   "verify_output_id",
   "reset_cursor",
   "wait_for_sendable_status",
+  "verify_agent_status",
   "reupload_image",
   "shrink_image",
   "convert_image_type",
@@ -46,6 +48,7 @@ export const SEGMENT3_ERROR_MESSAGE_I18N_KEYS = {
   CONVERSATION_OUTPUT_NOT_FOUND: "errors.message.conversation_output_not_found",
   INVALID_CURSOR: "errors.message.invalid_cursor",
   AGENT_STATUS_NOT_SENDABLE: "errors.message.agent_status_not_sendable",
+  AGENT_NOT_RUNNING: "errors.message.agent_not_running",
   TERMINAL_NOT_READY: "errors.message.terminal_not_ready",
   IMAGE_ATTACHMENT_NOT_FOUND: "errors.message.image_attachment_not_found",
   IMAGE_TOO_LARGE: "errors.message.image_too_large",
@@ -59,6 +62,7 @@ export const SEGMENT3_AI_HINT_I18N_KEYS = {
   verify_output_id: "errors.hint.verify_output_id",
   reset_cursor: "errors.hint.reset_cursor",
   wait_for_sendable_status: "errors.hint.wait_for_sendable_status",
+  verify_agent_status: "errors.hint.verify_agent_status",
   reupload_image: "errors.hint.reupload_image",
   shrink_image: "errors.hint.shrink_image",
   convert_image_type: "errors.hint.convert_image_type",
@@ -70,6 +74,7 @@ export const SEGMENT3_ERROR_EXIT_CATEGORIES = {
   CONVERSATION_OUTPUT_NOT_FOUND: "error",
   INVALID_CURSOR: "usage",
   AGENT_STATUS_NOT_SENDABLE: "error",
+  AGENT_NOT_RUNNING: "error",
   TERMINAL_NOT_READY: "backend_unavailable",
   IMAGE_ATTACHMENT_NOT_FOUND: "error",
   IMAGE_TOO_LARGE: "usage",
@@ -146,7 +151,7 @@ export const AgentStatusNotSendableErrorDataSchema = z
     params: z.strictObject({
       agentId: AgentIdSchema,
       currentStatus: AgentStatusSchema,
-      expectedStatus: AgentStatusSchema,
+      expectedStatus: AgentStatusSchema.optional(),
       waitingKind: WaitingKindSchema.optional(),
     }),
     retryable: z.literal(false),
@@ -174,6 +179,23 @@ export const AGENT_STATUS_NOT_SENDABLE_ERROR = {
     status: 409,
     message: "AGENT_STATUS_NOT_SENDABLE",
     data: AgentStatusNotSendableErrorDataSchema,
+  },
+} as const satisfies ErrorMap;
+
+export const AgentNotRunningErrorDataSchema = z.strictObject({
+  params: z.strictObject({
+    agentId: AgentIdSchema,
+    currentStatus: AgentStatusSchema,
+  }),
+  retryable: z.literal(false),
+  aiHint: z.literal("verify_agent_status"),
+});
+
+export const AGENT_NOT_RUNNING_ERROR = {
+  AGENT_NOT_RUNNING: {
+    status: 409,
+    message: "AGENT_NOT_RUNNING",
+    data: AgentNotRunningErrorDataSchema,
   },
 } as const satisfies ErrorMap;
 

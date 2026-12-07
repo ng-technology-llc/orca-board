@@ -9,22 +9,45 @@ import {
 import { z } from "zod";
 import { COMMON_ERRORS } from "./errors.ts";
 import {
-  AgentStatusSchema,
   IdentityKindSchema,
+  RoleKindSchema,
+  SendableAgentStatusSchema,
   type AgentStatus,
   type IdentityKind,
+  type RoleKind,
 } from "./vocabulary.ts";
 
-export const BearerAccessSchema = z.strictObject({
-  auth: z.literal("bearer"),
-  allowedIdentities: z
-    .array(IdentityKindSchema)
-    .min(1)
-    .refine(
-      (items) => new Set(items).size === items.length,
-      "allowedIdentities must not contain duplicates",
-    ),
-});
+export const BearerAccessSchema = z
+  .strictObject({
+    auth: z.literal("bearer"),
+    allowedIdentities: z
+      .array(IdentityKindSchema)
+      .min(1)
+      .refine(
+        (items) => new Set(items).size === items.length,
+        "allowedIdentities must not contain duplicates",
+      ),
+    allowedRoles: z
+      .array(RoleKindSchema)
+      .min(1)
+      .refine(
+        (items) => new Set(items).size === items.length,
+        "allowedRoles must not contain duplicates",
+      )
+      .optional(),
+  })
+  .superRefine((access, ctx) => {
+    if (
+      access.allowedRoles !== undefined &&
+      !access.allowedIdentities.includes("role")
+    ) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["allowedRoles"],
+        message: "allowedRoles requires role to be included in allowedIdentities",
+      });
+    }
+  });
 
 export const OneTimeCodeAccessSchema = z.strictObject({
   auth: z.literal("one_time_code"),
@@ -39,6 +62,7 @@ export type ProcedureAccess =
   | {
       readonly auth: "bearer";
       readonly allowedIdentities: readonly [IdentityKind, ...IdentityKind[]];
+      readonly allowedRoles?: readonly [RoleKind, ...RoleKind[]];
     }
   | {
       readonly auth: "one_time_code";
@@ -58,18 +82,26 @@ export const ProcedureRateLimitSchema = z.strictObject({
 export type ProcedureRateLimit = z.infer<typeof ProcedureRateLimitSchema>;
 
 export const ProcedureAllowedAgentStatusesSchema = z
-  .array(AgentStatusSchema)
+  .array(SendableAgentStatusSchema)
   .min(1)
   .refine(
     (items) => new Set(items).size === items.length,
     "allowedAgentStatuses must not contain duplicates",
   );
 
+export const ProcedureScopeSchema = z.strictObject({
+  owner: z.literal("all"),
+  role: z.enum(["self_only", "bound_project"]).optional(),
+  standaloneAgent: z.literal("self_only").optional(),
+});
+export type ProcedureScope = z.infer<typeof ProcedureScopeSchema>;
+
 export interface ProcedureMeta {
   readonly access?: ProcedureAccess;
   readonly cli?: ProcedureCli;
   readonly rateLimit?: ProcedureRateLimit;
   readonly allowedAgentStatuses?: readonly [AgentStatus, ...AgentStatus[]];
+  readonly scope?: ProcedureScope;
 }
 
 export interface ProcedureRouteOptions {
@@ -83,6 +115,7 @@ export interface ProcedureRouteOptions {
   readonly cli: ProcedureCli;
   readonly rateLimit?: ProcedureRateLimit;
   readonly allowedAgentStatuses?: readonly [AgentStatus, ...AgentStatus[]];
+  readonly scope?: ProcedureScope;
 }
 
 export const baseProcedure = oc.$meta<ProcedureMeta>({}).errors(COMMON_ERRORS);
@@ -105,6 +138,7 @@ function createConfiguredProcedure(options: ProcedureRouteOptions) {
     ...(options.allowedAgentStatuses !== undefined
       ? { allowedAgentStatuses: options.allowedAgentStatuses }
       : {}),
+    ...(options.scope !== undefined ? { scope: options.scope } : {}),
   };
   return baseProcedure.meta(meta).route({
     method: options.method,
@@ -126,6 +160,7 @@ function createConfiguredProcedure(options: ProcedureRouteOptions) {
       ...(options.allowedAgentStatuses !== undefined
         ? { "x-orca-allowed-statuses": options.allowedAgentStatuses }
         : {}),
+      ...(options.scope !== undefined ? { "x-orca-scope": options.scope } : {}),
     }),
   });
 }

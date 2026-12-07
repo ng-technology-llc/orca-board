@@ -1,8 +1,8 @@
 {
   "info": {
     "title": "orca-board API",
-    "version": "v1-c49e6a12bd871853",
-    "description": "Generated from packages/contract. Every request must send x-orca-contract-version: v1-c49e6a12bd871853. Do not edit manually; run pnpm run generate:openapi."
+    "version": "v1-f488b70f6984fc04",
+    "description": "Generated from packages/contract. Every request must send x-orca-contract-version: v1-f488b70f6984fc04. Do not edit manually; run pnpm run generate:openapi."
   },
   "components": {
     "securitySchemes": {
@@ -479,7 +479,8 @@
               {
                 "type": "string",
                 "minLength": 1,
-                "maxLength": 200
+                "maxLength": 120,
+                "pattern": "^[A-Za-z0-9._+-][A-Za-z0-9._+@:-]{0,119}$"
               },
               {
                 "type": "null"
@@ -1039,7 +1040,7 @@
       "get": {
         "operationId": "agents.list",
         "summary": "List all agents and plain terminals grouped by project",
-        "description": "Returns active or recently errored agents and live non-AI plain terminals managed by herdr-core grouped by non-empty projects (remote_repo projects merge same normalized origin across machines; local projects are separated by machine and hashed path; plain terminals appear under terminals below agents, collapsed by default and read-only). Remote items on an unreachable machine keep their last known status with machineReachable=false (omitted or true means reachable; local host m1 cannot be unreachable). Results are scoped by caller identity: owner sees all projects, machineLabel, and activity; role sees only its bound projectId with machineLabel=null; standalone_agent sees only its own agentId with machineLabel=null.",
+        "description": "Returns active or recently errored agents and live non-AI plain terminals managed by herdr-core grouped by non-empty projects (remote_repo projects merge same normalized origin across machines; local projects are separated by machine and hashed path). Plain terminals (terminals) are owner-only (placed below agents, collapsed by default, read-only, with executable basename in command and home-scrubbed title); non-owner callers must never receive terminals (omitted or empty). Remote items on an unreachable machine keep their last known status with machineReachable=false (omitted or true means reachable; local host m1 cannot be unreachable). Results are scoped by caller identity: owner sees all projects, plain terminals, machineLabel, and activity; role sees only its bound projectId with machineLabel=null and no plain terminals; standalone_agent sees only its own agentId with machineLabel=null and no plain terminals.",
         "tags": [
           "agents"
         ],

@@ -8,6 +8,11 @@ import {
   isProjectCompatibleWithMachine,
   isScopedToMachine,
 } from "./identifiers.ts";
+import {
+  ExecutableNameSchema,
+  SanitizedTerminalTitleSchema,
+} from "./segment3-identifiers.ts";
+import type { IdentityKind } from "./vocabulary.ts";
 
 export const TERMINAL_SCREEN_MAX_LINES = 2000;
 
@@ -24,6 +29,24 @@ export const TerminalScreenIncompleteReasonSchema = z.enum(
 export type TerminalScreenIncompleteReason = z.infer<
   typeof TerminalScreenIncompleteReasonSchema
 >;
+
+/**
+ * Contract visibility rule for non-AI plain terminals in `agents.list` and
+ * shared board snapshots (ADR 0015): plain terminals are owner-only because
+ * titles/names may reveal host activity and `terminals.readScreen` is owner-only.
+ * Non-owner callers (`role`, `standalone_agent`) must never receive `terminals`.
+ */
+export const LIST_AGENTS_VISIBILITY_POLICY = {
+  plainTerminalsOwnerOnly: true,
+  nonOwnerPlainTerminalsBehavior: "omit_or_empty",
+  plainTerminalCommandFormat: "executable_basename_only",
+} as const;
+
+export function shouldExposePlainTerminalsToIdentity(
+  identityKind: IdentityKind,
+): boolean {
+  return identityKind === "owner";
+}
 
 function checkPlainTerminalConsistency(
   terminal: {
@@ -62,8 +85,10 @@ function checkPlainTerminalConsistency(
 
 /**
  * Summary of a live non-AI terminal managed by herdr-core (ADR 0015).
- * Listed under its project below agents, collapsed by default, read-only, and
- * removed immediately when it exits.
+ * Listed under its project below agents for owner callers only, collapsed by
+ * default, read-only, and removed immediately when it exits. `command` carries
+ * only the executable basename (no paths or arguments) and `title` has home
+ * directory prefixes scrubbed.
  */
 export const PlainTerminalSummarySchema = z
   .strictObject({
@@ -72,8 +97,8 @@ export const PlainTerminalSummarySchema = z
     machineLabel: z.string().min(1).max(120).nullable(),
     projectId: ProjectIdSchema,
     name: z.string().min(1).max(120),
-    title: z.string().min(1).max(500).nullable(),
-    command: z.string().min(1).max(200).nullable(),
+    title: SanitizedTerminalTitleSchema.nullable(),
+    command: ExecutableNameSchema.nullable(),
     startedAt: IsoTimestampSchema,
     machineReachable: z.boolean().optional(),
   })

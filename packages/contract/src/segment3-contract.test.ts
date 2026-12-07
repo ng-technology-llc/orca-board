@@ -51,8 +51,12 @@ describe("Segment 3 sub-contract procedures and access rules", () => {
       cli: { exposeToAiCli: false },
       allowedAgentStatuses: SENDABLE_AGENT_STATUSES,
     });
+    expect(segment3Contract.agents.uploadImage["~orpc"].meta).toEqual({
+      access: { auth: "bearer", allowedIdentities: ["owner"] },
+      cli: { exposeToAiCli: false },
+      allowedAgentStatuses: SENDABLE_AGENT_STATUSES,
+    });
     for (const ownerOnlyProc of [
-      segment3Contract.agents.uploadImage,
       segment3Contract.agents.interrupt,
       segment3Contract.conversations.subscribe,
       segment3Contract.terminals.readScreen,
@@ -72,6 +76,7 @@ describe("Segment 3 sub-contract procedures and access rules", () => {
           auth: "bearer",
           allowedIdentities: ["owner", "role", "standalone_agent"],
         },
+        scope: { owner: "all", role: "self_only", standaloneAgent: "self_only" },
         cli: { exposeToAiCli: true },
       });
     }

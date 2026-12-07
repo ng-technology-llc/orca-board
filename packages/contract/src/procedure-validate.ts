@@ -6,6 +6,7 @@ import {
   ProcedureAllowedAgentStatusesSchema,
   ProcedureCliSchema,
   ProcedureRateLimitSchema,
+  ProcedureScopeSchema,
   listContractProcedures,
   readRecordProperty,
   type ContractProcedureEntry,
@@ -110,16 +111,30 @@ function validateProcedureRateLimit(
 function validateProcedureAllowedStatuses(
   keyPath: string,
   meta: unknown,
+  errorMap: unknown,
   violations: ContractMetadataViolation[],
 ): void {
   const rawStatuses = readRecordProperty(meta, "allowedAgentStatuses");
-  if (
-    rawStatuses !== undefined &&
-    !ProcedureAllowedAgentStatusesSchema.safeParse(rawStatuses).success
-  ) {
+  if (rawStatuses !== undefined) {
+    if (!ProcedureAllowedAgentStatusesSchema.safeParse(rawStatuses).success) {
+      violations.push({
+        procedure: keyPath,
+        message: `Procedure "${keyPath}" declares invalid allowedAgentStatuses metadata; must be a non-empty unique subset of SENDABLE_AGENT_STATUSES`,
+      });
+    } else if (
+      readRecordProperty(errorMap, "AGENT_STATUS_NOT_SENDABLE") === undefined
+    ) {
+      violations.push({
+        procedure: keyPath,
+        message: `Procedure "${keyPath}" declares allowedAgentStatuses metadata but does not declare AGENT_STATUS_NOT_SENDABLE error in errorMap`,
+      });
+    }
+  }
+  const rawScope = readRecordProperty(meta, "scope");
+  if (rawScope !== undefined && !ProcedureScopeSchema.safeParse(rawScope).success) {
     violations.push({
       procedure: keyPath,
-      message: `Procedure "${keyPath}" declares invalid allowedAgentStatuses metadata`,
+      message: `Procedure "${keyPath}" declares invalid scope metadata; use ProcedureScopeSchema via defineProcedure`,
     });
   }
 }
@@ -173,7 +188,7 @@ function validateSingleProcedure(
   validateProcedureErrors(entry.keyPath, errorMap, violations);
   const accessAuth = parsedAccess.success ? parsedAccess.data.auth : null;
   validateProcedureRateLimit(entry.keyPath, meta, accessAuth, errorMap, violations);
-  validateProcedureAllowedStatuses(entry.keyPath, meta, violations);
+  validateProcedureAllowedStatuses(entry.keyPath, meta, errorMap, violations);
 }
 
 export function validateContractMetadata(

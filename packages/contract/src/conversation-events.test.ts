@@ -21,6 +21,8 @@ const OWNER_BLOCK: ConversationBlock = {
   timestamp: TS1,
   text: "Please check the failing test",
   imageCount: 1,
+  truncated: false,
+  outputId: null,
   deliveryState: "read",
   outboundMessageId: "msg:0194b8c2a1f04e7b",
 };
@@ -35,11 +37,14 @@ const EDIT_TOOL_BLOCK: ConversationBlock = {
   status: "succeeded",
   summary: "src/app.ts",
   inputPreview: "replace line 10",
+  inputTruncated: false,
+  inputOutputId: null,
   fileDiff: {
     path: "src/app.ts",
     before: "const ok = false;",
     after: "const ok = true;",
     truncated: false,
+    outputId: null,
   },
   outputPreview: "Updated 1 line",
   outputTruncated: false,

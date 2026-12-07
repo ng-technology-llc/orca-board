@@ -5,33 +5,14 @@ import {
   ImageAttachmentIdSchema,
   OutboundMessageIdSchema,
 } from "./segment3-identifiers.ts";
-import { AgentStatusSchema, type AgentStatus } from "./vocabulary.ts";
-
-/**
- * Agent statuses where owner messages may be sent (ADR 0015 & decisions #47/#51):
- * - Allowed: `working`, `new_reply`, `idle`.
- * - Blocked: `waiting` (approval/answer/login handled in Segment 5), `error`
- *   (including crashed back to shell), and `unreported` (unknown whether waiting).
- */
-export const SENDABLE_AGENT_STATUSES = [
-  "working",
-  "new_reply",
-  "idle",
-] as const satisfies readonly [AgentStatus, ...AgentStatus[]];
-
-export const SendableAgentStatusSchema = z.enum(SENDABLE_AGENT_STATUSES);
-export type SendableAgentStatus = z.infer<typeof SendableAgentStatusSchema>;
-
-export const NON_SENDABLE_AGENT_STATUSES = [
-  "waiting",
-  "error",
-  "unreported",
-] as const satisfies readonly [AgentStatus, ...AgentStatus[]];
-
-export const NonSendableAgentStatusSchema = z.enum(NON_SENDABLE_AGENT_STATUSES);
-export type NonSendableAgentStatus = z.infer<
-  typeof NonSendableAgentStatusSchema
->;
+import {
+  AgentStatusSchema,
+  NON_SENDABLE_AGENT_STATUSES,
+  SENDABLE_AGENT_STATUSES,
+  SendableAgentStatusSchema,
+  type AgentStatus,
+  type SendableAgentStatus,
+} from "./vocabulary.ts";
 
 export const SEND_MESSAGE_STATUS_POLICY = {
   allowedStatuses: SENDABLE_AGENT_STATUSES,
@@ -62,6 +43,7 @@ export type AllowedImageMimeType = z.infer<typeof AllowedImageMimeTypeSchema>;
 
 export const UploadAgentImageInputSchema = z.strictObject({
   agentId: AgentIdSchema,
+  expectedStatus: SendableAgentStatusSchema.optional(),
   file: z
     .file()
     .min(1)

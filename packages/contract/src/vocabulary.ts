@@ -55,6 +55,29 @@ export const NON_WAITING_AGENT_STATUSES = [
 export const NonWaitingAgentStatusSchema = z.enum(NON_WAITING_AGENT_STATUSES);
 export type NonWaitingAgentStatus = z.infer<typeof NonWaitingAgentStatusSchema>;
 
+/**
+ * Agent statuses where owner messages/images may be accepted (ADR 0015 &
+ * decisions #47/#51): working, new_reply, idle. Waiting, error, and unreported
+ * are strictly non-sendable.
+ */
+export const SENDABLE_AGENT_STATUSES = [
+  "working",
+  "new_reply",
+  "idle",
+] as const satisfies readonly [AgentStatus, ...AgentStatus[]];
+export const SendableAgentStatusSchema = z.enum(SENDABLE_AGENT_STATUSES);
+export type SendableAgentStatus = z.infer<typeof SendableAgentStatusSchema>;
+
+export const NON_SENDABLE_AGENT_STATUSES = [
+  "waiting",
+  "error",
+  "unreported",
+] as const satisfies readonly [AgentStatus, ...AgentStatus[]];
+export const NonSendableAgentStatusSchema = z.enum(NON_SENDABLE_AGENT_STATUSES);
+export type NonSendableAgentStatus = z.infer<
+  typeof NonSendableAgentStatusSchema
+>;
+
 export const WAITING_KINDS = ["approval", "answer", "login"] as const;
 export const WaitingKindSchema = z.enum(WAITING_KINDS);
 export type WaitingKind = z.infer<typeof WaitingKindSchema>;
