@@ -247,6 +247,7 @@ it("真实仓库工作流满足安全隔离与触发要求（pr-policy-guard 零
   expect(ciYml).toContain("evaluate-local");
   expect(ciYml).toContain("sync-base-config");
   expect(ciYml).toContain("check-bug-regression.ts");
+  expect(ciYml).toContain("pnpm install --frozen-lockfile --force");
 
   expect(guardYml).toContain("pull_request_target:");
   expect(guardYml).toContain("evaluate-api");
