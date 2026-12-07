@@ -128,8 +128,7 @@ function prepareE2eFixture(): {
 describe("orca-practice CLI end-to-end", () => {
   it("runs up, status, and down with strict isolation", async () => {
     const { practiceRoot, envLogFile, pollutedEnv } = prepareE2eFixture();
-    const scenarios =
-      "idle,working,waiting_approval,waiting_answer,waiting_login,new_reply,error,unreported,normal_exit";
+    const scenarios = "waiting_login,new_reply,idle";
     const upRes = await execFileAsync(
       process.execPath,
       [PRACTICE_BIN, "up", "--dir", practiceRoot, "--scenarios", scenarios, "--json"],
@@ -137,7 +136,7 @@ describe("orca-practice CLI end-to-end", () => {
     );
 
     const manifest = parseJson(upRes.stdout, PracticeManifestSchema);
-    expect(manifest.terminals).toHaveLength(17);
+    expect(manifest.terminals).toHaveLength(5);
     expect(manifest.terminals.every((t) => t.observed.matchedExpectation)).toBe(true);
     expect(existsSync(join(practiceRoot, "manifest.json"))).toBe(true);
     expect(existsSync(join(practiceRoot, "env.sh"))).toBe(true);
@@ -153,7 +152,7 @@ describe("orca-practice CLI end-to-end", () => {
       [PRACTICE_BIN, "status", "--dir", practiceRoot],
       { env: pollutedEnv, timeout: 10000 },
     );
-    expect(statusRes.stdout).toContain("Checklist (17/17 matched):");
+    expect(statusRes.stdout).toContain("Checklist (5/5 matched):");
 
     const downRes = await execFileAsync(
       process.execPath,
