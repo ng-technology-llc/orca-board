@@ -1,0 +1,130 @@
+import { useEffect, useRef } from "react";
+import {
+  consumeOneTimeCodeFromLocation,
+  type LocationHistoryLike,
+} from "./auth.ts";
+import { startBoardEventStream } from "./event-stream.ts";
+import type {
+  BoardSessionSetup,
+  PendingCodeAttempt,
+} from "./use-board-session.ts";
+
+export function useHashCodeListener(
+  locationTarget: LocationHistoryLike | undefined,
+  onNewCode: (code: string) => void,
+): void {
+  const callbackRef = useRef(onNewCode);
+  useEffect(() => {
+    callbackRef.current = onNewCode;
+  });
+
+  useEffect(() => {
+    if (
+      locationTarget === undefined ||
+      locationTarget.addEventListener === undefined ||
+      locationTarget.removeEventListener === undefined
+    ) {
+      return;
+    }
+    const handleHashChange = (): void => {
+      const nextCode = consumeOneTimeCodeFromLocation(locationTarget);
+      if (nextCode !== null) {
+        callbackRef.current(nextCode);
+      }
+    };
+    locationTarget.addEventListener("hashchange", handleHashChange);
+    return () => {
+      locationTarget.removeEventListener?.("hashchange", handleHashChange);
+    };
+  }, [locationTarget]);
+}
+
+export function useCodeExchangeEffect(
+  pendingAttempt: PendingCodeAttempt | null,
+  triggerExchange: (code: string) => void,
+): void {
+  const exchangedIdRef = useRef<number | null>(null);
+  const triggerRef = useRef(triggerExchange);
+
+  useEffect(() => {
+    triggerRef.current = triggerExchange;
+  });
+
+  useEffect(() => {
+    if (
+      pendingAttempt === null ||
+      exchangedIdRef.current === pendingAttempt.attemptId
+    ) {
+      return;
+    }
+    exchangedIdRef.current = pendingAttempt.attemptId;
+    triggerRef.current(pendingAttempt.code);
+  }, [pendingAttempt]);
+}
+
+export function useEventStreamEffect(params: {
+  readonly token: string | null;
+  readonly session: BoardSessionSetup;
+  readonly now: () => number;
+  readonly onUnauthorized: () => void;
+  readonly onVersionMismatch: () => void;
+}): void {
+  const callbacksRef = useRef({
+    now: params.now,
+    onUnauthorized: params.onUnauthorized,
+    onVersionMismatch: params.onVersionMismatch,
+  });
+
+  useEffect(() => {
+    callbacksRef.current = {
+      now: params.now,
+      onUnauthorized: params.onUnauthorized,
+      onVersionMismatch: params.onVersionMismatch,
+    };
+  });
+
+  useEffect(() => {
+    if (params.token === null) {
+      return;
+    }
+    const streamHandle = startBoardEventStream({
+      adapter: params.session.eventStreamAdapter,
+      store: params.session.boardStore,
+      now: () => callbacksRef.current.now(),
+      onUnauthorized: () => {
+        callbacksRef.current.onUnauthorized();
+      },
+      onVersionMismatch: () => {
+        callbacksRef.current.onVersionMismatch();
+      },
+    });
+    return () => {
+      streamHandle.stop();
+    };
+  }, [params.token, params.session]);
+}
+
+export function useClockTickEffect(params: {
+  readonly active: boolean;
+  readonly now: () => number;
+  readonly tickIntervalMs: number;
+  readonly onTick: (ms: number) => void;
+}): void {
+  const clockRef = useRef({ now: params.now, onTick: params.onTick });
+
+  useEffect(() => {
+    clockRef.current = { now: params.now, onTick: params.onTick };
+  });
+
+  useEffect(() => {
+    if (!params.active) {
+      return;
+    }
+    const timer = globalThis.setInterval(() => {
+      clockRef.current.onTick(clockRef.current.now());
+    }, params.tickIntervalMs);
+    return () => {
+      globalThis.clearInterval(timer);
+    };
+  }, [params.active, params.tickIntervalMs]);
+}

@@ -1,0 +1,211 @@
+import type { AgentId, AgentSummary } from "@orca-board/contract";
+import { QueryClient, useMutation } from "@tanstack/react-query";
+import { useState } from "react";
+import {
+  classifyApiError,
+  createBoardApiClient,
+  type BoardApiClientBundle,
+  type BoardApiErrorCode,
+} from "./api-client.ts";
+import {
+  consumeOneTimeCodeFromLocation,
+  createBrowserCredentialStore,
+  type CredentialStore,
+  type LocationHistoryLike,
+} from "./auth.ts";
+import { createBoardStore, type BoardStore } from "./board-store.ts";
+import {
+  createOrpcEventStreamAdapter,
+  type EventStreamAdapter,
+} from "./event-stream.ts";
+
+export interface BoardSessionOptions {
+  readonly baseUrl?: string;
+  readonly apiBundle?: BoardApiClientBundle;
+  readonly eventStreamAdapter?: EventStreamAdapter;
+  readonly credentialStore?: CredentialStore;
+  readonly boardStore?: BoardStore;
+  readonly queryClient?: QueryClient;
+  readonly locationHistory?: LocationHistoryLike;
+}
+
+interface TokenHolder {
+  get(): string | null;
+  set(next: string | null): void;
+}
+
+export interface PendingCodeAttempt {
+  readonly code: string;
+  readonly attemptId: number;
+}
+
+export interface BoardSessionSetup {
+  readonly credentialStore: CredentialStore;
+  readonly boardStore: BoardStore;
+  readonly queryClient: QueryClient;
+  readonly apiBundle: BoardApiClientBundle;
+  readonly eventStreamAdapter: EventStreamAdapter;
+  readonly tokenHolder: TokenHolder;
+  readonly locationTarget: LocationHistoryLike | undefined;
+  readonly initialAttempt: PendingCodeAttempt | null;
+  readonly initialToken: string | null;
+}
+
+function createTokenHolder(initial: string | null): TokenHolder {
+  let current = initial;
+  return {
+    get(): string | null {
+      return current;
+    },
+    set(next: string | null): void {
+      current = next;
+    },
+  };
+}
+
+function getDefaultBaseUrl(): string {
+  return typeof window !== "undefined"
+    ? window.location.origin
+    : "http://127.0.0.1:47130";
+}
+
+export function initBoardSession(
+  options: BoardSessionOptions,
+): BoardSessionSetup {
+  const credentialStore =
+    options.credentialStore ?? createBrowserCredentialStore();
+  const boardStore = options.boardStore ?? createBoardStore();
+  const queryClient =
+    options.queryClient ??
+    new QueryClient({
+      defaultOptions: {
+        queries: { retry: false },
+        mutations: { retry: false },
+      },
+    });
+  const locationTarget =
+    options.locationHistory ??
+    (typeof window !== "undefined" ? window : undefined);
+  const initialCode =
+    locationTarget !== undefined
+      ? consumeOneTimeCodeFromLocation(locationTarget)
+      : null;
+  const initialToken = initialCode === null ? credentialStore.read() : null;
+  const tokenHolder = createTokenHolder(initialToken);
+  const apiBundle =
+    options.apiBundle ??
+    createBoardApiClient({
+      baseUrl: options.baseUrl ?? getDefaultBaseUrl(),
+      getToken: () => tokenHolder.get(),
+    });
+  const eventStreamAdapter =
+    options.eventStreamAdapter ??
+    createOrpcEventStreamAdapter(apiBundle.client);
+
+  return {
+    credentialStore,
+    boardStore,
+    queryClient,
+    apiBundle,
+    eventStreamAdapter,
+    tokenHolder,
+    locationTarget,
+    initialAttempt:
+      initialCode !== null ? { code: initialCode, attemptId: 1 } : null,
+    initialToken,
+  };
+}
+
+export interface UseBoardActionsParams {
+  readonly session: BoardSessionSetup;
+  readonly onTokenIssued: (token: string) => void;
+  readonly onCodeSettled: () => void;
+  readonly onUnauthorized: () => void;
+  readonly onVersionMismatch: () => void;
+  readonly onError: (code: BoardApiErrorCode | null) => void;
+}
+
+export function useExchangeCodeAction(
+  params: UseBoardActionsParams,
+): (code: string) => void {
+  const { mutate } = useMutation(
+    params.session.apiBundle.orpc.auth.exchangeCode.mutationOptions({
+      onSuccess: (data) => {
+        params.session.tokenHolder.set(data.token);
+        params.session.credentialStore.write(data.token);
+        params.onTokenIssued(data.token);
+        params.onCodeSettled();
+        params.onError(null);
+      },
+      onError: (err: unknown) => {
+        const code = classifyApiError(err);
+        params.onCodeSettled();
+        if (code === "CONTRACT_VERSION_MISMATCH") {
+          params.onVersionMismatch();
+          return;
+        }
+        const existingToken = params.session.credentialStore.read();
+        if (existingToken !== null) {
+          params.session.tokenHolder.set(existingToken);
+          params.onTokenIssued(existingToken);
+        }
+        params.onError(code);
+      },
+    }),
+  );
+
+  return (code: string): void => {
+    mutate({ code });
+  };
+}
+
+export function useMarkReadAction(params: UseBoardActionsParams): {
+  readonly markRead: (agent: AgentSummary) => void;
+  readonly markingIds: ReadonlySet<AgentId>;
+} {
+  const [markingIds, setMarkingIds] = useState<ReadonlySet<AgentId>>(
+    () => new Set(),
+  );
+  const { mutate } = useMutation(
+    params.session.apiBundle.orpc.agents.markRead.mutationOptions(),
+  );
+
+  const clearMarking = (agentId: AgentId): void => {
+    setMarkingIds((prev) => {
+      const next = new Set(prev);
+      next.delete(agentId);
+      return next;
+    });
+  };
+
+  const markRead = (agent: AgentSummary): void => {
+    if (markingIds.has(agent.id)) {
+      return;
+    }
+    setMarkingIds((prev) => new Set(prev).add(agent.id));
+    mutate(
+      {
+        agentId: agent.id,
+        ...(agent.turnSeq >= 1 ? { upToTurn: agent.turnSeq } : {}),
+      },
+      {
+        onSuccess: () => {
+          clearMarking(agent.id);
+        },
+        onError: (err: unknown) => {
+          clearMarking(agent.id);
+          const code = classifyApiError(err);
+          if (code === "UNAUTHORIZED") {
+            params.onUnauthorized();
+          } else if (code === "CONTRACT_VERSION_MISMATCH") {
+            params.onVersionMismatch();
+          } else {
+            params.onError(code);
+          }
+        },
+      },
+    );
+  };
+
+  return { markRead, markingIds };
+}

@@ -18,13 +18,27 @@ import {
 
 export const API_PREFIX = "/api";
 
+interface BoardStaticAssetPayload {
+  readonly body: Uint8Array;
+  readonly contentType: string;
+  readonly cacheControl: string;
+}
+
+type ReadBoardStaticAsset = (
+  pathname: string,
+) => BoardStaticAssetPayload | null;
+
 export interface CreateHttpAppOptions {
   readonly authService: AuthService;
   readonly boardService: BoardService;
   readonly logger: ApiLogger;
   readonly sseHeartbeatSeconds: number;
   readonly allowedHosts?: readonly string[];
+  readonly readBoardStaticAsset?: ReadBoardStaticAsset;
 }
+
+const BOARD_SHELL_CSP =
+  "default-src 'self'; connect-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; base-uri 'none'; frame-ancestors 'none'";
 
 const LOOPBACK_HOST_PATTERN = /^(?:127\.0\.0\.1|localhost)(?::\d{1,5})?$/iu;
 
@@ -82,6 +96,28 @@ function decorateSseResponse(response: Response): Response {
   });
 }
 
+function mountBoardStaticRoutes(
+  app: Hono,
+  readAsset: ReadBoardStaticAsset,
+): void {
+  app.get("*", (c) => {
+    const asset = readAsset(c.req.path);
+    if (asset === null) {
+      return c.json({ code: "NOT_FOUND", message: "NOT_FOUND" }, 404);
+    }
+    return new Response(new Uint8Array(asset.body), {
+      status: 200,
+      headers: {
+        "content-type": asset.contentType,
+        "cache-control": asset.cacheControl,
+        "content-security-policy": BOARD_SHELL_CSP,
+        "x-content-type-options": "nosniff",
+        "referrer-policy": "no-referrer",
+      },
+    });
+  });
+}
+
 export function createHttpApp(options: CreateHttpAppOptions): Hono {
   const router = createOrpcRouter({
     authService: options.authService,
@@ -134,5 +170,9 @@ export function createHttpApp(options: CreateHttpAppOptions): Hono {
     }
     return c.json({ code: "NOT_FOUND", message: "NOT_FOUND" }, 404);
   });
+  const readAsset = options.readBoardStaticAsset;
+  if (readAsset !== undefined) {
+    mountBoardStaticRoutes(app, readAsset);
+  }
   return app;
 }

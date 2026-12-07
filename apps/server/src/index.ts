@@ -2,6 +2,7 @@ import { realpathSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { serve, type ServerType } from "@hono/node-server";
+import { createBoardStaticAssetReader } from "./adapters/board-static.ts";
 import { ConfigValidationError, loadServerConfig, type LoadConfigOptions, type ServerConfig } from "./adapters/config.ts";
 import { createOwnerCredentialFileStore } from "./adapters/credential-file.ts";
 import { createHerdrClient } from "./adapters/herdr-client.ts";
@@ -38,6 +39,7 @@ export interface StartServerOptions {
   readonly herdrClient?: HerdrClientPort;
   readonly projectResolver?: ProjectResolverPort;
   readonly logger?: ServerLogger;
+  readonly boardDistDir?: string;
   readonly now?: () => Date;
 }
 
@@ -205,47 +207,46 @@ function createRunningServerHandle(params: {
   };
 }
 
+const DEFAULT_BOARD_DIST_DIR = resolve(import.meta.dirname, "../../board/dist");
+
+function resolveBoardStaticReader(options?: StartServerOptions) {
+  if (options?.boardDistDir !== undefined) {
+    const trimmed = options.boardDistDir.trim();
+    return trimmed.length > 0
+      ? (createBoardStaticAssetReader(trimmed) ?? undefined)
+      : undefined;
+  }
+  const envMap = options?.configOptions?.env ?? process.env;
+  const fromEnv = envMap["ORCA_BOARD_DIST_DIR"]?.trim();
+  const targetDir =
+    fromEnv !== undefined && fromEnv.length > 0 ? fromEnv : DEFAULT_BOARD_DIST_DIR;
+  return createBoardStaticAssetReader(targetDir) ?? undefined;
+}
+
 export async function startServer(
   options?: StartServerOptions,
 ): Promise<RunningServer> {
   const config = options?.config ?? loadServerConfig(options?.configOptions);
   const logger = options?.logger ?? createDefaultLogger(config, options);
-  const lock: ExclusiveFileLock = acquireExclusiveLock({
-    lockFile: config.paths.lockFile,
-    port: config.server.port,
-    ...(options?.now !== undefined ? { now: options.now } : {}),
-  });
+  const lock: ExclusiveFileLock = acquireExclusiveLock({ lockFile: config.paths.lockFile, port: config.server.port, ...(options?.now !== undefined ? { now: options.now } : {}) });
 
   let runtime: AssembledRuntime | null = null;
   let httpServer: ServerType | null = null;
   try {
     runtime = assembleRuntime(config, logger, options);
     await runtime.boardService.start();
+    const readBoardStaticAsset = resolveBoardStaticReader(options);
     const app = createHttpApp({
       authService: runtime.authService,
       boardService: runtime.boardService,
       logger,
       sseHeartbeatSeconds: config.server.sse_heartbeat_seconds,
+      ...(readBoardStaticAsset !== undefined ? { readBoardStaticAsset } : {}),
     });
-    const listened = await listenHttpServer(
-      (req) => app.fetch(req),
-      config.server.host,
-      config.server.port,
-    );
+    const listened = await listenHttpServer((req) => app.fetch(req), config.server.host, config.server.port);
     httpServer = listened.server;
-    logger.operation("server_started", {
-      host: config.server.host,
-      port: listened.boundPort,
-      isolated: config.paths.isolated,
-    });
-    return createRunningServerHandle({
-      config,
-      boundPort: listened.boundPort,
-      runtime,
-      httpServer,
-      lock,
-      logger,
-    });
+    logger.operation("server_started", { host: config.server.host, port: listened.boundPort, isolated: config.paths.isolated });
+    return createRunningServerHandle({ config, boundPort: listened.boundPort, runtime, httpServer, lock, logger });
   } catch (err: unknown) {
     if (httpServer !== null) await closeHttpServer(httpServer);
     if (runtime !== null) {
