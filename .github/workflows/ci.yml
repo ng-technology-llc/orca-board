@@ -70,11 +70,12 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/ms-playwright
-          key: ${{ runner.os }}-playwright-headless-shell-${{ hashFiles('pnpm-workspace.yaml') }}
-      - name: Install Playwright chromium-headless-shell
-        if: steps.playwright_cache.outputs.cache-hit != 'true'
-        run: pnpm --filter @orca-board/server exec playwright-core install chromium-headless-shell --only-shell
+          key: ${{ runner.os }}-playwright-headless-shell-${{ hashFiles('pnpm-workspace.yaml', 'tools/install-chromium-headless-shell.sh') }}
+      - name: Install and verify pinned Playwright chromium-headless-shell
+        run: bash tools/install-chromium-headless-shell.sh
       - name: Test
+        env:
+          ORCA_REQUIRE_PINNED_HEADLESS_SHELL: "1"
         run: pnpm run test
       - name: Check OpenAPI matches contract
         run: pnpm run check:openapi

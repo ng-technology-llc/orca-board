@@ -1,5 +1,5 @@
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { homedir, tmpdir } from "node:os";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { CONTRACT_VERSION, CONTRACT_VERSION_HEADER, parseJson } from "@orca-board/contract";
 import react from "@vitejs/plugin-react";
@@ -7,6 +7,7 @@ import { chromium, type Browser, type Page } from "playwright-core";
 import { build as viteBuild } from "vite";
 import { afterEach, expect, it } from "vitest";
 import { z } from "zod";
+import { CHROMIUM_LAUNCH_ARGS, resolveBoardBrowserExecutable } from "./board-browser-test-fixture.ts";
 import { startServer, type RunningServer } from "./index.ts";
 
 const REPO_ROOT = resolve(import.meta.dirname, "../../..");
@@ -21,60 +22,10 @@ function makeTempDir(prefix: string): string {
   return dir;
 }
 
-function findPlaywrightCachedBinary(
-  prefix: string,
-  candidates: readonly (readonly string[])[],
-): string | null {
-  const cacheDir = join(homedir(), ".cache", "ms-playwright");
-  if (!existsSync(cacheDir)) return null;
-  const entries = readdirSync(cacheDir)
-    .filter((name) => name.startsWith(prefix))
-    .sort()
-    .reverse();
-  for (const entry of entries) {
-    for (const relParts of candidates) {
-      const candidate = join(cacheDir, entry, ...relParts);
-      if (existsSync(candidate)) return candidate;
-    }
-  }
-  return null;
-}
-
-const SYSTEM_CHROMIUM_CANDIDATES: readonly string[] = [
-  "/usr/bin/google-chrome",
-  "/usr/bin/chromium",
-  "/usr/bin/chromium-browser",
-];
-
-const CHROMIUM_LAUNCH_ARGS: readonly string[] = [
-  "--no-sandbox",
-  "--disable-setuid-sandbox",
-  "--disable-gpu",
-  "--disable-software-rasterizer",
-  "--no-proxy-server",
-];
-
 function resolveChromiumExecutable(): string {
-  const envPath = process.env["ORCA_PLAYWRIGHT_EXECUTABLE_PATH"]?.trim();
-  if (envPath !== undefined && envPath.length > 0 && existsSync(envPath)) return envPath;
-  const headlessShell = findPlaywrightCachedBinary("chromium_headless_shell-", [
-    ["chrome-headless-shell-linux64", "chrome-headless-shell"],
-    ["chrome-headless-shell-mac-arm64", "chrome-headless-shell"],
-    ["chrome-headless-shell-mac-x64", "chrome-headless-shell"],
-    ["chrome-linux", "headless_shell"],
-  ]);
-  if (headlessShell !== null) return headlessShell;
-  const bundled = chromium.executablePath();
-  if (existsSync(bundled)) return bundled;
-  const cached = findPlaywrightCachedBinary("chromium-", [
-    ["chrome-linux64", "chrome"],
-    ["chrome-linux", "chrome"],
-  ]);
-  if (cached !== null) return cached;
-  for (const candidate of SYSTEM_CHROMIUM_CANDIDATES) {
-    if (existsSync(candidate)) return candidate;
-  }
-  throw new Error("No Chromium/Chrome executable found for Playwright e2e test");
+  return resolveBoardBrowserExecutable({
+    bundledExecutablePath: chromium.executablePath(),
+  });
 }
 
 function buildFakeTerminals(alphaDir: string, zebraDir: string) {

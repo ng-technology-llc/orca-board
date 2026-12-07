@@ -16,8 +16,11 @@ A tool for directing multiple AI coding assistants on your own machine, built on
 
 ```bash
 pnpm install
+bash tools/install-actionlint.sh
 pnpm run check
 ```
+
+If your machine has no system Chrome/Chromium (or to use the same pinned headless browser as CI), install the SHA-256-verified Playwright headless shell first with `bash tools/install-chromium-headless-shell.sh`, or point `ORCA_PLAYWRIGHT_EXECUTABLE_PATH` at a local Chromium/Chrome binary.
 
 ## License
 
