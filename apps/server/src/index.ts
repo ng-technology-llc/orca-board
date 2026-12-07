@@ -16,7 +16,8 @@ import { createFileLogger, type ServerLogger } from "./adapters/logger.ts";
 import { createProjectResolver, type ProjectResolverPort } from "./adapters/project-resolver.ts";
 import { PerMachineSerialQueue } from "./adapters/remote-file-slice-reader.ts";
 import { createSessionLocator } from "./adapters/session-locator.ts";
-import { createSqliteStore, type StoragePort } from "./adapters/sqlite-store.ts";
+import { createSqliteStoreBundle, type SqliteStoreBundle } from "./adapters/sqlite-store-bundle.ts";
+import type { StoragePort } from "./adapters/sqlite-store.ts";
 import { API_PREFIX, createHttpApp } from "./api/http-app.ts";
 import { createOwnerLaunchRouteHandler } from "./api/owner-launch-route.ts";
 import { createOwnerSendRouteHandler } from "./api/owner-send-route.ts";
@@ -105,6 +106,7 @@ function resolveHerdrEnv(raw: Readonly<Record<string, string | undefined>> | und
 
 interface AssembledRuntime {
   readonly store: StoragePort;
+  readonly hubStateWriter: SqliteStoreBundle["stateWriter"];
   readonly authService: AuthService;
   readonly ownerToken: string;
   readonly boardService: BoardService;
@@ -133,7 +135,7 @@ function assembleRuntime(config: ServerConfig, logger: ServerLogger, options?: S
   const nowOpt = options?.now !== undefined ? { now: options.now } : {};
   const homeDir = resolveEffectiveHomeDir(options);
   const homeOpt = { homeDir };
-  const store = createSqliteStore({ dbFile: config.paths.dbFile, backupsDir: config.paths.backupsDir, ...nowOpt });
+  const { store, stateWriter: hubStateWriter } = createSqliteStoreBundle({ dbFile: config.paths.dbFile, backupsDir: config.paths.backupsDir, ...nowOpt });
   const authService = createAuthService({
     store, logger,
     credentialFileStore: createOwnerCredentialFileStore(config.paths.credentialsFile),
@@ -184,7 +186,7 @@ function assembleRuntime(config: ServerConfig, logger: ServerLogger, options?: S
     ...(options?.agyBin !== undefined ? { agyBin: options.agyBin } : {}),
     ...nowOpt,
   });
-  return { store, authService, ownerToken: authService.ensureOwnerToken(), boardService, conversationService, agentActionService, ownerSendService, questionService, agentLaunchService, boundPortRef };
+  return { store, hubStateWriter, authService, ownerToken: authService.ensureOwnerToken(), boardService, conversationService, agentActionService, ownerSendService, questionService, agentLaunchService, boundPortRef };
 }
 
 function stopRuntimeServices(runtime: AssembledRuntime): Promise<void> {
