@@ -1,9 +1,11 @@
 import {
   ConversationEventSchema,
   Segment3BoardEventSchema,
+  parseJson,
   type ConversationEvent,
   type Segment3BoardEvent,
 } from "@orca-board/contract";
+import { z } from "zod";
 import type { StorageLike } from "../auth.ts";
 
 export function createMemoryStorage(): StorageLike {
@@ -121,6 +123,9 @@ export interface FakeSeg3State {
   interruptCalls: number;
   markReadCalls: number;
   uploadedImages: number;
+  failNextUploads?: number;
+  sendPayloads?: unknown[];
+  terminalScreenContent?: string;
 }
 
 function handleT1ConversationGet(url: URL): Promise<Response> {
@@ -164,20 +169,37 @@ function handleT1ConversationGet(url: URL): Promise<Response> {
   });
 }
 
-function handleSeg3Post(
+async function handleSeg3Post(
+  req: Request,
   path: string,
   state: FakeSeg3State,
   convStream: QueueStream<ConversationEvent>,
-): Promise<Response> | null {
+): Promise<Response | null> {
   if (path === "/api/agents/m1:t1/read") {
     state.markReadCalls += 1;
     return jsonRes({ agentId: "m1:t1", readUpToTurn: 2, status: "idle", changed: true });
   }
   if (path === "/api/agents/m1:t1/images") {
     state.uploadedImages += 1;
+    if ((state.failNextUploads ?? 0) > 0) {
+      state.failNextUploads = (state.failNextUploads ?? 1) - 1;
+      return jsonRes(
+        {
+          defined: true,
+          status: 503,
+          code: "TERMINAL_NOT_READY",
+          message: "TERMINAL_NOT_READY",
+          data: { params: { agentId: "m1:t1" }, retryable: true, aiHint: "retry_with_backoff" },
+        },
+        503,
+      );
+    }
     return jsonRes({ imageId: "img:1122334455667788", agentId: "m1:t1", mimeType: "image/png", sizeBytes: 4, expiresAt: "2026-12-07T11:00:00.000Z" });
   }
   if (path === "/api/agents/m1:t1/messages") {
+    if (state.sendPayloads !== undefined) {
+      state.sendPayloads.push(parseJson(await req.text(), z.unknown()));
+    }
     state.sendAttempts += 1;
     if (state.sendAttempts === 1) {
       return jsonRes(
@@ -209,16 +231,20 @@ export function createFakeSeg3Fetch(
   state: FakeSeg3State,
   convStream: QueueStream<ConversationEvent>,
 ): typeof globalThis.fetch {
-  return (input, init) => {
+  return async (input, init) => {
     const req = input instanceof Request ? input : new Request(input, init);
     const url = new URL(req.url);
     const path = decodeURIComponent(url.pathname);
     if (req.method === "POST") {
-      const postRes = handleSeg3Post(path, state, convStream);
+      const postRes = await handleSeg3Post(req, path, state, convStream);
       if (postRes !== null) return postRes;
     }
     if (path === "/api/terminals/m1:t9/screen") {
-      return jsonRes({ terminalId: "m1:t9", serverTime: "2026-12-07T10:10:00.000Z", cols: 120, rows: 40, content: "PID USER COMMAND\n101 dev htop", incomplete: true, incompleteReason: "working" });
+      return jsonRes({
+        terminalId: "m1:t9", serverTime: "2026-12-07T10:10:00.000Z", cols: 120, rows: 40,
+        content: state.terminalScreenContent ?? "PID USER COMMAND\n101 dev htop",
+        incomplete: true, incompleteReason: "working",
+      });
     }
     if (path === "/api/agents/m1:t1/conversation") return handleT1ConversationGet(url);
     if (path === "/api/agents/m1:t1/conversation/outputs/out:tool1") {

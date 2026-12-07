@@ -27,6 +27,7 @@ import {
 import {
   startConversationEventStream,
   type ConversationStreamAdapter,
+  type ConversationSyncReason,
 } from "./conversation-stream.ts";
 
 export interface UseConversationParams {
@@ -35,6 +36,11 @@ export interface UseConversationParams {
   readonly conversationStreamAdapter: ConversationStreamAdapter;
   readonly onUnauthorized: () => void;
   readonly onVersionMismatch: () => void;
+}
+
+export interface LoadOlderCallbacks {
+  readonly onBeforePrepend?: () => void;
+  readonly onSettled?: (loaded: boolean) => void;
 }
 
 export interface UseConversationResult {
@@ -46,7 +52,7 @@ export interface UseConversationResult {
   readonly sessionsError: BoardApiErrorCode | null;
   readonly toggleSessions: () => void;
   readonly selectSession: (sessionId: ConversationSessionId | null) => void;
-  readonly loadOlder: (onSettled?: (loaded: boolean) => void) => void;
+  readonly loadOlder: (callbacks?: LoadOlderCallbacks) => void;
   readonly recordSentMessage: (
     output: SendAgentMessageOutput,
     sentText: string,
@@ -86,9 +92,16 @@ function applyFetchPageResult(
   signal: AbortSignal,
   store: ConversationStore,
   auth: { readonly onUnauthorized: () => void; readonly onVersionMismatch: () => void },
+  syncReason: ConversationSyncReason = "initial",
 ): boolean {
   if (res.ok) {
-    if (!signal.aborted) store.applyInitialPage(res.page);
+    if (!signal.aborted) {
+      if (syncReason === "reconnect" || syncReason === "resync") {
+        store.applyResyncedPage(res.page);
+      } else {
+        store.applyInitialPage(res.page);
+      }
+    }
     return !signal.aborted;
   }
   if (res.aborted || res.code === null) return false;
@@ -163,33 +176,44 @@ function useConversationLifecycle(params: {
   useEffect(() => {
     store.reset();
     const controller = new AbortController();
-    let streamHandle: { readonly stop: () => void } | null = null;
-    const run = async (): Promise<void> => {
-      const res = await fetchPageSafe(apiBundle, agentId, viewingSessionId, controller.signal);
-      if (!applyFetchPageResult(res, controller.signal, store, authRef.current)) return;
-      if (viewingSessionId !== null) return;
-      streamHandle = startConversationEventStream({
-        agentId,
-        adapter,
-        store,
-        onReloadRequired: async () => {
-          const reloaded = await fetchPageSafe(apiBundle, agentId, null, controller.signal);
-          applyFetchPageResult(reloaded, controller.signal, store, authRef.current);
-        },
-        onUnauthorized: () => {
-          authRef.current.onUnauthorized();
-        },
-        onVersionMismatch: () => {
-          authRef.current.onVersionMismatch();
-        },
+    if (viewingSessionId !== null) {
+      const loadPrevious = async (): Promise<void> => {
+        const res = await fetchPageSafe(apiBundle, agentId, viewingSessionId, controller.signal);
+        applyFetchPageResult(res, controller.signal, store, authRef.current, "initial");
+      };
+      loadPrevious().catch((err: unknown) => {
+        if (!controller.signal.aborted) store.setError(classifyApiError(err));
       });
-    };
-    run().catch((err: unknown) => {
-      if (!controller.signal.aborted) store.setError(classifyApiError(err));
+      return () => {
+        controller.abort();
+      };
+    }
+    const streamHandle = startConversationEventStream({
+      agentId,
+      adapter,
+      store,
+      onReloadRequired: async (reason) => {
+        const page = await apiBundle.client.conversations.get(
+          { agentId, limit: DEFAULT_PAGE_LIMIT },
+          { signal: controller.signal },
+        );
+        if (controller.signal.aborted) return;
+        if (reason === "reconnect" || reason === "resync") {
+          store.applyResyncedPage(page);
+        } else {
+          store.applyInitialPage(page);
+        }
+      },
+      onUnauthorized: () => {
+        authRef.current.onUnauthorized();
+      },
+      onVersionMismatch: () => {
+        authRef.current.onVersionMismatch();
+      },
     });
     return () => {
       controller.abort();
-      streamHandle?.stop();
+      streamHandle.stop();
     };
   }, [agentId, viewingSessionId, apiBundle, adapter, store, authRef]);
 }
@@ -200,13 +224,13 @@ function useLoadOlderAction(params: {
   readonly store: ConversationStore;
   readonly viewingSessionId: ConversationSessionId | null;
   readonly handleApiError: (err: unknown) => BoardApiErrorCode | null;
-}): (onSettled?: (loaded: boolean) => void) => void {
+}): (callbacks?: LoadOlderCallbacks) => void {
   const { agentId, apiBundle, store, viewingSessionId, handleApiError } = params;
   const olderMutation = useMutation({
     mutationFn: (req: {
       readonly cursor: ConversationCursor;
       readonly sessionId: ConversationSessionId | null;
-      readonly onSettled: ((loaded: boolean) => void) | undefined;
+      readonly callbacks: LoadOlderCallbacks | undefined;
     }) =>
       apiBundle.client.conversations.get({
         agentId,
@@ -215,29 +239,30 @@ function useLoadOlderAction(params: {
         ...(req.sessionId !== null ? { sessionId: req.sessionId } : {}),
       }),
     onSuccess: (page, req) => {
+      req.callbacks?.onBeforePrepend?.();
       store.prependOlderPage(page);
-      req.onSettled?.(true);
+      req.callbacks?.onSettled?.(true);
     },
     onError: (err: unknown, req) => {
       store.setLoadingOlder(false);
       const code = handleApiError(err);
       if (code !== null) store.setError(code);
-      req.onSettled?.(false);
+      req.callbacks?.onSettled?.(false);
     },
   });
 
   return useCallback(
-    (onSettled?: (loaded: boolean) => void): void => {
+    (callbacks?: LoadOlderCallbacks): void => {
       const cur = store.getSnapshot();
       if (cur.loadingOlder || !cur.hasMoreOlder || cur.olderCursor === null) {
-        onSettled?.(false);
+        callbacks?.onSettled?.(false);
         return;
       }
       store.setLoadingOlder(true);
       olderMutation.mutate({
         cursor: cur.olderCursor,
         sessionId: viewingSessionId,
-        onSettled,
+        callbacks,
       });
     },
     [olderMutation, store, viewingSessionId],

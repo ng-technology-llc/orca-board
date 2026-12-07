@@ -120,9 +120,27 @@ function ComposerNotices(props: {
         <div className="composer-error-row" data-testid="composer-error" role="alert">
           <span>{formatBoardApiError(props.locale, props.ctrl.errorCode)}</span>
           {props.ctrl.errorCode === "TERMINAL_NOT_READY" ? (
-            <button type="button" className="secondary-button" data-testid="composer-retry-button" disabled={!props.ctrl.canSubmit} onClick={props.ctrl.send}>
-              {t(props.locale, "conversation.composer_retry_send")}
-            </button>
+            props.ctrl.hasFailedImage ? (
+              <button
+                type="button"
+                className="secondary-button"
+                data-testid="composer-retry-upload-button"
+                disabled={props.lockInfo !== null || props.ctrl.sending}
+                onClick={props.ctrl.retryFailedImages}
+              >
+                {t(props.locale, "conversation.composer_retry_upload")}
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="secondary-button"
+                data-testid="composer-retry-button"
+                disabled={!props.ctrl.canSubmit}
+                onClick={props.ctrl.send}
+              >
+                {t(props.locale, "conversation.composer_retry_send")}
+              </button>
+            )
           ) : null}
         </div>
       ) : null}
@@ -172,7 +190,14 @@ export function MessageComposer(props: MessageComposerProps): ReactElement {
         onBackToCurrentSession={props.onBackToCurrentSession}
         onOpenTerminalFallback={props.onOpenTerminalFallback}
       />
-      <ComposerImageStrip locale={locale} images={ctrl.images} disabled={ctrl.sending} onRemove={ctrl.removeImage} />
+      <ComposerImageStrip
+        locale={locale}
+        images={ctrl.images}
+        disabled={ctrl.sending}
+        canRetry={!isLocked && !ctrl.sending}
+        onRetry={ctrl.retryImage}
+        onRemove={ctrl.removeImage}
+      />
       <ComposerInputBar locale={locale} agentName={agent?.name ?? ""} isLocked={isLocked} ctrl={ctrl} />
     </form>
   );

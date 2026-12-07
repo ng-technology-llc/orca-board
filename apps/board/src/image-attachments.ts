@@ -9,6 +9,7 @@ import type { BoardApiErrorCode } from "./api-client.ts";
 
 export interface ComposerImageItem {
   readonly localId: string;
+  readonly file: File;
   readonly name: string;
   readonly mimeType: string;
   readonly sizeBytes: number;

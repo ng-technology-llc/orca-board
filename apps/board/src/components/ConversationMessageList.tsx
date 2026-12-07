@@ -3,6 +3,7 @@ import { t, type Locale } from "@orca-board/i18n";
 import { useLayoutEffect, useRef, useState, type ReactElement } from "react";
 import type { BoardApiClientBundle } from "../api-client.ts";
 import type { ConversationStoreSnapshot } from "../conversation-store.ts";
+import type { LoadOlderCallbacks } from "../use-conversation.ts";
 import { ConversationBlockItem } from "./ConversationBlocks.tsx";
 import { TrackedOutboundBubble } from "./ConversationMessageBubbles.tsx";
 
@@ -12,7 +13,7 @@ export interface ConversationMessageListProps {
   readonly agentId: AgentId;
   readonly snapshot: ConversationStoreSnapshot;
   readonly forceScrollBottomNonce: number;
-  readonly onLoadOlder: (onSettled?: (loaded: boolean) => void) => void;
+  readonly onLoadOlder: (callbacks?: LoadOlderCallbacks) => void;
   readonly onOpenSession: (sessionId: ConversationSessionId) => void;
   readonly onOpenTerminalFallback: () => void;
   readonly onUnauthorized: () => void;
@@ -25,6 +26,45 @@ const AUTO_LOAD_OLDER_THRESHOLD_PX = 80;
 interface ScrollAnchorSnapshot {
   readonly scrollHeight: number;
   readonly scrollTop: number;
+  readonly anchorBlockId: string | null;
+  readonly anchorOffsetTop: number | null;
+}
+
+function findBlockSlotElement(
+  scroller: HTMLDivElement,
+  blockId: string,
+): Element | null {
+  for (const el of Array.from(scroller.querySelectorAll("[data-block-id]"))) {
+    if (el.getAttribute("data-block-id") === blockId) return el;
+  }
+  return null;
+}
+
+function capturePrependAnchor(scroller: HTMLDivElement): ScrollAnchorSnapshot {
+  const firstSlot = scroller.querySelector("[data-block-id]");
+  const anchorBlockId = firstSlot?.getAttribute("data-block-id") ?? null;
+  const anchorOffsetTop =
+    firstSlot !== null ? firstSlot.getBoundingClientRect().top : null;
+  return {
+    scrollHeight: scroller.scrollHeight,
+    scrollTop: scroller.scrollTop,
+    anchorBlockId,
+    anchorOffsetTop,
+  };
+}
+
+function computePrependHeightDelta(
+  scroller: HTMLDivElement,
+  anchor: ScrollAnchorSnapshot,
+): number {
+  if (anchor.anchorBlockId !== null && anchor.anchorOffsetTop !== null) {
+    const slot = findBlockSlotElement(scroller, anchor.anchorBlockId);
+    if (slot !== null) {
+      const topDelta = slot.getBoundingClientRect().top - anchor.anchorOffsetTop;
+      if (topDelta > 0) return topDelta;
+    }
+  }
+  return Math.max(0, scroller.scrollHeight - anchor.scrollHeight);
 }
 
 function ConversationMessageContent(props: {
@@ -56,18 +96,19 @@ function ConversationMessageContent(props: {
   return (
     <div className="conversation-blocks" data-testid="conversation-blocks">
       {snapshot.blocks.map((block) => (
-        <ConversationBlockItem
-          key={block.id}
-          locale={locale}
-          apiBundle={props.apiBundle}
-          agentId={props.agentId}
-          block={block}
-          resolvedDeliveryState={snapshot.deliveryByBlockId[block.id]}
-          onOpenSession={props.onOpenSession}
-          onOpenTerminalFallback={props.onOpenTerminalFallback}
-          onUnauthorized={props.onUnauthorized}
-          onVersionMismatch={props.onVersionMismatch}
-        />
+        <div key={block.id} className="conversation-block-slot" data-block-id={block.id}>
+          <ConversationBlockItem
+            locale={locale}
+            apiBundle={props.apiBundle}
+            agentId={props.agentId}
+            block={block}
+            resolvedDeliveryState={snapshot.deliveryByBlockId[block.id]}
+            onOpenSession={props.onOpenSession}
+            onOpenTerminalFallback={props.onOpenTerminalFallback}
+            onUnauthorized={props.onUnauthorized}
+            onVersionMismatch={props.onVersionMismatch}
+          />
+        </div>
       ))}
       {snapshot.trackedMessages.map((msg) => (
         <TrackedOutboundBubble key={msg.messageId} locale={locale} message={msg} />
@@ -96,22 +137,27 @@ function useScrollEffects(params: {
   } = params;
   const lastForceNonceRef = useRef<number>(0);
   const lastAppendVersionRef = useRef<number>(0);
+  const lastPrependVersionRef = useRef<number>(0);
 
   useLayoutEffect(() => {
     const el = scrollRef.current;
     if (el === null) return;
-    if (anchorRef.current !== null) {
-      const delta = el.scrollHeight - anchorRef.current.scrollHeight;
-      el.scrollTop = anchorRef.current.scrollTop + Math.max(0, delta);
-      anchorRef.current = null;
-      return;
-    }
     if (!initialScrolledRef.current && snapshot.mode === "conversation") {
       el.scrollTop = el.scrollHeight;
       initialScrolledRef.current = true;
       nearBottomRef.current = true;
     }
-  }, [anchorRef, initialScrolledRef, nearBottomRef, scrollRef, snapshot.blocks, snapshot.mode]);
+  }, [initialScrolledRef, nearBottomRef, scrollRef, snapshot.mode]);
+
+  useLayoutEffect(() => {
+    const el = scrollRef.current;
+    if (el === null || snapshot.prependVersion <= lastPrependVersionRef.current) return;
+    lastPrependVersionRef.current = snapshot.prependVersion;
+    const anchor = anchorRef.current;
+    anchorRef.current = null;
+    if (anchor === null) return;
+    el.scrollTop = anchor.scrollTop + computePrependHeightDelta(el, anchor);
+  }, [anchorRef, scrollRef, snapshot.prependVersion]);
 
   useLayoutEffect(() => {
     const el = scrollRef.current;
@@ -147,13 +193,19 @@ export function ConversationMessageList(
   });
 
   const triggerLoadOlder = (): void => {
-    const el = scrollRef.current;
-    if (el !== null && anchorRef.current === null) {
-      anchorRef.current = { scrollHeight: el.scrollHeight, scrollTop: el.scrollTop };
-    }
-    onLoadOlder((loaded) => {
-      if (!loaded) anchorRef.current = null;
+    onLoadOlder({
+      onBeforePrepend: () => {
+        if (scrollRef.current !== null) anchorRef.current = capturePrependAnchor(scrollRef.current);
+      },
+      onSettled: (loaded) => {
+        if (!loaded) anchorRef.current = null;
+      },
     });
+  };
+  const jumpToLatest = (): void => {
+    if (scrollRef.current !== null) scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
+    nearBottomRef.current = true;
+    setUnseenVersion(0);
   };
   const handleScroll = (): void => {
     const el = scrollRef.current;
@@ -179,12 +231,7 @@ export function ConversationMessageList(
         <ConversationMessageContent {...props} />
       </div>
       {hasUnseenNew ? (
-        <button type="button" className="jump-latest-pill" data-testid="jump-latest-button" onClick={() => {
-          const el = scrollRef.current;
-          if (el !== null) el.scrollTop = el.scrollHeight;
-          nearBottomRef.current = true;
-          setUnseenVersion(0);
-        }}>
+        <button type="button" className="jump-latest-pill" data-testid="jump-latest-button" onClick={jumpToLatest}>
           {t(locale, "conversation.jump_to_latest")}
         </button>
       ) : null}
