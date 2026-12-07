@@ -293,3 +293,5 @@ export * from "./segment3-contract.ts";
 export * from "./segment7-index.ts";
 export * from "./release.ts";
 export * from "./tar-inspect.ts";
+export * from "./tar-extract.ts";
+export * from "./tar-write.ts";

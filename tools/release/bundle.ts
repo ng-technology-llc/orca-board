@@ -2,7 +2,6 @@ import { execFile } from "node:child_process";
 import {
   chmod,
   copyFile,
-  cp,
   mkdir,
   mkdtemp,
   readFile,
@@ -38,6 +37,12 @@ import {
   exportCleanCommitAndStageApp,
   isExcludedFromReleaseCopy,
 } from "./staging.ts";
+import {
+  collectDirectoryTarEntries,
+  extractStrictTarGz,
+  packEntriesToStrictTarGz,
+  type CollectedTarTreeEntry,
+} from "./tar-fs.ts";
 
 export { isExcludedFromReleaseCopy };
 
@@ -60,7 +65,7 @@ export function renderOrcaLauncherScript(): string {
 async function smokeTestPackedArchive(archivePath: string): Promise<void> {
   const smokeDir = await mkdtemp(join(tmpdir(), "orca-release-smoke-"));
   try {
-    await execFileAsync("tar", ["-xzf", archivePath, "-C", smokeDir]);
+    await extractStrictTarGz(archivePath, smokeDir);
     const orcaBin = join(smokeDir, "bin", "orca");
     const { stdout } = await execFileAsync(orcaBin, ["--version"], {
       env: {
@@ -99,12 +104,11 @@ export interface PackageReleaseResult {
   readonly archivePaths: readonly string[];
 }
 
-export async function assembleTargetBundleDir(params: {
+async function assembleTargetHeaderDir(params: {
   readonly targetDir: string;
   readonly nodeBinPath: string;
   readonly nodeLicensePath: string;
   readonly repoLicensePath: string;
-  readonly stagingAppDir: string;
   readonly metadata: InstalledReleaseMetadata;
 }): Promise<InstalledReleaseMetadata> {
   const validMeta = InstalledReleaseMetadataSchema.parse(params.metadata);
@@ -114,10 +118,6 @@ export async function assembleTargetBundleDir(params: {
   await chmod(join(binDir, "node"), 0o755);
   await writeFile(join(binDir, "orca"), renderOrcaLauncherScript(), "utf8");
   await chmod(join(binDir, "orca"), 0o755);
-  await cp(params.stagingAppDir, join(params.targetDir, "app"), {
-    recursive: true,
-    verbatimSymlinks: true,
-  });
   await copyFile(params.repoLicensePath, join(params.targetDir, "LICENSE"));
   await copyFile(params.nodeLicensePath, join(params.targetDir, "NODE_LICENSE"));
   await writeFile(
@@ -133,25 +133,23 @@ async function packSingleTargetArchive(params: {
   readonly nodeBinPath: string;
   readonly nodeLicensePath: string;
   readonly repoLicensePath: string;
-  readonly stagingAppDir: string;
+  readonly appEntries: readonly CollectedTarTreeEntry[];
   readonly bundleBaseDir: string;
   readonly outDir: string;
   readonly metadata: InstalledReleaseMetadata;
 }): Promise<{ readonly entry: ReleaseArtifactEntry; readonly archivePath: string }> {
   const targetDir = join(params.bundleBaseDir, params.target);
-  const validMeta = await assembleTargetBundleDir({
+  const validMeta = await assembleTargetHeaderDir({
     targetDir,
     nodeBinPath: params.nodeBinPath,
     nodeLicensePath: params.nodeLicensePath,
     repoLicensePath: params.repoLicensePath,
-    stagingAppDir: params.stagingAppDir,
     metadata: params.metadata,
   });
+  const topEntries = await collectDirectoryTarEntries(targetDir);
   const filename = formatReleaseArchiveFilename(validMeta.version, params.target);
   const archivePath = join(params.outDir, filename);
-  await execFileAsync("tar", ["-czf", archivePath, "-C", targetDir, "."], {
-    env: { ...process.env, COPYFILE_DISABLE: "1" },
-  });
+  await packEntriesToStrictTarGz([...topEntries, ...params.appEntries], archivePath);
   const { sha256, sizeBytes } = await computeFileSha256AndSize(archivePath);
   return {
     archivePath,
@@ -176,6 +174,7 @@ async function packAllTargets(params: {
   readonly archivePaths: readonly string[];
 }> {
   const hostTarget = resolveReleaseTarget(process.platform, process.arch);
+  const appEntries = await collectDirectoryTarEntries(params.stagingAppDir, "app");
   const packedList = await Promise.all(
     RELEASE_TARGETS.map(async (target) => {
       const nodeBin = params.nodeBinaries.get(target);
@@ -187,7 +186,7 @@ async function packAllTargets(params: {
         nodeBinPath: nodeBin.nodeBinPath,
         nodeLicensePath: nodeBin.licensePath,
         repoLicensePath: join(params.options.repoRoot, "LICENSE"),
-        stagingAppDir: params.stagingAppDir,
+        appEntries,
         bundleBaseDir: params.bundleBaseDir,
         outDir: params.options.outDir,
         metadata: {

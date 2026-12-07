@@ -1,5 +1,10 @@
 import { expect, it } from "vitest";
-import { createTarEntryInspector, inspectTarBuffer } from "./index.ts";
+import {
+  createTarEntryInspector,
+  createTarStreamParser,
+  encodeTarArchiveBuffer,
+  inspectTarBuffer,
+} from "./index.ts";
 
 const ENC = new TextEncoder();
 
@@ -134,4 +139,91 @@ it("rejects .. traversal, absolute paths, hard links, devices, escaping symlinks
       ]),
     ),
   ).toMatchObject({ ok: false, code: "TAR_SYMLINK_TRAVERSAL" });
+});
+
+it("round-trips writer and streaming parser across short paths, ustar prefix paths, >255B PAX paths, and >100B PAX symlinks", () => {
+  const prefixPath = `app/node_modules/.pnpm/${"segment-".repeat(12)}pkg/index.js`;
+  const veryLongPath = `app/${"deep-dir-".repeat(28)}target.txt`;
+  const longSymlinkTarget = `../${"nested-dir-".repeat(12)}index.js`;
+  const rawBytes = encodeTarArchiveBuffer([
+    { path: "bin", kind: "directory" },
+    { path: "bin/orca", kind: "file", mode: 0o755, content: ENC.encode("#!/bin/sh\n") },
+    { path: prefixPath, kind: "file", mode: 0o644, content: ENC.encode("export {};\n") },
+    { path: veryLongPath, kind: "file", mode: 0o644, content: ENC.encode("deep-content") },
+    { path: "bin/long-sym", kind: "symlink", linkTarget: longSymlinkTarget },
+  ]);
+
+  const parser = createTarStreamParser();
+  const collected = new Map<string, Uint8Array[]>();
+  for (let i = 0; i < rawBytes.length; i += 61) {
+    const step = parser.push(rawBytes.subarray(i, Math.min(i + 61, rawBytes.length)));
+    if (!step.ok) throw new Error(step.message);
+    for (const ev of step.events) {
+      if (ev.type === "entry_data") {
+        const list = collected.get(ev.entry.normalizedPath) ?? [];
+        list.push(ev.chunk);
+        collected.set(ev.entry.normalizedPath, list);
+      }
+    }
+  }
+  const done = parser.finish();
+  if (!done.ok) throw new Error(done.message);
+  expect(done.entries.map((e) => e.normalizedPath)).toEqual([
+    "bin",
+    "bin/orca",
+    prefixPath,
+    veryLongPath,
+    "bin/long-sym",
+  ]);
+  expect(done.entries[1]?.mode).toBe(0o755);
+  expect(done.entries[4]?.linkTarget).toBe(longSymlinkTarget);
+  const dec = new TextDecoder();
+  const deepChunks = collected.get(veryLongPath) ?? [];
+  const totalLen = deepChunks.reduce((acc, c) => acc + c.length, 0);
+  const merged = new Uint8Array(totalLen);
+  let off = 0;
+  for (const c of deepChunks) {
+    merged.set(c, off);
+    off += c.length;
+  }
+  expect(dec.decode(merged)).toBe("deep-content");
+});
+
+it("rejects non-canonical ustar headers (GNU magic, non-zero mtime/uid, setuid bit, non-zero padding, truncated EOF)", () => {
+  const gnuBlock = buildRawTarHeader({ name: "a.txt", typeflag: "0", size: 0 });
+  gnuBlock.set(ENC.encode("ustar  \0"), 257);
+  gnuBlock.fill(0x20, 148, 156);
+  let sum = 0;
+  for (const b of gnuBlock) sum += b;
+  gnuBlock.set(ENC.encode(`${sum.toString(8).padStart(6, "0")}\0 `), 148);
+  const gnuTar = new Uint8Array(1536);
+  gnuTar.set(gnuBlock, 0);
+  expect(inspectTarBuffer(gnuTar)).toMatchObject({ ok: false, code: "TAR_MALFORMED" });
+
+  const nonZeroMtime = buildRawTarHeader({ name: "a.txt", typeflag: "0", size: 0 });
+  nonZeroMtime.set(ENC.encode("00000000001\0"), 136);
+  nonZeroMtime.fill(0x20, 148, 156);
+  let sum2 = 0;
+  for (const b of nonZeroMtime) sum2 += b;
+  nonZeroMtime.set(ENC.encode(`${sum2.toString(8).padStart(6, "0")}\0 `), 148);
+  const mtimeTar = new Uint8Array(1536);
+  mtimeTar.set(nonZeroMtime, 0);
+  expect(inspectTarBuffer(mtimeTar)).toMatchObject({ ok: false, code: "TAR_MALFORMED" });
+
+  const setuidBlock = buildRawTarHeader({ name: "a.txt", typeflag: "0", size: 0 });
+  setuidBlock.set(ENC.encode("0004755\0"), 100);
+  setuidBlock.fill(0x20, 148, 156);
+  let sum3 = 0;
+  for (const b of setuidBlock) sum3 += b;
+  setuidBlock.set(ENC.encode(`${sum3.toString(8).padStart(6, "0")}\0 `), 148);
+  const setuidTar = new Uint8Array(1536);
+  setuidTar.set(setuidBlock, 0);
+  expect(inspectTarBuffer(setuidTar)).toMatchObject({ ok: false, code: "TAR_MALFORMED" });
+
+  const valid = encodeTarArchiveBuffer([{ path: "a.txt", kind: "file", content: ENC.encode("hi") }]);
+  valid[512 + 5] = 0x41;
+  expect(inspectTarBuffer(valid)).toMatchObject({ ok: false, code: "TAR_MALFORMED" });
+
+  const truncated = encodeTarArchiveBuffer([{ path: "a.txt", kind: "file", content: ENC.encode("hi") }]).subarray(0, 1536);
+  expect(inspectTarBuffer(truncated)).toMatchObject({ ok: false, code: "TAR_MALFORMED" });
 });

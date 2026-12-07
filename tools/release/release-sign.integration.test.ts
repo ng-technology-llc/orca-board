@@ -17,6 +17,7 @@ import {
 import { afterEach, expect, it } from "vitest";
 import { runReleasePreflight } from "../release-preflight.ts";
 import { runReleaseKeygen, runReleaseSignDirectory } from "./sign-ops.ts";
+import { packDirectoryToStrictTarGz } from "./tar-fs.ts";
 
 const execFileAsync = promisify(execFile);
 const tempDirs: string[] = [];
@@ -63,7 +64,7 @@ async function createFakeReleaseArtifactsDir(
       "utf8",
     );
     const archivePath = join(dir, filename);
-    await execFileAsync("tar", ["-czf", archivePath, "-C", targetDir, "."]);
+    await packDirectoryToStrictTarGz(targetDir, archivePath);
     const bytes = await readFile(archivePath);
     artifacts.push({
       target,
