@@ -149,6 +149,36 @@ function checkEventQueueLiveness(repo: HubStoragePort, violations: InvariantViol
   }
 }
 
+function checkActiveRoleDrained(
+  repo: HubStoragePort,
+  role: StoredHubRole,
+  inFlightCount: number,
+  terminals: ReadonlyMap<AgentId, FakeTerminalState>,
+  violations: InvariantViolation[],
+): void {
+  const pendingCount = repo.listPendingInboxForSlot(role.roleSlotKey).length;
+  if (role.confirmedState !== "running") {
+    violations.push({
+      code: "INV7_SLOT_LIVELOCK",
+      detail: `active role ${role.roleSlotKey} stuck at confirmed=${role.confirmedState} (pending=${String(pendingCount)}, inFlight=${String(inFlightCount)}) after faults cleared`,
+    });
+    return;
+  }
+  if (inFlightCount > 0) {
+    violations.push({
+      code: "INV7_SLOT_LIVELOCK",
+      detail: `active role ${role.roleSlotKey} still has ${String(inFlightCount)} unsettled in-flight wake(s) after faults cleared`,
+    });
+  }
+  const term = role.agentId !== null ? terminals.get(role.agentId) : undefined;
+  if ((pendingCount > 0 || inFlightCount > 0) && isSendableTerminal(term)) {
+    violations.push({
+      code: "INV3_STATE_WAKE_MISMATCH",
+      detail: `alive idle non-tripped role ${role.roleSlotKey} still has ${String(pendingCount)} pending and ${String(inFlightCount)} in-flight message(s)`,
+    });
+  }
+}
+
 function checkSendableRolesDrained(
   repo: HubStoragePort,
   terminals: ReadonlyMap<AgentId, FakeTerminalState>,
@@ -156,28 +186,18 @@ function checkSendableRolesDrained(
 ): void {
   const inFlight = repo.listDispatchingInbox();
   for (const role of repo.listRoles()) {
-    if (isEntityHaltedOrDisbanded(repo, role) || role.desiredState !== "running" || role.trippedReason !== null) {
+    if (role.desiredState === "stopped") {
+      if (role.agentId !== null && role.confirmedState !== "stopped") {
+        violations.push({
+          code: "INV7_SLOT_LIVELOCK",
+          detail: `stopped role ${role.roleSlotKey} (agent=${role.agentId}) failed to converge to confirmed=stopped (got ${role.confirmedState})`,
+        });
+      }
       continue;
     }
-    const pending = repo.listPendingInboxForSlot(role.roleSlotKey);
-    const slotInFlight = inFlight.filter((m) => m.roleSlotKey === role.roleSlotKey);
-    if (pending.length === 0 && slotInFlight.length === 0) continue;
-    const term = role.agentId !== null ? terminals.get(role.agentId) : undefined;
-    const stuckNotRunning = role.confirmedState !== "running";
-    if (!isSendableTerminal(term) && !stuckNotRunning) continue;
-    const hasAlert = repo.listHubAlerts({ projectId: role.projectId, unresolvedOnly: true }).length > 0;
-    if (!hasAlert) {
-      violations.push({
-        code: "INV7_SLOT_LIVELOCK",
-        detail: `role ${role.roleSlotKey} (confirmed=${role.confirmedState}) stuck with ${String(pending.length)} pending / ${String(slotInFlight.length)} in-flight and 0 alerts`,
-      });
-    }
-    if (isSendableTerminal(term)) {
-      violations.push({
-        code: "INV3_STATE_WAKE_MISMATCH",
-        detail: `alive idle non-tripped role ${role.roleSlotKey} still has ${String(pending.length)} pending and ${String(slotInFlight.length)} in-flight message(s)`,
-      });
-    }
+    if (isEntityHaltedOrDisbanded(repo, role) || role.trippedReason !== null) continue;
+    const slotInFlight = inFlight.filter((m) => m.roleSlotKey === role.roleSlotKey).length;
+    checkActiveRoleDrained(repo, role, slotInFlight, terminals, violations);
   }
 }
 

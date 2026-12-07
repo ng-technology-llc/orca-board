@@ -285,6 +285,7 @@ export async function verifyFinalLiveness(world: HubSimWorld): Promise<void> {
   world.faults.failStopRole = false;
   world.faults.failFactProbe = false;
   world.faults.deliverWireThenCrashBeforeConfirm = false;
+  world.failConfirmWakeRead = false;
 
   await world.hub.reconcileAfterReconnect();
   await world.advanceClockAndRunTimers(SIM_LIMITS.stuckAlarmMs + 5_000);

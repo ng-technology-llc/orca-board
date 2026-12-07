@@ -5,7 +5,7 @@ import type {
   StoredTerminalWatermark,
 } from "../../adapters/sqlite-hub-types.ts";
 import { createHubAlertId, tripRoleSlotInTx, type SyncStepContext } from "./hub-processor-rules.ts";
-import { appendManagedRoleLostEventInTx } from "./hub-processor-state.ts";
+import { appendManagedRoleLostEventInTx, transitionRolePhaseInTx } from "./hub-role-state.ts";
 
 function resetSlotAlarmsInTx(
   ctx: SyncStepContext,
@@ -80,8 +80,8 @@ function handleLostWatermarkInTx(
   wm: StoredTerminalWatermark,
 ): void {
   const nextConfirmed = role.desiredState === "running" ? "lost" : "stopped";
-  const updatedRole = ctx.hubStore.upsertRole({
-    ...role, confirmedState: nextConfirmed, activeHubTurn: false, updatedAt: ctx.nowIso,
+  const updatedRole = transitionRolePhaseInTx({
+    hubStore: ctx.hubStore, role, confirmedState: nextConfirmed, activeHubTurn: false, nowIso: ctx.nowIso,
   });
   ctx.hubStore.cancelAlarmsForSlot(role.roleSlotKey, ctx.nowIso);
   if (role.desiredState === "running" && role.confirmedState !== "lost") {
@@ -98,7 +98,7 @@ function handleAliveWatermarkInTx(
   wm: StoredTerminalWatermark,
 ): void {
   const confirmed = role.desiredState === "running" && role.confirmedState !== "running"
-    ? ctx.hubStore.upsertRole({ ...role, confirmedState: "running", updatedAt: ctx.nowIso })
+    ? transitionRolePhaseInTx({ hubStore: ctx.hubStore, role, confirmedState: "running", nowIso: ctx.nowIso })
     : role;
   const afterTurn = applyTurnAdvanceInTx(ctx, confirmed, wm.lastTurn, wm.statusChangedAtMs, wm.status === "working");
   if (wm.status === "waiting") {
