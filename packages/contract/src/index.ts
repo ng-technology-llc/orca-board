@@ -3,6 +3,7 @@ export {
   compareAgentSummaries,
   compareProjectGroups,
   groupAndSortProjectAgents,
+  groupAndSortProjectItems,
 } from "./board-ordering.ts";
 export {
   CONTRACT_COMMON_SCHEMAS,
@@ -189,13 +190,12 @@ export {
   BearerAccessSchema,
   OneTimeCodeAccessSchema,
   ProcedureAccessSchema,
+  ProcedureAllowedAgentStatusesSchema,
   ProcedureCliSchema,
   ProcedureRateLimitSchema,
   baseProcedure,
   defineProcedure,
   listContractProcedures,
-  validateContractMetadata,
-  type ContractMetadataViolation,
   type ContractProcedureEntry,
   type ProcedureAccess,
   type ProcedureCli,
@@ -203,6 +203,10 @@ export {
   type ProcedureRateLimit,
   type ProcedureRouteOptions,
 } from "./procedure.ts";
+export {
+  validateContractMetadata,
+  type ContractMetadataViolation,
+} from "./procedure-validate.ts";
 export {
   ORIGIN_REMOTE_NAME,
   deriveLocalProjectId,
@@ -267,3 +271,12 @@ export {
   type WaitingKind,
   type WorkGroupRoleKind,
 } from "./vocabulary.ts";
+export * from "./segment3-identifiers.ts";
+export * from "./segment3-errors.ts";
+export * from "./terminals.ts";
+export * from "./segment3-events.ts";
+export * from "./conversation-blocks.ts";
+export * from "./conversations.ts";
+export * from "./conversation-events.ts";
+export * from "./agent-actions.ts";
+export * from "./segment3-contract.ts";

@@ -41,14 +41,15 @@ import {
   ProjectGroupSchema,
   ProjectSummarySchema,
 } from "./schemas.ts";
+import { PlainTerminalSummarySchema } from "./terminals.ts";
 import { computeContractVersion } from "./version.ts";
 
 export const listAgentsProcedure = defineProcedure({
   method: "GET",
   path: "/agents",
-  summary: "List all agents grouped by project",
+  summary: "List all agents and plain terminals grouped by project",
   description:
-    "Returns active or recently errored agents managed by herdr-core grouped by non-empty projects (remote_repo projects merge same normalized origin across machines; local projects are separated by machine and hashed path). Remote agents on an unreachable machine keep their last known status with machineReachable=false (omitted or true means reachable; local host m1 cannot be unreachable). Results are scoped by caller identity: owner sees all projects, machineLabel, and activity; role sees only its bound projectId with machineLabel=null; standalone_agent sees only its own agentId with machineLabel=null.",
+    "Returns active or recently errored agents and live non-AI plain terminals managed by herdr-core grouped by non-empty projects (remote_repo projects merge same normalized origin across machines; local projects are separated by machine and hashed path; plain terminals appear under terminals below agents, collapsed by default and read-only). Remote items on an unreachable machine keep their last known status with machineReachable=false (omitted or true means reachable; local host m1 cannot be unreachable). Results are scoped by caller identity: owner sees all projects, machineLabel, and activity; role sees only its bound projectId with machineLabel=null; standalone_agent sees only its own agentId with machineLabel=null.",
   tags: ["agents"],
   access: {
     auth: "bearer",
@@ -244,6 +245,7 @@ export const CONTRACT_COMMON_SCHEMAS = {
   OwnerIdentity: { schema: OwnerIdentitySchema },
   Identity: { schema: IdentitySchema },
   AgentSummary: { schema: AgentSummarySchema },
+  PlainTerminalSummary: { schema: PlainTerminalSummarySchema },
   ProjectSummary: { schema: ProjectSummarySchema },
   ProjectGroup: { schema: ProjectGroupSchema },
   ListAgentsOutput: { schema: ListAgentsOutputSchema },
