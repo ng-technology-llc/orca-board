@@ -119,8 +119,12 @@ export function extractGithubWriteSections(
       appendEditSections(op, sections);
       return sections;
     case "pr_create":
-      sections.push({ location: "title", text: op.title }, { location: "body", text: op.body }, { location: "head", text: op.head });
-      if (op.base !== undefined) sections.push({ location: "base", text: op.base });
+      sections.push(
+        { location: "title", text: op.title },
+        { location: "body", text: op.body },
+        { location: "head", text: op.head, isPath: true },
+      );
+      if (op.base !== undefined) sections.push({ location: "base", text: op.base, isPath: true });
       return sections;
     case "issue_list":
     case "issue_view":

@@ -130,11 +130,14 @@ describe("home/host/email scanners and internal address scrubbing (review regres
         { location: "fileurl", text: "file:///home/alice/repo" },
         { location: "xml", text: "<path>/home/alice/repo</path>" },
         { location: "table", text: "|/home/alice/repo|" },
+        { location: "relhome", text: "home/virtual-owner/cfg.txt", isPath: true },
+        { location: "relusers", text: "Users/alice/cfg.txt", isPath: true },
+        { location: "relclean", text: "apps/server/src/index.ts", isPath: true },
       ],
       { homeDir: "/home/virtual-owner", hostnames: ["devbox-zeta"] },
     );
     expect(hits.map((h) => h.location)).toEqual([
-      "mac", "tailnet", "branch", "tar", "json", "urlenc", "fileurl", "xml", "table",
+      "mac", "tailnet", "branch", "tar", "json", "urlenc", "fileurl", "xml", "table", "relhome", "relusers",
     ]);
   });
 

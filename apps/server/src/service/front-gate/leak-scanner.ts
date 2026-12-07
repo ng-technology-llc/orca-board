@@ -13,6 +13,7 @@ import type { OwnerQuoteMatcher } from "./owner-quote-matcher.ts";
 export interface LeakScanSection {
   readonly location: string;
   readonly text: string;
+  readonly isPath?: boolean;
 }
 
 export interface FiveCategoryLeakScannerOptions {
@@ -46,6 +47,7 @@ function sectionsToVirtualFiles(
     const lines: ScanLabeledLine[] = rawLines.map((lineText, idx) => ({
       location: rawLines.length === 1 ? section.location : `${section.location}:${String(idx + 1)}`,
       text: lineText,
+      ...(section.isPath === true ? { isPath: true } : {}),
     }));
     files.push({
       locationPrefix: section.location,
