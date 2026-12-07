@@ -11,8 +11,11 @@ const STATE_TABLES: ReadonlySet<string> = new Set([
 ]);
 const STATE_TABLE_RE = /\b(?:hub_work_groups|hub_sub_tasks|hub_liaisons)\b/iu;
 const SQLITE_MODULE_RE = /^(?:node:)?sqlite$/u;
-const SQLITE_FILE_RE = /(?:^|\/)apps\/server\/src\/adapters\/sqlite-[^/]+\.ts$/u;
+const SQLITE_FILE_RE =
+  /(?:^|\/)apps\/server\/src\/adapters\/(?:front-gate\/)?sqlite-[^/]+\.ts$/u;
 const MIGRATIONS_FILE_RE = /(?:^|\/)apps\/server\/src\/adapters\/sqlite-migrations\.ts$/u;
+const MIGRATION_IMPORT_SOURCE_RE = /^\.\/(?:front-gate\/)?sqlite-[^/]+\.ts$/u;
+const MIGRATION_CONST_NAME_RE = /^MIGRATION_V\d+_[A-Z0-9_]+_SQL$/u;
 
 const ALLOWED_CONTROL_PREFIXES: readonly RegExp[] = [
   /^(?:SAVEPOINT|RELEASE\s+SAVEPOINT|ROLLBACK\s+TO\s+SAVEPOINT)\s+$/iu,
@@ -66,15 +69,16 @@ function collectTopLevelStaticStrings(program: TSESTree.Program): ReadonlySet<st
   return names;
 }
 
-function findMigrationSchemaLocalName(
+function collectAllowedMigrationSqlLocalNames(
   program: TSESTree.Program,
   isMigrationsFile: boolean,
-): string | null {
-  if (!isMigrationsFile) return null;
+): ReadonlySet<string> {
+  const names = new Set<string>();
+  if (!isMigrationsFile) return names;
   for (const stmt of program.body) {
     if (
       stmt.type !== AST_NODE_TYPES.ImportDeclaration ||
-      stmt.source.value !== "./sqlite-hub-schema.ts"
+      !MIGRATION_IMPORT_SOURCE_RE.test(stmt.source.value)
     ) {
       continue;
     }
@@ -82,13 +86,13 @@ function findMigrationSchemaLocalName(
       if (
         spec.type === AST_NODE_TYPES.ImportSpecifier &&
         spec.imported.type === AST_NODE_TYPES.Identifier &&
-        spec.imported.name === "MIGRATION_V4_HUB_SQL"
+        MIGRATION_CONST_NAME_RE.test(spec.imported.name)
       ) {
-        return spec.local.name;
+        names.add(spec.local.name);
       }
     }
   }
-  return null;
+  return names;
 }
 
 function isRegexExecReceiver(node: TSESTree.Expression): boolean {
@@ -102,14 +106,14 @@ export const noHubStateSqlBypassRule = createOrcaRule<[], MessageId>({
     defaultOptions: [],
     docs: {
       description:
-        "除状态写入口外，其余存储文件禁止出现三张中枢状态表表名，且 prepare/exec 只收静态常量或固定非状态目标模板（ADR 0022）",
+        "除状态写入口外，服务端其余文件禁止出现三张中枢状态表表名，且 prepare（及存储文件 exec）只收静态常量或固定非状态目标模板（ADR 0022）",
     },
     schema: [],
     messages: {
       noStateTableName:
-        '禁止在状态写入口（sqlite-hub-state-writer.ts）以外的存储文件出现中枢状态表名 "{{table}}"（ADR 0022）。三张状态表的全部读写 SQL 必须收口在 apps/server/src/adapters/sqlite-hub-state-writer.ts。',
+        '禁止在状态写入口（sqlite-hub-state-writer.ts）以外的服务端文件出现中枢状态表名 "{{table}}"（ADR 0022）。三张状态表的全部读写 SQL 必须收口在 apps/server/src/adapters/sqlite-hub-state-writer.ts。',
       dynamicSqlNotAllowed:
-        "禁止向 {{method}}() 传入动态 SQL 或外部变量（ADR 0022）。只允许传入本文件静态字符串常量，或静态前缀已写死非状态目标表/控制命令（SAVEPOINT、PRAGMA、VACUUM INTO）的模板字面量。",
+        "禁止向 {{method}}() 传入动态 SQL 或外部变量（ADR 0022）。只允许传入本文件静态字符串常量（或 sqlite-migrations.ts 中来自 sqlite-*.ts 的 MIGRATION_V*_SQL 常量），或静态前缀已写死非状态目标表/控制命令（SAVEPOINT、PRAGMA、VACUUM INTO）的模板字面量。",
     },
   },
   create(context) {
@@ -117,14 +121,14 @@ export const noHubStateSqlBypassRule = createOrcaRule<[], MessageId>({
     let isStorageFile = SQLITE_FILE_RE.test(normalizedPath);
     const isMigrationsFile = MIGRATIONS_FILE_RE.test(normalizedPath);
     let localConstStrings: ReadonlySet<string> = new Set();
-    let migrationSqlLocalName: string | null = null;
+    let migrationSqlLocalNames: ReadonlySet<string> = new Set();
     const tableHits: Array<{ readonly node: TSESTree.Node; readonly table: string }> = [];
     const sqlHits: Array<{ readonly node: TSESTree.Node; readonly method: "prepare" | "exec" }> = [];
 
     return {
       Program(node) {
         localConstStrings = collectTopLevelStaticStrings(node);
-        migrationSqlLocalName = findMigrationSchemaLocalName(node, isMigrationsFile);
+        migrationSqlLocalNames = collectAllowedMigrationSqlLocalNames(node, isMigrationsFile);
       },
       ImportDeclaration(node) {
         if (SQLITE_MODULE_RE.test(node.source.value)) isStorageFile = true;
@@ -149,7 +153,7 @@ export const noHubStateSqlBypassRule = createOrcaRule<[], MessageId>({
         if (extractStaticString(arg) !== null) return;
         if (
           arg.type === AST_NODE_TYPES.Identifier &&
-          (localConstStrings.has(arg.name) || arg.name === migrationSqlLocalName)
+          (localConstStrings.has(arg.name) || migrationSqlLocalNames.has(arg.name))
         ) {
           return;
         }
@@ -162,12 +166,13 @@ export const noHubStateSqlBypassRule = createOrcaRule<[], MessageId>({
         sqlHits.push({ node: arg, method });
       },
       "Program:exit"() {
-        if (!isStorageFile) return;
         for (const hit of tableHits) {
           context.report({ node: hit.node, messageId: "noStateTableName", data: { table: hit.table } });
         }
         for (const hit of sqlHits) {
-          context.report({ node: hit.node, messageId: "dynamicSqlNotAllowed", data: { method: hit.method } });
+          if (hit.method === "prepare" || isStorageFile) {
+            context.report({ node: hit.node, messageId: "dynamicSqlNotAllowed", data: { method: hit.method } });
+          }
         }
       },
     };

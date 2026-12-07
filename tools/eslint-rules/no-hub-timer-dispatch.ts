@@ -61,27 +61,42 @@ function isTimerIdentifierUsage(node: TSESTree.Identifier): boolean {
 
 function recordTimerImport(
   node: TSESTree.ImportDeclaration,
+  timerModuleBindings: Set<string>,
   hits: PendingTimerHit[],
 ): void {
   if (!TIMER_MODULES.has(node.source.value)) return;
-  const importsInterval = node.specifiers.some(
-    (spec) =>
-      spec.type === AST_NODE_TYPES.ImportSpecifier &&
+  let importsIntervalOrNamespace = false;
+  for (const spec of node.specifiers) {
+    if (
+      spec.type === AST_NODE_TYPES.ImportNamespaceSpecifier ||
+      spec.type === AST_NODE_TYPES.ImportDefaultSpecifier
+    ) {
+      timerModuleBindings.add(spec.local.name);
+      importsIntervalOrNamespace = true;
+    } else if (
       spec.imported.type === AST_NODE_TYPES.Identifier &&
-      spec.imported.name === "setInterval",
-  );
-  hits.push({ node: node.source, name: node.source.value, isInterval: importsInterval });
+      spec.imported.name === "setInterval"
+    ) {
+      importsIntervalOrNamespace = true;
+    }
+  }
+  hits.push({
+    node: node.source,
+    name: node.source.value,
+    isInterval: importsIntervalOrNamespace,
+  });
 }
 
 function recordGlobalTimerDestructure(
   node: TSESTree.VariableDeclarator,
+  timerModuleBindings: ReadonlySet<string>,
   hits: PendingTimerHit[],
 ): void {
   if (
     node.id.type !== AST_NODE_TYPES.ObjectPattern ||
     node.init === null ||
     node.init.type !== AST_NODE_TYPES.Identifier ||
-    !GLOBAL_ROOTS.has(node.init.name)
+    (!GLOBAL_ROOTS.has(node.init.name) && !timerModuleBindings.has(node.init.name))
   ) {
     return;
   }
@@ -96,15 +111,17 @@ function recordGlobalTimerDestructure(
 
 function recordTimerMember(
   node: TSESTree.MemberExpression,
+  timerModuleBindings: ReadonlySet<string>,
   hits: PendingTimerHit[],
 ): void {
   const memberName = getStaticMemberName(node);
   if (memberName === null || !ALL_TIMERS.has(memberName)) return;
-  const isGlobalAccess =
-    node.object.type === AST_NODE_TYPES.Identifier && GLOBAL_ROOTS.has(node.object.name);
+  const isTrackedRoot =
+    node.object.type === AST_NODE_TYPES.Identifier &&
+    (GLOBAL_ROOTS.has(node.object.name) || timerModuleBindings.has(node.object.name));
   const isCallTarget =
     node.parent.type === AST_NODE_TYPES.CallExpression && node.parent.callee === node;
-  if (isGlobalAccess || isCallTarget) {
+  if (isTrackedRoot || isCallTarget) {
     hits.push({ node, name: memberName, isInterval: memberName === "setInterval" });
   }
 }
@@ -122,27 +139,28 @@ export const noHubTimerDispatchRule = createOrcaRule<[], MessageId>({
       noTimerWithDispatch:
         '持有派发口（herdr-dispatch）的文件禁止使用任何定时器（检测到 "{{name}}"，ADR 0007 / 0022：定时回调不准直接叫醒 AI）。请把定时逻辑移到不含派发口的独立模块（例如 staged-image-store.ts 或纯调度层）。',
       noSetIntervalInHub:
-        '中枢目录（apps/server/src/service/hub/）禁止使用 setInterval（检测到 "{{name}}"，ADR 0007 / 0021 / 0022）。请改用库中持久化闹钟配合单次调度器（HubTimerScheduler.scheduleOnce）。',
+        '中枢目录（apps/server/src/service/hub/）禁止使用 setInterval 或对 node:timers 做命名空间/默认导入（检测到 "{{name}}"，ADR 0007 / 0021 / 0022）。请改用库中持久化闹钟配合单次调度器（HubTimerScheduler.scheduleOnce），或仅显式具名导入非 setInterval 符号。',
     },
   },
   create(context) {
     const normalizedPath = context.filename.replaceAll("\\", "/");
     const isHubDir = HUB_DIR_RE.test(normalizedPath);
     let holdsDispatch = DISPATCH_PATH_RE.test(normalizedPath);
+    const timerModuleBindings = new Set<string>();
     const hits: PendingTimerHit[] = [];
 
     const checkSpecifier = (source: TSESTree.Node, specifier: string | null): void => {
       if (specifier === null) return;
       if (DISPATCH_SPECIFIER_RE.test(specifier)) holdsDispatch = true;
       if (TIMER_MODULES.has(specifier)) {
-        hits.push({ node: source, name: specifier, isInterval: false });
+        hits.push({ node: source, name: specifier, isInterval: true });
       }
     };
 
     return {
       ImportDeclaration(node) {
         if (DISPATCH_SPECIFIER_RE.test(node.source.value)) holdsDispatch = true;
-        recordTimerImport(node, hits);
+        recordTimerImport(node, timerModuleBindings, hits);
       },
       ExportNamedDeclaration(node) {
         if (node.source !== null) checkSpecifier(node.source, node.source.value);
@@ -159,10 +177,10 @@ export const noHubTimerDispatchRule = createOrcaRule<[], MessageId>({
         }
       },
       MemberExpression(node) {
-        recordTimerMember(node, hits);
+        recordTimerMember(node, timerModuleBindings, hits);
       },
       VariableDeclarator(node) {
-        recordGlobalTimerDestructure(node, hits);
+        recordGlobalTimerDestructure(node, timerModuleBindings, hits);
       },
       "Program:exit"() {
         if (!holdsDispatch && !isHubDir) return;
