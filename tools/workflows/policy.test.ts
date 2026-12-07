@@ -23,10 +23,16 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
         with:
           node-version-file: .node-version
+          cache: pnpm
+      - name: Install deps
+        run: pnpm install --frozen-lockfile --ignore-scripts
       - name: Evaluate via API
         env:
           GITHUB_TOKEN: \${{ secrets.GITHUB_TOKEN }}
-        run: node tools/check-pr-guard.ts evaluate-api --pr-number 1
+          PR_NUMBER: \${{ github.event.pull_request.number }}
+        run: |
+          node tools/run-with-ci-env.ts node tools/check-pr-guard.ts evaluate-api \\
+            --pr-number "$PR_NUMBER"
 `;
 
 it("工作流静态策略守卫：放行登记的只读 pr-policy-guard，拦下未登记 pull_request_target、写权限与缺顶层 permissions", () => {
@@ -110,7 +116,7 @@ jobs:
   expect(reusableRules).toContain("pull-request-target-disallowed-reusable-workflow");
 });
 
-it("审计 #1 复现：拦下 run 中 git fetch/checkout/pull/switch 与 gh pr checkout，以及非 GITHUB_TOKEN 的 secrets.*", () => {
+it("审计 #1 复现：拦下 run 中非白名单命令（git fetch/checkout/pull/switch、gh pr checkout）及非 GITHUB_TOKEN 的 secrets.*", () => {
   const runCheckoutBypass = `name: pr-policy-guard
 on: pull_request_target
 permissions:
@@ -130,7 +136,7 @@ jobs:
     content: runCheckoutBypass,
   }).map((v) => v.rule);
   expect(
-    checkoutRules.filter((r) => r === "pull-request-target-no-pr-checkout"),
+    checkoutRules.filter((r) => r === "pull-request-target-disallowed-run-command"),
   ).toHaveLength(4);
 
   const secretEscalation = `name: pr-policy-guard
@@ -145,7 +151,7 @@ jobs:
           ADMIN: \${{ secrets.ADMIN_PAT }}
           ALT: \${{ secrets['DEPLOY_KEY'] }}
           ALL: \${{ toJSON(secrets) }}
-        run: echo check
+        run: pnpm install --frozen-lockfile --ignore-scripts
 `;
   const secretRules = evaluateWorkflowFilePolicies({
     path: ".github/workflows/pr-policy-guard.yml",
@@ -154,6 +160,53 @@ jobs:
   expect(
     secretRules.filter((r) => r === "pull-request-target-disallowed-secret"),
   ).toHaveLength(3);
+});
+
+it("二次审计复现：拦下单引号内 '}}' 截断绕过 secrets、git clone/引号子命令、自定义 shell 与非白名单 Action with", () => {
+  const combinedBypass = `name: guard
+on:
+  pull_request_target:
+    types: [opened]
+permissions:
+  contents: read
+jobs:
+  guard:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          token: \${{ secrets.GITHUB_TOKEN }}
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115
+        with:
+          run_install: true
+      - shell: bash
+        env:
+          ADMIN_TOKEN: \${{ '}}' != '' && secrets.ADMIN_PAT || '' }}
+          LITERAL_SAFE: \${{ 'secrets.ADMIN_PAT' }}
+        run: |
+          git clone https://github.com/ng-technology-llc/orca-board.git pr-src
+          git -C pr-src "fetch" origin pull/\${{ github.event.pull_request.number }}/head
+          git -C pr-src "checkout" FETCH_HEAD
+          bash pr-src/run-untrusted.sh
+`;
+  const violations = evaluateWorkflowFilePolicies({
+    path: ".github/workflows/pr-policy-guard.yml",
+    content: combinedBypass,
+  });
+  const rules = violations.map((v) => v.rule);
+  const secretViolations = violations.filter(
+    (v) => v.rule === "pull-request-target-disallowed-secret",
+  );
+  expect(secretViolations).toHaveLength(1);
+  expect(secretViolations[0]?.message).toContain("ADMIN_TOKEN");
+  expect(secretViolations[0]?.message).toContain("ADMIN_PAT");
+  expect(rules).toContain("pull-request-target-disallowed-shell");
+  expect(
+    rules.filter((r) => r === "pull-request-target-disallowed-action-with"),
+  ).toHaveLength(2);
+  expect(
+    rules.filter((r) => r === "pull-request-target-disallowed-run-command"),
+  ).toHaveLength(4);
 });
 
 it("审计 #1 复现：拦下写权限与畸形 jobs/job/step 结构（不再静默跳过）", () => {

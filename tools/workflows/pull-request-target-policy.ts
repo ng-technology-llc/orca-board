@@ -1,4 +1,6 @@
 import { z } from "zod";
+import { findDisallowedSecretsInString } from "./expr-scanner.ts";
+import { checkPullRequestTargetSteps } from "./pull-request-target-steps.ts";
 import type { WorkflowViolation } from "./types.ts";
 
 /**
@@ -9,25 +11,10 @@ export const ALLOWED_PULL_REQUEST_TARGET_WORKFLOWS: ReadonlySet<string> = new Se
   ".github/workflows/pr-policy-guard.yml",
 ]);
 
-const ALLOWED_PRT_ACTIONS: ReadonlySet<string> = new Set([
-  "actions/checkout",
-  "pnpm/action-setup",
-  "actions/setup-node",
-]);
-
 const READONLY_PERMISSION_LEVELS: ReadonlySet<string> = new Set([
   "read",
   "none",
 ]);
-
-const PINNED_ACTION_REF_RE = /^([^/\s@]+\/[^/\s@]+)@([0-9a-f]{40})$/u;
-const EXPR_BLOCK_RE = /\$\{\{([\s\S]*?)\}\}/gu;
-const SECRETS_TOKEN_RE =
-  /\bsecrets(?:\s*\.\s*([A-Za-z_][A-Za-z0-9_]*)|\s*\[\s*(['"])([^'"]*)\2\s*\])?/giu;
-const GIT_CHECKOUT_CMD_RE =
-  /\bgit\b(?:\s+(?:-[A-Za-z](?:\s+\S+)?|--[A-Za-z0-9-]+(?:=\S+)?))*\s+(?:fetch|pull|checkout|switch)\b/iu;
-const GH_PR_CHECKOUT_CMD_RE =
-  /\bgh\b(?:\s+(?:-[A-Za-z](?:\s+\S+)?|--[A-Za-z0-9-]+(?:=\S+)?))*\s+pr\s+checkout\b/iu;
 
 const PlainRecordSchema = z.record(z.string(), z.unknown());
 
@@ -53,22 +40,6 @@ function collectDisallowedPermissionEntries(
   return bad;
 }
 
-function findDisallowedSecretsInString(raw: string): readonly string[] {
-  const disallowed: string[] = [];
-  for (const exprMatch of raw.matchAll(EXPR_BLOCK_RE)) {
-    const exprBody = exprMatch[1] ?? "";
-    for (const secretMatch of exprBody.matchAll(SECRETS_TOKEN_RE)) {
-      const secretName = secretMatch[1] ?? secretMatch[3];
-      if (secretName === undefined) {
-        disallowed.push("secrets（整对象引用）");
-      } else if (secretName.toUpperCase() !== "GITHUB_TOKEN") {
-        disallowed.push(`secrets.${secretName}`);
-      }
-    }
-  }
-  return disallowed;
-}
-
 function collectDisallowedSecretsInValue(
   value: unknown,
   location: string,
@@ -87,142 +58,65 @@ function collectDisallowedSecretsInValue(
   }
   if (Array.isArray(value)) {
     for (const [idx, item] of value.entries()) {
-      collectDisallowedSecretsInValue(item, `${location}[${String(idx)}]`, filePath, violations);
+      collectDisallowedSecretsInValue(
+        item,
+        `${location}[${String(idx)}]`,
+        filePath,
+        violations,
+      );
     }
     return;
   }
   const parsedObj = PlainRecordSchema.safeParse(value);
   if (parsedObj.success) {
     for (const [key, nested] of Object.entries(parsedObj.data)) {
-      collectDisallowedSecretsInValue(nested, `${location}.${key}`, filePath, violations);
+      collectDisallowedSecretsInValue(
+        nested,
+        `${location}.${key}`,
+        filePath,
+        violations,
+      );
     }
   }
 }
 
-function checkStepUsesAndCheckout(params: {
-  readonly filePath: string;
-  readonly jobId: string;
-  readonly stepIndex: number;
-  readonly usesValue: unknown;
-  readonly withValue: unknown;
-  readonly violations: WorkflowViolation[];
-}): void {
-  const stepLabel = `job "${params.jobId}" 第 ${String(params.stepIndex + 1)} 步`;
-  if (typeof params.usesValue !== "string") {
-    params.violations.push({
-      path: params.filePath,
-      rule: "workflow-structure",
-      message: `${stepLabel} 的 uses 字段必须是字符串。`,
-    });
-    return;
-  }
-  const trimmedUses = params.usesValue.trim();
-  const pinnedMatch = PINNED_ACTION_REF_RE.exec(trimmedUses);
-  const actionSlug = pinnedMatch?.[1]?.toLowerCase();
-  if (actionSlug === undefined || !ALLOWED_PRT_ACTIONS.has(actionSlug)) {
-    params.violations.push({
-      path: params.filePath,
-      rule: "pull-request-target-disallowed-action",
-      message: `pull_request_target 工作流 ${stepLabel} 使用了未白名单或未钉死 40 位 commit SHA 的 Action "${trimmedUses}"；仅允许白名单基础 Action（${[...ALLOWED_PRT_ACTIONS].join("、")}）且必须钉死 40 位 SHA。`,
-    });
-    return;
-  }
-  if (params.withValue === undefined) {
-    return;
-  }
-  const withParsed = PlainRecordSchema.safeParse(params.withValue);
-  if (!withParsed.success) {
-    params.violations.push({
-      path: params.filePath,
-      rule: "workflow-structure",
-      message: `${stepLabel} 的 with 字段必须是映射对象。`,
-    });
-    return;
-  }
-  if (actionSlug !== "actions/checkout") {
-    return;
-  }
-  const withKeysLower = new Set(
-    Object.keys(withParsed.data).map((key) => key.toLowerCase()),
-  );
-  if (withKeysLower.has("ref") || withKeysLower.has("repository")) {
-    params.violations.push({
-      path: params.filePath,
-      rule: "pull-request-target-no-pr-checkout",
-      message: `pull_request_target 工作流 ${stepLabel} actions/checkout 禁止指定 with.ref 或 with.repository（防止检出并执行 PR/fork 代码导致 Pwn Request）。`,
-    });
-  }
-}
-
-function checkStepRunCommands(params: {
-  readonly filePath: string;
-  readonly jobId: string;
-  readonly stepIndex: number;
-  readonly runValue: unknown;
-  readonly violations: WorkflowViolation[];
-}): void {
-  const stepLabel = `job "${params.jobId}" 第 ${String(params.stepIndex + 1)} 步`;
-  if (typeof params.runValue !== "string") {
-    params.violations.push({
-      path: params.filePath,
-      rule: "workflow-structure",
-      message: `${stepLabel} 的 run 字段必须是字符串。`,
-    });
-    return;
-  }
-  const normalized = params.runValue.replace(/\\\r?\n/gu, " ");
-  if (GIT_CHECKOUT_CMD_RE.test(normalized) || GH_PR_CHECKOUT_CMD_RE.test(normalized)) {
-    params.violations.push({
-      path: params.filePath,
-      rule: "pull-request-target-no-pr-checkout",
-      message: `pull_request_target 工作流 ${stepLabel} 的 run 命令包含 git fetch/pull/checkout/switch 或 gh pr checkout，禁止拉取或检出 PR 代码。`,
-    });
-  }
-}
-
-function checkPullRequestTargetSteps(
+function checkDefaultsShell(
   filePath: string,
-  jobId: string,
-  stepsValue: unknown,
+  defaultsValue: unknown,
+  scopeLabel: string,
   violations: WorkflowViolation[],
 ): void {
-  if (!Array.isArray(stepsValue)) {
+  if (defaultsValue === undefined) {
+    return;
+  }
+  const defaultsParsed = PlainRecordSchema.safeParse(defaultsValue);
+  if (!defaultsParsed.success) {
     violations.push({
       path: filePath,
       rule: "workflow-structure",
-      message: `pull_request_target 工作流 job "${jobId}" 缺少合法的 steps 数组。`,
+      message: `${scopeLabel} 必须是映射对象。`,
     });
     return;
   }
-  for (const [idx, rawStep] of stepsValue.entries()) {
-    const stepParsed = PlainRecordSchema.safeParse(rawStep);
-    if (!stepParsed.success) {
-      violations.push({
-        path: filePath,
-        rule: "workflow-structure",
-        message: `pull_request_target 工作流 job "${jobId}" 第 ${String(idx + 1)} 步不是合法的映射对象。`,
-      });
-      continue;
-    }
-    if (stepParsed.data["uses"] !== undefined) {
-      checkStepUsesAndCheckout({
-        filePath,
-        jobId,
-        stepIndex: idx,
-        usesValue: stepParsed.data["uses"],
-        withValue: stepParsed.data["with"],
-        violations,
-      });
-    }
-    if (stepParsed.data["run"] !== undefined) {
-      checkStepRunCommands({
-        filePath,
-        jobId,
-        stepIndex: idx,
-        runValue: stepParsed.data["run"],
-        violations,
-      });
-    }
+  const runDefaults = defaultsParsed.data["run"];
+  if (runDefaults === undefined) {
+    return;
+  }
+  const runParsed = PlainRecordSchema.safeParse(runDefaults);
+  if (!runParsed.success) {
+    violations.push({
+      path: filePath,
+      rule: "workflow-structure",
+      message: `${scopeLabel}.run 必须是映射对象。`,
+    });
+    return;
+  }
+  if (runParsed.data["shell"] !== undefined) {
+    violations.push({
+      path: filePath,
+      rule: "pull-request-target-disallowed-shell",
+      message: `pull_request_target 工作流禁止在 ${scopeLabel}.run.shell 自定义执行器。`,
+    });
   }
 }
 
@@ -250,6 +144,7 @@ function checkSinglePullRequestTargetJob(
     });
     return;
   }
+  checkDefaultsShell(filePath, job["defaults"], `jobs.${jobId}.defaults`, violations);
   if (job["permissions"] !== undefined) {
     const badJobPerms = collectDisallowedPermissionEntries(
       job["permissions"],
@@ -281,6 +176,7 @@ export function checkPullRequestTargetRules(
       message: `工作流 "${filePath}" 使用了 pull_request_target，但未在受保护白名单中登记。公开仓库默认拦截 pull_request_target（会直接 startup_failure）；如确需使用，请先在仓库 Settings -> Actions -> Policies 为该文件显式放行，再在 tools/workflows/pull-request-target-policy.ts 登记并用 node tools/check-workflows.ts --verify-github-policy 核验。`,
     });
   }
+  checkDefaultsShell(filePath, root["defaults"], "defaults", violations);
   if (root["permissions"] !== undefined) {
     const badTopPerms = collectDisallowedPermissionEntries(
       root["permissions"],
