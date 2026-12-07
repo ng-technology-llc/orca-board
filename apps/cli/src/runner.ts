@@ -44,6 +44,7 @@ import {
   type BrowserOpener,
 } from "./open-command.ts";
 import {
+  checkServeTerminalGuard,
   createDefaultServerLauncher,
   executeServeCommand,
   formatServeHelp,
@@ -106,6 +107,17 @@ function emitFailure(deps: CliRuntimeDeps, failure: CliFailure): CliExitCode {
   return failure.exitCode;
 }
 
+function resolveConfigWithDeps(
+  deps: CliRuntimeDeps,
+  overrides: {
+    readonly orcaHomeOverride?: string;
+    readonly urlOverride?: string;
+    readonly portOverride?: string;
+  },
+) {
+  return resolveCliConfig({ ...deps, ...overrides });
+}
+
 async function resolveAuthenticatedContext(
   deps: CliRuntimeDeps,
   urlOverride: string | undefined,
@@ -114,24 +126,15 @@ async function resolveAuthenticatedContext(
   | { readonly ok: true; readonly config: ResolvedCliConfig; readonly token: BearerToken }
   | { readonly ok: false; readonly failure: CliFailure }
 > {
-  const resolved = await resolveCliConfig({
-    env: deps.env,
-    homeDir: deps.homeDir,
+  const resolved = await resolveConfigWithDeps(deps, {
     ...(orcaHomeOverride !== undefined ? { orcaHomeOverride } : {}),
     ...(urlOverride !== undefined ? { urlOverride } : {}),
-    readFileOutcome: deps.readFileOutcome,
-    translator: deps.translator,
   });
   if (!resolved.ok) return resolved;
   const cred = await resolveCliCredential({
-    env: deps.env,
+    ...deps,
     ownerTokenPath: resolved.config.paths.ownerTokenPath,
-    realHomeDir: deps.realHomeDir,
     ...(orcaHomeOverride !== undefined ? { orcaHomeOverride } : {}),
-    readFileOutcome: deps.readFileOutcome,
-    resolveRealPathOutcome: deps.resolveRealPathOutcome,
-    statFileOutcome: deps.statFileOutcome,
-    translator: deps.translator,
   });
   return cred.ok ? { ok: true, config: resolved.config, token: cred.token } : cred;
 }
@@ -215,14 +218,12 @@ async function handleServeCommand(
     deps.writeStdout(formatServeHelp(contractVersion, deps.translator));
     return CLI_EXIT_CODES.OK;
   }
+  const blocked = checkServeTerminalGuard(deps.env, deps.translator);
+  if (blocked !== null) return emitFailure(deps, blocked);
   const orcaHomeOverride = parsed.orcaHomeOverride ?? globals.orcaHome;
-  const resolved = await resolveCliConfig({
-    env: deps.env,
-    homeDir: deps.homeDir,
+  const resolved = await resolveConfigWithDeps(deps, {
     ...(orcaHomeOverride !== undefined ? { orcaHomeOverride } : {}),
     ...(parsed.portOverride !== undefined ? { portOverride: parsed.portOverride } : {}),
-    readFileOutcome: deps.readFileOutcome,
-    translator: deps.translator,
   });
   if (!resolved.ok) return emitFailure(deps, resolved.failure);
   const out = await executeServeCommand({

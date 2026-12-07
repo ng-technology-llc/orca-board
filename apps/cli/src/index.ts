@@ -100,6 +100,7 @@ export {
   type CliRuntimeDeps,
 } from "./runner.ts";
 export {
+  checkServeTerminalGuard,
   createDefaultServerLauncher,
   executeServeCommand,
   formatServeHelp,

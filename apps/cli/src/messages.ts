@@ -58,6 +58,23 @@ export const CLI_DETAIL_I18N_KEYS = {
   INVALID_CONFIG_NO_LINE: "cli.error.invalid_config_no_line",
   CONFIG_UNREADABLE: "cli.error.config_unreadable",
   BROWSER_OPEN_FAILED: "cli.error.browser_open_failed",
+  CONFIG_REASON_TOML_SYNTAX: "cli.config.reason.toml_syntax",
+  CONFIG_REASON_TOML_PARSE_FAILED: "cli.config.reason.toml_parse_failed",
+  CONFIG_REASON_INVALID_HOST: "cli.config.reason.invalid_host",
+  CONFIG_REASON_INVALID_PORT: "cli.config.reason.invalid_port",
+  CONFIG_REASON_INVALID_PORT_VALUE: "cli.config.reason.invalid_port_value",
+  CONFIG_REASON_INVALID_URL: "cli.config.reason.invalid_url",
+  CONFIG_REASON_INVALID_API_PREFIX: "cli.config.reason.invalid_api_prefix",
+  CONFIG_REASON_UNRECOGNIZED_KEYS: "cli.config.reason.unrecognized_keys",
+  CONFIG_REASON_SCHEMA_VALIDATION: "cli.config.reason.schema_validation",
+  CONFIG_HINT_TOML_SYNTAX: "cli.config.hint.toml_syntax",
+  CONFIG_HINT_TOML_UTF8: "cli.config.hint.toml_utf8",
+  CONFIG_HINT_SERVER_HOST: "cli.config.hint.server_host",
+  CONFIG_HINT_SERVER_PORT: "cli.config.hint.server_port",
+  CONFIG_HINT_INVALID_URL: "cli.config.hint.invalid_url",
+  CONFIG_HINT_INVALID_API_PREFIX: "cli.config.hint.invalid_api_prefix",
+  CONFIG_HINT_UNRECOGNIZED_KEYS: "cli.config.hint.unrecognized_keys",
+  CONFIG_HINT_CHECK_DEFAULTS: "cli.config.hint.check_defaults",
 } as const satisfies Readonly<Record<string, MessageKey>>;
 
 export type CliDetailKey =

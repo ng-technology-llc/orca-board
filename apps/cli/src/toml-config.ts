@@ -3,6 +3,7 @@ import { z } from "zod";
 import {
   CLI_DETAIL_I18N_KEYS,
   buildCliFailure,
+  defaultCliTranslator,
   type CliFailure,
   type CliTranslator,
 } from "./messages.ts";
@@ -130,22 +131,40 @@ export function findTomlFieldLine(
   return sectionLine;
 }
 
-function hintForField(field: string, issue: z.core.$ZodIssue): string {
+function localizedReasonAndHintForZodIssue(
+  field: string,
+  issue: z.core.$ZodIssue,
+  translate: CliTranslator,
+): { readonly reason: string; readonly hint: string } {
   if (field === "server.host") {
-    return 'Set server.host = "127.0.0.1" (loopback only).';
+    return {
+      reason: translate(CLI_DETAIL_I18N_KEYS.CONFIG_REASON_INVALID_HOST),
+      hint: translate(CLI_DETAIL_I18N_KEYS.CONFIG_HINT_SERVER_HOST),
+    };
   }
   if (field === "server.port") {
-    return "Set server.port to an integer between 1 and 65535 (or set ORCA_PORT).";
+    return {
+      reason: translate(CLI_DETAIL_I18N_KEYS.CONFIG_REASON_INVALID_PORT),
+      hint: translate(CLI_DETAIL_I18N_KEYS.CONFIG_HINT_SERVER_PORT),
+    };
   }
   if (issue.code === "unrecognized_keys") {
-    return `Remove unknown keys (${issue.keys.join(", ")}) or check defaults.toml.`;
+    const keys = issue.keys.join(", ");
+    return {
+      reason: translate(CLI_DETAIL_I18N_KEYS.CONFIG_REASON_UNRECOGNIZED_KEYS, { keys }),
+      hint: translate(CLI_DETAIL_I18N_KEYS.CONFIG_HINT_UNRECOGNIZED_KEYS, { keys }),
+    };
   }
-  return "Check the expected type and range in defaults.toml.";
+  return {
+    reason: translate(CLI_DETAIL_I18N_KEYS.CONFIG_REASON_SCHEMA_VALIDATION),
+    hint: translate(CLI_DETAIL_I18N_KEYS.CONFIG_HINT_CHECK_DEFAULTS),
+  };
 }
 
 export function buildConfigFailure(params: {
   readonly source: string;
   readonly line: number | null;
+  readonly column?: number | null;
   readonly field: string;
   readonly reason: string;
   readonly hint: string;
@@ -159,6 +178,9 @@ export function buildConfigFailure(params: {
       reason: params.reason,
       hint: params.hint,
       ...(params.line !== null ? { line: params.line } : {}),
+      ...(params.column !== undefined && params.column !== null
+        ? { column: params.column }
+        : {}),
     },
     retryable: false,
     aiHint: "fix_input",
@@ -170,6 +192,11 @@ export function buildConfigFailure(params: {
   });
 }
 
+/**
+ * Parses a TOML configuration layer without ever echoing raw source lines from
+ * `TomlError.message` into stderr (prevents leaking sensitive file contents if
+ * a malformed or non-TOML file is parsed).
+ */
 export function parseTomlLayer(
   source: string,
   tomlText: string,
@@ -177,6 +204,7 @@ export function parseTomlLayer(
 ):
   | { readonly ok: true; readonly data: Record<string, unknown> }
   | { readonly ok: false; readonly failure: CliFailure } {
+  const translate = translator ?? defaultCliTranslator;
   try {
     return { ok: true, data: parseToml(tomlText) };
   } catch (err: unknown) {
@@ -186,22 +214,25 @@ export function parseTomlLayer(
         failure: buildConfigFailure({
           source,
           line: err.line,
+          column: err.column,
           field: "toml",
-          reason: err.message,
-          hint: "Fix the TOML syntax error on the indicated line.",
+          reason: translate(CLI_DETAIL_I18N_KEYS.CONFIG_REASON_TOML_SYNTAX, {
+            line: err.line,
+            column: err.column,
+          }),
+          hint: translate(CLI_DETAIL_I18N_KEYS.CONFIG_HINT_TOML_SYNTAX),
           ...(translator !== undefined ? { translator } : {}),
         }),
       };
     }
-    const reason = err instanceof Error ? err.message : String(err);
     return {
       ok: false,
       failure: buildConfigFailure({
         source,
         line: null,
         field: "toml",
-        reason,
-        hint: "Ensure the configuration file is valid UTF-8 TOML.",
+        reason: translate(CLI_DETAIL_I18N_KEYS.CONFIG_REASON_TOML_PARSE_FAILED),
+        hint: translate(CLI_DETAIL_I18N_KEYS.CONFIG_HINT_TOML_UTF8),
         ...(translator !== undefined ? { translator } : {}),
       }),
     };
@@ -217,6 +248,7 @@ export function validateTomlSchema<T>(
 ):
   | { readonly ok: true; readonly data: T }
   | { readonly ok: false; readonly failure: CliFailure } {
+  const translate = translator ?? defaultCliTranslator;
   const parsed = schema.safeParse(rawData);
   if (parsed.success) {
     return { ok: true, data: parsed.data };
@@ -229,8 +261,8 @@ export function validateTomlSchema<T>(
         source,
         line: null,
         field: "config",
-        reason: "validation_failed",
-        hint: "Check defaults.toml for valid fields.",
+        reason: translate(CLI_DETAIL_I18N_KEYS.CONFIG_REASON_SCHEMA_VALIDATION),
+        hint: translate(CLI_DETAIL_I18N_KEYS.CONFIG_HINT_CHECK_DEFAULTS),
         ...(translator !== undefined ? { translator } : {}),
       }),
     };
@@ -241,14 +273,15 @@ export function validateTomlSchema<T>(
       : first.path;
   const joined = lookupPath.map(String).join(".");
   const field = joined.length > 0 ? joined : "config";
+  const localized = localizedReasonAndHintForZodIssue(field, first, translate);
   return {
     ok: false,
     failure: buildConfigFailure({
       source,
       line: findTomlFieldLine(tomlText, lookupPath),
       field,
-      reason: first.message,
-      hint: hintForField(field, first),
+      reason: localized.reason,
+      hint: localized.hint,
       ...(translator !== undefined ? { translator } : {}),
     }),
   };
