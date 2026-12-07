@@ -26,9 +26,9 @@ function buildFakeSeg3Terminals(workDir: string) {
   return [
     {
       address: "t1", name: "claude-live", labels: {}, argv: ["claude"], cwd: workDir, state: "live",
-      created_ms: Date.parse("2026-12-06T10:00:00.000Z"), title: "", turn: 1, reported: true, pid: 100,
+      created_ms: Date.parse("2026-12-06T10:00:00.000Z"), title: "", turn: 1, reported: true, pid: process.pid,
       status: { state: "working", app: "claude-code" }, status_ms: Date.parse("2026-12-06T10:00:01.000Z"),
-      foreground: { pid: 101, name: "claude", argv: ["claude"], cwd: workDir },
+      foreground: { pid: process.pid, name: "claude", argv: ["claude"], cwd: workDir },
     },
     {
       address: "t2", name: "claude-waiting", labels: {}, argv: ["claude"], cwd: workDir, state: "live",
@@ -219,7 +219,7 @@ it("serves all Segment 3 HTTP/SSE endpoints end-to-end with isolated fake hc and
   const sessionLocator: SessionLocatorPort = {
     locate: (target) =>
       Promise.resolve(
-        target.rootPid === 100
+        target.rootPid === process.pid
           ? {
               kind: "located",
               session: {

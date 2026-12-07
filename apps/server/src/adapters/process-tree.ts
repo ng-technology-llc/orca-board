@@ -41,26 +41,49 @@ export interface LocalProcessProbe {
  * Parses Linux `/proc/<pid>/stat` safely even when `comm` inside parentheses
  * contains spaces or nested parentheses (uses lastIndexOf `)`).
  */
-function parseLinuxProcStat(
-  raw: string,
-): { readonly pid: number; readonly ppid: number; readonly startTimeTicks: number } | null {
+export interface LocalProcessStatus {
+  readonly alive: boolean;
+  readonly comm: string | null;
+  readonly argv: readonly string[];
+}
+
+function parseLinuxProcStatWithState(raw: string): {
+  readonly pid: number;
+  readonly ppid: number;
+  readonly comm: string;
+  readonly state: string;
+  readonly startTimeTicks: number;
+} | null {
+  const openParen = raw.indexOf("(");
   const closeParen = raw.lastIndexOf(")");
-  if (closeParen < 0) {
+  if (openParen < 0 || closeParen <= openParen) {
     return null;
   }
-  const pidPart = raw.slice(0, raw.indexOf("(")).trim();
-  const pid = Number.parseInt(pidPart, 10);
+  const pid = Number.parseInt(raw.slice(0, openParen).trim(), 10);
+  const comm = raw.slice(openParen + 1, closeParen);
   const rest = raw.slice(closeParen + 1).trim().split(/\s+/u);
+  const state = rest[0] ?? "";
   const ppid = Number.parseInt(rest[1] ?? "", 10);
   const startTimeTicks = Number.parseInt(rest[19] ?? "", 10);
   if (
+    state.length === 0 ||
     !Number.isSafeInteger(pid) ||
     !Number.isSafeInteger(ppid) ||
     !Number.isSafeInteger(startTimeTicks)
   ) {
     return null;
   }
-  return { pid, ppid, startTimeTicks };
+  return { pid, ppid, comm, state, startTimeTicks };
+}
+
+function parseLinuxProcStat(
+  raw: string,
+): { readonly pid: number; readonly ppid: number; readonly startTimeTicks: number } | null {
+  const full = parseLinuxProcStatWithState(raw);
+  if (full === null || full.state === "Z" || full.state === "X" || full.state === "x") {
+    return null;
+  }
+  return { pid: full.pid, ppid: full.ppid, startTimeTicks: full.startTimeTicks };
 }
 
 function buildProcessIndex(allProcesses: readonly ProcessNodeInfo[]): {
@@ -200,6 +223,68 @@ async function listLsofOpenFiles(pid: number): Promise<readonly string[]> {
     }
     throw err;
   }
+}
+
+async function readLinuxCmdline(pid: number): Promise<readonly string[]> {
+  try {
+    const raw = await readFile(join("/proc", String(pid), "cmdline"), "utf8");
+    return raw.split("\0").filter((part) => part.length > 0);
+  } catch (err: unknown) {
+    if (isExpectedFsAccessError(err)) return [];
+    throw err;
+  }
+}
+
+async function inspectLinuxLocalProcess(pid: number): Promise<LocalProcessStatus> {
+  try {
+    const statRaw = await readFile(join("/proc", String(pid), "stat"), "utf8");
+    const parsed = parseLinuxProcStatWithState(statRaw);
+    if (parsed === null || parsed.state === "Z" || parsed.state === "X" || parsed.state === "x") {
+      return { alive: false, comm: parsed?.comm ?? null, argv: [] };
+    }
+    const argv = await readLinuxCmdline(pid);
+    return { alive: true, comm: parsed.comm, argv };
+  } catch (err: unknown) {
+    if (isExpectedFsAccessError(err)) return { alive: false, comm: null, argv: [] };
+    throw err;
+  }
+}
+
+async function inspectPosixLocalProcess(pid: number): Promise<LocalProcessStatus> {
+  try {
+    process.kill(pid, 0);
+  } catch (err: unknown) {
+    if (err instanceof Error && "code" in err && err.code === "ESRCH") {
+      return { alive: false, comm: null, argv: [] };
+    }
+    if (!(err instanceof Error && "code" in err && err.code === "EPERM")) throw err;
+  }
+  try {
+    const { stdout } = await execFileAsync("ps", ["-o", "state=,comm=", "-p", String(pid)], {
+      timeout: 2000,
+      maxBuffer: 64 * 1024,
+    });
+    const line = stdout.trim();
+    if (line.length === 0) return { alive: false, comm: null, argv: [] };
+    const [state = "", comm = ""] = line.split(/\s+/u);
+    const commOrNull = comm.length > 0 ? comm : null;
+    if (state.startsWith("Z")) return { alive: false, comm: commOrNull, argv: [] };
+    return { alive: true, comm: commOrNull, argv: commOrNull !== null ? [commOrNull] : [] };
+  } catch (err: unknown) {
+    if (err instanceof Error && "code" in err && err.code === 1) {
+      return { alive: false, comm: null, argv: [] };
+    }
+    throw err;
+  }
+}
+
+export async function inspectLocalProcess(pid: number): Promise<LocalProcessStatus> {
+  if (!Number.isSafeInteger(pid) || pid <= 0) {
+    return { alive: false, comm: null, argv: [] };
+  }
+  return process.platform === "linux"
+    ? inspectLinuxLocalProcess(pid)
+    : inspectPosixLocalProcess(pid);
 }
 
 export function createLocalProcessProbe(): LocalProcessProbe {

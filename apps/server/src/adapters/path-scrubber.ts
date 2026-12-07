@@ -12,11 +12,11 @@ import {
 const ANSI_CSI_GLOBAL = new RegExp(`${String.fromCharCode(0x1b)}\\[[0-9;?]*[ -/]*[@-~]`, "gu");
 const CONTROL_AND_FORMAT_GLOBAL = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu;
 const FILE_URI_HOME_GLOBAL =
-  /file:\/\/[^/\s"'`<>)}\],;]*\/+(?:(?:home|Users)\/+[^/\s"'`<>)}\],;]+|root(?=\/|[\s"'`<>)}\],;]|$)|[A-Za-z]:[\\/]+Users[\\/]+[^\\/\s"'`<>)}\],;]+)/giu;
+  /file:\/\/[^/\s"'`<>)}\],;:]*\/+(?:(?:home|Users)\/+[^/\s"'`<>)}\],;:]+|root(?=\/|[\s"'`<>)}\],;:]|$)|[A-Za-z]:[\\/]+Users[\\/]+[^\\/\s"'`<>)}\],;:]+)/giu;
 const POSIX_HOME_GLOBAL =
-  /(^|[^A-Za-z0-9_.~/-])\/+(?:(?:home|Users)\/+[^/\s"'`<>)}\],;]+|root(?=\/|[\s"'`<>)}\],;]|$))/gu;
+  /(^|[^A-Za-z0-9_.~/-])\/+(?:(?:home|Users)\/+[^/\s"'`<>)}\],;:]+|root(?=\/|[\s"'`<>)}\],;:]|$))/gu;
 const WINDOWS_HOME_GLOBAL =
-  /(^|[^A-Za-z0-9_.~\\/-])[A-Za-z]:[\\/]+Users[\\/]+[^\\/\s"'`<>)}\],;]+/giu;
+  /(^|[^A-Za-z0-9_.~\\/-])[A-Za-z]:[\\/]+Users[\\/]+[^\\/\s"'`<>)}\],;:]+/giu;
 
 function escapeRegexLiteral(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
@@ -31,7 +31,7 @@ function scrubExplicitHomeDir(text: string, homeDir: string | undefined): string
     return text;
   }
   const pattern = new RegExp(
-    `${escapeRegexLiteral(normalized)}(?=[\\\\/\\s"'\\x60<>)}\\]\\x2c;]|$)`,
+    `${escapeRegexLiteral(normalized)}(?=[\\\\/\\s"'\\x60<>)}\\]\\x2c;:]|$)`,
     "gu",
   );
   return text.replace(pattern, "~");

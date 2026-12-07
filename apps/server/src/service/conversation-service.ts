@@ -37,15 +37,22 @@ export interface ConversationServiceOptions {
   readonly now?: () => Date;
 }
 
+export interface PreSendWatermark {
+  readonly sessionId: ConversationSessionId | null;
+  readonly byteOffset: number | null;
+  readonly liveSessionVanished: boolean;
+  readonly remoteForegroundDead: boolean;
+}
+
 export interface ConversationService {
   getConversation(identity: Identity, input: GetConversationInput): Promise<GetConversationResult>;
   listSessions(identity: Identity, agentId: AgentId): Promise<ListSessionsResult>;
   getOutput(identity: Identity, input: GetConversationOutputInput): Promise<GetOutputResult>;
   subscribeConversation(agentId: AgentId, afterSeq: number | undefined, signal?: AbortSignal): SubscribeConversationResult;
-  capturePreSendWatermark(agentId: AgentId): Promise<{ readonly sessionId: ConversationSessionId | null; readonly byteOffset: number }>;
+  capturePreSendWatermark(agentId: AgentId): Promise<PreSendWatermark>;
   trackOutboundMessage(params: {
     readonly agentId: AgentId; readonly messageId: OutboundMessageId; readonly text: string;
-    readonly stagedImagePaths: readonly string[]; readonly preSendSessionId: ConversationSessionId | null; readonly preSendByteOffset: number;
+    readonly stagedImagePaths: readonly string[]; readonly preSendSessionId: ConversationSessionId | null; readonly preSendByteOffset: number | null;
   }): void;
   close(): void;
 }
@@ -255,30 +262,39 @@ class ConversationServiceImpl implements ConversationService {
     return { ok: true, stream: this.getOrCreateTail(agentId).subscribe(afterSeq, signal) };
   }
 
-  async capturePreSendWatermark(agentId: AgentId): Promise<{ readonly sessionId: ConversationSessionId | null; readonly byteOffset: number }> {
-    const existingTail = this.activeTails.get(agentId);
-    if (existingTail !== undefined && existingTail.getCurrentSessionId() !== null) {
-      return { sessionId: existingTail.getCurrentSessionId(), byteOffset: existingTail.getCurrentByteOffset() };
-    }
+  async capturePreSendWatermark(agentId: AgentId): Promise<PreSendWatermark> {
     const runtime = this.options.boardService.getAgentRuntime(agentId);
-    if (runtime === null) return { sessionId: null, byteOffset: 0 };
+    if (runtime === null) return { sessionId: null, byteOffset: null, liveSessionVanished: false, remoteForegroundDead: false };
+    const hadPersisted = this.options.store.listConversationSessions(agentId).length > 0;
     const located = await this.locateForRuntime(runtime);
-    if (located.kind !== "located") return { sessionId: null, byteOffset: 0 };
+    const remoteForegroundDead = located.kind !== "unreachable" && located.foregroundAlive === false;
+    if (located.kind !== "located") {
+      return { sessionId: null, byteOffset: null, liveSessionVanished: located.kind === "empty" && hadPersisted, remoteForegroundDead };
+    }
     this.persistLocatedSession(agentId, located.session, null);
+    const tail = this.activeTails.get(agentId);
+    const tailOffset = tail !== undefined && tail.getCurrentSessionId() === located.session.sessionId ? tail.getCurrentByteOffset() : null;
     const fileReader = this.getFileReader(runtime);
-    if (fileReader === null || !located.session.fileExists) return { sessionId: located.session.sessionId, byteOffset: 0 };
+    if (!located.session.fileExists) {
+      return { sessionId: located.session.sessionId, byteOffset: 0, liveSessionVanished: false, remoteForegroundDead };
+    }
+    if (fileReader === null) {
+      return { sessionId: located.session.sessionId, byteOffset: tailOffset, liveSessionVanished: false, remoteForegroundDead };
+    }
     try {
       const st = await fileReader.statFile(located.session.filePath);
-      return { sessionId: located.session.sessionId, byteOffset: st.exists ? st.sizeBytes : 0 };
+      return { sessionId: located.session.sessionId, byteOffset: st.exists ? st.sizeBytes : 0, liveSessionVanished: false, remoteForegroundDead };
     } catch (err: unknown) {
-      if (err instanceof RemoteMachineExecError) return { sessionId: located.session.sessionId, byteOffset: 0 };
+      if (err instanceof RemoteMachineExecError) {
+        return { sessionId: located.session.sessionId, byteOffset: tailOffset, liveSessionVanished: false, remoteForegroundDead };
+      }
       throw err;
     }
   }
 
   trackOutboundMessage(params: {
     readonly agentId: AgentId; readonly messageId: OutboundMessageId; readonly text: string;
-    readonly stagedImagePaths: readonly string[]; readonly preSendSessionId: ConversationSessionId | null; readonly preSendByteOffset: number;
+    readonly stagedImagePaths: readonly string[]; readonly preSendSessionId: ConversationSessionId | null; readonly preSendByteOffset: number | null;
   }): void {
     this.deliveryMatcher.track({ ...params, createdAtMs: this.now().getTime() });
     this.activeTails.get(params.agentId)?.nudge(false);

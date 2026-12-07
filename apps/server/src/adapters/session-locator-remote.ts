@@ -8,43 +8,50 @@ import type { HerdrClientPort } from "./herdr-types.ts";
 import type { PerMachineSerialQueue } from "./remote-file-slice-reader.ts";
 
 const RemoteLocateResultSchema = z.discriminatedUnion("kind", [
-  z.object({ kind: z.literal("empty") }),
+  z.object({ kind: z.literal("empty"), foregroundAlive: z.boolean().optional() }),
   z.object({
     kind: z.literal("located"),
     sessionId: ConversationSessionIdSchema,
     filePath: z.string().min(1),
     fullFilePath: z.string().nullable(),
     fileExists: z.boolean(),
+    foregroundAlive: z.boolean().optional(),
   }),
 ]);
 
-const REMOTE_LOCATE_PY = [
+export const REMOTE_LOCATE_PY = [
   "import json,os,re,subprocess,sys",
   "prov,rpid,fpid,cwd=sys.argv[1],int(sys.argv[2]),int(sys.argv[3]),sys.argv[4]",
-  "procs={};ch={}",
+  "procs={};states={};comms={};ch={}",
   "if os.path.isdir('/proc'):",
   " for e in os.listdir('/proc'):",
   "  if not e.isdigit(): continue",
   "  try:",
-  "   s=open(f'/proc/{e}/stat').read();rp=s.rfind(')');parts=s[rp+1:].split()",
-  "   pid=int(e);ppid=int(parts[1]);st=int(parts[19]);procs[pid]=st;ch.setdefault(ppid,[]).append(pid)",
+  "   s=open(f'/proc/{e}/stat').read();lp=s.find('(');rp=s.rfind(')');parts=s[rp+1:].split()",
+  "   pid=int(e);ppid=int(parts[1]);st=int(parts[19]);procs[pid]=st;states[pid]=parts[0];comms[pid]=s[lp+1:rp];ch.setdefault(ppid,[]).append(pid)",
   "  except Exception: pass",
   "else:",
-  " out=subprocess.run(['ps','-eo','pid=,ppid='],capture_output=True,text=True).stdout",
+  " out=subprocess.run(['ps','-eo','pid=,ppid=,stat=,comm='],capture_output=True,text=True).stdout",
   " for ln in out.splitlines():",
-  "  p=ln.split()",
+  "  p=ln.split(None,3)",
   "  if len(p)>=2 and p[0].isdigit() and p[1].isdigit():",
-  "   pid=int(p[0]);ppid=int(p[1]);procs[pid]=None;ch.setdefault(ppid,[]).append(pid)",
+  "   pid=int(p[0]);ppid=int(p[1]);procs[pid]=None;states[pid]=p[2] if len(p)>2 else '';comms[pid]=os.path.basename(p[3].strip()) if len(p)>3 else '';ch.setdefault(ppid,[]).append(pid)",
+  "shells={'sh','bash','zsh','fish','dash','ash','ksh','csh','tcsh'}",
+  "fg_alive=True",
+  "if fpid>0:",
+  " st_c=states.get(fpid,'')",
+  " cm_c=comms.get(fpid,'').lstrip('-').lower()",
+  " fg_alive=(fpid in procs) and (not st_c.startswith('Z')) and (cm_c not in shells)",
   "vis=set();order=[]",
   "for seed in (rpid,fpid):",
-  " if seed<=0 or seed in vis: continue",
+  " if seed<=0 or seed not in procs or states.get(seed,'').startswith('Z') or seed in vis: continue",
   " q=[seed]",
   " while q:",
   "  cur=q.pop(0)",
-  "  if cur in vis: continue",
+  "  if cur in vis or cur not in procs or states.get(cur,'').startswith('Z'): continue",
   "  vis.add(cur);order.append(cur)",
   "  for c in sorted(ch.get(cur,[])):",
-  "   if c not in vis: q.append(c)",
+  "   if c not in vis and c in procs and not states.get(c,'').startswith('Z'): q.append(c)",
   "if prov=='claude_code':",
   " cdir=os.path.expanduser('~/.claude')",
   " for pid in order:",
@@ -67,8 +74,8 @@ const REMOTE_LOCATE_PY = [
   "     for dn in os.listdir(pdir):",
   "      cand=os.path.join(pdir,dn,f'{sid}.jsonl')",
   "      if os.path.isfile(cand): fp=cand;break",
-  "  print(json.dumps({'kind':'located','sessionId':sid,'filePath':fp,'fullFilePath':None,'fileExists':os.path.isfile(fp)}));sys.exit(0)",
-  " print(json.dumps({'kind':'empty'}));sys.exit(0)",
+  "  print(json.dumps({'kind':'located','sessionId':sid,'filePath':fp,'fullFilePath':None,'fileExists':os.path.isfile(fp),'foregroundAlive':fg_alive}));sys.exit(0)",
+  " print(json.dumps({'kind':'empty','foregroundAlive':fg_alive}));sys.exit(0)",
   "if prov=='agy':",
   " pat=re.compile(r'^(.+)/presence/([A-Za-z0-9._:-]+)\\.lock(?:\\s+\\(deleted\\))?$')",
   " for pid in order:",
@@ -90,8 +97,8 @@ const REMOTE_LOCATE_PY = [
   "   dd,sid=m.group(1),m.group(2)",
   "   ld=os.path.join(dd,'brain',sid,'.system_generated','logs')",
   "   fp=os.path.join(ld,'transcript.jsonl');ffp=os.path.join(ld,'transcript_full.jsonl')",
-  "   print(json.dumps({'kind':'located','sessionId':sid,'filePath':fp,'fullFilePath':ffp,'fileExists':os.path.isfile(fp)}));sys.exit(0)",
-  " print(json.dumps({'kind':'empty'}));sys.exit(0)",
+  "   print(json.dumps({'kind':'located','sessionId':sid,'filePath':fp,'fullFilePath':ffp,'fileExists':os.path.isfile(fp),'foregroundAlive':fg_alive}));sys.exit(0)",
+  " print(json.dumps({'kind':'empty','foregroundAlive':fg_alive}));sys.exit(0)",
 ].join("\n");
 
 export async function locateRemoteSession(params: {
@@ -134,10 +141,14 @@ export async function locateRemoteSession(params: {
     }
     const parsed = parseJson(stdout, RemoteLocateResultSchema);
     if (parsed.kind === "empty") {
-      return { kind: "empty" };
+      return {
+        kind: "empty",
+        ...(parsed.foregroundAlive !== undefined ? { foregroundAlive: parsed.foregroundAlive } : {}),
+      };
     }
     return {
       kind: "located",
+      ...(parsed.foregroundAlive !== undefined ? { foregroundAlive: parsed.foregroundAlive } : {}),
       session: {
         provider: target.provider,
         sessionId: parsed.sessionId,

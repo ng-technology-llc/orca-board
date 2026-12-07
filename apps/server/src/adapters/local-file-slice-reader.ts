@@ -1,4 +1,5 @@
-import { open, stat, type FileHandle } from "node:fs/promises";
+import { lstat, open, realpath, stat, type FileHandle } from "node:fs/promises";
+import { relative, resolve } from "node:path";
 
 export interface FileStatResult {
   readonly exists: boolean;
@@ -23,6 +24,11 @@ export interface FileSliceReaderPort {
     maxBytes: number,
   ): Promise<FileRangeResult>;
   readTail(filePath: string, maxBytes: number): Promise<FileRangeResult>;
+  readSafeContainedFile?(
+    filePath: string,
+    allowedRootDir: string,
+    maxBytes: number,
+  ): Promise<Buffer | null>;
 }
 
 const MISSING_STAT: FileStatResult = {
@@ -90,6 +96,34 @@ async function readLocalBytes(
   }
 }
 
+async function readSafeLocalContainedFile(
+  filePath: string,
+  allowedRootDir: string,
+  maxBytes: number,
+): Promise<Buffer | null> {
+  try {
+    const linkInfo = await lstat(filePath);
+    if (linkInfo.isSymbolicLink() || !linkInfo.isFile()) return null;
+    const [realRoot, realFile] = await Promise.all([
+      realpath(allowedRootDir),
+      realpath(filePath),
+    ]);
+    const rel = relative(resolve(realRoot), resolve(realFile));
+    if (rel.length === 0 || rel.startsWith("..") || rel.includes("..")) return null;
+  } catch (err: unknown) {
+    if (
+      err instanceof Error &&
+      "code" in err &&
+      (err.code === "ENOENT" || err.code === "ENOTDIR" || err.code === "EACCES" || err.code === "EPERM")
+    ) {
+      return null;
+    }
+    throw err;
+  }
+  const slice = await readLocalBytes(filePath, () => 0, maxBytes);
+  return slice.exists ? slice.bytes : null;
+}
+
 export function createLocalFileSliceReader(): FileSliceReaderPort {
   return {
     async statFile(filePath: string): Promise<FileStatResult> {
@@ -102,29 +136,17 @@ export function createLocalFileSliceReader(): FileSliceReaderPort {
           mtimeMs: Number(info.mtimeMs),
         };
       } catch (err: unknown) {
-        if (isMissingFileError(err)) {
-          return MISSING_STAT;
-        }
+        if (isMissingFileError(err)) return MISSING_STAT;
         throw err;
       }
     },
-
-    readRange(
-      filePath: string,
-      offsetBytes: number,
-      maxBytes: number,
-    ): Promise<FileRangeResult> {
-      const safeOffset = Math.max(0, Math.floor(offsetBytes));
-      return readLocalBytes(filePath, () => safeOffset, maxBytes);
+    readRange(filePath: string, offsetBytes: number, maxBytes: number): Promise<FileRangeResult> {
+      return readLocalBytes(filePath, () => Math.max(0, Math.floor(offsetBytes)), maxBytes);
     },
-
     readTail(filePath: string, maxBytes: number): Promise<FileRangeResult> {
       const safeMax = Math.max(0, Math.floor(maxBytes));
-      return readLocalBytes(
-        filePath,
-        (sizeBytes) => Math.max(0, sizeBytes - safeMax),
-        safeMax,
-      );
+      return readLocalBytes(filePath, (sizeBytes) => Math.max(0, sizeBytes - safeMax), safeMax);
     },
+    readSafeContainedFile: readSafeLocalContainedFile,
   };
 }

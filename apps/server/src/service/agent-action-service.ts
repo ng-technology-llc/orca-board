@@ -13,12 +13,14 @@ import {
 import { extractHerdrRpcErrorKind } from "../adapters/herdr-actions.ts";
 import type { HerdrClientPort } from "../adapters/herdr-types.ts";
 import type { ServerLogger } from "../adapters/logger.ts";
+import { inspectLocalProcess, type LocalProcessStatus } from "../adapters/process-tree.ts";
 import {
   checkSendableRuntime,
   composeMessagePayload,
   mapInterruptOutcome,
   mapPutOrSendRpcError,
   parseAllowedImageMime,
+  verifyLiveAgentProcessBeforeSend,
   type AgentActionError,
 } from "./agent-action-guards.ts";
 import type { BoardService } from "./board-service.ts";
@@ -50,6 +52,7 @@ export interface AgentActionServiceOptions {
   readonly usedImageTtlMs?: number;
   readonly cleanupIntervalMs?: number;
   readonly removeLocalFile?: (filePath: string) => Promise<void>;
+  readonly inspectLocalProcess?: (pid: number) => Promise<LocalProcessStatus>;
   readonly now?: () => Date;
 }
 
@@ -174,6 +177,13 @@ class AgentActionServiceImpl implements AgentActionService {
     if (fresh === null) return { ok: false, code: "AGENT_NOT_FOUND", agentId: input.agentId };
     const rechecked = checkSendableRuntime(fresh, input.expectedStatus);
     if (rechecked !== null) return rechecked;
+    const liveBlocked = await verifyLiveAgentProcessBeforeSend({
+      runtime: fresh,
+      watermark,
+      expectedStatus: input.expectedStatus,
+      inspectLocal: this.options.inspectLocalProcess ?? inspectLocalProcess,
+    });
+    if (liveBlocked !== null) return liveBlocked;
     if (fresh.hcAddress === null) {
       return { ok: false, code: "MACHINE_UNREACHABLE", machineCode: fresh.summary.machineCode };
     }

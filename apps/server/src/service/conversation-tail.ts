@@ -1,50 +1,26 @@
 import {
-  CONVERSATION_STREAM_MIN_INTERVAL_MS,
-  ConversationBlockSchema,
-  LOCAL_MACHINE_CODE,
-  type AgentId,
-  type ConversationBlock,
-  type ConversationEvent,
-  type ConversationResetReason,
-  type ConversationSessionId,
+  CONVERSATION_STREAM_MIN_INTERVAL_MS, ConversationBlockSchema, LOCAL_MACHINE_CODE,
+  type AgentId, type ConversationBlock, type ConversationEvent, type ConversationResetReason, type ConversationSessionId,
 } from "@orca-board/contract";
 import { makeBlockId } from "../adapters/block-sanitizer.ts";
-import type {
-  LocatedSession,
-  ProviderConversationReader,
-  SessionLocateResult,
-} from "../adapters/conversation-types.ts";
-import { readIncrementalJsonl, type JsonlTailCursor } from "../adapters/jsonl-cursor-reader.ts";
+import type { LocatedSession, ProviderConversationReader, SessionLocateResult } from "../adapters/conversation-types.ts";
+import { createTailCursorAtOffset, initTailCursorAtEof, readIncrementalJsonl, type JsonlTailCursor } from "../adapters/jsonl-cursor-reader.ts";
 import type { FileSliceReaderPort } from "../adapters/local-file-slice-reader.ts";
 import type { ServerLogger } from "../adapters/logger.ts";
 import type { AgentRuntimeTarget } from "./board-service.ts";
 import type { ConversationOutputStore } from "./conversation-output-store.ts";
-import {
-  applyJsonlLinesToState,
-  createBlockStreamState,
-  shouldFallbackToTerminal,
-  type BlockStreamState,
-  type DeliveryMatchHit,
-} from "./conversation-parser.ts";
+import { applyJsonlLinesToState, createBlockStreamState, shouldFallbackToTerminal, type BlockStreamState, type DeliveryMatchHit } from "./conversation-parser.ts";
 import type { DeliveryMatcher } from "./delivery-matcher.ts";
 
 const REMOTE_WORKING_POLL_MS = 1000;
 const SESSION_RECHECK_IDLE_POLLS = 5;
 const RECENT_EVENT_RING_SIZE = 200;
 
-interface TailSubscriber {
-  readonly buffer: ConversationEvent[];
-  notify: (() => void) | null;
-  closed: boolean;
-}
+interface TailSubscriber { readonly buffer: ConversationEvent[]; notify: (() => void) | null; closed: boolean; }
 
 export interface ConversationTailDeps {
-  readonly agentId: AgentId;
-  readonly logger: ServerLogger;
-  readonly outputStore: ConversationOutputStore;
-  readonly deliveryMatcher: DeliveryMatcher;
-  readonly homeDir?: string;
-  readonly now: () => Date;
+  readonly agentId: AgentId; readonly logger: ServerLogger; readonly outputStore: ConversationOutputStore;
+  readonly deliveryMatcher: DeliveryMatcher; readonly homeDir?: string; readonly now: () => Date;
   readonly getRuntime: () => AgentRuntimeTarget | null;
   readonly locateSession: (runtime: AgentRuntimeTarget) => Promise<SessionLocateResult>;
   readonly getFileReader: (runtime: AgentRuntimeTarget) => FileSliceReaderPort | null;
@@ -55,9 +31,7 @@ export interface ConversationTailDeps {
 }
 
 function waitForTailWake(sub: TailSubscriber, signal: AbortSignal | undefined): Promise<void> {
-  if (sub.buffer.length > 0 || sub.closed || signal?.aborted === true) {
-    return Promise.resolve();
-  }
+  if (sub.buffer.length > 0 || sub.closed || signal?.aborted === true) return Promise.resolve();
   return new Promise<void>((resolve) => {
     const onAbort = (): void => { sub.notify = null; resolve(); };
     sub.notify = (): void => { signal?.removeEventListener("abort", onAbort); sub.notify = null; resolve(); };
@@ -66,24 +40,13 @@ function waitForTailWake(sub: TailSubscriber, signal: AbortSignal | undefined): 
 }
 
 function buildInitialReplayFrames(params: {
-  readonly afterSeq: number | undefined;
-  readonly currentSeq: number;
-  readonly recentEvents: readonly ConversationEvent[];
-  readonly agentId: AgentId;
-  readonly currentSessionId: ConversationSessionId | null;
-  readonly nowIso: string;
+  readonly afterSeq: number | undefined; readonly currentSeq: number; readonly recentEvents: readonly ConversationEvent[];
+  readonly agentId: AgentId; readonly currentSessionId: ConversationSessionId | null; readonly nowIso: string;
 }): readonly ConversationEvent[] {
   if (params.afterSeq === undefined) return [];
   const oldest = params.recentEvents[0]?.seq ?? null;
   if (params.afterSeq > params.currentSeq || (oldest !== null && params.afterSeq < oldest - 1)) {
-    return [{
-      kind: "conversation_reset",
-      seq: params.currentSeq,
-      serverTime: params.nowIso,
-      agentId: params.agentId,
-      reason: "resync",
-      sessionId: params.currentSessionId,
-    }];
+    return [{ kind: "conversation_reset", seq: params.currentSeq, serverTime: params.nowIso, agentId: params.agentId, reason: "resync", sessionId: params.currentSessionId }];
   }
   return params.recentEvents.filter((ev) => ev.seq > (params.afterSeq ?? 0));
 }
@@ -95,6 +58,8 @@ export class ActiveConversationTail {
   private seq = 0;
   private currentSession: LocatedSession | null = null;
   private cursor: JsonlTailCursor | null = null;
+  private cursorInitialized = false;
+  private pendingSessionSwitchInit = false;
   private state: BlockStreamState = createBlockStreamState();
   private inFallback = false;
   private idlePollsWithoutGrowth = 0;
@@ -106,7 +71,7 @@ export class ActiveConversationTail {
   constructor(deps: ConversationTailDeps) { this.deps = deps; }
   getSeq(): number { return this.seq; }
   getCurrentSessionId(): ConversationSessionId | null { return this.currentSession?.sessionId ?? null; }
-  getCurrentByteOffset(): number { return this.cursor?.byteOffset ?? 0; }
+  getCurrentByteOffset(): number | null { return this.cursor !== null ? this.cursor.byteOffset : null; }
   isIdle(): boolean {
     return this.subscribers.size === 0 && !this.deps.deliveryMatcher.hasPending(this.deps.agentId, this.deps.now().getTime());
   }
@@ -159,7 +124,12 @@ export class ActiveConversationTail {
     }
   }
 
-  private async ensureLocatedSession(runtime: AgentRuntimeTarget, forceRelocate: boolean): Promise<LocatedSession | null> {
+  private async ensureLocatedSession(
+    runtime: AgentRuntimeTarget,
+    fileReader: FileSliceReaderPort,
+    providerReader: ProviderConversationReader,
+    forceRelocate: boolean,
+  ): Promise<LocatedSession | null> {
     if (this.currentSession !== null && !forceRelocate) return this.currentSession;
     const located = await this.deps.locateSession(runtime);
     if (located.kind === "unsupported") {
@@ -172,11 +142,46 @@ export class ActiveConversationTail {
     this.currentSession = located.session;
     if (prev !== null && prev.sessionId !== located.session.sessionId) {
       this.cursor = null;
+      this.cursorInitialized = false;
+      this.pendingSessionSwitchInit = true;
       this.state = createBlockStreamState();
       this.inFallback = false;
+      await this.initializeCursorForSession(fileReader, providerReader, located.session);
       this.emitSessionSwitch(prev.sessionId, located.session);
     }
     return this.currentSession;
+  }
+
+  private async initializeCursorForSession(
+    fileReader: FileSliceReaderPort,
+    providerReader: ProviderConversationReader,
+    session: LocatedSession,
+  ): Promise<boolean> {
+    const isSwitch = this.pendingSessionSwitchInit;
+    this.pendingSessionSwitchInit = false;
+    const init = await initTailCursorAtEof(fileReader, session.filePath);
+    if (!init.exists) {
+      this.deps.deliveryMatcher.anchorSessionWatermark(this.deps.agentId, session.sessionId, 0);
+      this.cursor = null; this.cursorInitialized = true;
+      return false;
+    }
+    if (init.warmupLines.length > 0) {
+      applyJsonlLinesToState({
+        lines: init.warmupLines, state: this.state, reader: providerReader, agentId: this.deps.agentId,
+        sessionId: session.sessionId, filePath: session.filePath, fullFilePath: session.fullFilePath,
+        outputStore: this.deps.outputStore, deliveryMatcher: null,
+        ...(this.deps.homeDir !== undefined ? { homeDir: this.deps.homeDir } : {}), nowMs: this.deps.now().getTime(),
+      });
+    }
+    this.deps.deliveryMatcher.anchorSessionWatermark(this.deps.agentId, session.sessionId, init.eofCompleteOffset);
+    const earliestPending = isSwitch ? null : this.deps.deliveryMatcher.getEarliestPendingOffset(this.deps.agentId, session.sessionId, this.deps.now().getTime());
+    if (earliestPending !== null && earliestPending < init.eofCompleteOffset) {
+      this.cursor = await createTailCursorAtOffset(fileReader, session.filePath, earliestPending);
+      this.cursorInitialized = true;
+      return true;
+    }
+    this.cursor = init.cursor; this.cursorInitialized = true;
+    return false;
   }
 
   private async runPollBody(runtime: AgentRuntimeTarget, forceRelocate: boolean): Promise<void> {
@@ -184,9 +189,13 @@ export class ActiveConversationTail {
     const fileReader = this.deps.getFileReader(runtime);
     if (providerReader === null || fileReader === null) return;
     const shouldRelocate = forceRelocate || this.currentSession === null || this.idlePollsWithoutGrowth >= SESSION_RECHECK_IDLE_POLLS;
-    const session = await this.ensureLocatedSession(runtime, shouldRelocate);
+    const session = await this.ensureLocatedSession(runtime, fileReader, providerReader, shouldRelocate);
     if (shouldRelocate) this.idlePollsWithoutGrowth = 0;
     if (session === null) return;
+    if (!this.cursorInitialized) {
+      const shouldScanPending = await this.initializeCursorForSession(fileReader, providerReader, session);
+      if (!shouldScanPending) return;
+    }
     const inc = await readIncrementalJsonl(fileReader, session.filePath, this.cursor);
     this.cursor = inc.nextCursor;
     if (inc.rotated) {
@@ -251,17 +260,13 @@ export class ActiveConversationTail {
     void this.pollOnce(forceRelocate).catch((err: unknown) => { this.deps.logger.debug("conversation_tail_nudge_failed", { error: err }); });
   }
 
-  async *subscribe(afterSeq: number | undefined, signal?: AbortSignal): AsyncGenerator<ConversationEvent, void, void> {
-    const sub: TailSubscriber = { buffer: [], notify: null, closed: false };
-    this.subscribers.add(sub);
+  private async *drainSubscriber(
+    sub: TailSubscriber,
+    replay: readonly ConversationEvent[],
+    signal: AbortSignal | undefined,
+  ): AsyncGenerator<ConversationEvent, void, void> {
     try {
-      const replay = buildInitialReplayFrames({
-        afterSeq, currentSeq: this.seq, recentEvents: this.recentEvents,
-        agentId: this.deps.agentId, currentSessionId: this.currentSession?.sessionId ?? null,
-        nowIso: this.deps.now().toISOString(),
-      });
       for (const frame of replay) yield frame;
-      this.nudge(true);
       while (signal?.aborted !== true && (!sub.closed || sub.buffer.length > 0)) {
         if (sub.buffer.length === 0) { await waitForTailWake(sub, signal); continue; }
         const next = sub.buffer.shift();
@@ -272,6 +277,18 @@ export class ActiveConversationTail {
       this.subscribers.delete(sub);
       if (this.isIdle()) { this.stopTimer(); this.deps.onEmpty(this.deps.agentId); }
     }
+  }
+
+  subscribe(afterSeq: number | undefined, signal?: AbortSignal): AsyncGenerator<ConversationEvent, void, void> {
+    const sub: TailSubscriber = { buffer: [], notify: null, closed: false };
+    this.subscribers.add(sub);
+    const replay = buildInitialReplayFrames({
+      afterSeq, currentSeq: this.seq, recentEvents: this.recentEvents,
+      agentId: this.deps.agentId, currentSessionId: this.currentSession?.sessionId ?? null,
+      nowIso: this.deps.now().toISOString(),
+    });
+    this.nudge(true);
+    return this.drainSubscriber(sub, replay, signal);
   }
 
   private stopTimer(): void {
