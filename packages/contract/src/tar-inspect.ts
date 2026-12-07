@@ -1,16 +1,17 @@
 import {
+  buildValidatedTarEntry,
+  canonicalTarLookupKey,
+  checkTarAncestorPaths,
+  validateTarSymlinkTarget,
+} from "./tar-path-rules.ts";
+import {
   MAX_TAR_METADATA_BYTES,
   TAR_BLOCK_SIZE,
-  checkTarSymlinkTraversal,
-  decodeTarCString,
-  extractTarHeaderStrings,
   isZeroTarBlock,
-  normalizeAndValidateTarPath,
-  parsePaxRecords,
-  parseTarOctal,
-  validateTarSymlinkTarget,
-  verifyTarHeaderChecksum,
+  parseAndValidateUstarHeader,
+  parseStrictPaxRecords,
   type InspectedTarEntry,
+  type ParsedUstarHeader,
   type PendingTarOverrides,
   type TarInspectErrorCode,
   type TarInspectFailure,
@@ -24,23 +25,39 @@ export type {
   TarInspectResult,
 };
 
+export type TarParseEvent =
+  | { readonly type: "entry_start"; readonly entry: InspectedTarEntry }
+  | { readonly type: "entry_data"; readonly entry: InspectedTarEntry; readonly chunk: Uint8Array }
+  | { readonly type: "entry_end"; readonly entry: InspectedTarEntry };
+
+export type TarParseStepResult =
+  | { readonly ok: true; readonly events: readonly TarParseEvent[] }
+  | TarInspectFailure;
+
+export interface TarStreamParser {
+  push(chunk: Uint8Array): TarParseStepResult;
+  finish(): TarInspectResult;
+}
+
 export interface TarEntryInspector {
   push(chunk: Uint8Array): void;
   finish(): TarInspectResult;
 }
 
-interface InspectorState {
+interface ParserState {
   readonly entries: InspectedTarEntry[];
-  readonly seenPaths: Set<string>;
-  readonly symlinkPaths: Set<string>;
-  pending: PendingTarOverrides;
+  readonly seenPathsLower: Set<string>;
+  readonly nonDirPathsLower: Set<string>;
+  readonly symlinkPathsLower: Set<string>;
+  pending: PendingTarOverrides | null;
+  activeEntry: InspectedTarEntry | null;
+  activeDataRemaining: number;
+  paxRemaining: number;
+  paxChunks: Uint8Array[];
+  skipBytes: number;
+  zeroBlockCount: number;
   failure: TarInspectFailure | null;
   remainder: Uint8Array;
-  skipBytes: number;
-  captureKind: "x" | "g" | "L" | "K" | null;
-  captureRemaining: number;
-  captureChunks: Uint8Array[];
-  sawEndOfArchive: boolean;
 }
 
 function concatBytes(a: Uint8Array, b: Uint8Array): Uint8Array {
@@ -64,227 +81,203 @@ function mergeChunks(chunks: readonly Uint8Array[]): Uint8Array {
   return merged;
 }
 
-function classifyRegularTypeflag(
-  flag: string,
-): "file" | "directory" | "symlink" | null {
-  if (flag === "0" || flag === "\0") return "file";
-  if (flag === "5") return "directory";
-  if (flag === "2") return "symlink";
-  return null;
+function getParserFailure(state: ParserState): TarInspectFailure | null {
+  return state.failure;
 }
 
-function finalizeMetadataPayload(state: InspectorState): void {
-  const merged = mergeChunks(state.captureChunks);
-  const kind = state.captureKind;
-  state.captureKind = null;
-  state.captureChunks = [];
-  if (kind === "x" || kind === "g") {
-    const err = parsePaxRecords(merged, kind === "g", state.pending);
-    if (err !== null && state.failure === null) state.failure = err;
-    return;
-  }
-  const text = decodeTarCString(merged);
-  if (text === null) {
-    state.failure ??= {
-      ok: false,
-      code: "TAR_MALFORMED",
-      message: "Non-UTF-8 GNU long header.",
-    };
-    return;
-  }
-  if (kind === "L") state.pending.path = text;
-  if (kind === "K") state.pending.linkpath = text;
-}
-
-function validateNormalizedRegularEntry(
-  state: InspectorState,
-  normalized: string,
-  kind: "file" | "directory" | "symlink",
-  rawLink: string,
-): TarInspectFailure | null {
-  if (state.seenPaths.has(normalized)) {
-    return {
-      ok: false,
-      code: "TAR_DUPLICATE_ENTRY",
-      path: normalized,
-      message: `Duplicate normalized tar entry "${normalized}".`,
-    };
-  }
-  const travErr = checkTarSymlinkTraversal(
-    normalized,
-    kind,
-    state.seenPaths,
-    state.symlinkPaths,
-  );
-  if (travErr !== null) return travErr;
-  if (kind === "symlink") {
-    return validateTarSymlinkTarget(normalized, rawLink);
-  }
-  return null;
-}
-
-function registerRegularEntry(
-  state: InspectorState,
-  flag: string,
-  size: number,
-  block: Uint8Array,
+function registerCanonicalEntry(
+  state: ParserState,
+  header: ParsedUstarHeader,
+  events: TarParseEvent[],
 ): void {
-  const kind = classifyRegularTypeflag(flag);
-  const strings = extractTarHeaderStrings(block);
-  const rawPath = state.pending.path ?? strings?.rawName ?? "";
-  const rawLink = state.pending.linkpath ?? strings?.rawLink ?? "";
-  state.pending = {};
-  if (kind === null) {
-    state.failure = {
-      ok: false,
-      code: "TAR_UNSUPPORTED_TYPE",
-      path: rawPath,
-      message: `Unsupported tar entry type "${flag}" for "${rawPath}".`,
-    };
-    return;
-  }
-  if (strings === null) {
-    state.failure = {
-      ok: false,
-      code: "TAR_MALFORMED",
-      message: "Non-UTF-8 tar header fields.",
-    };
-    return;
-  }
-  const norm = normalizeAndValidateTarPath(rawPath, kind);
-  if (!norm.ok) {
-    state.failure = norm;
-    return;
-  }
-  const entryErr = validateNormalizedRegularEntry(state, norm.normalized, kind, rawLink);
-  if (entryErr !== null) {
-    state.failure = entryErr;
-    return;
-  }
-  if (kind === "symlink") state.symlinkPaths.add(norm.normalized);
-  state.seenPaths.add(norm.normalized);
-  state.entries.push({
-    normalizedPath: norm.normalized,
-    kind,
-    size,
-    ...(kind === "symlink" ? { linkTarget: rawLink } : {}),
+  const overrides = state.pending;
+  state.pending = null;
+  const built = buildValidatedTarEntry({
+    header,
+    overrides,
+    seenPathsLower: state.seenPathsLower,
+    nonDirPathsLower: state.nonDirPathsLower,
+    symlinkPathsLower: state.symlinkPathsLower,
   });
+  if (!built.ok) {
+    state.failure = built;
+    return;
+  }
+  const { entry } = built;
+  const key = canonicalTarLookupKey(entry.normalizedPath);
+  state.seenPathsLower.add(key);
+  if (entry.kind !== "directory") state.nonDirPathsLower.add(key);
+  if (entry.kind === "symlink") state.symlinkPathsLower.add(key);
+  state.entries.push(entry);
+  events.push({ type: "entry_start", entry });
+  if (entry.kind === "file" && entry.size > 0) {
+    const padded = Math.ceil(entry.size / TAR_BLOCK_SIZE) * TAR_BLOCK_SIZE;
+    state.activeEntry = entry;
+    state.activeDataRemaining = entry.size;
+    state.skipBytes = padded - entry.size;
+  } else {
+    events.push({ type: "entry_end", entry });
+  }
 }
 
-function processHeaderBlock(state: InspectorState, block: Uint8Array): void {
+function beginPaxCapture(state: ParserState, size: number): void {
+  if (state.pending !== null) {
+    state.failure = { ok: false, code: "TAR_MALFORMED", message: "Consecutive PAX metadata headers are forbidden." };
+    return;
+  }
+  if (size <= 0 || size > MAX_TAR_METADATA_BYTES) {
+    state.failure = { ok: false, code: "TAR_MALFORMED", message: "Invalid PAX metadata header size." };
+    return;
+  }
+  const padded = Math.ceil(size / TAR_BLOCK_SIZE) * TAR_BLOCK_SIZE;
+  state.paxRemaining = size;
+  state.paxChunks = [];
+  state.skipBytes = padded - size;
+}
+
+function processHeaderBlock(state: ParserState, block: Uint8Array, events: TarParseEvent[]): void {
   if (isZeroTarBlock(block)) {
-    state.sawEndOfArchive = true;
-    return;
-  }
-  if (state.sawEndOfArchive) {
-    state.failure = {
-      ok: false,
-      code: "TAR_MALFORMED",
-      message: "Unexpected non-zero tar entry after end-of-archive zero block.",
-    };
-    return;
-  }
-  if (!verifyTarHeaderChecksum(block)) {
-    state.failure = {
-      ok: false,
-      code: "TAR_MALFORMED",
-      message: "Invalid tar header checksum.",
-    };
-    return;
-  }
-  const flag = String.fromCharCode(block[156] ?? 0);
-  const size = state.pending.size ?? parseTarOctal(block.subarray(124, 136));
-  if (size === null || size < 0) {
-    state.failure = {
-      ok: false,
-      code: "TAR_MALFORMED",
-      message: "Invalid tar entry size.",
-    };
-    return;
-  }
-  const paddedSize = Math.ceil(size / TAR_BLOCK_SIZE) * TAR_BLOCK_SIZE;
-  if (flag === "x" || flag === "g" || flag === "L" || flag === "K") {
-    if (size > MAX_TAR_METADATA_BYTES) {
-      state.failure = {
-        ok: false,
-        code: "TAR_MALFORMED",
-        message: "Oversized tar metadata header.",
-      };
+    if (state.pending !== null) {
+      state.failure = { ok: false, code: "TAR_MALFORMED", message: "Dangling PAX header before end-of-archive." };
       return;
     }
-    state.captureKind = flag;
-    state.captureRemaining = size;
-    state.skipBytes = paddedSize - size;
+    state.zeroBlockCount += 1;
     return;
   }
-  registerRegularEntry(state, flag, size, block);
-  state.skipBytes = paddedSize;
+  if (state.zeroBlockCount > 0) {
+    state.failure = { ok: false, code: "TAR_MALFORMED", message: "Unexpected non-zero tar entry after end-of-archive zero block." };
+    return;
+  }
+  const parsed = parseAndValidateUstarHeader(block);
+  if (!parsed.ok) {
+    state.failure = parsed;
+    return;
+  }
+  if (parsed.header.typeflag === "x") {
+    beginPaxCapture(state, parsed.header.size);
+    return;
+  }
+  registerCanonicalEntry(state, parsed.header, events);
 }
 
-function hasInspectorFailed(state: InspectorState): boolean {
-  return state.failure !== null;
+function consumeZeroPadding(state: ParserState, slice: Uint8Array): void {
+  for (const byte of slice) {
+    if (byte !== 0) {
+      state.failure = { ok: false, code: "TAR_MALFORMED", message: "Non-zero tar block padding detected." };
+      return;
+    }
+  }
+  state.skipBytes -= slice.length;
 }
 
-function advanceInspector(state: InspectorState, chunk: Uint8Array): void {
-  if (hasInspectorFailed(state) || chunk.length === 0) return;
+function consumePaxSlice(state: ParserState, slice: Uint8Array): void {
+  state.paxChunks.push(slice);
+  state.paxRemaining -= slice.length;
+  if (state.paxRemaining !== 0) return;
+  const parsed = parseStrictPaxRecords(mergeChunks(state.paxChunks));
+  state.paxChunks = [];
+  if (!parsed.ok) state.failure = parsed;
+  else state.pending = parsed.overrides;
+}
+
+function consumeSingleStep(
+  state: ParserState,
+  buf: Uint8Array,
+  pos: number,
+  events: TarParseEvent[],
+): number | null {
+  if (state.paxRemaining > 0) {
+    const take = Math.min(state.paxRemaining, buf.length - pos);
+    consumePaxSlice(state, buf.subarray(pos, pos + take));
+    return pos + take;
+  }
+  if (state.activeEntry !== null && state.activeDataRemaining > 0) {
+    const take = Math.min(state.activeDataRemaining, buf.length - pos);
+    events.push({ type: "entry_data", entry: state.activeEntry, chunk: buf.subarray(pos, pos + take) });
+    state.activeDataRemaining -= take;
+    if (state.activeDataRemaining === 0) {
+      events.push({ type: "entry_end", entry: state.activeEntry });
+      state.activeEntry = null;
+    }
+    return pos + take;
+  }
+  if (state.skipBytes > 0) {
+    const skip = Math.min(state.skipBytes, buf.length - pos);
+    consumeZeroPadding(state, buf.subarray(pos, pos + skip));
+    return pos + skip;
+  }
+  if (buf.length - pos < TAR_BLOCK_SIZE) return null;
+  processHeaderBlock(state, buf.subarray(pos, pos + TAR_BLOCK_SIZE), events);
+  return pos + TAR_BLOCK_SIZE;
+}
+
+function advanceParser(state: ParserState, chunk: Uint8Array): TarParseStepResult {
+  if (state.failure !== null) return state.failure;
+  if (chunk.length === 0) return { ok: true, events: [] };
+  const events: TarParseEvent[] = [];
   const buf = concatBytes(state.remainder, chunk);
   let pos = 0;
-  while (!hasInspectorFailed(state) && pos < buf.length) {
-    if (state.captureKind !== null && state.captureRemaining > 0) {
-      const take = Math.min(state.captureRemaining, buf.length - pos);
-      state.captureChunks.push(buf.subarray(pos, pos + take));
-      pos += take;
-      state.captureRemaining -= take;
-      if (state.captureRemaining === 0) finalizeMetadataPayload(state);
-      continue;
-    }
-    if (state.skipBytes > 0) {
-      const skip = Math.min(state.skipBytes, buf.length - pos);
-      pos += skip;
-      state.skipBytes -= skip;
-      continue;
-    }
-    if (buf.length - pos < TAR_BLOCK_SIZE) break;
-    processHeaderBlock(state, buf.subarray(pos, pos + TAR_BLOCK_SIZE));
-    pos += TAR_BLOCK_SIZE;
+  while (getParserFailure(state) === null && pos < buf.length) {
+    const nextPos = consumeSingleStep(state, buf, pos, events);
+    if (nextPos === null) break;
+    pos = nextPos;
   }
   state.remainder = buf.subarray(pos);
+  return getParserFailure(state) ?? { ok: true, events };
 }
 
-function isInspectorIncomplete(state: InspectorState): boolean {
-  return (
+function finishParser(state: ParserState): TarInspectResult {
+  if (state.failure !== null) return state.failure;
+  if (
     state.remainder.length !== 0 ||
     state.skipBytes !== 0 ||
-    state.captureKind !== null ||
-    state.captureRemaining !== 0
-  );
+    state.paxRemaining !== 0 ||
+    state.activeEntry !== null ||
+    state.pending !== null ||
+    state.zeroBlockCount < 2
+  ) {
+    return { ok: false, code: "TAR_MALFORMED", message: "Truncated or incomplete tar archive." };
+  }
+  for (const entry of state.entries) {
+    const ancErr = checkTarAncestorPaths(entry.normalizedPath, state.nonDirPathsLower, state.symlinkPathsLower);
+    if (ancErr !== null) return ancErr;
+    if (entry.kind === "symlink") {
+      const symErr = validateTarSymlinkTarget(entry.normalizedPath, entry.linkTarget ?? "", state.symlinkPathsLower);
+      if (symErr !== null) return symErr;
+    }
+  }
+  return { ok: true, entries: state.entries };
+}
+
+export function createTarStreamParser(): TarStreamParser {
+  const state: ParserState = {
+    entries: [],
+    seenPathsLower: new Set<string>(),
+    nonDirPathsLower: new Set<string>(),
+    symlinkPathsLower: new Set<string>(),
+    pending: null,
+    activeEntry: null,
+    activeDataRemaining: 0,
+    paxRemaining: 0,
+    paxChunks: [],
+    skipBytes: 0,
+    zeroBlockCount: 0,
+    failure: null,
+    remainder: new Uint8Array(0),
+  };
+  return {
+    push: (chunk: Uint8Array): TarParseStepResult => advanceParser(state, chunk),
+    finish: (): TarInspectResult => finishParser(state),
+  };
 }
 
 export function createTarEntryInspector(): TarEntryInspector {
-  const state: InspectorState = {
-    entries: [],
-    seenPaths: new Set<string>(),
-    symlinkPaths: new Set<string>(),
-    pending: {},
-    failure: null,
-    remainder: new Uint8Array(0),
-    skipBytes: 0,
-    captureKind: null,
-    captureRemaining: 0,
-    captureChunks: [],
-    sawEndOfArchive: false,
-  };
+  const parser = createTarStreamParser();
   return {
     push(chunk: Uint8Array): void {
-      advanceInspector(state, chunk);
+      parser.push(chunk);
     },
-    finish(): TarInspectResult {
-      if (state.failure !== null) return state.failure;
-      if (isInspectorIncomplete(state)) {
-        return { ok: false, code: "TAR_MALFORMED", message: "Truncated tar archive." };
-      }
-      return { ok: true, entries: state.entries };
-    },
+    finish: (): TarInspectResult => parser.finish(),
   };
 }
 

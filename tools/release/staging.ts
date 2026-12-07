@@ -225,11 +225,13 @@ export async function prepareStagedReleaseApp(params: {
   const pubDest = join(params.stagingAppDir, RELEASE_PUBLIC_KEY_REPO_PATH);
   await mkdir(dirname(pubDest), { recursive: true });
   await copyFile(params.publicKeyPath, pubDest);
-  await buildBoardStaticDist(
-    params.repoRoot,
-    join(params.stagingAppDir, "apps/board/dist"),
-  );
-  await installProductionDependencies(params.stagingAppDir);
+  await Promise.all([
+    buildBoardStaticDist(
+      params.repoRoot,
+      join(params.stagingAppDir, "apps/board/dist"),
+    ),
+    installProductionDependencies(params.stagingAppDir),
+  ]);
   await stripNonReproduciblePnpmMetadata(params.stagingAppDir);
   await validateStagedAppTree(params.stagingAppDir);
 }
@@ -253,18 +255,28 @@ export async function exportCleanCommitAndStageApp(params: {
     });
     await writeFile(archiveTar, stdout);
     await execFileAsync("tar", ["-xf", archiveTar, "-C", cleanRepoDir]);
-    await installWorkspaceDepsWithOfflineFallback(cleanRepoDir, [
-      "install",
-      "--frozen-lockfile",
-      "--ignore-scripts",
-      "--filter",
-      "@orca-board/board...",
+    await copyWorkspaceProductionFiles(cleanRepoDir, params.stagingAppDir);
+    const pubDest = join(params.stagingAppDir, RELEASE_PUBLIC_KEY_REPO_PATH);
+    await mkdir(dirname(pubDest), { recursive: true });
+    await copyFile(params.publicKeyPath, pubDest);
+    await Promise.all([
+      installProductionDependencies(params.stagingAppDir),
+      (async () => {
+        await installWorkspaceDepsWithOfflineFallback(cleanRepoDir, [
+          "install",
+          "--frozen-lockfile",
+          "--ignore-scripts",
+          "--filter",
+          "@orca-board/board...",
+        ]);
+        await buildBoardStaticDist(
+          cleanRepoDir,
+          join(params.stagingAppDir, "apps/board/dist"),
+        );
+      })(),
     ]);
-    await prepareStagedReleaseApp({
-      repoRoot: cleanRepoDir,
-      stagingAppDir: params.stagingAppDir,
-      publicKeyPath: params.publicKeyPath,
-    });
+    await stripNonReproduciblePnpmMetadata(params.stagingAppDir);
+    await validateStagedAppTree(params.stagingAppDir);
   } finally {
     await rm(exportWorkDir, { recursive: true, force: true });
   }

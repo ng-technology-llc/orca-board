@@ -1,57 +1,35 @@
-import { execFile } from "node:child_process";
-import { createReadStream } from "node:fs";
-import {
-  lstat,
-  mkdir,
-  mkdtemp,
-  readdir,
-  readlink,
-  rm,
-  writeFile,
-} from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { lstat, mkdir, mkdtemp, readFile, readdir, readlink, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
-import { promisify } from "node:util";
-import { createGunzip } from "node:zlib";
 import {
+  InstalledReleaseMetadataSchema,
+  RELEASE_METADATA_FILENAME,
   RELEASE_PUBLIC_KEY_REPO_PATH,
   RELEASE_TARGETS,
-  createTarEntryInspector,
   type ReleaseArtifactEntry,
   type ReleaseManifest,
   type ReleaseTarget,
 } from "@orca-board/contract";
-import { assembleTargetBundleDir } from "./bundle.ts";
-import {
-  computeFileSha256AndSize,
-  parseEd25519SpkiPublicKey,
-  type ParsedEd25519PublicKey,
-} from "./crypto-helpers.ts";
+import { renderOrcaLauncherScript } from "./bundle.ts";
+import { computeFileSha256AndSize, parseEd25519SpkiPublicKey, type ParsedEd25519PublicKey } from "./crypto-helpers.ts";
 import { readGitFileAtCommit } from "./git-ops.ts";
-import {
-  resolveOfficialNodeBinaries,
-  type ResolvedNodeBinary,
-} from "./node-dist.ts";
+import { resolveOfficialNodeBinaries, type ResolvedNodeBinary } from "./node-dist.ts";
 import { exportCleanCommitAndStageApp } from "./staging.ts";
+import { extractStrictTarGz } from "./tar-fs.ts";
 
-const execFileAsync = promisify(execFile);
 const MAX_REPORTED_DIFFS = 10;
+const SMALL_HASH_LIMIT = 256 * 1024;
 
-async function inspectTarGzOrThrow(archivePath: string): Promise<void> {
-  const inspector = createTarEntryInspector();
-  const stream = createReadStream(archivePath).pipe(createGunzip());
-  for await (const chunk of stream) {
-    const bytes = Buffer.isBuffer(chunk)
-      ? chunk
-      : Buffer.from(String(chunk), "utf8");
-    inspector.push(bytes);
+function sha256Text(text: string): string {
+  return createHash("sha256").update(text, "utf8").digest("hex");
+}
+
+async function hashFileFast(fullPath: string, size: number): Promise<string> {
+  if (size <= SMALL_HASH_LIMIT) {
+    return createHash("sha256").update(await readFile(fullPath)).digest("hex");
   }
-  const result = inspector.finish();
-  if (!result.ok) {
-    throw new Error(
-      `归档 ${archivePath} 未通过 tar 条目安全扫描（${result.code}）：${result.message}`,
-    );
-  }
+  return (await computeFileSha256AndSize(fullPath)).sha256;
 }
 
 async function describeFsEntry(fullPath: string, rel: string): Promise<string> {
@@ -60,7 +38,7 @@ async function describeFsEntry(fullPath: string, rel: string): Promise<string> {
   if (st.isDirectory()) return "D";
   if (st.isFile()) {
     const execBit = (st.mode & 0o111) !== 0 ? "x" : "-";
-    const { sha256 } = await computeFileSha256AndSize(fullPath);
+    const sha256 = await hashFileFast(fullPath, st.size);
     return `F:${execBit}:${sha256}`;
   }
   throw new Error(`目录树包含非法文件类型：${rel}`);
@@ -75,12 +53,16 @@ async function snapshotDirectoryTree(
     const current = stack.pop();
     if (current === undefined) continue;
     const entries = await readdir(current, { withFileTypes: true });
-    for (const entry of entries) {
-      const fullPath = join(current, entry.name);
-      const rel = relative(rootDir, fullPath).replaceAll("\\", "/");
-      const descriptor = await describeFsEntry(fullPath, rel);
-      snapshot.set(rel, descriptor);
-      if (descriptor === "D") stack.push(fullPath);
+    const described = await Promise.all(
+      entries.map(async (entry) => {
+        const fullPath = join(current, entry.name);
+        const rel = relative(rootDir, fullPath).replaceAll("\\", "/");
+        return { fullPath, rel, descriptor: await describeFsEntry(fullPath, rel) };
+      }),
+    );
+    for (const item of described) {
+      snapshot.set(item.rel, item.descriptor);
+      if (item.descriptor === "D") stack.push(item.fullPath);
     }
   }
   return snapshot;
@@ -107,23 +89,6 @@ function collectTreeDiffs(
     }
   }
   return diffs;
-}
-
-async function compareDirectoryTreesOrThrow(
-  expectedDir: string,
-  actualDir: string,
-  label: string,
-): Promise<void> {
-  const [expected, actual] = await Promise.all([
-    snapshotDirectoryTree(expectedDir),
-    snapshotDirectoryTree(actualDir),
-  ]);
-  const diffs = collectTreeDiffs(expected, actual);
-  if (diffs.length > 0) {
-    throw new Error(
-      `${label} 解压内容与本机干净重建的提交产物不一致，已拒绝盲签：\n  - ${diffs.join("\n  - ")}`,
-    );
-  }
 }
 
 async function verifyCommitFilesMatchManifest(params: {
@@ -174,45 +139,113 @@ async function verifyCommitFilesMatchManifest(params: {
   return { licenseText };
 }
 
+async function buildExpectedTargetSnapshot(params: {
+  readonly appSnapshot: ReadonlyMap<string, string>;
+  readonly manifest: ReleaseManifest;
+  readonly target: ReleaseTarget;
+  readonly nodeBin: ResolvedNodeBinary;
+  readonly licenseSha256: string;
+  readonly launcherSha256: string;
+}): Promise<ReadonlyMap<string, string>> {
+  const expected = new Map<string, string>();
+  expected.set("app", "D");
+  for (const [rel, descriptor] of params.appSnapshot) {
+    expected.set(`app/${rel}`, descriptor);
+  }
+  const [nodeHash, nodeLicenseHash] = await Promise.all([
+    computeFileSha256AndSize(params.nodeBin.nodeBinPath),
+    computeFileSha256AndSize(params.nodeBin.licensePath),
+  ]);
+  const validMeta = InstalledReleaseMetadataSchema.parse({
+    schemaVersion: 1,
+    version: params.manifest.version,
+    releaseSeq: params.manifest.releaseSeq,
+    tag: params.manifest.tag,
+    commitSha: params.manifest.commitSha,
+    target: params.target,
+    nodeVersion: params.manifest.nodeVersion,
+    builtAt: params.manifest.publishedAt,
+  });
+  expected.set("bin", "D");
+  expected.set("bin/node", `F:x:${nodeHash.sha256}`);
+  expected.set("bin/orca", `F:x:${params.launcherSha256}`);
+  expected.set("LICENSE", `F:-:${params.licenseSha256}`);
+  expected.set("NODE_LICENSE", `F:-:${nodeLicenseHash.sha256}`);
+  expected.set(
+    RELEASE_METADATA_FILENAME,
+    `F:-:${sha256Text(`${JSON.stringify(validMeta, null, 2)}\n`)}`,
+  );
+  return expected;
+}
+
 async function verifySingleTargetArchiveTree(params: {
-  readonly workDir: string;
-  readonly artifactsDir: string;
+  readonly extractedSnapshot: ReadonlyMap<string, string>;
   readonly manifest: ReleaseManifest;
   readonly artifact: ReleaseArtifactEntry;
   readonly nodeBin: ResolvedNodeBinary;
-  readonly repoLicensePath: string;
-  readonly stagingAppDir: string;
+  readonly appSnapshot: ReadonlyMap<string, string>;
+  readonly licenseSha256: string;
+  readonly launcherSha256: string;
 }): Promise<void> {
-  const refDir = join(params.workDir, "ref", params.artifact.target);
-  const extractedDir = join(params.workDir, "extracted", params.artifact.target);
-  await mkdir(extractedDir, { recursive: true });
-  await assembleTargetBundleDir({
-    targetDir: refDir,
-    nodeBinPath: params.nodeBin.nodeBinPath,
-    nodeLicensePath: params.nodeBin.licensePath,
-    repoLicensePath: params.repoLicensePath,
-    stagingAppDir: params.stagingAppDir,
-    metadata: {
-      schemaVersion: 1,
-      version: params.manifest.version,
-      releaseSeq: params.manifest.releaseSeq,
-      tag: params.manifest.tag,
-      commitSha: params.manifest.commitSha,
-      target: params.artifact.target,
-      nodeVersion: params.manifest.nodeVersion,
-      builtAt: params.manifest.publishedAt,
-    },
+  const expected = await buildExpectedTargetSnapshot({
+    appSnapshot: params.appSnapshot,
+    manifest: params.manifest,
+    target: params.artifact.target,
+    nodeBin: params.nodeBin,
+    licenseSha256: params.licenseSha256,
+    launcherSha256: params.launcherSha256,
   });
-  await execFileAsync("tar", [
-    "-xzf",
-    join(params.artifactsDir, params.artifact.filename),
-    "-C",
-    extractedDir,
-  ]);
-  await compareDirectoryTreesOrThrow(
-    refDir,
-    extractedDir,
-    params.artifact.filename,
+  const diffs = collectTreeDiffs(expected, params.extractedSnapshot);
+  if (diffs.length > 0) {
+    throw new Error(
+      `${params.artifact.filename} 解压内容与本机干净重建的提交产物不一致，已拒绝盲签：\n  - ${diffs.join("\n  - ")}`,
+    );
+  }
+}
+
+async function extractAndSnapshotCandidateArchives(
+  workDir: string,
+  artifactsDir: string,
+  artifacts: readonly ReleaseArtifactEntry[],
+): Promise<ReadonlyMap<ReleaseTarget, ReadonlyMap<string, string>>> {
+  const snapshots = new Map<ReleaseTarget, ReadonlyMap<string, string>>();
+  await Promise.all(
+    artifacts.map(async (artifact) => {
+      const extractedDir = join(workDir, "extracted", artifact.target);
+      await mkdir(extractedDir, { recursive: true });
+      await extractStrictTarGz(join(artifactsDir, artifact.filename), extractedDir);
+      snapshots.set(artifact.target, await snapshotDirectoryTree(extractedDir));
+    }),
+  );
+  return snapshots;
+}
+
+async function verifyAllTargetSnapshots(params: {
+  readonly manifest: ReleaseManifest;
+  readonly extractedSnapshots: ReadonlyMap<ReleaseTarget, ReadonlyMap<string, string>>;
+  readonly nodeBinaries: ReadonlyMap<ReleaseTarget, ResolvedNodeBinary>;
+  readonly appSnapshot: ReadonlyMap<string, string>;
+  readonly licenseText: string;
+}): Promise<void> {
+  const licenseSha256 = sha256Text(params.licenseText);
+  const launcherSha256 = sha256Text(renderOrcaLauncherScript());
+  await Promise.all(
+    params.manifest.artifacts.map(async (artifact) => {
+      const nodeBin = params.nodeBinaries.get(artifact.target);
+      const extractedSnapshot = params.extractedSnapshots.get(artifact.target);
+      if (nodeBin === undefined || extractedSnapshot === undefined) {
+        throw new Error(`缺少目标 ${artifact.target} 的本地核验产物。`);
+      }
+      await verifySingleTargetArchiveTree({
+        extractedSnapshot,
+        manifest: params.manifest,
+        artifact,
+        nodeBin,
+        appSnapshot: params.appSnapshot,
+        licenseSha256,
+        launcherSha256,
+      });
+    }),
   );
 }
 
@@ -225,9 +258,6 @@ export async function verifyArtifactsMatchCleanCommitBuild(params: {
   readonly localNodeBin?: string;
   readonly cacheDir?: string;
 }): Promise<void> {
-  for (const artifact of params.manifest.artifacts) {
-    await inspectTarGzOrThrow(join(params.artifactsDir, artifact.filename));
-  }
   const { licenseText } = await verifyCommitFilesMatchManifest({
     repoRoot: params.repoRoot,
     manifest: params.manifest,
@@ -237,42 +267,36 @@ export async function verifyArtifactsMatchCleanCommitBuild(params: {
 
   const workDir = await mkdtemp(join(tmpdir(), "orca-sign-repro-"));
   try {
+    const extractedSnapshots = await extractAndSnapshotCandidateArchives(
+      workDir,
+      params.artifactsDir,
+      params.manifest.artifacts,
+    );
     const stagingAppDir = join(workDir, "ref-app");
-    const repoLicensePath = join(workDir, "LICENSE");
-    await writeFile(repoLicensePath, licenseText, "utf8");
     await exportCleanCommitAndStageApp({
       repoRoot: params.repoRoot,
       commitSha: params.manifest.commitSha,
       stagingAppDir,
       publicKeyPath: params.pinnedPublicKey.filePath,
     });
-    const nodeBinaries: ReadonlyMap<ReleaseTarget, ResolvedNodeBinary> =
-      await resolveOfficialNodeBinaries({
+    const [appSnapshot, nodeBinaries] = await Promise.all([
+      snapshotDirectoryTree(stagingAppDir),
+      resolveOfficialNodeBinaries({
         nodeVersion: params.manifest.nodeVersion,
         targets: RELEASE_TARGETS,
         cacheDir: params.cacheDir ?? join(workDir, "node-cache"),
         ...(params.localNodeBin !== undefined
-          ? { localNodeBin: params.localNodeBin, localLicensePath: repoLicensePath }
+          ? { localNodeBin: params.localNodeBin, localLicensePath: join(params.repoRoot, "LICENSE") }
           : {}),
-      });
-
-    await Promise.all(
-      params.manifest.artifacts.map(async (artifact) => {
-        const nodeBin = nodeBinaries.get(artifact.target);
-        if (nodeBin === undefined) {
-          throw new Error(`缺少目标 ${artifact.target} 的本地核验 Node 二进制。`);
-        }
-        await verifySingleTargetArchiveTree({
-          workDir,
-          artifactsDir: params.artifactsDir,
-          manifest: params.manifest,
-          artifact,
-          nodeBin,
-          repoLicensePath,
-          stagingAppDir,
-        });
       }),
-    );
+    ]);
+    await verifyAllTargetSnapshots({
+      manifest: params.manifest,
+      extractedSnapshots,
+      nodeBinaries,
+      appSnapshot,
+      licenseText,
+    });
   } finally {
     await rm(workDir, { recursive: true, force: true });
   }

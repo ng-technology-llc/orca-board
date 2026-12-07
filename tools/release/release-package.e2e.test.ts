@@ -1,9 +1,7 @@
-import { execFile } from "node:child_process";
 import { createHash, verify } from "node:crypto";
 import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { promisify } from "node:util";
 import {
   RELEASE_CHECKSUMS_FILENAME,
   RELEASE_MANIFEST_FILENAME,
@@ -21,8 +19,8 @@ import { packageReleaseTargets, readRepoNodeVersion } from "./bundle.ts";
 import { parseEd25519SpkiPublicKey } from "./crypto-helpers.ts";
 import { resolveGitCommitSha } from "./git-ops.ts";
 import { runReleaseKeygen, runReleaseSignDirectory } from "./sign-ops.ts";
+import { extractStrictTarGz, packDirectoryToStrictTarGz } from "./tar-fs.ts";
 
-const execFileAsync = promisify(execFile);
 const REPO_ROOT = resolve(import.meta.dirname, "../..");
 const tempDirs: string[] = [];
 
@@ -54,9 +52,9 @@ async function injectBackdoorIntoArchive(params: {
   const extractDir = join(params.workDir, "tamper");
   await mkdir(extractDir, { recursive: true });
   const archivePath = join(params.outDir, params.filename);
-  await execFileAsync("tar", ["-xzf", archivePath, "-C", extractDir]);
+  await extractStrictTarGz(archivePath, extractDir);
   await writeFile(join(extractDir, "app", "BACKDOOR.js"), "evil();\n", "utf8");
-  await execFileAsync("tar", ["-czf", archivePath, "-C", extractDir, "."]);
+  await packDirectoryToStrictTarGz(extractDir, archivePath);
   const bytes = await readFile(archivePath);
   const manifestPath = join(params.outDir, RELEASE_MANIFEST_FILENAME);
   const manifest = parseJson(await readFile(manifestPath, "utf8"), ReleaseManifestSchema);
@@ -76,7 +74,11 @@ async function injectBackdoorIntoArchive(params: {
   );
 }
 
-async function packTestRelease(workDir: string, pass: string) {
+async function packTestRelease(
+  workDir: string,
+  pass: string,
+  skipSmokeTest = false,
+) {
   const privPath = join(workDir, "owner-keys", "release-signing.key.pem");
   const pubPath = join(workDir, "release-signing.pub.pem");
   const outDir = join(workDir, "dist-release");
@@ -99,6 +101,7 @@ async function packTestRelease(workDir: string, pass: string) {
     outDir,
     publicKeyPath: pubPath,
     localNodeBin: nodeShim,
+    skipSmokeTest,
   });
   return { privPath, pubPath, outDir, nodeShim, packed };
 }
@@ -142,6 +145,7 @@ it("rejects backdoored archives whose manifest/checksums were forged, before pro
   const { privPath, pubPath, outDir, nodeShim } = await packTestRelease(
     workDir,
     pass,
+    true,
   );
   const hostTarget = resolveReleaseTarget(process.platform, process.arch) ?? "linux-x64";
   const hostFilename = formatReleaseArchiveFilename("0.1.0", hostTarget);

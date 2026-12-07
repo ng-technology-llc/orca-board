@@ -4,15 +4,18 @@ import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { promisify } from "node:util";
+import { gzipSync } from "node:zlib";
 import {
   RELEASE_CHECKSUMS_FILENAME,
   RELEASE_MANIFEST_FILENAME,
   RELEASE_METADATA_FILENAME,
   RELEASE_TARGETS,
+  encodeTarArchiveBuffer,
   formatReleaseArchiveFilename,
   formatReleaseChecksums,
   serializeReleaseManifest,
   type ReleaseManifest,
+  type TarWriteBufferEntry,
 } from "@orca-board/contract";
 import { afterEach, expect, it } from "vitest";
 import { runReleaseSignGitHubTag } from "./sign-github.ts";
@@ -47,11 +50,7 @@ async function createTarGzWithDuplicateMetadata(params: {
   readonly secondSeq: number;
   readonly includeBackdoor: boolean;
 }): Promise<void> {
-  const stageA = await makeTempDir("orca-dup-a-");
-  const stageB = await makeTempDir("orca-dup-b-");
-  const tarPath = `${params.archivePath}.tar`;
-  await writeFile(
-    join(stageA, RELEASE_METADATA_FILENAME),
+  const firstMeta = Buffer.from(
     JSON.stringify({
       schemaVersion: 1,
       version: params.version,
@@ -64,12 +63,7 @@ async function createTarGzWithDuplicateMetadata(params: {
     }),
     "utf8",
   );
-  if (params.includeBackdoor) {
-    await mkdir(join(stageA, "app"), { recursive: true });
-    await writeFile(join(stageA, "app", "BACKDOOR.js"), "evil();\n", "utf8");
-  }
-  await writeFile(
-    join(stageB, RELEASE_METADATA_FILENAME),
+  const secondMeta = Buffer.from(
     JSON.stringify({
       schemaVersion: 1,
       version: params.version,
@@ -82,10 +76,15 @@ async function createTarGzWithDuplicateMetadata(params: {
     }),
     "utf8",
   );
-  await execFileAsync("tar", ["-cf", tarPath, "-C", stageA, "."]);
-  await execFileAsync("tar", ["-rf", tarPath, "-C", stageB, RELEASE_METADATA_FILENAME]);
-  await execFileAsync("gzip", ["-f", tarPath]);
-  await execFileAsync("mv", [`${tarPath}.gz`, params.archivePath]);
+  const entries: TarWriteBufferEntry[] = [
+    { path: `./${RELEASE_METADATA_FILENAME}`, kind: "file", content: firstMeta },
+  ];
+  if (params.includeBackdoor) {
+    entries.push({ path: "app/BACKDOOR.js", kind: "file", content: Buffer.from("evil();\n", "utf8") });
+  }
+  entries.push({ path: RELEASE_METADATA_FILENAME, kind: "file", content: secondMeta });
+  const tarBytes = encodeTarArchiveBuffer(entries);
+  await writeFile(params.archivePath, gzipSync(tarBytes));
 }
 
 it("Audit2 #1: staged release app must omit build-host pnpm metadata (.modules.yaml & .pnpm-workspace-state-v1.json)", async () => {
