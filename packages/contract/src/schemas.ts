@@ -25,6 +25,7 @@ import {
   PlainTerminalSummarySchema,
   checkProjectGroupTerminals,
 } from "./terminals.ts";
+import { RoleIsolationModeSchema } from "./segment7-roles.ts";
 import {
   AgentProviderSchema,
   AgentStatusSchema,
@@ -66,6 +67,11 @@ const AgentBaseFields = {
    * Local host (`m1`) cannot be marked unreachable.
    */
   machineReachable: z.boolean().optional(),
+  /**
+   * Optional isolation mode for managed role terminals (ADR 0018 & decisions #52/#55):
+   * `owner_account_degraded` triggers the red unisolated badge on the board.
+   */
+  isolationMode: RoleIsolationModeSchema.optional(),
 } as const;
 
 const WaitingAgentSummarySchema = z.strictObject({

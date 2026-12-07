@@ -503,6 +503,7 @@ body {
 
 .machine-tag,
 .machine-unreachable-tag,
+.unisolated-tag,
 .readonly-pill {
   font-size: 11px;
   padding: 1px 6px;
@@ -517,9 +518,11 @@ body {
   color: var(--text-secondary);
 }
 
-.machine-unreachable-tag {
+.machine-unreachable-tag,
+.unisolated-tag {
   background: var(--status-error-bg);
   color: var(--status-error-fg);
+  font-weight: 600;
 }
 
 .agent-cell--provider {

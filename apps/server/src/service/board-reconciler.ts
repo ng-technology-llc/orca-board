@@ -7,7 +7,7 @@ import type {
   ProjectSummary,
   TerminalId,
 } from "@orca-board/contract";
-import { LOCAL_MACHINE_CODE } from "@orca-board/contract";
+import { LOCAL_MACHINE_CODE, RoleIsolationModeSchema, type RoleIsolationMode } from "@orca-board/contract";
 import type { HerdrTerminal } from "../adapters/herdr-types.ts";
 import { sanitizeExecutableName, sanitizeTerminalTitle } from "../adapters/path-scrubber.ts";
 import type { ProjectResolverPort } from "../adapters/project-resolver.ts";
@@ -149,21 +149,22 @@ export async function projectFinishedTerminal(params: {
     lastName: displayName,
     updatedAt: nowIso,
   });
+  const isolationMode = extractTerminalIsolationMode(params.terminal);
   const summary: AgentSummary = {
-    id: params.agentId,
-    terminalId: params.terminalId,
-    machineCode: params.machineInfo.machineCode,
-    machineLabel: params.machineInfo.hcMachineName,
-    projectId: project.id,
-    name: displayName,
-    provider: params.provider,
-    status: "error",
-    waitingKind: null,
-    statusSince: crashedAtIso,
-    activity: null,
-    turnSeq: params.terminal.turn,
+    id: params.agentId, terminalId: params.terminalId, machineCode: params.machineInfo.machineCode,
+    machineLabel: params.machineInfo.hcMachineName, projectId: project.id, name: displayName,
+    provider: params.provider, status: "error", waitingKind: null, statusSince: crashedAtIso,
+    activity: null, turnSeq: params.terminal.turn,
+    ...(isolationMode !== undefined ? { isolationMode } : {}),
   };
   return { action: "publish", summary, project, activity: null };
+}
+
+function extractTerminalIsolationMode(terminal: HerdrTerminal): RoleIsolationMode | undefined {
+  const raw = terminal.labels["orca.isolation"];
+  if (raw === undefined) return undefined;
+  const parsed = RoleIsolationModeSchema.safeParse(raw);
+  return parsed.success ? parsed.data : undefined;
 }
 
 function buildLiveSummary(params: {
@@ -177,6 +178,7 @@ function buildLiveSummary(params: {
   readonly statusSince: string;
   readonly activity: string | null;
   readonly turnSeq: number;
+  readonly isolationMode: RoleIsolationMode | undefined;
 }): AgentSummary {
   const base = {
     id: params.agentId,
@@ -189,6 +191,7 @@ function buildLiveSummary(params: {
     statusSince: params.statusSince,
     activity: params.activity,
     turnSeq: params.turnSeq,
+    ...(params.isolationMode !== undefined ? { isolationMode: params.isolationMode } : {}),
   };
   return params.computed.status === "waiting"
     ? { ...base, status: "waiting", waitingKind: params.computed.waitingKind }
@@ -250,6 +253,7 @@ export async function projectLiveTerminal(params: {
     statusSince,
     activity,
     turnSeq: params.terminal.turn,
+    isolationMode: extractTerminalIsolationMode(params.terminal),
   });
   return { action: "publish", summary, project, activity };
 }
