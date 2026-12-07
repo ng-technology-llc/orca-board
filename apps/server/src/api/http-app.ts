@@ -7,8 +7,10 @@ import { SmartCoercionPlugin } from "@orpc/json-schema";
 import { OpenAPIHandler } from "@orpc/openapi/fetch";
 import { ZodToJsonSchemaConverter } from "@orpc/zod/zod4";
 import { Hono, type MiddlewareHandler } from "hono";
+import type { AgentActionService } from "../service/agent-action-service.ts";
 import type { AuthService } from "../service/auth-service.ts";
 import type { BoardService } from "../service/board-service.ts";
+import type { ConversationService } from "../service/conversation-service.ts";
 import {
   createOrpcRouter,
   normalizeOrpcError,
@@ -31,6 +33,8 @@ type ReadBoardStaticAsset = (
 export interface CreateHttpAppOptions {
   readonly authService: AuthService;
   readonly boardService: BoardService;
+  readonly conversationService?: ConversationService;
+  readonly agentActionService?: AgentActionService;
   readonly logger: ApiLogger;
   readonly sseHeartbeatSeconds: number;
   readonly allowedHosts?: readonly string[];
@@ -127,6 +131,12 @@ function createConfiguredOpenApiHandler(
   const router = createOrpcRouter({
     authService: options.authService,
     boardService: options.boardService,
+    ...(options.conversationService !== undefined
+      ? { conversationService: options.conversationService }
+      : {}),
+    ...(options.agentActionService !== undefined
+      ? { agentActionService: options.agentActionService }
+      : {}),
     logger: options.logger,
   });
   return new OpenAPIHandler(router, {

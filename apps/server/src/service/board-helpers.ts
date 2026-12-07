@@ -6,6 +6,7 @@ import {
   type AgentSummary,
   type Identity,
   type MachineCode,
+  type PlainTerminalSummary,
   type ProjectGroup,
   type ProjectSummary,
   type TerminalId,
@@ -185,6 +186,23 @@ export function projectSummaryEquals(
     a.id === b.id &&
     a.machineCode === b.machineCode &&
     a.name === b.name
+  );
+}
+
+export function plainTerminalSummaryEquals(
+  a: PlainTerminalSummary,
+  b: PlainTerminalSummary,
+): boolean {
+  return (
+    a.id === b.id &&
+    a.machineCode === b.machineCode &&
+    a.machineLabel === b.machineLabel &&
+    a.projectId === b.projectId &&
+    a.name === b.name &&
+    a.title === b.title &&
+    a.command === b.command &&
+    a.startedAt === b.startedAt &&
+    a.machineReachable === b.machineReachable
   );
 }
 

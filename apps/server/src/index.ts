@@ -4,12 +4,16 @@ import { fileURLToPath } from "node:url";
 import type { ServerType } from "@hono/node-server";
 import { createBoardStaticAssetReader } from "./adapters/board-static.ts";
 import { ConfigValidationError, loadServerConfig, type LoadConfigOptions, type ServerConfig } from "./adapters/config.ts";
+import type { SessionLocatorPort } from "./adapters/conversation-types.ts";
 import { createOwnerCredentialFileStore } from "./adapters/credential-file.ts";
 import { createHerdrClient } from "./adapters/herdr-client.ts";
 import type { HerdrClientPort } from "./adapters/herdr-types.ts";
+import type { FileSliceReaderPort } from "./adapters/local-file-slice-reader.ts";
 import { ServerAlreadyRunningError, acquireExclusiveLock, type ExclusiveFileLock } from "./adapters/lock.ts";
 import { createFileLogger, type ServerLogger } from "./adapters/logger.ts";
 import { createProjectResolver, type ProjectResolverPort } from "./adapters/project-resolver.ts";
+import { PerMachineSerialQueue } from "./adapters/remote-file-slice-reader.ts";
+import { createSessionLocator } from "./adapters/session-locator.ts";
 import { createSqliteStore, type StoragePort } from "./adapters/sqlite-store.ts";
 import { API_PREFIX, createHttpApp } from "./api/http-app.ts";
 import {
@@ -21,8 +25,10 @@ import {
   listenHttpServer,
   recordStartupFailure,
 } from "./server-lifecycle.ts";
+import { createAgentActionService, type AgentActionService } from "./service/agent-action-service.ts";
 import { createAuthService, type AuthService } from "./service/auth-service.ts";
 import { createBoardService, type BoardService } from "./service/board-service.ts";
+import { createConversationService, type ConversationService } from "./service/conversation-service.ts";
 import { createBoardEventBus, type BoardEventBus } from "./service/event-bus.ts";
 
 export {
@@ -30,14 +36,18 @@ export {
   ConfigValidationError,
   ServerAlreadyRunningError,
   loadServerConfig,
+  type AgentActionService,
   type AuthService,
   type BoardEventBus,
   type BoardService,
+  type ConversationService,
+  type FileSliceReaderPort,
   type HerdrClientPort,
   type LoadConfigOptions,
   type ProjectResolverPort,
   type ServerConfig,
   type ServerLogger,
+  type SessionLocatorPort,
   type StoragePort,
 };
 
@@ -46,6 +56,9 @@ export interface StartServerOptions {
   readonly configOptions?: LoadConfigOptions;
   readonly herdrClient?: HerdrClientPort;
   readonly projectResolver?: ProjectResolverPort;
+  readonly sessionLocator?: SessionLocatorPort;
+  readonly localFileReader?: FileSliceReaderPort;
+  readonly claudeHomeDir?: string;
   readonly logger?: ServerLogger;
   readonly boardDistDir?: string;
   readonly now?: () => Date;
@@ -60,6 +73,8 @@ export interface RunningServer {
   readonly ownerToken: string;
   readonly authService: AuthService;
   readonly boardService: BoardService;
+  readonly conversationService: ConversationService;
+  readonly agentActionService: AgentActionService;
   readonly store: StoragePort;
   readonly logger: ServerLogger;
   isShuttingDown(): boolean;
@@ -102,14 +117,17 @@ interface AssembledRuntime {
   readonly authService: AuthService;
   readonly ownerToken: string;
   readonly boardService: BoardService;
+  readonly conversationService: ConversationService;
+  readonly agentActionService: AgentActionService;
 }
 
 function assembleRuntime(config: ServerConfig, logger: ServerLogger, options?: StartServerOptions): AssembledRuntime {
   const nowOpt = options?.now !== undefined ? { now: options.now } : {};
+  const homeDir = options?.configOptions?.homeDir ?? options?.configOptions?.env?.["HOME"];
+  const homeOpt = homeDir !== undefined ? { homeDir } : {};
   const store = createSqliteStore({ dbFile: config.paths.dbFile, backupsDir: config.paths.backupsDir, ...nowOpt });
   const authService = createAuthService({
-    store,
-    logger,
+    store, logger,
     credentialFileStore: createOwnerCredentialFileStore(config.paths.credentialsFile),
     ownerTokenOverride: config.ownerTokenOverride,
     oneTimeCodeTtlSeconds: config.server.one_time_code_ttl_seconds,
@@ -117,38 +135,40 @@ function assembleRuntime(config: ServerConfig, logger: ServerLogger, options?: S
   });
   const herdrEnv = resolveHerdrEnv(options?.configOptions?.env);
   const herdrClient = options?.herdrClient ?? createHerdrClient({
-    bin: config.herdr.bin,
-    ...(herdrEnv !== undefined ? { env: herdrEnv } : {}),
-    reconnectInitialMs: config.herdr.reconnect_initial_ms,
-    reconnectMaxMs: config.herdr.reconnect_max_ms,
-    heartbeatTimeoutMs: config.herdr.heartbeat_timeout_ms,
-    logger,
+    bin: config.herdr.bin, ...(herdrEnv !== undefined ? { env: herdrEnv } : {}),
+    reconnectInitialMs: config.herdr.reconnect_initial_ms, reconnectMaxMs: config.herdr.reconnect_max_ms,
+    heartbeatTimeoutMs: config.herdr.heartbeat_timeout_ms, logger,
   });
   const projectResolver = options?.projectResolver ?? createProjectResolver({
-    herdrClient,
-    cacheTtlMs: config.herdr.project_cache_ttl_ms,
-    remoteExecTimeoutSeconds: config.herdr.remote_exec_timeout_seconds,
-    logger,
+    herdrClient, cacheTtlMs: config.herdr.project_cache_ttl_ms,
+    remoteExecTimeoutSeconds: config.herdr.remote_exec_timeout_seconds, logger,
   });
   const eventBus = createBoardEventBus({
-    store,
-    retentionMaxEvents: config.server.sse_retention_max_events,
-    retentionMaxHours: config.server.sse_retention_max_hours,
-    ...nowOpt,
+    store, retentionMaxEvents: config.server.sse_retention_max_events,
+    retentionMaxHours: config.server.sse_retention_max_hours, ...nowOpt,
   });
   const boardService = createBoardService({
-    herdrClient,
-    projectResolver,
-    store,
-    eventBus,
-    logger,
+    herdrClient, projectResolver, store, eventBus, logger,
     activityThrottleMs: config.server.activity_throttle_ms,
     crashedAgentRetentionHours: config.server.crashed_agent_retention_hours,
     machinePollIntervalMs: config.herdr.machine_poll_interval_ms,
-    extraKnownCommands: config.agents.known_commands,
-    ...nowOpt,
+    extraKnownCommands: config.agents.known_commands, ...homeOpt, ...nowOpt,
   });
-  return { store, authService, ownerToken: authService.ensureOwnerToken(), boardService };
+  const remoteQueue = new PerMachineSerialQueue();
+  const sessionLocator = options?.sessionLocator ?? createSessionLocator({
+    herdrClient, remoteQueue, remoteExecTimeoutSeconds: config.herdr.remote_exec_timeout_seconds,
+    ...(options?.claudeHomeDir !== undefined ? { claudeHomeDir: options.claudeHomeDir } : {}),
+  });
+  const conversationService = createConversationService({
+    boardService, herdrClient, store, sessionLocator, logger, remoteQueue,
+    remoteExecTimeoutSeconds: config.herdr.remote_exec_timeout_seconds,
+    ...(options?.localFileReader !== undefined ? { localFileReader: options.localFileReader } : {}),
+    ...homeOpt, ...nowOpt,
+  });
+  const agentActionService = createAgentActionService({
+    boardService, conversationService, herdrClient, logger, ...nowOpt,
+  });
+  return { store, authService, ownerToken: authService.ensureOwnerToken(), boardService, conversationService, agentActionService };
 }
 
 function createRunningServerHandle(params: {
@@ -165,6 +185,8 @@ function createRunningServerHandle(params: {
   const performStop = async (): Promise<void> => {
     params.shutdownState.shuttingDown = true;
     const httpClosePromise = closeHttpServerGracefully(params.httpServer, params.config.server.shutdown_grace_ms);
+    params.runtime.agentActionService.close();
+    params.runtime.conversationService.close();
     await params.runtime.boardService.stop();
     const closeOutcome = await httpClosePromise;
     params.runtime.store.close();
@@ -172,23 +194,14 @@ function createRunningServerHandle(params: {
     params.logger.operation("server_stopped", { forcedHttpClose: closeOutcome.forced });
   };
   return {
-    config: params.config,
-    host: params.config.server.host,
-    port: params.boundPort,
+    config: params.config, host: params.config.server.host, port: params.boundPort,
     baseUrl: `http://${params.config.server.host}:${String(params.boundPort)}`,
-    startedAt: params.startedAt,
-    ownerToken: params.runtime.ownerToken,
-    authService: params.runtime.authService,
-    boardService: params.runtime.boardService,
-    store: params.runtime.store,
-    logger: params.logger,
-    isShuttingDown(): boolean {
-      return params.shutdownState.shuttingDown;
-    },
-    stop(): Promise<void> {
-      stopPromise ??= performStop();
-      return stopPromise;
-    },
+    startedAt: params.startedAt, ownerToken: params.runtime.ownerToken,
+    authService: params.runtime.authService, boardService: params.runtime.boardService,
+    conversationService: params.runtime.conversationService, agentActionService: params.runtime.agentActionService,
+    store: params.runtime.store, logger: params.logger,
+    isShuttingDown(): boolean { return params.shutdownState.shuttingDown; },
+    stop(): Promise<void> { stopPromise ??= performStop(); return stopPromise; },
   };
 }
 
@@ -224,6 +237,8 @@ export async function startServer(options?: StartServerOptions): Promise<Running
     const app = createHttpApp({
       authService: runtime.authService,
       boardService: runtime.boardService,
+      conversationService: runtime.conversationService,
+      agentActionService: runtime.agentActionService,
       logger,
       sseHeartbeatSeconds: config.server.sse_heartbeat_seconds,
       ...(readBoardStaticAsset !== undefined ? { readBoardStaticAsset } : {}),
@@ -246,6 +261,8 @@ export async function startServer(options?: StartServerOptions): Promise<Running
     shutdownState.shuttingDown = true;
     if (httpServer !== null) await closeHttpServerGracefully(httpServer, config.server.shutdown_grace_ms);
     if (runtime !== null) {
+      runtime.agentActionService.close();
+      runtime.conversationService.close();
       await runtime.boardService.stop();
       runtime.store.close();
     }

@@ -236,19 +236,22 @@ it("tracks AI launched inside a pre-existing shell and re-launched after returni
       terminal: "t2",
       data: makeTerminal({ address: "t2", name: "shell", argv: ["bash"], status: null, reported: false, turn: 0, foreground: { pid: 10, name: "bash", argv: ["-bash"], cwd: "/repo/demo" } }),
     });
-    expect(svc.listAgents({ kind: "owner" }).projects).toHaveLength(0);
+    expect(svc.listAgents({ kind: "owner" }).projects[0]?.agents).toHaveLength(0);
+    expect(svc.listAgents({ kind: "owner" }).projects[0]?.terminals?.map((t) => t.id)).toEqual(["m1:t2"]);
 
     await herdr.handlers?.onEvent({ seq: 3, type: "foreground", terminal: "t2", data: { pid: 20, name: "claude", argv: ["claude"], cwd: "/repo/demo" } });
     await herdr.handlers?.onEvent({ seq: 4, type: "status", terminal: "t2", data: { status: { state: "working", app: "claude-code" }, reported: true, status_ms: Date.parse("2026-12-06T10:01:00.000Z") } });
     expect(svc.listAgents({ kind: "owner" }).projects[0]?.agents[0]).toMatchObject({ id: "m1:t2", provider: "claude_code", status: "working" });
+    expect(svc.listAgents({ kind: "owner" }).projects[0]?.terminals).toBeUndefined();
 
     const seqBeforeReturn = store.getEventRetentionBounds().latestSeq;
     await herdr.handlers?.onEvent({ seq: 5, type: "status", terminal: "t2", data: { status: null, reported: true, status_ms: Date.parse("2026-12-06T10:02:00.000Z") } });
     await herdr.handlers?.onEvent({ seq: 6, type: "turn", terminal: "t2", data: { state: null, turn: 1 } });
     await herdr.handlers?.onEvent({ seq: 7, type: "foreground", terminal: "t2", data: { pid: 10, name: "bash", argv: ["-bash"], cwd: "/repo/demo" } });
     await vi.advanceTimersByTimeAsync(60);
-    expect(svc.listAgents({ kind: "owner" }).projects).toHaveLength(0);
-    expect(store.listBoardEventsAfter(seqBeforeReturn).map((ev) => ev.kind)).toEqual(["agent_removed"]);
+    expect(svc.listAgents({ kind: "owner" }).projects[0]?.agents).toHaveLength(0);
+    expect(svc.listAgents({ kind: "owner" }).projects[0]?.terminals?.map((t) => t.id)).toEqual(["m1:t2"]);
+    expect(store.listBoardEventsAfter(seqBeforeReturn).map((ev) => ev.kind)).toEqual(["agent_removed", "terminal_upserted"]);
 
     await herdr.handlers?.onEvent({ seq: 8, type: "foreground", terminal: "t2", data: { pid: 30, name: "agy", argv: ["agy"], cwd: "/repo/demo" } });
     await herdr.handlers?.onEvent({ seq: 9, type: "status", terminal: "t2", data: { status: { state: "working", app: "antigravity" }, reported: true, status_ms: Date.parse("2026-12-06T10:03:00.000Z") } });

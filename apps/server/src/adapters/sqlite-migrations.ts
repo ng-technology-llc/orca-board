@@ -67,6 +67,30 @@ export const SQLITE_MIGRATIONS: readonly SqliteMigration[] = [
       `);
     },
   },
+  {
+    version: 2,
+    name: "segment_3_conversation_sessions",
+    up(db: DatabaseSync): void {
+      db.exec(`
+        CREATE TABLE conversation_sessions (
+          agent_id TEXT NOT NULL,
+          session_id TEXT NOT NULL,
+          session_order INTEGER NOT NULL,
+          provider TEXT NOT NULL,
+          file_path TEXT,
+          full_file_path TEXT,
+          started_at TEXT NOT NULL,
+          last_activity_at TEXT NOT NULL,
+          title TEXT,
+          is_current INTEGER NOT NULL DEFAULT 0,
+          PRIMARY KEY (agent_id, session_id)
+        ) STRICT;
+
+        CREATE INDEX idx_conv_sessions_agent_order
+          ON conversation_sessions(agent_id, session_order);
+      `);
+    },
+  },
 ];
 
 const UserVersionRowSchema = z.object({

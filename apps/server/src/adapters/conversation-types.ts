@@ -1,0 +1,113 @@
+import type {
+  AgentProvider,
+  ConversationBlock,
+  ConversationSessionId,
+  MachineCode,
+  OutputRefId,
+  ToolCallStatus,
+} from "@orca-board/contract";
+import type { FileSliceReaderPort } from "./local-file-slice-reader.ts";
+
+export const CONSECUTIVE_UNREADABLE_FALLBACK_THRESHOLD = 5;
+
+export interface LocatedSession {
+  readonly provider: AgentProvider;
+  readonly sessionId: ConversationSessionId;
+  readonly filePath: string;
+  readonly fullFilePath: string | null;
+  readonly fileExists: boolean;
+}
+
+export type SessionLocateResult =
+  | { readonly kind: "located"; readonly session: LocatedSession }
+  | { readonly kind: "empty" }
+  | { readonly kind: "unsupported" }
+  | { readonly kind: "unreachable" };
+
+export interface SessionLocateTarget {
+  readonly provider: AgentProvider;
+  readonly machineCode: MachineCode;
+  readonly hcMachineName: string | null;
+  readonly machineConnected: boolean;
+  readonly rootPid: number | null;
+  readonly foregroundPid: number | null;
+  readonly cwd: string;
+}
+
+export interface SessionLocatorPort {
+  locate(target: SessionLocateTarget): Promise<SessionLocateResult>;
+}
+
+export type AgyFullField =
+  | "content"
+  | "thinking"
+  | "tool_input"
+  | "diff_before"
+  | "diff_after";
+
+export type OutputSourceRef =
+  | {
+      readonly kind: "inline";
+      readonly sessionId: ConversationSessionId;
+      readonly content: string;
+    }
+  | {
+      readonly kind: "agy_full_line";
+      readonly sessionId: ConversationSessionId;
+      readonly fullFilePath: string;
+      readonly stepIndex: number;
+      readonly field: AgyFullField;
+      readonly toolCallIndex?: number;
+    }
+  | {
+      readonly kind: "claude_tool_result_file";
+      readonly sessionId: ConversationSessionId;
+      readonly filePath: string;
+      readonly allowedRootDir: string;
+    };
+
+export interface ParseLineContext {
+  readonly sessionId: ConversationSessionId;
+  readonly byteOffset: number;
+  readonly filePath: string;
+  readonly fullFilePath: string | null;
+  readonly homeDir?: string;
+  readonly registerOutput: (ref: OutputSourceRef) => OutputRefId;
+}
+
+export type ParsedLineEffect =
+  | {
+      readonly kind: "append";
+      readonly block: ConversationBlock;
+      readonly rawOwnerText?: string;
+    }
+  | {
+      readonly kind: "update_tool";
+      readonly toolCallId: string;
+      readonly status: ToolCallStatus;
+      readonly outputPreview: string | null;
+      readonly outputTruncated: boolean;
+      readonly outputTotalBytes: number | null;
+      readonly outputId: OutputRefId | null;
+    }
+  | {
+      readonly kind: "update_last_pending_tool";
+      readonly status: ToolCallStatus;
+      readonly outputPreview: string | null;
+      readonly outputTruncated: boolean;
+      readonly outputTotalBytes: number | null;
+      readonly outputId: OutputRefId | null;
+    }
+  | { readonly kind: "title"; readonly title: string }
+  | { readonly kind: "unreadable" }
+  | { readonly kind: "ignore" };
+
+export interface ProviderConversationReader {
+  readonly provider: AgentProvider;
+  parseLine(line: string, ctx: ParseLineContext): readonly ParsedLineEffect[];
+  resolveFullOutput?(
+    ref: OutputSourceRef,
+    reader: FileSliceReaderPort,
+    homeDir?: string,
+  ): Promise<string | null>;
+}

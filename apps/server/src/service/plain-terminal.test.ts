@@ -1,0 +1,100 @@
+import {
+  LOCAL_MACHINE_CODE,
+  RemoteRepoProjectIdSchema,
+  TerminalIdSchema,
+  type Identity,
+  type Segment3BoardEvent,
+} from "@orca-board/contract";
+import { expect, it, vi } from "vitest";
+import type { HerdrClientHandlers, HerdrClientPort, HerdrTerminal } from "../adapters/herdr-types.ts";
+import { createNoopLogger } from "../adapters/logger.ts";
+import { createSqliteStore } from "../adapters/sqlite-store.ts";
+import { createBoardService } from "./board-service.ts";
+import { createBoardEventBus } from "./event-bus.ts";
+
+const PROJECT_ID = RemoteRepoProjectIdSchema.parse("repo:0123456789abcdef01234567");
+
+function makePlainHerdrClient(plainTerm: HerdrTerminal): {
+  readonly client: HerdrClientPort;
+  readonly emitFinished: () => Promise<void>;
+} {
+  let handlersRef: HerdrClientHandlers | null = null;
+  const client: HerdrClientPort = {
+    start: async (handlers: HerdrClientHandlers) => {
+      handlersRef = handlers;
+      await handlers.onSnapshot({ source: "initial", seq: 1, terminals: [plainTerm], machines: [] });
+    },
+    listMachines: vi.fn().mockResolvedValue([]),
+    listTerminals: vi.fn().mockResolvedValue({ terminals: [plainTerm], hidden_finished: 0, machines: [] }),
+    readTerminalScreen: vi.fn().mockResolvedValue({ text: "vim buffer", complete: true, how: "screen", why: null }),
+    sendToTerminal: vi.fn(),
+    putTerminalFile: vi.fn(),
+    interruptTerminal: vi.fn(),
+    execOnMachine: vi.fn(),
+    isConnected: () => true,
+    close: vi.fn().mockResolvedValue(undefined),
+  };
+  return {
+    client,
+    emitFinished: async () => {
+      await handlersRef?.onEvent({ seq: 2, type: "finished", terminal: "t9", data: { reason: "exited" } });
+    },
+  };
+}
+
+it("lists plain terminals owner-only with scrubbed titles, removes on exit, and serves readTerminalScreen", async () => {
+  const store = createSqliteStore({ dbFile: ":memory:", backupsDir: "" });
+  const eventBus = createBoardEventBus({ store, retentionMaxEvents: 200, retentionMaxHours: 24 });
+  const plainTerm: HerdrTerminal = {
+    address: "t9", name: "shell-1", labels: {}, argv: ["zsh"], state: "live",
+    cwd: "/home/dev/demo", created_ms: 1700000000000, title: "zsh /home/dev/demo",
+    turn: 0, reported: false, status: null,
+    foreground: { name: "/usr/bin/vim", pid: 500, argv: ["vim"], cwd: "/home/dev/demo" },
+  };
+  const { client, emitFinished } = makePlainHerdrClient(plainTerm);
+  const board = createBoardService({
+    herdrClient: client,
+    projectResolver: {
+      resolveProject: () => Promise.resolve({ kind: "remote_repo", id: PROJECT_ID, machineCode: null, name: "demo" }),
+      clearCache: () => undefined,
+    },
+    store,
+    eventBus,
+    logger: createNoopLogger(),
+    activityThrottleMs: 0,
+    crashedAgentRetentionHours: 24,
+    machinePollIntervalMs: 60_000,
+    homeDir: "/home/dev",
+  });
+  await board.start();
+
+  const ownerList = board.listAgents({ kind: "owner" });
+  expect(ownerList.projects[0]?.terminals).toHaveLength(1);
+  expect(ownerList.projects[0]?.terminals?.[0]).toMatchObject({ id: "m1:t9", title: "zsh ~/demo", command: "vim" });
+  const roleIdentity: Identity = {
+    kind: "role",
+    role: "liaison",
+    machineCode: LOCAL_MACHINE_CODE,
+    projectId: PROJECT_ID,
+    workGroupId: null,
+    issueNumber: null,
+  };
+  expect(board.listAgents(roleIdentity).projects).toEqual([]);
+
+  const screen = await board.readTerminalScreen(TerminalIdSchema.parse("m1:t9"), 20);
+  expect(screen).toMatchObject({ ok: true, output: { content: "vim buffer", incomplete: false } });
+
+  const events: Segment3BoardEvent[] = [];
+  const ac = new AbortController();
+  const collect = (async () => {
+    for await (const ev of board.subscribeEvents(0, ac.signal)) {
+      events.push(ev);
+      if (ev.kind === "terminal_removed") break;
+    }
+  })();
+  await emitFinished();
+  await collect;
+  expect(events.some((e) => e.kind === "terminal_removed" && e.terminalId === "m1:t9")).toBe(true);
+  await board.stop();
+  store.close();
+});

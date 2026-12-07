@@ -1,11 +1,4 @@
-import {
-  groupAndSortProjectAgents,
-  type AgentStatus,
-  type AgentSummary,
-  type ProjectGroup,
-  type ProjectSummary,
-  type WaitingKind,
-} from "@orca-board/contract";
+import type { AgentStatus, WaitingKind } from "@orca-board/contract";
 import type { HerdrStatus, HerdrTerminal } from "../adapters/herdr-types.ts";
 
 const POSIX_SIGNAL_EXIT_OFFSET = 128;
@@ -150,11 +143,4 @@ export function extractAgentDisplayName(terminal: HerdrTerminal): string {
   const fallback =
     slashIdx >= 0 ? terminal.address.slice(slashIdx + 1) : terminal.address;
   return fallback.slice(0, 120);
-}
-
-export function groupAndSortAgents(
-  projectsById: ReadonlyMap<string, ProjectSummary>,
-  agents: readonly AgentSummary[],
-): ProjectGroup[] {
-  return groupAndSortProjectAgents(projectsById, agents);
 }

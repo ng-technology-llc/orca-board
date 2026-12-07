@@ -23,7 +23,7 @@ const JsonRpcMessageSchema = z.object({
 
 type JsonRpcMessage = z.infer<typeof JsonRpcMessageSchema>;
 
-class HerdrRpcError extends Error {
+export class HerdrRpcError extends Error {
   readonly code: number;
   readonly data: unknown;
 
