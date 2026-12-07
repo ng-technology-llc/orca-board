@@ -1,24 +1,9 @@
+import { openHerdrConnection, type HerdrConnection, type HerdrConnectionOptions, type HerdrNotification } from "./herdr-connection.ts";
 import {
-  openHerdrConnection,
-  type HerdrConnection,
-  type HerdrConnectionOptions,
-  type HerdrNotification,
-} from "./herdr-connection.ts";
-import {
-  HerdrEventNotificationParamsSchema,
-  HerdrExecResultSchema,
-  HerdrHeartbeatNotificationParamsSchema,
-  HerdrListResultSchema,
-  HerdrMachineListResultSchema,
-  HerdrMissedNotificationParamsSchema,
-  HerdrSubscribeResultSchema,
-  type HerdrClientHandlers,
-  type HerdrClientPort,
-  type HerdrExecResult,
-  type HerdrFactEvent,
-  type HerdrListResult,
-  type HerdrMachineView,
-  type RemoteExecParams,
+  HerdrEventNotificationParamsSchema, HerdrExecResultSchema, HerdrHeartbeatNotificationParamsSchema,
+  HerdrListResultSchema, HerdrMachineListResultSchema, HerdrMissedNotificationParamsSchema,
+  HerdrSubscribeResultSchema, type HerdrClientHandlers, type HerdrClientPort, type HerdrExecResult,
+  type HerdrFactEvent, type HerdrListResult, type HerdrMachineView, type HerdrTerminal, type RemoteExecParams,
 } from "./herdr-types.ts";
 import type { ServerLogger } from "./logger.ts";
 
@@ -34,6 +19,10 @@ export interface HerdrClientOptions {
 
 const RPC_CALL_TIMEOUT_MS = 10000;
 
+type BufferedSyncItem =
+  | { readonly kind: "event"; readonly fact: HerdrFactEvent }
+  | { readonly kind: "missed"; readonly seq: number; readonly terminals: readonly HerdrTerminal[] };
+
 class HerdrClientImpl implements HerdrClientPort {
   private readonly options: HerdrClientOptions;
   private readonly openConn: (opts: HerdrConnectionOptions) => HerdrConnection;
@@ -45,7 +34,7 @@ class HerdrClientImpl implements HerdrClientPort {
   private connected = false;
   private hasSyncedOnce = false;
   private syncingInitial = false;
-  private bufferedSyncEvents: HerdrFactEvent[] = [];
+  private bufferedSyncItems: BufferedSyncItem[] = [];
   private dispatchTail: Promise<void> = Promise.resolve();
   private reconnectTimer: NodeJS.Timeout | null = null;
   private heartbeatTimer: NodeJS.Timeout | null = null;
@@ -86,14 +75,8 @@ class HerdrClientImpl implements HerdrClientPort {
   }
 
   private clearTimers(): void {
-    if (this.reconnectTimer !== null) {
-      clearTimeout(this.reconnectTimer);
-      this.reconnectTimer = null;
-    }
-    if (this.heartbeatTimer !== null) {
-      clearTimeout(this.heartbeatTimer);
-      this.heartbeatTimer = null;
-    }
+    if (this.reconnectTimer !== null) { clearTimeout(this.reconnectTimer); this.reconnectTimer = null; }
+    if (this.heartbeatTimer !== null) { clearTimeout(this.heartbeatTimer); this.heartbeatTimer = null; }
   }
 
   private resetHeartbeatWatchdog(gen: number): void {
@@ -104,6 +87,32 @@ class HerdrClientImpl implements HerdrClientPort {
         this.scheduleReconnect("heartbeat_timeout");
       }
     }, this.options.heartbeatTimeoutMs);
+  }
+
+  private async dispatchMissedSnapshot(gen: number, seq: number, terminals: readonly HerdrTerminal[]): Promise<void> {
+    let machines: readonly HerdrMachineView[] = [];
+    try {
+      machines = await this.listMachines();
+    } catch (err: unknown) {
+      this.options.logger.warn("herdr_missed_machine_list_failed", { error: err });
+    }
+    if (!this.isStale(gen)) {
+      await this.handlers?.onSnapshot({ source: "missed", seq, terminals, machines });
+    }
+  }
+
+  private async replayBufferedSyncItems(gen: number, initialSeq: number, items: readonly BufferedSyncItem[]): Promise<void> {
+    let lastSeq = initialSeq;
+    for (const item of items) {
+      if (this.isStale(gen)) return;
+      if (item.kind === "event" && item.fact.seq > lastSeq) {
+        await this.handlers?.onEvent(item.fact);
+        lastSeq = item.fact.seq;
+      } else if (item.kind === "missed" && item.seq > lastSeq) {
+        await this.dispatchMissedSnapshot(gen, item.seq, item.terminals);
+        lastSeq = item.seq;
+      }
+    }
   }
 
   private handleNotification(notification: HerdrNotification, gen: number): void {
@@ -119,17 +128,11 @@ class HerdrClientImpl implements HerdrClientPort {
         this.options.logger.warn("herdr_missed_invalid", { error: parsed.error.message });
         return;
       }
-      this.scheduleDispatch(gen, "missed", async () => {
-        let machines: readonly HerdrMachineView[] = [];
-        try {
-          machines = await this.listMachines();
-        } catch (err: unknown) {
-          this.options.logger.warn("herdr_missed_machine_list_failed", { error: err });
-        }
-        if (!this.isStale(gen)) {
-          await this.handlers?.onSnapshot({ source: "missed", seq: parsed.data.seq, terminals: parsed.data.terminals, machines });
-        }
-      });
+      if (this.syncingInitial) {
+        this.bufferedSyncItems.push({ kind: "missed", seq: parsed.data.seq, terminals: parsed.data.terminals });
+        return;
+      }
+      this.scheduleDispatch(gen, "missed", () => this.dispatchMissedSnapshot(gen, parsed.data.seq, parsed.data.terminals));
       return;
     }
     if (notification.method !== "event") return;
@@ -138,30 +141,16 @@ class HerdrClientImpl implements HerdrClientPort {
       this.options.logger.warn("herdr_event_invalid", { error: parsed.error.message });
       return;
     }
-    const fact: HerdrFactEvent = {
-      seq: parsed.data.seq,
-      type: parsed.data.type,
-      terminal: parsed.data.terminal ?? null,
-      data: parsed.data.data,
-    };
+    const fact: HerdrFactEvent = { seq: parsed.data.seq, type: parsed.data.type, terminal: parsed.data.terminal ?? null, data: parsed.data.data };
     if (this.syncingInitial) {
-      this.bufferedSyncEvents.push(fact);
+      this.bufferedSyncItems.push({ kind: "event", fact });
       return;
     }
     this.scheduleDispatch(gen, fact.type, () => this.handlers?.onEvent(fact));
   }
 
-  private openLabeledConnection(
-    label: string,
-    extra: Pick<HerdrConnectionOptions, "onNotification" | "onClose">,
-  ): HerdrConnection {
-    return this.openConn({
-      bin: this.options.bin,
-      label,
-      ...(this.options.env !== undefined ? { env: this.options.env } : {}),
-      logger: this.options.logger,
-      ...extra,
-    });
+  private openLabeledConnection(label: string, extra: Pick<HerdrConnectionOptions, "onNotification" | "onClose">): HerdrConnection {
+    return this.openConn({ bin: this.options.bin, label, ...(this.options.env !== undefined ? { env: this.options.env } : {}), logger: this.options.logger, ...extra });
   }
 
   private ensureRpcConnection(): HerdrConnection {
@@ -195,9 +184,11 @@ class HerdrClientImpl implements HerdrClientPort {
       const prev = this.eventsConn;
       this.eventsConn = null;
       await prev.close();
+      if (this.isStale(gen)) return;
     }
     this.syncingInitial = true;
-    this.bufferedSyncEvents = [];
+    this.bufferedSyncItems = [];
+    this.ensureRpcConnection();
     const created = this.openLabeledConnection("events", {
       onNotification: (notification) => {
         this.handleNotification(notification, gen);
@@ -220,27 +211,24 @@ class HerdrClientImpl implements HerdrClientPort {
     const listDurationMs = Date.now() - listStartMs;
     if (this.isStale(gen)) return;
 
-    const source = this.hasSyncedOnce ? "reconnect" : "initial";
-    this.hasSyncedOnce = true;
     this.backoffMs = this.options.reconnectInitialMs;
     this.setConnected(true);
-    this.options.logger.info("herdr_connected", { source, seq: subResult.seq, terminalCount: listResult.terminals.length, machineCount: listResult.machines.length, listDurationMs });
-    const pending = this.bufferedSyncEvents;
-    this.bufferedSyncEvents = [];
+    const pending = this.bufferedSyncItems;
+    this.bufferedSyncItems = [];
     this.syncingInitial = false;
-    await this.enqueueDispatch(gen, source, async () => {
+    await this.enqueueDispatch(gen, "snapshot", async () => {
+      const source = this.hasSyncedOnce ? "reconnect" : "initial";
+      this.options.logger.info("herdr_connected", { source, seq: subResult.seq, terminalCount: listResult.terminals.length, machineCount: listResult.machines.length, listDurationMs });
       await this.handlers?.onSnapshot({ source, seq: subResult.seq, terminals: listResult.terminals, machines: listResult.machines, listDurationMs });
-      for (const buffered of pending) {
-        if (this.isStale(gen)) return;
-        if (buffered.seq > subResult.seq) await this.handlers?.onEvent(buffered);
-      }
+      this.hasSyncedOnce = true;
+      await this.replayBufferedSyncItems(gen, subResult.seq, pending);
     });
   }
 
   private scheduleReconnect(reason: string): void {
     if (this.stopped) return;
     this.syncingInitial = false;
-    this.bufferedSyncEvents = [];
+    this.bufferedSyncItems = [];
     this.setConnected(false);
     this.clearTimers();
     this.generation += 1;
@@ -263,11 +251,12 @@ class HerdrClientImpl implements HerdrClientPort {
     this.handlers = handlers;
     this.stopped = false;
     this.generation += 1;
+    const gen = this.generation;
     try {
-      await this.connectAndSync(this.generation);
+      await this.connectAndSync(gen);
     } catch (err: unknown) {
       this.options.logger.warn("herdr_initial_connect_failed", { error: err });
-      this.scheduleReconnect("initial_connect_failed");
+      if (!this.isStale(gen)) this.scheduleReconnect("initial_connect_failed");
     }
   }
 
