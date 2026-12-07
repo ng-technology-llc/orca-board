@@ -212,49 +212,36 @@ describe("BoardEventSchema variants", () => {
   });
 });
 
-describe("SSE resume and deduplication semantics", () => {
-  it("resyncs on out-of-window afterSeq, afterSeq > latestSeq, and latestSeq === 0 with afterSeq", () => {
-    expect(
-      decideSseResumeAction({ afterSeq: undefined, oldestRetainedSeq: 1, latestSeq: 10 }),
-    ).toBe("initial_snapshot");
-    expect(
-      decideSseResumeAction({ afterSeq: 0, oldestRetainedSeq: null, latestSeq: 0 }),
-    ).toBe("resync_snapshot");
-    expect(
-      decideSseResumeAction({ afterSeq: 5, oldestRetainedSeq: null, latestSeq: 0 }),
-    ).toBe("resync_snapshot");
-    expect(
-      decideSseResumeAction({ afterSeq: 11, oldestRetainedSeq: 1, latestSeq: 10 }),
-    ).toBe("resync_snapshot");
-    expect(
-      decideSseResumeAction({ afterSeq: 49, oldestRetainedSeq: 51, latestSeq: 100 }),
-    ).toBe("resync_snapshot");
-    expect(
-      decideSseResumeAction({ afterSeq: 50, oldestRetainedSeq: 51, latestSeq: 100 }),
-    ).toBe("replay");
-    expect(
-      decideSseResumeAction({ afterSeq: 100, oldestRetainedSeq: 51, latestSeq: 100 }),
-    ).toBe("replay");
-  });
+it("resyncs on out-of-window afterSeq, afterSeq > latestSeq, and latestSeq === 0 with afterSeq", () => {
+  expect(decideSseResumeAction({ afterSeq: undefined, oldestRetainedSeq: 1, latestSeq: 10 })).toBe("initial_snapshot");
+  expect(decideSseResumeAction({ afterSeq: 0, oldestRetainedSeq: null, latestSeq: 0 })).toBe("resync_snapshot");
+  expect(decideSseResumeAction({ afterSeq: 5, oldestRetainedSeq: null, latestSeq: 0 })).toBe("resync_snapshot");
+  expect(decideSseResumeAction({ afterSeq: 11, oldestRetainedSeq: 1, latestSeq: 10 })).toBe("resync_snapshot");
+  expect(decideSseResumeAction({ afterSeq: 49, oldestRetainedSeq: 51, latestSeq: 100 })).toBe("resync_snapshot");
+  expect(decideSseResumeAction({ afterSeq: 50, oldestRetainedSeq: 51, latestSeq: 100 })).toBe("replay");
+  expect(decideSseResumeAction({ afterSeq: 100, oldestRetainedSeq: 51, latestSeq: 100 })).toBe("replay");
+});
 
-  it("applies agent_activity when event.seq === lastAppliedDurableSeq without advancing durable seq", () => {
-    const snapshot = VALID_BOARD_EVENTS[1];
-    const upserted = VALID_BOARD_EVENTS[2];
-    const activityAt13 = VALID_BOARD_EVENTS[5];
-    expect(snapshot).toBeDefined();
-    expect(upserted).toBeDefined();
-    expect(activityAt13).toBeDefined();
-    if (snapshot === undefined || upserted === undefined || activityAt13 === undefined) {
-      return;
-    }
+it("enforces seq continuity, dedup, and pre-snapshot resync in shouldApplyBoardEvent", () => {
+  const snapshot = VALID_BOARD_EVENTS[1];
+  const upserted = VALID_BOARD_EVENTS[2];
+  const activityAt13 = VALID_BOARD_EVENTS[5];
+  expect(snapshot).toBeDefined();
+  expect(upserted).toBeDefined();
+  expect(activityAt13).toBeDefined();
+  if (snapshot === undefined || upserted === undefined || activityAt13 === undefined) {
+    return;
+  }
 
-    expect(shouldApplyBoardEvent(snapshot, 5)).toEqual({ apply: true, nextDurableSeq: 10 });
-    expect(shouldApplyBoardEvent(upserted, 10)).toEqual({ apply: true, nextDurableSeq: 11 });
-    expect(shouldApplyBoardEvent(upserted, 11)).toEqual({ apply: false, nextDurableSeq: 11 });
-    expect(shouldApplyBoardEvent(activityAt13, 13)).toEqual({ apply: true, nextDurableSeq: 13 });
-    expect(shouldApplyBoardEvent(activityAt13, 14)).toEqual({ apply: false, nextDurableSeq: 14 });
-    expect(shouldApplyBoardEvent(activityAt13, null)).toEqual({ apply: true, nextDurableSeq: null });
-  });
+  expect(shouldApplyBoardEvent(snapshot, 5)).toEqual({ apply: true, nextDurableSeq: 10, resync: false });
+  expect(shouldApplyBoardEvent(upserted, 10)).toEqual({ apply: true, nextDurableSeq: 11, resync: false });
+  expect(shouldApplyBoardEvent(upserted, 11)).toEqual({ apply: false, nextDurableSeq: 11, resync: false });
+  expect(shouldApplyBoardEvent(upserted, 9)).toEqual({ apply: false, nextDurableSeq: 9, resync: true });
+  expect(shouldApplyBoardEvent(upserted, null)).toEqual({ apply: false, nextDurableSeq: null, resync: true });
+  expect(shouldApplyBoardEvent(activityAt13, 13)).toEqual({ apply: true, nextDurableSeq: 13, resync: false });
+  expect(shouldApplyBoardEvent(activityAt13, 14)).toEqual({ apply: false, nextDurableSeq: 14, resync: false });
+  expect(shouldApplyBoardEvent(activityAt13, 12)).toEqual({ apply: false, nextDurableSeq: 12, resync: true });
+  expect(shouldApplyBoardEvent(activityAt13, null)).toEqual({ apply: false, nextDurableSeq: null, resync: true });
 });
 
 async function* yieldEvents<T>(items: readonly T[]): AsyncGenerator<T, void, void> {

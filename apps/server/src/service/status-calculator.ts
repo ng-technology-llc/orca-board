@@ -1,5 +1,5 @@
 import {
-  AGENT_STATUSES,
+  groupAndSortProjectAgents,
   type AgentStatus,
   type AgentSummary,
   type ProjectGroup,
@@ -147,85 +147,9 @@ export function extractAgentDisplayName(terminal: HerdrTerminal): string {
   return fallback.slice(0, 120);
 }
 
-const STATUS_PRIORITY: Readonly<Record<AgentStatus, number>> = {
-  waiting: AGENT_STATUSES.indexOf("waiting"),
-  working: AGENT_STATUSES.indexOf("working"),
-  new_reply: AGENT_STATUSES.indexOf("new_reply"),
-  error: AGENT_STATUSES.indexOf("error"),
-  idle: AGENT_STATUSES.indexOf("idle"),
-  unreported: AGENT_STATUSES.indexOf("unreported"),
-};
-
-function compareAgentSummaries(a: AgentSummary, b: AgentSummary): number {
-  const rankDiff = STATUS_PRIORITY[a.status] - STATUS_PRIORITY[b.status];
-  if (rankDiff !== 0) {
-    return rankDiff;
-  }
-  if (a.status === "waiting") {
-    if (a.statusSince !== b.statusSince) {
-      return a.statusSince < b.statusSince ? -1 : 1;
-    }
-  } else if (a.statusSince !== b.statusSince) {
-    return a.statusSince > b.statusSince ? -1 : 1;
-  }
-  return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
-}
-
 export function groupAndSortAgents(
   projectsById: ReadonlyMap<string, ProjectSummary>,
   agents: readonly AgentSummary[],
 ): ProjectGroup[] {
-  const buckets = new Map<string, AgentSummary[]>();
-  for (const agent of agents) {
-    const list = buckets.get(agent.projectId);
-    if (list === undefined) {
-      buckets.set(agent.projectId, [agent]);
-    } else {
-      list.push(agent);
-    }
-  }
-
-  const groups: ProjectGroup[] = [];
-  for (const [projectId, projectAgents] of buckets.entries()) {
-    const project = projectsById.get(projectId);
-    if (project === undefined || projectAgents.length === 0) {
-      continue;
-    }
-    const sortedAgents = [...projectAgents].sort(compareAgentSummaries);
-    if (project.kind === "remote_repo") {
-      groups.push({
-        kind: "remote_repo",
-        id: project.id,
-        machineCode: null,
-        name: project.name,
-        agents: sortedAgents,
-      });
-    } else {
-      groups.push({
-        kind: "local",
-        id: project.id,
-        machineCode: project.machineCode,
-        name: project.name,
-        agents: sortedAgents,
-      });
-    }
-  }
-
-  groups.sort((a, b) => {
-    const topA = a.agents[0];
-    const topB = b.agents[0];
-    if (topA !== undefined && topB !== undefined) {
-      const rankDiff =
-        STATUS_PRIORITY[topA.status] - STATUS_PRIORITY[topB.status];
-      if (rankDiff !== 0) {
-        return rankDiff;
-      }
-    }
-    if (a.name !== b.name) {
-      return a.name < b.name ? -1 : 1;
-    }
-    return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
-  });
-
-  return groups;
+  return groupAndSortProjectAgents(projectsById, agents);
 }

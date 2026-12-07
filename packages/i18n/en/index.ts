@@ -1,10 +1,12 @@
 import { defineTranslation } from "../src/types.ts";
 import type { zhCnMessages } from "../zh-CN/index.ts";
+import { enBoard } from "./board.ts";
 import { enCli } from "./cli.ts";
 import { enCommon } from "./common.ts";
 import { enErrors } from "./errors.ts";
 
 export const enMessages = defineTranslation<typeof zhCnMessages>()({
+  ...enBoard,
   ...enCli,
   ...enCommon,
   ...enErrors,

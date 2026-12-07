@@ -1,5 +1,10 @@
 export type { AnyContractRouter } from "@orpc/contract";
 export {
+  compareAgentSummaries,
+  compareProjectGroups,
+  groupAndSortProjectAgents,
+} from "./board-ordering.ts";
+export {
   CONTRACT_COMMON_SCHEMAS,
   CONTRACT_VERSION,
   SEGMENT2_COMMON_SCHEMAS,

@@ -147,31 +147,66 @@ export function decideSseResumeAction(
 export interface BoardEventApplyDecision {
   readonly apply: boolean;
   readonly nextDurableSeq: number | null;
+  readonly resync: boolean;
 }
 
 /**
- * Shared client-side deduplication rule for SSE events:
+ * Shared client-side deduplication and continuity rule for SSE events:
  * - `snapshot` always resets state and durable cursor to `event.seq`.
+ * - Before any `snapshot` has been applied (`lastAppliedDurableSeq === null`),
+ *   non-snapshot frames cannot be safely applied and trigger a full resync.
  * - Durable events (`agent_upserted`, `agent_removed`) drop when
- *   `event.seq <= lastAppliedDurableSeq` and otherwise advance the cursor.
- * - Ephemeral `agent_activity` never advances the durable cursor and MUST still
- *   be applied when `event.seq === lastAppliedDurableSeq` (dropped only when
- *   strictly older than `lastAppliedDurableSeq`).
+ *   `event.seq <= lastAppliedDurableSeq`, apply when strictly consecutive
+ *   (`event.seq === lastAppliedDurableSeq + 1`), and request resync on gaps
+ *   (`event.seq > lastAppliedDurableSeq + 1`) so missed events are never lost.
+ * - Ephemeral `agent_activity` never advances the durable cursor: it drops when
+ *   `event.seq < lastAppliedDurableSeq`, applies when `event.seq === lastAppliedDurableSeq`,
+ *   and requests resync when `event.seq > lastAppliedDurableSeq`.
  */
 export function shouldApplyBoardEvent(
   event: BoardEvent,
   lastAppliedDurableSeq: number | null,
 ): BoardEventApplyDecision {
   if (event.kind === "snapshot") {
-    return { apply: true, nextDurableSeq: event.seq };
+    return { apply: true, nextDurableSeq: event.seq, resync: false };
+  }
+  if (lastAppliedDurableSeq === null) {
+    return { apply: false, nextDurableSeq: null, resync: true };
   }
   if (event.kind === "agent_activity") {
-    const isStale =
-      lastAppliedDurableSeq !== null && event.seq < lastAppliedDurableSeq;
-    return { apply: !isStale, nextDurableSeq: lastAppliedDurableSeq };
+    if (event.seq < lastAppliedDurableSeq) {
+      return {
+        apply: false,
+        nextDurableSeq: lastAppliedDurableSeq,
+        resync: false,
+      };
+    }
+    if (event.seq > lastAppliedDurableSeq) {
+      return {
+        apply: false,
+        nextDurableSeq: lastAppliedDurableSeq,
+        resync: true,
+      };
+    }
+    return {
+      apply: true,
+      nextDurableSeq: lastAppliedDurableSeq,
+      resync: false,
+    };
   }
-  if (lastAppliedDurableSeq !== null && event.seq <= lastAppliedDurableSeq) {
-    return { apply: false, nextDurableSeq: lastAppliedDurableSeq };
+  if (event.seq <= lastAppliedDurableSeq) {
+    return {
+      apply: false,
+      nextDurableSeq: lastAppliedDurableSeq,
+      resync: false,
+    };
   }
-  return { apply: true, nextDurableSeq: event.seq };
+  if (event.seq > lastAppliedDurableSeq + 1) {
+    return {
+      apply: false,
+      nextDurableSeq: lastAppliedDurableSeq,
+      resync: true,
+    };
+  }
+  return { apply: true, nextDurableSeq: event.seq, resync: false };
 }
