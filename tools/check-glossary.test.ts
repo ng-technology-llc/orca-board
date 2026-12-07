@@ -83,6 +83,11 @@ it("扫描范围边界：排除 docs/research/、tools/、测试文件与类型�
   expect(classifyScanTarget("docs/decisions.md")).toBe("markdown");
   expect(classifyScanTarget("docs/adr/0001-x.md")).toBe("markdown");
   expect(classifyScanTarget("docs/research/phone-access.md")).toBeNull();
+  expect(classifyScanTarget("packages/charters/worker.md")).toBe("markdown");
+  expect(classifyScanTarget("packages/charters/roles/planner.yml")).toBe("yaml_template");
+  expect(classifyScanTarget("packages/charters/worker.test.md")).toBeNull();
+  expect(classifyScanTarget("packages/charters/worker.spec.md")).toBe("markdown");
+  expect(classifyScanTarget("packages/contract/src/leak.spec.ts")).toBe("code");
   expect(classifyScanTarget(".github/ISSUE_TEMPLATE/bug.md")).toBe("markdown");
   expect(classifyScanTarget(".github/ISSUE_TEMPLATE/form.yml")).toBe("yaml_template");
   expect(classifyScanTarget(".github/pull_request_template.md")).toBe("markdown");
@@ -104,6 +109,30 @@ it("扫描范围边界：排除 docs/research/、tools/、测试文件与类型�
   expect(result.ok).toBe(true);
   expect(result.checkedFileCount).toBe(1);
   expect(result.violations).toEqual([]);
+});
+
+it("词汇表检查覆盖 packages/charters/：含别说词的章程被拦，合规章程通过", async () => {
+  const bad = await checkGlossary(
+    createMemoryGlossarySource({
+      "GLOSSARY.md": SAMPLE_GLOSSARY,
+      "packages/charters/worker.md": "# 工人章程\n\n请在面板里给用户发通知，不要翻聊天记录。\n",
+    }),
+  );
+  expect(bad.ok).toBe(false);
+  const report = bad.violations.map((v) => v.message).join("\n");
+  expect(report).toContain("面板");
+  expect(report).toContain("用户");
+  expect(report).toContain("通知");
+  expect(report).toContain("聊天记录");
+
+  const good = await checkGlossary(
+    createMemoryGlossarySource({
+      "GLOSSARY.md": SAMPLE_GLOSSARY,
+      "packages/charters/worker.md": "# 工人章程\n\n通过看板与交办人对齐，需要时发提醒并读对话。\n",
+    }),
+  );
+  expect(good.ok).toBe(true);
+  expect(good.violations).toEqual([]);
 });
 
 it("词汇表自身缺失、格式写错或正式词与别说词冲突时失败", async () => {

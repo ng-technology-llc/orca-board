@@ -15,6 +15,8 @@ import {
   ALLOWED_ROOT_DIRS,
   ALLOWED_ROOT_FILES,
   WORKSPACE_PACKAGES,
+  checkDisallowedTestSuffixViolation,
+  checkI18nSubtreeViolation,
   suggestDestinationForRootDir,
   suggestDestinationForRootFile,
 } from "./layout-rules.ts";
@@ -165,6 +167,16 @@ function collectUnknownDirViolations(
   );
 }
 
+function checkFileNamingConventions(
+  filePath: string,
+  violations: LayoutViolation[],
+): void {
+  const suffixMsg = checkDisallowedTestSuffixViolation(filePath);
+  if (suffixMsg !== null) violations.push({ path: filePath, message: suffixMsg });
+  const i18nMsg = checkI18nSubtreeViolation(filePath);
+  if (i18nMsg !== null) violations.push({ path: filePath, message: i18nMsg });
+}
+
 function checkRootAndWorkspacePaths(
   sortedFiles: readonly string[],
 ): LayoutViolation[] {
@@ -174,6 +186,7 @@ function checkRootAndWorkspacePaths(
   const unknownPackagesDirs = new Map<string, DirSummary>();
 
   for (const filePath of sortedFiles) {
+    checkFileNamingConventions(filePath, violations);
     const segments = filePath.split("/");
     const top = segments[0];
     if (top === undefined) continue;

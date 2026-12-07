@@ -38,6 +38,39 @@ export const ALLOWED_PACKAGES: ReadonlySet<string> = new Set([
   "i18n",
 ]);
 
+const ALLOWED_I18N_DIRS: ReadonlySet<string> = new Set([
+  "src",
+  "zh-CN",
+  "en",
+]);
+
+const ALLOWED_I18N_FILES: ReadonlySet<string> = new Set([
+  "package.json",
+]);
+
+const DISALLOWED_TEST_SUFFIX_PATTERN =
+  /(?:^|\/)[^/]+\.(?:spec|specs|tests)\.[^/]+$/u;
+
+export function checkDisallowedTestSuffixViolation(filePath: string): string | null {
+  if (!DISALLOWED_TEST_SUFFIX_PATTERN.test(filePath)) return null;
+  return `全仓只认 *.test.* 测试后缀（Vitest 与检查规则均不认 *.spec.*）；请将 "${filePath}" 改名为 *.test.*（见 vitest.config.ts）。`;
+}
+
+export function checkI18nSubtreeViolation(filePath: string): string | null {
+  if (!filePath.startsWith("packages/i18n/")) return null;
+  const segments = filePath.split("/");
+  const third = segments[2];
+  if (third === undefined) return null;
+  if (segments.length === 3) {
+    return ALLOWED_I18N_FILES.has(third)
+      ? null
+      : `packages/i18n/ 根下只允许放 package.json，未登记文件 "${filePath}" 请移入 src/、zh-CN/ 或 en/。`;
+  }
+  return ALLOWED_I18N_DIRS.has(third)
+    ? null
+    : `packages/i18n/ 下只允许有 src/、zh-CN/、en/ 三个子目录与 package.json，未登记路径 "${filePath}" 请移入对应目录。`;
+}
+
 export const WORKSPACE_PACKAGES: readonly string[] = [
   "apps/board",
   "apps/cli",

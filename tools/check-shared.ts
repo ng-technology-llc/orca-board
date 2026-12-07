@@ -156,6 +156,21 @@ export async function listGitTrackedFiles(
   return GitTrackedFilesSchema.parse(rawPaths);
 }
 
+export async function listGitWorkspaceFiles(
+  cwd: string,
+): Promise<readonly string[]> {
+  const stdout = await runCommandBuffer(
+    "git",
+    ["ls-files", "--cached", "--others", "--exclude-standard", "-z"],
+    cwd,
+  );
+  const decoded = new TextDecoder("utf-8", { fatal: true }).decode(stdout);
+  const rawPaths = [
+    ...new Set(decoded.split("\0").filter((entry) => entry.length > 0)),
+  ].sort(compareCodeUnitOrder);
+  return GitTrackedFilesSchema.parse(rawPaths);
+}
+
 export async function readRepoTrackedFileText(
   cwd: string,
   filePath: string,
