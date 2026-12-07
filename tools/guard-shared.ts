@@ -259,48 +259,67 @@ export function normalizeLineForScan(line: string): string {
     .replace(/(\P{ASCII})([\x21-\x7e])/gu, "$1 $2");
 }
 
-function expandScanVariants(raw: string): readonly string[] {
-  const clean = raw.endsWith("\r") ? raw.slice(0, -1) : raw;
-  if (clean.length === 0) return [];
-  const candidates: string[] = [];
-  if (clean.includes("\0")) {
-    // 剥离 NUL 字节，既避免触发 gitleaks 二进制跳过，又还原 UTF-16 与 NUL 混排文本
-    candidates.push(clean.replace(/\0/g, " "), clean.replace(/\0/g, ""));
-  } else {
-    candidates.push(clean);
-  }
-  const out: string[] = [];
-  const seen = new Set<string>();
-  for (const item of candidates) {
-    if (item.length === 0) continue;
-    if (!seen.has(item)) {
-      seen.add(item);
-      out.push(item);
-    }
-    const normalized = normalizeLineForScan(item);
-    if (normalized.length > 0 && !seen.has(normalized)) {
-      seen.add(normalized);
-      out.push(normalized);
-    }
-  }
-  return out;
-}
+const BLOCK_SEPARATOR_LINES = 6;
 
 /**
- * 把待查行拼成喂给 gitleaks 的缓冲，附带标点与 NUL/UTF-16 规整副本并保留精确来源位置。
+ * 把待查行拼成喂给 gitleaks 的缓冲：
+ * 原文区块完整连续在前（保持原本行距，避免拉断跨行规则），
+ * 标点/中文规整副本区块与去 NUL 区块分别附在后面并映射回精确来源位置。
  */
 export function buildScanPayload(lines: readonly ScanSourceLine[]): {
   readonly buffer: Buffer;
   readonly locate: (line: number | undefined) => string;
 } {
-  const outLines: string[] = [];
-  const locations: string[] = [];
+  const rawBlock: Array<{ readonly text: string; readonly location: string }> = [];
+  const normBlock: Array<{ readonly text: string; readonly location: string }> = [];
+  const nulStrippedBlock: Array<{ readonly text: string; readonly location: string }> = [];
+  let hasNormDiff = false;
+  let hasNul = false;
+
   for (const entry of lines) {
-    for (const variant of expandScanVariants(entry.text)) {
-      outLines.push(variant);
-      locations.push(entry.location);
+    const clean = entry.text.endsWith("\r") ? entry.text.slice(0, -1) : entry.text;
+    const safeRaw = clean.includes("\0") ? clean.replace(/\0/g, " ") : clean;
+    rawBlock.push({ text: safeRaw, location: entry.location });
+
+    const norm = normalizeLineForScan(safeRaw);
+    if (norm !== safeRaw) hasNormDiff = true;
+    normBlock.push({ text: norm, location: entry.location });
+
+    if (clean.includes("\0")) {
+      hasNul = true;
+      const stripped = clean.replace(/\0/g, "");
+      nulStrippedBlock.push({ text: stripped, location: entry.location });
+      const strippedNorm = normalizeLineForScan(stripped);
+      if (strippedNorm !== stripped) {
+        nulStrippedBlock.push({ text: strippedNorm, location: entry.location });
+      }
     }
   }
+
+  const outLines: string[] = [];
+  const locations: string[] = [];
+  const appendBlock = (
+    block: ReadonlyArray<{ readonly text: string; readonly location: string }>,
+  ): void => {
+    if (block.length === 0) return;
+    if (outLines.length > 0) {
+      for (let k = 0; k < BLOCK_SEPARATOR_LINES; k += 1) {
+        outLines.push("");
+        locations.push("位置未知");
+      }
+    }
+    for (const item of block) {
+      outLines.push(item.text);
+      locations.push(item.location);
+    }
+  };
+
+  if (rawBlock.some((item) => item.text.length > 0)) {
+    appendBlock(rawBlock);
+    if (hasNormDiff) appendBlock(normBlock);
+    if (hasNul) appendBlock(nulStrippedBlock);
+  }
+
   return {
     buffer: Buffer.from(outLines.length > 0 ? `${outLines.join("\n")}\n` : "", "utf8"),
     locate: (line) => {
@@ -313,7 +332,8 @@ export function buildScanPayload(lines: readonly ScanSourceLine[]): {
 /**
  * 全仓库唯一调用 gitleaks 的底层入口（支持 stdin 与 dir）：
  * - 一律加 --ignore-gitleaks-allow（禁止行内放行标记）；
- * - 一律在空临时目录作为 cwd 执行（阻断外部 .gitleaksignore）；
+ * - stdin 在空临时目录作为 cwd 执行；dir 以受控批次目录为 cwd 扫描相对路径 "."
+ *   （使 ^ 锚定路径规则对得上仓库相对路径，且不受 TMPDIR 路径片段影响，同时不落 .gitleaksignore）；
  * - 退出码 0 时必须核对标准输出为合法 JSON 空数组 []，防止 /bin/true 空跑放行。
  */
 async function spawnGitleaksProcess(params: {
@@ -354,11 +374,18 @@ async function spawnGitleaksProcess(params: {
     return { kind: "error", message: "缺少本机私人词配置路径" };
   }
 
-  if (params.subcommand === "dir" && params.targetDir !== undefined) {
-    args.push(params.targetDir);
+  let runCwd: string;
+  let ownedTempCwd: string | null = null;
+  if (params.subcommand === "dir") {
+    if (params.targetDir === undefined) {
+      return { kind: "error", message: "缺少 gitleaks dir 扫描目录" };
+    }
+    args.push(".");
+    runCwd = params.targetDir;
+  } else {
+    ownedTempCwd = await mkdtemp(join(tmpdir(), "orca-gl-cwd-"));
+    runCwd = ownedTempCwd;
   }
-
-  const emptyCwd = await mkdtemp(join(tmpdir(), "orca-gl-cwd-"));
   const timeoutMs = params.timeoutMs ?? DEFAULT_GITLEAKS_TIMEOUT_MS;
 
   try {
@@ -372,7 +399,7 @@ async function spawnGitleaksProcess(params: {
       };
 
       const child = spawn(params.gitleaksBin ?? "gitleaks", args, {
-        cwd: emptyCwd,
+        cwd: runCwd,
         env: childEnv,
         stdio: [params.subcommand === "stdin" ? "pipe" : "ignore", "pipe", "pipe"],
       });
@@ -450,7 +477,9 @@ async function spawnGitleaksProcess(params: {
       }
     });
   } finally {
-    await rm(emptyCwd, { recursive: true, force: true });
+    if (ownedTempCwd !== null) {
+      await rm(ownedTempCwd, { recursive: true, force: true });
+    }
   }
 }
 
@@ -1003,9 +1032,30 @@ function toSafeRelPath(relPath: string): string {
   return parts.length > 0 ? parts.join("/") : "__unnamed__";
 }
 
+function isGitleaksControlRelPath(safeRel: string): boolean {
+  const base = safeRel.split("/").at(-1);
+  return (
+    safeRel === ".gitleaksignore" ||
+    safeRel === ".gitleaks.toml" ||
+    base === ".gitleaksignore"
+  );
+}
+
+function hasPathConflict(existing: ReadonlySet<string>, candidate: string): boolean {
+  if (existing.has(candidate)) return true;
+  for (const p of existing) {
+    if (candidate.startsWith(`${p}/`) || p.startsWith(`${candidate}/`)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 /**
- * 统一通过临时目录 + gitleaks dir 扫描一批虚拟文件（保留文件路径以命中路径规则、
- * 文件名本身也纳入文本扫描以命中私人词规则，同时保留精确来源位置与标点规整）。
+ * 统一通过受控临时批次目录 + `gitleaks dir .` 扫描一批虚拟文件：
+ * - 文件落盘在批次目录的精确仓库相对路径下，使 ^ 锚定路径规则生效，且不受 TMPDIR 路径片段影响；
+ * - 绝不把 .gitleaksignore / .gitleaks.toml 落盘到批次根目录（改写为受控元文件照常扫内容）；
+ * - 文件名清单另存一份元文件以命中私人词正则，同时保留精确来源位置与原文行距。
  */
 export async function scanVirtualFilesWithGitleaks(params: {
   readonly files: readonly ScanVirtualFile[];
@@ -1020,52 +1070,65 @@ export async function scanVirtualFilesWithGitleaks(params: {
   }
 
   const scanRoot = await mkdtemp(join(tmpdir(), "orca-gl-scan-"));
-  const fileMap = new Map<
-    string,
-    { readonly locationPrefix: string; readonly locate: (line: number | undefined) => string }
-  >();
 
   try {
-    const pathMetaLines: ScanSourceLine[] = [];
-    for (const [idx, entry] of params.files.entries()) {
-      const slotDir = join(scanRoot, String(idx));
-      const payload = buildScanPayload(entry.lines);
-      const safeRel =
-        entry.relPath !== undefined
-          ? toSafeRelPath(entry.relPath)
-          : "__orca_meta__.txt";
-      const targetPath = resolve(slotDir, safeRel);
-      if (!targetPath.startsWith(`${slotDir}${sep}`)) {
-        return { kind: "error", message: `非法扫描路径：${safeRel}` };
-      }
-      await mkdir(dirname(targetPath), { recursive: true });
-      await writeFile(targetPath, payload.buffer);
-      fileMap.set(targetPath, {
-        locationPrefix: entry.locationPrefix,
-        locate: payload.locate,
-      });
+    interface MaterializedFile {
+      readonly safeRel: string;
+      readonly locationPrefix: string;
+      readonly lines: ScanSourceLine[];
+    }
 
+    const groupedByRel = new Map<string, MaterializedFile>();
+    const metaFiles: MaterializedFile[] = [];
+    const pathMetaLines: ScanSourceLine[] = [];
+
+    for (const entry of params.files) {
       if (entry.relPath !== undefined) {
         pathMetaLines.push({
           location: `${entry.locationPrefix}（文件名）`,
           text: entry.relPath,
         });
       }
+
+      const rawSafeRel =
+        entry.relPath !== undefined ? toSafeRelPath(entry.relPath) : null;
+      if (rawSafeRel === null || isGitleaksControlRelPath(rawSafeRel)) {
+        metaFiles.push({
+          safeRel: `__orca_meta__/m-${String(metaFiles.length)}.txt`,
+          locationPrefix: entry.locationPrefix,
+          lines: [...entry.lines],
+        });
+        continue;
+      }
+
+      const existing = groupedByRel.get(rawSafeRel);
+      if (existing === undefined) {
+        groupedByRel.set(rawSafeRel, {
+          safeRel: rawSafeRel,
+          locationPrefix: entry.locationPrefix,
+          lines: [...entry.lines],
+        });
+      } else if (entry.lines.length > 0) {
+        if (existing.lines.length > 0) {
+          for (let k = 0; k < BLOCK_SEPARATOR_LINES; k += 1) {
+            existing.lines.push({ location: "位置未知", text: "" });
+          }
+        }
+        existing.lines.push(...entry.lines);
+      }
     }
 
     if (pathMetaLines.length > 0) {
-      const metaDir = join(scanRoot, "__paths__");
-      const metaPath = join(metaDir, "paths.txt");
-      const metaPayload = buildScanPayload(pathMetaLines);
-      await mkdir(metaDir, { recursive: true });
-      await writeFile(metaPath, metaPayload.buffer);
-      fileMap.set(metaPath, {
+      metaFiles.push({
+        safeRel: `__orca_meta__/paths-${String(metaFiles.length)}.txt`,
         locationPrefix: "文件路径清单",
-        locate: metaPayload.locate,
+        lines: pathMetaLines,
       });
     }
 
-    if (fileMap.size === 0) {
+    const allFiles: MaterializedFile[] = [...groupedByRel.values(), ...metaFiles];
+
+    if (allFiles.length === 0) {
       // 即使无待查文件，也跑一次空目录扫描以核对 gitleaks 二进制有效（挡 /bin/true）
       const probeDir = join(scanRoot, "empty");
       await mkdir(probeDir, { recursive: true });
@@ -1085,62 +1148,102 @@ export async function scanVirtualFilesWithGitleaks(params: {
       return { kind: "clean" };
     }
 
-    const tasks: Array<
-      Promise<{ readonly source: string; readonly outcome: GitleaksScanOutcome }>
-    > = [
-      spawnGitleaksProcess({
-        subcommand: "dir",
-        targetDir: scanRoot,
-        mode: "default",
-        env: params.env,
-        gitleaksBin: params.gitleaksBin,
-        ...(params.defaultConfigPath !== undefined
-          ? { configPath: params.defaultConfigPath }
-          : {}),
-        ...(params.timeoutMs !== undefined ? { timeoutMs: params.timeoutMs } : {}),
-      }).then((outcome) => ({ source: "默认密钥规则", outcome })),
-    ];
-
-    if (params.privateConfigPath !== undefined) {
-      tasks.push(
-        spawnGitleaksProcess({
-          subcommand: "dir",
-          targetDir: scanRoot,
-          mode: "private",
-          configPath: params.privateConfigPath,
-          env: params.env,
-          gitleaksBin: params.gitleaksBin,
-          ...(params.timeoutMs !== undefined ? { timeoutMs: params.timeoutMs } : {}),
-        }).then((outcome) => ({ source: "本机私人词规则", outcome })),
-      );
+    // 拆分批次以避免极少见的「文件 a 与目录 a/b 同在」路径冲突；绝大多数情况只有 1 个批次
+    const batches: Array<{
+      readonly usedPaths: Set<string>;
+      readonly items: MaterializedFile[];
+    }> = [];
+    for (const file of allFiles) {
+      let targetBatch = batches.find((b) => !hasPathConflict(b.usedPaths, file.safeRel));
+      if (targetBatch === undefined) {
+        targetBatch = { usedPaths: new Set<string>(), items: [] };
+        batches.push(targetBatch);
+      }
+      targetBatch.usedPaths.add(file.safeRel);
+      targetBatch.items.push(file);
     }
 
-    const results = await Promise.all(tasks);
     const findings: string[] = [];
     const seen = new Set<string>();
 
-    for (const { source, outcome } of results) {
-      if (outcome.kind === "clean") continue;
-      if (outcome.kind === "missing_binary") return { kind: "missing_binary" };
-      if (outcome.kind === "error") {
-        return { kind: "error", message: `${source}扫描失败（${outcome.message}）` };
+    for (const [batchIdx, batch] of batches.entries()) {
+      const batchDir = join(scanRoot, `b${String(batchIdx)}`);
+      await mkdir(batchDir, { recursive: true });
+      const fileMap = new Map<
+        string,
+        { readonly locationPrefix: string; readonly locate: (line: number | undefined) => string }
+      >();
+
+      for (const item of batch.items) {
+        const targetPath = resolve(batchDir, item.safeRel);
+        if (!targetPath.startsWith(`${batchDir}${sep}`)) {
+          return { kind: "error", message: `非法扫描路径：${item.safeRel}` };
+        }
+        const payload = buildScanPayload(item.lines);
+        await mkdir(dirname(targetPath), { recursive: true });
+        await writeFile(targetPath, payload.buffer);
+        fileMap.set(item.safeRel, {
+          locationPrefix: item.locationPrefix,
+          locate: payload.locate,
+        });
       }
-      for (const f of outcome.findings) {
-        const desc =
-          f.Description !== undefined && f.Description.trim().length > 0
-            ? `（${f.Description.trim()}）`
-            : "";
-        const mapped = f.File !== undefined ? fileMap.get(resolve(f.File)) : undefined;
-        const loc =
-          mapped !== undefined
-            ? f.StartLine !== undefined && f.StartLine > 0
-              ? mapped.locate(f.StartLine)
-              : `${mapped.locationPrefix}（路径命中）`
-            : "位置未知";
-        const line = `- [${source}] 规则 ${f.RuleID}${desc}，位置：${loc}（匹配内容已打码）`;
-        if (!seen.has(line)) {
-          seen.add(line);
-          findings.push(line);
+
+      const tasks: Array<
+        Promise<{ readonly source: string; readonly outcome: GitleaksScanOutcome }>
+      > = [
+        spawnGitleaksProcess({
+          subcommand: "dir",
+          targetDir: batchDir,
+          mode: "default",
+          env: params.env,
+          gitleaksBin: params.gitleaksBin,
+          ...(params.defaultConfigPath !== undefined
+            ? { configPath: params.defaultConfigPath }
+            : {}),
+          ...(params.timeoutMs !== undefined ? { timeoutMs: params.timeoutMs } : {}),
+        }).then((outcome) => ({ source: "默认密钥规则", outcome })),
+      ];
+
+      if (params.privateConfigPath !== undefined) {
+        tasks.push(
+          spawnGitleaksProcess({
+            subcommand: "dir",
+            targetDir: batchDir,
+            mode: "private",
+            configPath: params.privateConfigPath,
+            env: params.env,
+            gitleaksBin: params.gitleaksBin,
+            ...(params.timeoutMs !== undefined ? { timeoutMs: params.timeoutMs } : {}),
+          }).then((outcome) => ({ source: "本机私人词规则", outcome })),
+        );
+      }
+
+      const results = await Promise.all(tasks);
+      for (const { source, outcome } of results) {
+        if (outcome.kind === "clean") continue;
+        if (outcome.kind === "missing_binary") return { kind: "missing_binary" };
+        if (outcome.kind === "error") {
+          return { kind: "error", message: `${source}扫描失败（${outcome.message}）` };
+        }
+        for (const f of outcome.findings) {
+          const desc =
+            f.Description !== undefined && f.Description.trim().length > 0
+              ? `（${f.Description.trim()}）`
+              : "";
+          const normFile =
+            f.File !== undefined ? f.File.replace(/^\.\//, "") : undefined;
+          const mapped = normFile !== undefined ? fileMap.get(normFile) : undefined;
+          const loc =
+            mapped !== undefined
+              ? f.StartLine !== undefined && f.StartLine > 0
+                ? mapped.locate(f.StartLine)
+                : `${mapped.locationPrefix}（路径命中）`
+              : "位置未知";
+          const line = `- [${source}] 规则 ${f.RuleID}${desc}，位置：${loc}（匹配内容已打码）`;
+          if (!seen.has(line)) {
+            seen.add(line);
+            findings.push(line);
+          }
         }
       }
     }

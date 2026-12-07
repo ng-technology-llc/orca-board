@@ -902,4 +902,76 @@ describe(".githooks 与 .github/workflows/secrets.yml 端到端防绕过测试�
     },
     E2E_TIMEOUT_MS,
   );
+
+  it(
+    "复现并拦截 PR #43 复查 3 处问题：跨行规则不被插行拉断、^ 锚定路径规则生效、TMPDIR 含 node_modules 不跳过（#51 复查）",
+    async () => {
+      const fakeToken = buildFakeGitHubToken();
+      const fakeBearer = ["mySuper", "SecretToken", "1234567890", "abcd"].join("");
+      const runPreCommit = (env: Record<string, string | undefined> = baseEnv) =>
+        spawnCommand({
+          bin: PRE_COMMIT_HOOK,
+          args: [],
+          cwd: repoDir,
+          env,
+        });
+
+      // 1. 跨行规则（curl-auth-header 限 5 行）不应因规整副本插在原文中间拉长行距而漏检
+      const curlScript = [
+        "curl https://example.com \\",
+        "  -X POST \\",
+        '  -H "Accept: application/json" \\',
+        '  -H "User-Agent: test" \\',
+        `  -H "Authorization: Bearer ${fakeBearer}"`,
+        "",
+      ].join("\n");
+      await writeFile(join(repoDir, "req.sh"), curlScript, "utf8");
+      await git(["add", "req.sh"]);
+      const resMultiLine = await runPreCommit();
+      expect(resMultiLine.code, "5 行 curl-auth-header 应被拦").not.toBe(0);
+      expect(resMultiLine.stderr).toContain("curl-auth-header");
+      expect(resMultiLine.stderr).not.toContain(fakeBearer);
+      await git(["reset", "-q", "HEAD", "--", "req.sh"]);
+      await rm(join(repoDir, "req.sh"));
+
+      // 2. 以 ^ 开头的路径规则（^config/secret\.txt$）必须对得上仓库相对路径
+      const anchoredPriv = join(tempDir, "anchored-priv.toml");
+      await writeFile(
+        anchoredPriv,
+        `[[rules]]\nid = "anchored-secret-path"\npath = '''^config/secret\\.txt$'''\n`,
+        "utf8",
+      );
+      await mkdir(join(repoDir, "config"), { recursive: true });
+      await writeFile(join(repoDir, "config", "secret.txt"), "干净内容\n", "utf8");
+      await git(["add", "config/secret.txt"]);
+      const resAnchored = await runPreCommit({
+        ...baseEnv,
+        ORCA_BOARD_PRIVATE_GITLEAKS: anchoredPriv,
+      });
+      expect(resAnchored.code, "^ 锚定路径规则应命中 config/secret.txt").not.toBe(0);
+      expect(resAnchored.stderr).toContain("anchored-secret-path");
+      await git(["reset", "-q", "HEAD", "--", "config/secret.txt"]);
+      await rm(join(repoDir, "config"), { recursive: true, force: true });
+
+      // 3. TMPDIR 路径含 gitleaks 默认放行片段（如 node_modules）时，不得让整批文件被跳过
+      const nmTmpDir = join(tempDir, "node_modules", "tmp");
+      await mkdir(nmTmpDir, { recursive: true });
+      await writeFile(join(repoDir, "s.txt"), `token=${fakeToken}\n`, "utf8");
+      await git(["add", "s.txt"]);
+      const resNmTmp = await runPreCommit({
+        ...baseEnv,
+        TMPDIR: nmTmpDir,
+      });
+      expect(resNmTmp.code, "TMPDIR 含 node_modules 时仍应拦下假密钥").not.toBe(0);
+      expect(resNmTmp.stderr).toContain("github-pat");
+
+      // 4. 即使同一次暂存里同时加入 .gitleaksignore 试图放行 s.txt，仍必须拦下
+      await writeFile(join(repoDir, ".gitleaksignore"), "s.txt:github-pat:1\n", "utf8");
+      await git(["add", ".gitleaksignore"]);
+      const resStagedIgnore = await runPreCommit();
+      expect(resStagedIgnore.code, "同提交里暂存 .gitleaksignore 不得放行 s.txt").not.toBe(0);
+      expect(resStagedIgnore.stderr).toContain("github-pat");
+    },
+    E2E_TIMEOUT_MS,
+  );
 });

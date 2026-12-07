@@ -713,6 +713,25 @@ describe("真实 gitleaks 端到端防泄露检查（使用假密钥与临时假
       expect(ignoreRes.code).toBe(1);
       expect(ignoreRes.stderr).toContain("github-pat");
       expect(ignoreRes.stderr).not.toContain(fakeToken);
+
+      // 多行跨行规则（如 curl-auth-header 限 5 行）不得因标点规整插入行而拉长行距漏检（#51 复查第 1 条）
+      const fakeBearer = ["mySuper", "SecretToken", "1234567890", "abcd"].join("");
+      const multiLineCurl = [
+        "curl https://example.com \\",
+        "  -X POST \\",
+        '  -H "Accept: application/json" \\',
+        '  -H "User-Agent: test" \\',
+        `  -H "Authorization: Bearer ${fakeBearer}"`,
+      ].join("\n");
+      const curlRes = await checkGhInvocation(
+        ["issue", "comment", "1", "--body", multiLineCurl],
+        deps,
+      );
+      expect(curlRes.action, "5 行 curl-auth-header 不应因规整插行漏检").toBe("deny");
+      if (curlRes.action === "deny") {
+        expect(curlRes.reason).toContain("curl-auth-header");
+        expect(curlRes.reason).not.toContain(fakeBearer);
+      }
     },
     E2E_TIMEOUT_MS,
   );
