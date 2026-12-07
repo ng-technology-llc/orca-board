@@ -20,6 +20,7 @@ import {
   type BusinessTriggerParams,
   type SyncStepContext,
 } from "./hub-processor-state.ts";
+import { transitionRolePhaseInTx } from "./hub-role-state.ts";
 import type { HubEntityState, HubTransitionRule } from "./hub-types.ts";
 import { buildRoleSlotKey, buildRuleScopeKey, buildWakeLockKey, matchHubRules } from "./hub-wake-rules.ts";
 
@@ -67,9 +68,9 @@ export function tripRoleSlotInTx(
   },
 ): StoredHubRole {
   const current = ensureRoleSlotInTx(ctx, params);
-  const updated = ctx.hubStore.upsertRole({
-    ...current, desiredState: "stopped", activeHubTurn: false, trippedReason: params.reason,
-    trippedAt: current.trippedAt ?? ctx.nowIso, updatedAt: ctx.nowIso,
+  const updated = transitionRolePhaseInTx({
+    hubStore: ctx.hubStore, role: current, desiredState: "stopped", activeHubTurn: false,
+    trippedReason: params.reason, trippedAt: current.trippedAt ?? ctx.nowIso, nowIso: ctx.nowIso,
   });
   ctx.hubStore.cancelAlarmsForSlot(params.roleSlotKey, ctx.nowIso);
   ctx.hubStore.parkPendingInboxForSlot(params.roleSlotKey);

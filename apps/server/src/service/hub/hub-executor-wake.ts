@@ -10,7 +10,7 @@ import {
   type ActionOutcome,
 } from "./hub-executor-actions.ts";
 import { tripRoleSlotInTx } from "./hub-processor-rules.ts";
-import { confirmWakeDeliveredInTx } from "./hub-processor-state.ts";
+import { confirmWakeDeliveredInTx } from "./hub-role-state.ts";
 import type { HubTestSabotage } from "./hub-service-types.ts";
 import type {
   HubAgentRuntimeSnapshot,
@@ -232,7 +232,7 @@ export async function executeInFlightWakeConfirm(
 ): Promise<ActionOutcome> {
   const role = ctx.hubStore.getRole(params.roleSlotKey);
   if (role === null) return { ok: false, reason: "missing_role" };
-  const { checkAgentId, agentChanged, staleTarget } = inspectInFlightTarget(ctx, role, params.targetAgentId);
+  const { checkAgentId, staleTarget } = inspectInFlightTarget(ctx, role, params.targetAgentId);
 
   if (!staleTarget && isRetryBlocked(role, ctx.maxRetries, ctx.now().getTime())) {
     return { ok: false, reason: "backoff" };
@@ -248,7 +248,7 @@ export async function executeInFlightWakeConfirm(
       return { ok: true };
     }
     if (!params.isSent || staleTarget || role.actionRetryCount + 1 >= ctx.maxRetries) {
-      rollbackSentWake(ctx, role, params.wakeId, agentChanged);
+      rollbackSentWake(ctx, role, params.wakeId, staleTarget);
       return { ok: false, reason: staleTarget ? "reverted_stale_target" : "reverted_unconfirmed" };
     }
   } catch (err: unknown) {

@@ -12,11 +12,8 @@ import {
   BreakerResetPayloadSchema,
   runSabotagedEventTxIfMatched,
 } from "./hub-processor-sabotage.ts";
-import {
-  appendManagedRoleLostEventInTx,
-  defaultResetScopesForRole,
-  restoreHaltedEntitiesAfterResetInTx,
-} from "./hub-processor-state.ts";
+import { restoreHaltedEntitiesAfterResetInTx } from "./hub-processor-state.ts";
+import { appendManagedRoleLostEventInTx, defaultResetScopesForRole, transitionRolePhaseInTx } from "./hub-role-state.ts";
 import type { HubTestSabotage } from "./hub-service-types.ts";
 import type { HubLimitsConfig, HubTransitionRule } from "./hub-types.ts";
 import { isRegisteredHubTriggerEvent } from "./hub-wake-rules.ts";
@@ -24,30 +21,17 @@ import { processUnprocessedWatermarksSync } from "./hub-watermark-processor.ts";
 
 const RoleLostPayloadSchema = z.object({ roleSlotKey: z.string().min(1) });
 
-function fireStuckAlarmInTx(
-  ctx: SyncStepContext,
-  event: StoredHubEvent,
-  alarm: StoredHubAlarm,
-  checkedAt: string,
-): void {
+function fireStuckAlarmInTx(ctx: SyncStepContext, event: StoredHubEvent, alarm: StoredHubAlarm, checkedAt: string): void {
   const fired = ctx.hubStore.updateAlarmStateCas({
     alarmKey: alarm.alarmKey, expectedGeneration: alarm.generation,
     nextState: "fired", firedAt: checkedAt, nowIso: ctx.nowIso,
   });
   if (fired === null) return;
   applyBusinessTriggerInTx(ctx, {
-    layer: event.layer,
-    triggerEvent: "alarm_fact_check_stuck",
-    projectId: alarm.projectId,
-    workGroupId: alarm.workGroupId,
-    issueNumber: alarm.issueNumber,
+    layer: event.layer, triggerEvent: "alarm_fact_check_stuck", projectId: alarm.projectId,
+    workGroupId: alarm.workGroupId, issueNumber: alarm.issueNumber,
     subjectKey: `${alarm.alarmKey}:${alarm.dueAt}`,
-    payload: {
-      alarmKey: alarm.alarmKey,
-      stuckRoleSlotKey: alarm.roleSlotKey,
-      checkedAt,
-      verdict: "suspected_stuck",
-    },
+    payload: { alarmKey: alarm.alarmKey, stuckRoleSlotKey: alarm.roleSlotKey, checkedAt, verdict: "suspected_stuck" },
   });
 }
 
@@ -83,8 +67,9 @@ function handleAlarmFactResultInTx(ctx: SyncStepContext, event: StoredHubEvent):
     });
     const role = ctx.hubStore.getRole(alarm.roleSlotKey);
     if (role !== null) {
-      const lostRole = ctx.hubStore.upsertRole({
-        ...role, confirmedState: "lost", activeHubTurn: false, updatedAt: ctx.nowIso,
+      const lostRole = transitionRolePhaseInTx({
+        hubStore: ctx.hubStore, role, confirmedState: role.desiredState === "running" ? "lost" : "stopped",
+        activeHubTurn: false, nowIso: ctx.nowIso,
       });
       if (lostRole.desiredState === "running") {
         appendManagedRoleLostEventInTx({
@@ -126,8 +111,9 @@ function handleRoleLostInTx(ctx: SyncStepContext, event: StoredHubEvent): void {
   const parsed = RoleLostPayloadSchema.parse(event.payload);
   const role = ctx.hubStore.getRole(parsed.roleSlotKey);
   if (role !== null) {
-    ctx.hubStore.upsertRole({
-      ...role, confirmedState: "lost", activeHubTurn: false, updatedAt: ctx.nowIso,
+    transitionRolePhaseInTx({
+      hubStore: ctx.hubStore, role, confirmedState: role.desiredState === "running" ? "lost" : "stopped",
+      activeHubTurn: false, nowIso: ctx.nowIso,
     });
   }
   ctx.hubStore.cancelAlarmsForSlot(parsed.roleSlotKey, ctx.nowIso);
@@ -150,7 +136,7 @@ function handleWorkGroupDisbandedInTx(ctx: SyncStepContext, event: StoredHubEven
   const deadAgentIds: AgentId[] = [];
   for (const role of ctx.hubStore.listRoles()) {
     if (role.workGroupId !== event.workGroupId) continue;
-    ctx.hubStore.upsertRole({ ...role, desiredState: "stopped", activeHubTurn: false, updatedAt: ctx.nowIso });
+    transitionRolePhaseInTx({ hubStore: ctx.hubStore, role, desiredState: "stopped", activeHubTurn: false, nowIso: ctx.nowIso });
     ctx.hubStore.cancelAlarmsForSlot(role.roleSlotKey, ctx.nowIso);
     if (role.agentId !== null) deadAgentIds.push(role.agentId);
   }

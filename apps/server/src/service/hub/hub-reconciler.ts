@@ -3,7 +3,7 @@ import type { ServerLogger } from "../../adapters/logger.ts";
 import type { HubRuleLayer, HubStoragePort, StoredHubRole } from "../../adapters/sqlite-hub-types.ts";
 import { isSimulatedKillError, withTimeout } from "./hub-executor-actions.ts";
 import type { SyncStepContext } from "./hub-processor-rules.ts";
-import { appendManagedRoleLostEventInTx, confirmWakeDeliveredInTx } from "./hub-processor-state.ts";
+import { appendManagedRoleLostEventInTx, confirmWakeDeliveredInTx, transitionRolePhaseInTx } from "./hub-role-state.ts";
 import type {
   HubExternalSnapshotPort,
   HubGitHubWorkItemSnapshot,
@@ -68,7 +68,7 @@ async function settleSingleWakeGroup(params: {
     if (!params.isSent || staleTarget) {
       return params.hubStore.rollbackDispatchingWake({
         roleSlotKey: params.roleSlotKey, wakeId: params.wakeId, nowIso, nextRetryAt: null,
-        includeSent: true, resetRetries: agentChanged,
+        includeSent: true, resetRetries: staleTarget,
       });
     }
     return 0;
@@ -167,10 +167,14 @@ function recordLostRoleInTx(
   nowIso: string,
 ): void {
   if (role.desiredState !== "running") {
-    hubStore.upsertRole({ ...role, confirmedState: "stopped", activeHubTurn: false, updatedAt: nowIso });
+    transitionRolePhaseInTx({
+      hubStore, role, confirmedState: "stopped", activeHubTurn: false, forceResetRetries: true, nowIso,
+    });
     return;
   }
-  const lost = hubStore.upsertRole({ ...role, confirmedState: "lost", activeHubTurn: false, updatedAt: nowIso });
+  const lost = transitionRolePhaseInTx({
+    hubStore, role, confirmedState: "lost", activeHubTurn: false, forceResetRetries: true, nowIso,
+  });
   hubStore.cancelAlarmsForSlot(role.roleSlotKey, nowIso);
   appendManagedRoleLostEventInTx({
     hubStore, role: lost, dedupKey: `snap:${String(snapshotSeq)}`, nowIso,
@@ -202,16 +206,12 @@ function reconcileRolesAgainstTerminalsInTx(
       continue;
     }
     const needsHealthyReset =
-      (role.desiredState === "running" && role.confirmedState !== "running") ||
+      role.confirmedState !== "running" ||
       role.actionRetryCount > 0 ||
       role.nextActionRetryAt !== null;
     const current = needsHealthyReset
-      ? ctx.hubStore.upsertRole({
-          ...role,
-          confirmedState: role.desiredState === "running" ? "running" : role.confirmedState,
-          actionRetryCount: 0,
-          nextActionRetryAt: null,
-          updatedAt: ctx.nowIso,
+      ? transitionRolePhaseInTx({
+          hubStore: ctx.hubStore, role, confirmedState: "running", forceResetRetries: true, nowIso: ctx.nowIso,
         })
       : role;
     const afterTurn = applyTurnAdvanceInTx(ctx, current, snap.turn, snap.statusChangedAtMs, false);
