@@ -1,0 +1,82 @@
+export const ALLOWED_ROOT_DIRS: ReadonlySet<string> = new Set([
+  ".githooks",
+  ".github",
+  "apps",
+  "docs",
+  "packages",
+  "tools",
+]);
+
+export const ALLOWED_ROOT_FILES: ReadonlySet<string> = new Set([
+  ".dependency-cruiser.mjs",
+  ".gitignore",
+  ".gitleaks.toml",
+  ".node-version",
+  "AGENTS.md",
+  "CLAUDE.md",
+  "GLOSSARY.md",
+  "README.md",
+  "README.zh-CN.md",
+  "eslint.config.ts",
+  "package.json",
+  "pnpm-lock.yaml",
+  "pnpm-workspace.yaml",
+  "tsconfig.base.json",
+  "tsconfig.json",
+  "vitest.config.ts",
+]);
+
+export const ALLOWED_APPS: ReadonlySet<string> = new Set([
+  "board",
+  "cli",
+  "server",
+]);
+
+export const ALLOWED_PACKAGES: ReadonlySet<string> = new Set([
+  "charters",
+  "contract",
+  "i18n",
+]);
+
+export const WORKSPACE_PACKAGES: readonly string[] = [
+  "apps/board",
+  "apps/cli",
+  "apps/server",
+  "packages/charters",
+  "packages/contract",
+  "packages/i18n",
+];
+
+export function suggestDestinationForRootFile(fileName: string): string {
+  if (ALLOWED_ROOT_DIRS.has(fileName)) {
+    return `根目录 "${fileName}" 已登记为目录而非文件；请删除该文件并把内容放进 ${fileName}/ 目录内对应位置（见 docs/adr/0012-code-standards-layout-docs.md）。`;
+  }
+  if (/\.(?:ts|tsx|js|jsx|mjs|cjs)$/u.test(fileName)) {
+    return "根目录不放未登记源码或脚本：可运行代码请放到 apps/server、apps/board 或 apps/cli，共用模块请放到 packages/contract、packages/i18n 或 packages/charters，仓库检查脚本请放到 tools/（见 docs/adr/0012-code-standards-layout-docs.md）。";
+  }
+  if (/\.md$/iu.test(fileName)) {
+    return "根目录只放已登记的说明文件（AGENTS.md、CLAUDE.md、GLOSSARY.md、README.md、README.zh-CN.md）；其他文档请移到 docs/（ADR 放 docs/adr/，对外指南放 docs/guide/，调研放 docs/research/）。";
+  }
+  if (/\.sh$/iu.test(fileName)) {
+    return "根目录不放 shell 脚本；仓库自用检查或维护脚本请移到 tools/。";
+  }
+  return "根目录只允许放置已登记的目录和配置文件；请移到 apps/、packages/、tools/ 或 docs/，确属仓库必需的根配置时请在 tools/check-layout.ts 登记（见 docs/adr/0012-code-standards-layout-docs.md）。";
+}
+
+export function suggestDestinationForRootDir(
+  dirName: string,
+  fileCount: number,
+  samplePath: string,
+): string {
+  const countDesc = `（含 ${String(fileCount)} 个文件，例如 ${samplePath}）`;
+  if (ALLOWED_ROOT_FILES.has(dirName)) {
+    return `根目录 "${dirName}" 已登记为文件而非目录${countDesc}；请删掉该目录并把内容移回对应位置。`;
+  }
+  if (dirName === "src") {
+    return `根目录不再保留 src/${countDesc}；请把可运行程序移到 apps/server、apps/board 或 apps/cli，共用模块移到 packages/contract、packages/i18n 或 packages/charters（见 docs/adr/0012-code-standards-layout-docs.md）。`;
+  }
+  if (dirName === "scripts") {
+    return `根目录不使用 scripts/${countDesc}；仓库自用的检查和维护脚本请移到 tools/。`;
+  }
+  return `根目录未登记目录 "${dirName}/"${countDesc}；可运行程序放 apps/，共用包放 packages/，仓库检查放 tools/，文档放 docs/（见 docs/adr/0012-code-standards-layout-docs.md）。`;
+}

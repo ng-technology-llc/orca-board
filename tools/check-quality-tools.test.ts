@@ -1,0 +1,188 @@
+import { execFile } from "node:child_process";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, expect, it } from "vitest";
+import {
+  REPO_ROOT,
+  createSyntaxOnlyRepoEslint,
+  lintRepoSnippetSyntaxOnly,
+} from "./eslint-test-helpers.ts";
+
+const BIN_DIR = join(REPO_ROOT, "node_modules", ".bin");
+const syntaxEslint = createSyntaxOnlyRepoEslint();
+const tempDirs: string[] = [];
+
+interface ExecResult {
+  readonly exitCode: number;
+  readonly stdout: string;
+  readonly stderr: string;
+}
+
+function runBin(
+  binName: string,
+  args: readonly string[],
+  cwd: string,
+): Promise<ExecResult> {
+  return new Promise<ExecResult>((resolvePromise, rejectPromise) => {
+    execFile(
+      join(BIN_DIR, binName),
+      args,
+      { cwd, encoding: "utf8", maxBuffer: 16 * 1024 * 1024 },
+      (error, stdout, stderr) => {
+        if (error === null) {
+          resolvePromise({ exitCode: 0, stdout, stderr });
+          return;
+        }
+        const code = typeof error.code === "number" ? error.code : 1;
+        if (typeof error.code === "string") {
+          rejectPromise(new Error(error.message, { cause: error }));
+          return;
+        }
+        resolvePromise({ exitCode: code, stdout, stderr });
+      },
+    );
+  });
+}
+
+async function createTempDir(prefix: string): Promise<string> {
+  const dir = await mkdtemp(join(tmpdir(), prefix));
+  tempDirs.push(dir);
+  return dir;
+}
+
+afterEach(async () => {
+  while (tempDirs.length > 0) {
+    const dir = tempDirs.pop();
+    if (dir !== undefined) {
+      await rm(dir, { recursive: true, force: true });
+    }
+  }
+});
+
+it("vitest.config.ts 锁死 retry: 0 与 allowOnly: false，且非零 retry 会被 ESLint 拦下", async () => {
+  const configText = await readFile(join(REPO_ROOT, "vitest.config.ts"), "utf8");
+  expect(configText).toMatch(/\bretry:\s*0\b/u);
+  expect(configText).toMatch(/\ballowOnly:\s*false\b/u);
+  expect(configText).toMatch(/\bprovider:\s*"v8"/u);
+
+  const badConfig = configText.replace(/\bretry:\s*0\b/u, "retry: 2");
+  const rules = await lintRepoSnippetSyntaxOnly(
+    syntaxEslint,
+    badConfig,
+    "vitest.config.ts",
+  );
+  expect(rules).toContain("orca/no-test-retry");
+});
+
+it("复现调研坑 2：v8 ignore 注释能绕过覆盖率门槛，但会被本仓 ESLint 规则拦下", async () => {
+  const dir = await createTempDir("orca-cov-pitfall-");
+  const targetCode = [
+    "export function pick(flag: boolean): number {",
+    "  /* v8 ignore if -- @preserve */",
+    "  if (flag) {",
+    "    return 1;",
+    "  }",
+    "  return 2;",
+    "}",
+    "",
+  ].join("\n");
+  await writeFile(join(dir, "sample.ts"), targetCode, "utf8");
+  await writeFile(
+    join(dir, "sample.test.ts"),
+    'import { expect, it } from "vitest";\nimport { pick } from "./sample.ts";\nit("half", () => { expect(pick(false)).toBe(2); });\n',
+    "utf8",
+  );
+  await writeFile(
+    join(dir, "vitest.config.ts"),
+    [
+      'import { defineConfig } from "vitest/config";',
+      "export default defineConfig({",
+      "  test: {",
+      '    include: ["sample.test.ts"],',
+      "    coverage: {",
+      '      provider: "v8",',
+      '      include: ["sample.ts"],',
+      "      thresholds: { branches: 100, lines: 100 },",
+      "    },",
+      "  },",
+      "});",
+      "",
+    ].join("\n"),
+    "utf8",
+  );
+
+  const covResult = await runBin(
+    "vitest",
+    ["run", "--config", join(dir, "vitest.config.ts"), "--coverage"],
+    dir,
+  );
+  expect(covResult.exitCode).toBe(0);
+
+  const ruleIds = await lintRepoSnippetSyntaxOnly(
+    syntaxEslint,
+    targetCode,
+    "packages/contract/src/index.ts",
+  );
+  expect(ruleIds).toContain("orca/no-coverage-ignore-comment");
+});
+
+it("jscpd：最小样例存在复制粘贴时失败，消除重复后通过", async () => {
+  const dir = await createTempDir("orca-jscpd-");
+  const duplicatedBlock = [
+    "export function compute(items: readonly number[]): number {",
+    "  let acc = 0;",
+    "  for (const item of items) {",
+    "    if (item > 10) {",
+    "      acc += item * 2;",
+    "    } else if (item > 0) {",
+    "      acc += item + 1;",
+    "    } else {",
+    "      acc -= 1;",
+    "    }",
+    "  }",
+    "  return acc;",
+    "}",
+    "",
+  ].join("\n");
+  await writeFile(join(dir, "a.ts"), duplicatedBlock, "utf8");
+  await writeFile(join(dir, "b.ts"), duplicatedBlock, "utf8");
+
+  const configPath = join(REPO_ROOT, "tools", "jscpd.json");
+  const bad = await runBin("jscpd", ["--config", configPath, dir], REPO_ROOT);
+  expect(bad.exitCode).not.toBe(0);
+
+  await writeFile(join(dir, "b.ts"), "export const uniqueFlag = true;\n", "utf8");
+  const good = await runBin("jscpd", ["--config", configPath, dir], REPO_ROOT);
+  expect(good.exitCode).toBe(0);
+});
+
+it("knip：最小样例存在死文件与未用导出时失败，清理后通过", async () => {
+  const dir = await createTempDir("orca-knip-");
+  await writeFile(
+    join(dir, "package.json"),
+    JSON.stringify({ name: "knip-sample", type: "module", main: "./entry.ts" }),
+    "utf8",
+  );
+  await writeFile(
+    join(dir, "entry.ts"),
+    'import { used } from "./helper.ts";\nexport const out = used();\n',
+    "utf8",
+  );
+  await writeFile(
+    join(dir, "helper.ts"),
+    "export function used(): number { return 1; }\nexport function unused(): number { return 2; }\n",
+    "utf8",
+  );
+  await writeFile(join(dir, "dead.ts"), "export const ghost = 42;\n", "utf8");
+
+  const bad = await runBin("knip", [], dir);
+  expect(bad.exitCode).not.toBe(0);
+  expect(bad.stdout).toContain("dead.ts");
+  expect(bad.stdout).toContain("unused");
+
+  await rm(join(dir, "dead.ts"));
+  await writeFile(join(dir, "helper.ts"), "export function used(): number { return 1; }\n", "utf8");
+  const good = await runBin("knip", [], dir);
+  expect(good.exitCode).toBe(0);
+});

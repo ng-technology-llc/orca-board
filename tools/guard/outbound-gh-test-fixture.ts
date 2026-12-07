@@ -1,0 +1,89 @@
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import {
+  checkGhInvocation,
+  createDefaultDeps,
+  type GuardDeps,
+} from "../check-outbound-github.ts";
+import {
+  buildFakePrivateConfigToml,
+  createIsolatedToolBin,
+} from "../guard-test-helpers.ts";
+
+export const OUTBOUND_GH_SCRIPT = resolve(import.meta.dirname, "..", "check-outbound-github.ts");
+export const E2E_TIMEOUT_MS = 30_000;
+
+export function requireDeniedReason(
+  decision: Awaited<ReturnType<typeof checkGhInvocation>>,
+  message?: string,
+): string {
+  if (decision.action !== "deny") {
+    throw new Error(message ?? `预期 decision.action 为 deny，实际为 ${decision.action}`);
+  }
+  return decision.reason;
+}
+
+export interface OutboundGhFixture {
+  readonly tempDir: string;
+  readonly fakeHomeDir: string;
+  readonly fakePrivateConfigPath: string;
+  readonly toolBinDir: string;
+  readonly createTestDeps: (overrides?: {
+    readonly privateConfigPath?: string | null;
+    readonly gitleaksBin?: string;
+    readonly stdinText?: string;
+    readonly cwd?: string;
+  }) => GuardDeps;
+  readonly cleanup: () => Promise<void>;
+}
+
+export async function createOutboundGhFixture(): Promise<OutboundGhFixture> {
+  const tempDir = await mkdtemp(join(tmpdir(), "orca-outbound-e2e-"));
+  const fakeHomeDir = join(tempDir, "fake-home");
+  const fakePrivateConfigPath = join(tempDir, "fake-gitleaks-private.toml");
+  await writeFile(fakePrivateConfigPath, buildFakePrivateConfigToml(), "utf8");
+  const tools = await createIsolatedToolBin({
+    dir: join(tempDir, "tool-bin"),
+    hostEnv: process.env,
+    includeGitleaks: true,
+  });
+  const toolBinDir = tools.binDir;
+
+  const createTestDeps: OutboundGhFixture["createTestDeps"] = (overrides) => {
+    const env: Record<string, string | undefined> = {
+      PATH: toolBinDir,
+      HOME: fakeHomeDir,
+    };
+    if (overrides?.privateConfigPath !== null) {
+      env["ORCA_BOARD_PRIVATE_GITLEAKS"] =
+        overrides?.privateConfigPath ?? fakePrivateConfigPath;
+    }
+    const base = createDefaultDeps({
+      env,
+      homeDir: fakeHomeDir,
+      cwd: overrides?.cwd ?? tempDir,
+      stdinIsTTY: overrides?.stdinText === undefined,
+      ...(overrides?.gitleaksBin !== undefined
+        ? { gitleaksBin: overrides.gitleaksBin }
+        : {}),
+    });
+    if (overrides?.stdinText === undefined) {
+      return base;
+    }
+    const stdinBuf = Buffer.from(overrides.stdinText, "utf8");
+    return {
+      ...base,
+      readStdinBytes: () => Promise.resolve(stdinBuf),
+    };
+  };
+
+  return {
+    tempDir,
+    fakeHomeDir,
+    fakePrivateConfigPath,
+    toolBinDir,
+    createTestDeps,
+    cleanup: () => rm(tempDir, { recursive: true, force: true }),
+  };
+}

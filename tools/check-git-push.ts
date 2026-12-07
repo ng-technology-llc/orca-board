@@ -1,11 +1,15 @@
 import { spawn } from "node:child_process";
-import { realpathSync } from "node:fs";
 import { realpath } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { runCliIfMain } from "./check-shared.ts";
 import {
-  ArgvSchema,
+  analyzeGitArgs,
+  stripInjectedHooksPathParam,
+  type GitCommandPlan,
+} from "./guard/git-push-args.ts";
+import {
   checkPrivateConfigReadable,
   DEFAULT_GIT_GITLEAKS_TIMEOUT_MS,
   extractPrePushFiles,
@@ -13,10 +17,9 @@ import {
   formatUnknownError,
   hasExecutableCommand,
   isExecutableFile,
-  isZeroSha,
+  isIgnorableFsProbeError,
   MAX_WRAPPER_DEPTH,
   parsePrePushUpdates,
-  PrePushUpdateSchema,
   readStreamToBuffer,
   redactHomePrefix,
   resolvePrivateConfigPath,
@@ -25,7 +28,13 @@ import {
   type PrePushUpdate,
 } from "./guard-shared.ts";
 
-export { isZeroSha, parsePrePushUpdates, PrePushUpdateSchema, type PrePushUpdate };
+export {
+  analyzeGitArgs,
+  parsePrePushUpdates,
+  stripInjectedHooksPathParam,
+  type GitCommandPlan,
+  type PrePushUpdate,
+};
 
 const SELF_SCRIPT_PATH = fileURLToPath(import.meta.url);
 const SELF_SCRIPT_DIR = dirname(SELF_SCRIPT_PATH);
@@ -33,43 +42,6 @@ const SHIM_SCRIPT_PATH = join(SELF_SCRIPT_DIR, "git-push-shim.sh");
 const HOOKS_DIR_PATH = join(SELF_SCRIPT_DIR, "git-push-hooks");
 const HOOK_SCRIPT_PATH = join(HOOKS_DIR_PATH, "pre-push");
 const INTERNAL_HOOK_FLAG = "--orca-pre-push-hook";
-
-const GIT_GLOBAL_VALUE_FLAGS = new Set([
-  "-C",
-  "-c",
-  "--git-dir",
-  "--work-tree",
-  "--namespace",
-  "--super-prefix",
-  "--config-env",
-]);
-
-const GIT_GLOBAL_EXIT_FLAGS = new Set([
-  "-v",
-  "--version",
-  "-h",
-  "--help",
-  "--html-path",
-  "--man-path",
-  "--info-path",
-  "--exec-path",
-]);
-
-const GIT_PUSH_VALUE_FLAGS = new Set([
-  "-o",
-  "--push-option",
-  "--repo",
-  "--receive-pack",
-  "--exec",
-]);
-export type GitCommandPlan =
-  | { readonly kind: "passthrough" }
-  | {
-      readonly kind: "push";
-      readonly globalArgs: readonly string[];
-      readonly sanitizedPushArgs: readonly string[];
-      readonly skipRepoHook: boolean;
-    };
 
 export interface RunOptions {
   readonly env?: Readonly<Record<string, string | undefined>>;
@@ -80,108 +52,14 @@ export interface RunOptions {
   readonly writeStderr?: (text: string) => void;
 }
 
-/**
- * 解析 git 参数：识别是否为 push（排除 --help/-h），并处理 --no-verify 使其不绕过防泄露检查。
- */
-export function analyzeGitArgs(rawArgs: readonly string[]): GitCommandPlan {
-  const args = ArgvSchema.parse(rawArgs);
-  let subcommandIndex = -1;
-
-  for (let i = 0; i < args.length; ) {
-    const arg = args[i];
-    if (arg === undefined || arg === "--" || GIT_GLOBAL_EXIT_FLAGS.has(arg)) {
-      break;
-    }
-    if (GIT_GLOBAL_VALUE_FLAGS.has(arg)) {
-      i += 2;
-      continue;
-    }
-    if (arg.startsWith("-")) {
-      i += 1;
-      continue;
-    }
-    subcommandIndex = i;
-    break;
-  }
-
-  if (subcommandIndex === -1 || args[subcommandIndex] !== "push") {
-    return { kind: "passthrough" };
-  }
-
-  const pushArgs = args.slice(subcommandIndex + 1);
-  const sanitizedPushArgs: string[] = [];
-  let skipRepoHook = false;
-  let afterDoubleDash = false;
-
-  for (let i = 0; i < pushArgs.length; ) {
-    const arg = pushArgs[i];
-    if (arg === undefined) break;
-    if (!afterDoubleDash) {
-      if (arg === "--") {
-        afterDoubleDash = true;
-        sanitizedPushArgs.push(arg);
-        i += 1;
-        continue;
-      }
-      const isPushValueFlag =
-        GIT_PUSH_VALUE_FLAGS.has(arg) ||
-        (arg.startsWith("-") &&
-          !arg.startsWith("--") &&
-          arg.length > 2 &&
-          arg.endsWith("o") &&
-          /^[A-Za-z]+$/.test(arg.slice(1)));
-      if (isPushValueFlag) {
-        sanitizedPushArgs.push(arg);
-        const val = pushArgs[i + 1];
-        if (val !== undefined) {
-          sanitizedPushArgs.push(val);
-          i += 2;
-        } else {
-          i += 1;
-        }
-        continue;
-      }
-      if (arg === "-h" || arg === "--help") return { kind: "passthrough" };
-      if (arg === "--no-verify") {
-        skipRepoHook = true;
-        i += 1;
-        continue;
-      }
-      if (arg === "--verify") skipRepoHook = false;
-    }
-    sanitizedPushArgs.push(arg);
-    i += 1;
-  }
-
-  return {
-    kind: "push",
-    globalArgs: args.slice(0, subcommandIndex),
-    sanitizedPushArgs,
-    skipRepoHook,
-  };
+interface EnvContext {
+  readonly env: Readonly<Record<string, string | undefined>>;
+  readonly homeDir: string;
+  readonly cwd: string;
+  readonly gitleaksBin: string;
+  readonly writeStderr: (text: string) => void;
 }
 
-/**
- * 从 GIT_CONFIG_PARAMETERS 中移除为 push 临时注入的 core.hooksPath 项。
- */
-export function stripInjectedHooksPathParam(
-  rawParams: string | undefined,
-  injectedHooksDir: string,
-): string | undefined {
-  if (rawParams === undefined || rawParams.length === 0) return undefined;
-  const token = `'core.hooksPath'='${injectedHooksDir.replaceAll("'", "'\\''")}'`;
-  let cleaned = rawParams;
-  if (cleaned === token) cleaned = "";
-  else if (cleaned.endsWith(` ${token}`)) cleaned = cleaned.slice(0, -(token.length + 1));
-  else if (cleaned.startsWith(`${token} `)) cleaned = cleaned.slice(token.length + 1);
-  else cleaned = cleaned.replace(` ${token} `, " ");
-  const trimmed = cleaned.trim();
-  return trimmed.length > 0 ? trimmed : undefined;
-}
-
-/**
- * 查找真 git：优先 ORCA_BOARD_REAL_GIT，否则在 PATH 中跳过替身自身找下一个可执行 git。
- */
 export async function findRealGitBinary(params: {
   readonly env: Readonly<Record<string, string | undefined>>;
   readonly selfPaths?: readonly string[];
@@ -196,13 +74,7 @@ export async function findRealGitBinary(params: {
   });
 }
 
-function resolveEnvContext(options?: RunOptions): {
-  readonly env: Readonly<Record<string, string | undefined>>;
-  readonly homeDir: string;
-  readonly cwd: string;
-  readonly gitleaksBin: string;
-  readonly writeStderr: (text: string) => void;
-} {
+function resolveEnvContext(options?: RunOptions): EnvContext {
   const env = options?.env ?? process.env;
   const gitleaksFromEnv = env["ORCA_BOARD_GITLEAKS_BIN"]?.trim();
   return {
@@ -211,9 +83,7 @@ function resolveEnvContext(options?: RunOptions): {
     cwd: options?.cwd ?? process.cwd(),
     gitleaksBin:
       options?.gitleaksBin ??
-      (gitleaksFromEnv !== undefined && gitleaksFromEnv.length > 0
-        ? gitleaksFromEnv
-        : "gitleaks"),
+      (gitleaksFromEnv !== undefined && gitleaksFromEnv.length > 0 ? gitleaksFromEnv : "gitleaks"),
     writeStderr:
       options?.writeStderr ??
       ((text: string) => {
@@ -222,11 +92,7 @@ function resolveEnvContext(options?: RunOptions): {
   };
 }
 
-async function checkPrerequisites(ctx: {
-  readonly env: Readonly<Record<string, string | undefined>>;
-  readonly homeDir: string;
-  readonly gitleaksBin: string;
-}): Promise<
+async function checkPrerequisites(ctx: EnvContext): Promise<
   | { readonly ok: true; readonly privateConfigPath: string }
   | { readonly ok: false; readonly reason: string }
 > {
@@ -287,16 +153,13 @@ function spawnInherited(
     });
     if (stdinBytes !== undefined && child.stdin !== null) {
       child.stdin.on("error", () => {
-        // 子进程提前退出时忽略 EPIPE
+        // 子进程提前退出时跳过 EPIPE，由 close 事件返回退出码
       });
       child.stdin.end(stdinBytes);
     }
   });
 }
 
-/**
- * 替身完整入口：非 push 直接透传真 git；push 先验前置条件，再注入 pre-push 钩子并保留仓库原钩子。
- */
 export async function runGitWrapper(
   args: readonly string[],
   options?: RunOptions,
@@ -319,10 +182,7 @@ export async function runGitWrapper(
 
   const nextDepth = String(Number.isFinite(depth) ? depth + 1 : 1);
   if (plan.kind === "passthrough") {
-    return spawnInherited(realGit, args, ctx.cwd, {
-      ...ctx.env,
-      ORCA_BOARD_GIT_DEPTH: nextDepth,
-    });
+    return spawnInherited(realGit, args, ctx.cwd, { ...ctx.env, ORCA_BOARD_GIT_DEPTH: nextDepth });
   }
 
   const prereq = await checkPrerequisites(ctx);
@@ -343,8 +203,7 @@ export async function runGitWrapper(
     ctx.cwd,
     ctx.env,
   );
-  const origHookPath =
-    hookLookup.exitCode === 0 ? hookLookup.stdout.trim() : "";
+  const origHookPath = hookLookup.exitCode === 0 ? hookLookup.stdout.trim() : "";
 
   return spawnInherited(
     realGit,
@@ -363,10 +222,39 @@ export async function runGitWrapper(
   );
 }
 
-/**
- * 注入的 pre-push 钩子入口：按与 .githooks/pre-push 相同的提交范围扫两遍 gitleaks，通过后串联仓库原钩子。
- */
-export async function runPrePushHook(
+async function chainRepoPrePushHook(
+  hookArgs: readonly string[],
+  stdinBytes: Buffer,
+  ctx: EnvContext,
+): Promise<number> {
+  if (ctx.env["ORCA_BOARD_PUSH_SKIP_REPO_HOOK"] === "1") return 0;
+
+  const origHook = ctx.env["ORCA_BOARD_ORIG_PRE_PUSH_HOOK"]?.trim();
+  if (origHook === undefined || origHook.length === 0) return 0;
+  if (!(await isExecutableFile(origHook))) return 0;
+
+  try {
+    if ((await realpath(origHook)) === (await realpath(HOOK_SCRIPT_PATH))) return 0;
+  } catch (err: unknown) {
+    if (isIgnorableFsProbeError(err)) return 0;
+    throw err;
+  }
+
+  const cleanEnv: Record<string, string | undefined> = { ...ctx.env };
+  const injectedDir = ctx.env["ORCA_BOARD_INJECTED_HOOKS_DIR"];
+  if (injectedDir !== undefined && injectedDir.length > 0) {
+    const restored = stripInjectedHooksPathParam(cleanEnv["GIT_CONFIG_PARAMETERS"], injectedDir);
+    if (restored === undefined) delete cleanEnv["GIT_CONFIG_PARAMETERS"];
+    else cleanEnv["GIT_CONFIG_PARAMETERS"] = restored;
+  }
+  delete cleanEnv["ORCA_BOARD_ORIG_PRE_PUSH_HOOK"];
+  delete cleanEnv["ORCA_BOARD_INJECTED_HOOKS_DIR"];
+  delete cleanEnv["ORCA_BOARD_PUSH_SKIP_REPO_HOOK"];
+
+  return spawnInherited(origHook, hookArgs, ctx.cwd, cleanEnv, stdinBytes);
+}
+
+async function runPrePushHook(
   hookArgs: readonly string[],
   options?: RunOptions,
 ): Promise<number> {
@@ -406,7 +294,6 @@ export async function runPrePushHook(
     privateConfigPath: prereq.privateConfigPath,
     timeoutMs: DEFAULT_GIT_GITLEAKS_TIMEOUT_MS,
   });
-
   if (outcome.kind === "missing_binary") {
     ctx.writeStderr(
       "已拦下 git push：未找到 gitleaks，无法检查密钥和隐私。请先运行 tools/install-gitleaks.sh 安装后再推。\n",
@@ -427,49 +314,15 @@ export async function runPrePushHook(
     );
     return 1;
   }
-
-  if (ctx.env["ORCA_BOARD_PUSH_SKIP_REPO_HOOK"] === "1") return 0;
-
-  const origHook = ctx.env["ORCA_BOARD_ORIG_PRE_PUSH_HOOK"]?.trim();
-  if (origHook === undefined || origHook.length === 0) return 0;
-  if (!(await isExecutableFile(origHook))) return 0;
-
-  try {
-    if ((await realpath(origHook)) === (await realpath(HOOK_SCRIPT_PATH))) return 0;
-  } catch {
-    return 0;
-  }
-
-  const cleanEnv: Record<string, string | undefined> = { ...ctx.env };
-  const injectedDir = ctx.env["ORCA_BOARD_INJECTED_HOOKS_DIR"];
-  if (injectedDir !== undefined && injectedDir.length > 0) {
-    const restored = stripInjectedHooksPathParam(cleanEnv["GIT_CONFIG_PARAMETERS"], injectedDir);
-    if (restored === undefined) delete cleanEnv["GIT_CONFIG_PARAMETERS"];
-    else cleanEnv["GIT_CONFIG_PARAMETERS"] = restored;
-  }
-  delete cleanEnv["ORCA_BOARD_ORIG_PRE_PUSH_HOOK"];
-  delete cleanEnv["ORCA_BOARD_INJECTED_HOOKS_DIR"];
-  delete cleanEnv["ORCA_BOARD_PUSH_SKIP_REPO_HOOK"];
-
-  return spawnInherited(origHook, hookArgs, ctx.cwd, cleanEnv, stdinBytes);
+  return chainRepoPrePushHook(hookArgs, stdinBytes, ctx);
 }
 
-const entryArg = process.argv[1];
-if (
-  entryArg !== undefined &&
-  realpathSync(SELF_SCRIPT_PATH) === realpathSync(entryArg)
-) {
+async function runCli(): Promise<void> {
   const rawArgs = process.argv.slice(2);
-  const runPromise =
+  process.exitCode =
     rawArgs[0] === INTERNAL_HOOK_FLAG
-      ? runPrePushHook(rawArgs.slice(1))
-      : runGitWrapper(rawArgs);
-  runPromise
-    .then((code) => {
-      process.exitCode = code;
-    })
-    .catch((err: unknown) => {
-      process.stderr.write(`git 防泄露替身执行失败：${formatUnknownError(err)}\n`);
-      process.exitCode = 1;
-    });
+      ? await runPrePushHook(rawArgs.slice(1))
+      : await runGitWrapper(rawArgs);
 }
+
+runCliIfMain(import.meta.url, "git 防泄露替身", runCli);
