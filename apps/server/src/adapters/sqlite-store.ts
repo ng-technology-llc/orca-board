@@ -12,6 +12,8 @@ import {
 import { z } from "zod";
 import { SqliteAuthAndEventRepo } from "./sqlite-auth-events.ts";
 import { SqliteConversationSessionRepo } from "./sqlite-conversation-sessions.ts";
+import { SqliteHubRepo } from "./sqlite-hub-store.ts";
+import type { HubStoragePort } from "./sqlite-hub-types.ts";
 import {
   runSqliteMigrations,
   type MigrationRunResult,
@@ -85,6 +87,7 @@ function configurePragmas(db: DatabaseSync, isMemory: boolean): void {
 }
 
 class SqliteStorage implements StoragePort {
+  readonly hub: HubStoragePort;
   private readonly db: DatabaseSync;
   private readonly isMemory: boolean;
   private readonly authEvents: SqliteAuthAndEventRepo;
@@ -111,6 +114,7 @@ class SqliteStorage implements StoragePort {
     }
     this.authEvents = new SqliteAuthAndEventRepo(this.db);
     this.sessions = new SqliteConversationSessionRepo(this.db);
+    this.hub = new SqliteHubRepo(this.db);
   }
 
   getMigrationResult(): MigrationRunResult {

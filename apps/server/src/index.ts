@@ -33,6 +33,7 @@ export {
   type LoadConfigOptions, type ProjectResolverPort, type QuestionService, type ServerConfig,
   type ServerLogger, type SessionLocatorPort, type StoragePort,
 };
+export * from "./service/hub/index.ts";
 
 export interface StartServerOptions {
   readonly config?: ServerConfig;

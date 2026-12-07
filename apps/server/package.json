@@ -19,6 +19,7 @@
   },
   "devDependencies": {
     "@vitejs/plugin-react": "catalog:",
+    "fast-check": "catalog:",
     "playwright-core": "catalog:",
     "vite": "catalog:"
   }
