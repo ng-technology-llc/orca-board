@@ -1,0 +1,173 @@
+import { z } from "zod";
+
+const HerdrStatusSchema = z.object({
+  state: z.enum(["idle", "working", "done", "blocked", "error"]),
+  app: z.string().optional(),
+  kind: z.string().nullable().optional(),
+  msg: z.string().optional(),
+  title: z.string().optional(),
+  progress: z.number().int().min(0).max(100).nullable().optional(),
+});
+export type HerdrStatus = z.infer<typeof HerdrStatusSchema>;
+
+export const HerdrForegroundSchema = z.object({
+  pid: z.number().int(),
+  name: z.string(),
+  argv: z.array(z.string()),
+  cwd: z.string(),
+});
+
+export const HerdrTerminalSchema = z.object({
+  address: z.string().min(1),
+  name: z.string().nullable().optional(),
+  labels: z.record(z.string(), z.string()).default({}),
+  argv: z.array(z.string()).default([]),
+  cwd: z.string(),
+  state: z.enum(["live", "finished"]),
+  created_ms: z.number().int().nonnegative(),
+  finished_ms: z.number().int().nonnegative().nullable().optional(),
+  exit_code: z.number().int().nullable().optional(),
+  signal: z.number().int().nullable().optional(),
+  reason: z.string().nullable().optional(),
+  pid: z.number().int().nullable().optional(),
+  template: z.string().nullable().optional(),
+  title: z.string().default(""),
+  turn: z.number().int().nonnegative().default(0),
+  reported: z.boolean().default(false),
+  status: HerdrStatusSchema.nullable().optional(),
+  status_ms: z.number().int().nonnegative().nullable().optional(),
+  records: z.record(z.string(), HerdrStatusSchema).optional(),
+  foreground: HerdrForegroundSchema.nullable().optional(),
+});
+export type HerdrTerminal = z.infer<typeof HerdrTerminalSchema>;
+
+const HerdrMachineStateSchema = z.enum([
+  "connecting",
+  "connected",
+  "needs_login",
+  "unreachable",
+]);
+export type HerdrMachineState = z.infer<typeof HerdrMachineStateSchema>;
+
+const HerdrMachineViewSchema = z.object({
+  name: z.string().min(1),
+  target: z.string(),
+  id: z.string().min(1),
+  host: z.string(),
+  session: z.string().nullable().optional(),
+  version: z.string(),
+  state: HerdrMachineStateSchema,
+  since_ms: z.number().int().nonnegative().nullable().optional(),
+  why: z.string().nullable().optional(),
+});
+export type HerdrMachineView = z.infer<typeof HerdrMachineViewSchema>;
+
+export const HerdrListResultSchema = z.object({
+  terminals: z.array(HerdrTerminalSchema),
+  hidden_finished: z.number().int().nonnegative(),
+  machines: z.array(HerdrMachineViewSchema),
+});
+export type HerdrListResult = z.infer<typeof HerdrListResultSchema>;
+
+export const HerdrMachineListResultSchema = z.object({
+  machines: z.array(HerdrMachineViewSchema),
+});
+
+export const HerdrSubscribeResultSchema = z.object({
+  seq: z.number().int().nonnegative(),
+  terminals: z.array(HerdrTerminalSchema),
+  channel: z.number().int().nonnegative().nullable().optional(),
+});
+
+export const HerdrExecResultSchema = z.object({
+  code: z.number().int().nullable().optional(),
+  signal: z.number().int().nullable().optional(),
+  stdout: z.string(),
+  stderr: z.string(),
+  truncated: z.boolean(),
+  timed_out: z.boolean(),
+  ms: z.number().int().nonnegative(),
+});
+export type HerdrExecResult = z.infer<typeof HerdrExecResultSchema>;
+
+export const HerdrEventNotificationParamsSchema = z.object({
+  seq: z.number().int().nonnegative(),
+  type: z.string().min(1),
+  terminal: z.string().min(1).optional(),
+  data: z.unknown(),
+});
+
+export const HerdrHeartbeatNotificationParamsSchema = z.object({
+  seq: z.number().int().nonnegative(),
+});
+
+export const HerdrMissedNotificationParamsSchema = z.object({
+  seq: z.number().int().nonnegative(),
+  terminals: z.array(HerdrTerminalSchema),
+});
+
+export const HerdrStatusEventDataSchema = z.object({
+  status: HerdrStatusSchema.nullable().optional(),
+  records: z.record(z.string(), HerdrStatusSchema).optional(),
+  reported: z.boolean().optional(),
+  status_ms: z.number().int().nonnegative().nullable().optional(),
+});
+
+export const HerdrTurnEventDataSchema = z.object({
+  turn: z.number().int().nonnegative(),
+  state: z.string().optional(),
+});
+
+export const HerdrTitleEventDataSchema = z.object({
+  title: z.string(),
+});
+
+export const HerdrLabelsEventDataSchema = z.object({
+  labels: z.record(z.string(), z.string()),
+  record: HerdrTerminalSchema.optional(),
+});
+
+export const HerdrFinishedEventDataSchema = z.object({
+  reason: z.string().nullable().optional(),
+  exit_code: z.number().int().nullable().optional(),
+  signal: z.number().int().nullable().optional(),
+  finished_ms: z.number().int().nonnegative().nullable().optional(),
+});
+
+type HerdrSnapshotSource = "initial" | "reconnect" | "missed";
+
+export interface HerdrSnapshotPayload {
+  readonly source: HerdrSnapshotSource;
+  readonly seq: number;
+  readonly terminals: readonly HerdrTerminal[];
+  readonly machines: readonly HerdrMachineView[];
+}
+
+export interface HerdrFactEvent {
+  readonly seq: number;
+  readonly type: string;
+  readonly terminal: string | null;
+  readonly data: unknown;
+}
+
+export interface HerdrClientHandlers {
+  readonly onSnapshot: (snapshot: HerdrSnapshotPayload) => void | Promise<void>;
+  readonly onEvent: (event: HerdrFactEvent) => void | Promise<void>;
+  readonly onConnectionState?: (connected: boolean) => void;
+}
+
+export interface RemoteExecParams {
+  readonly machineName: string;
+  readonly argv: readonly string[];
+  readonly cwd?: string;
+  readonly timeoutSeconds: number;
+}
+
+export interface HerdrClientPort {
+  start(handlers: HerdrClientHandlers): Promise<void>;
+  listTerminals(all?: boolean): Promise<HerdrListResult>;
+  listMachines(): Promise<readonly HerdrMachineView[]>;
+  execOnMachine(params: RemoteExecParams): Promise<HerdrExecResult>;
+  isConnected(): boolean;
+  close(): Promise<void>;
+}

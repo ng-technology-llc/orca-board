@@ -1,0 +1,100 @@
+import {
+  AgentIdSchema,
+  MachineCodeSchema,
+  RemoteRepoProjectIdSchema,
+  TerminalIdSchema,
+  type AgentId,
+  type BoardEvent,
+} from "@orca-board/contract";
+import { expect, it } from "vitest";
+import { createSqliteStore } from "../adapters/sqlite-store.ts";
+import { createBoardEventBus } from "./event-bus.ts";
+
+function makeUpsertedDraft(agentIdStr: string, status: "working" | "idle") {
+  const projectId = RemoteRepoProjectIdSchema.parse("repo:0123456789abcdef01234567");
+  return {
+    kind: "agent_upserted" as const,
+    serverTime: "2026-12-06T10:00:00.000Z",
+    project: { kind: "remote_repo" as const, id: projectId, machineCode: null, name: "demo" },
+    agent: {
+      id: AgentIdSchema.parse(agentIdStr),
+      terminalId: TerminalIdSchema.parse(agentIdStr),
+      machineCode: MachineCodeSchema.parse("m1"),
+      machineLabel: null,
+      projectId,
+      name: "worker",
+      provider: "claude_code" as const,
+      status,
+      waitingKind: null,
+      statusSince: "2026-12-06T10:00:00.000Z",
+      activity: null,
+      turnSeq: 1,
+    },
+  };
+}
+
+it("emits initial snapshot, replays in-window events + live activities, and resyncs out-of-window", async () => {
+  const store = createSqliteStore({ dbFile: ":memory:", backupsDir: "" });
+  let tickMs = Date.parse("2026-12-06T10:00:00.000Z");
+  const bus = createBoardEventBus({
+    store,
+    retentionMaxEvents: 2,
+    retentionMaxHours: 24,
+    now: () => new Date(tickMs),
+  });
+  const seqs = [
+    bus.publishDurable(makeUpsertedDraft("m1:t1", "working"), "Step 1").seq,
+    ((tickMs += 1000), bus.publishDurable(makeUpsertedDraft("m1:t2", "working"), "Step 2").seq),
+    ((tickMs += 1000), bus.publishDurable(makeUpsertedDraft("m1:t3", "idle"), null).seq),
+  ];
+  expect(seqs).toEqual([1, 2, 3]);
+
+  const activities = new Map<AgentId, string | null>([[AgentIdSchema.parse("m1:t2"), "Live step 2"]]);
+  const source = { getSnapshotProjects: () => [], getLiveActivities: () => activities };
+
+  const ac1 = new AbortController();
+  const first = await bus.subscribe(undefined, source, ac1.signal).next();
+  ac1.abort();
+  expect(first.value).toMatchObject({ kind: "snapshot", reason: "initial", seq: 3 });
+
+  const ac2 = new AbortController();
+  const iter2 = bus.subscribe(1, source, ac2.signal);
+  const replayed: BoardEvent[] = [];
+  for (let i = 0; i < 3; i += 1) {
+    const next = await iter2.next();
+    if (next.done !== true) replayed.push(next.value);
+  }
+  ac2.abort();
+  expect(replayed.map((ev) => `${ev.kind}:${String(ev.seq)}`)).toEqual([
+    "agent_upserted:2",
+    "agent_upserted:3",
+    "agent_activity:3",
+  ]);
+  expect(replayed[2]).toMatchObject({ kind: "agent_activity", activity: "Live step 2" });
+
+  const ac3 = new AbortController();
+  const resync = await bus.subscribe(0, source, ac3.signal).next();
+  ac3.abort();
+  expect(resync.value).toMatchObject({ kind: "snapshot", reason: "resync", seq: 3 });
+  store.close();
+});
+
+it("delivers live events published immediately after subscription without gaps", async () => {
+  const store = createSqliteStore({ dbFile: ":memory:", backupsDir: "" });
+  const bus = createBoardEventBus({ store, retentionMaxEvents: 100, retentionMaxHours: 24 });
+  const source = { getSnapshotProjects: () => [], getLiveActivities: () => new Map<AgentId, string | null>() };
+
+  const ac = new AbortController();
+  const iter = bus.subscribe(undefined, source, ac.signal);
+  expect((await iter.next()).value).toMatchObject({ kind: "snapshot", seq: 0 });
+
+  const nextPromise = iter.next();
+  bus.publishDurable(makeUpsertedDraft("m1:t9", "working"), "Compiling");
+  expect((await nextPromise).value).toMatchObject({
+    kind: "agent_upserted",
+    seq: 1,
+    agent: { id: "m1:t9", activity: "Compiling" },
+  });
+  ac.abort();
+  store.close();
+});

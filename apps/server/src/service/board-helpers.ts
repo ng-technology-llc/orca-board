@@ -1,0 +1,215 @@
+import {
+  AgentIdSchema,
+  LOCAL_MACHINE_CODE,
+  TerminalIdSchema,
+  type AgentId,
+  type AgentSummary,
+  type Identity,
+  type MachineCode,
+  type ProjectGroup,
+  type ProjectSummary,
+  type TerminalId,
+} from "@orca-board/contract";
+import {
+  HerdrFinishedEventDataSchema,
+  HerdrForegroundSchema,
+  HerdrLabelsEventDataSchema,
+  HerdrStatusEventDataSchema,
+  HerdrTerminalSchema,
+  HerdrTitleEventDataSchema,
+  HerdrTurnEventDataSchema,
+  type HerdrFactEvent,
+  type HerdrTerminal,
+} from "../adapters/herdr-types.ts";
+
+export interface ParsedTerminalAddress {
+  readonly hcMachineName: string | null;
+  readonly rawLocalId: string;
+}
+
+export function parseHerdrAddress(address: string): ParsedTerminalAddress {
+  const slashIdx = address.indexOf("/");
+  if (slashIdx <= 0) {
+    return { hcMachineName: null, rawLocalId: address };
+  }
+  return {
+    hcMachineName: address.slice(0, slashIdx),
+    rawLocalId: address.slice(slashIdx + 1),
+  };
+}
+
+export function buildScopedIds(
+  machineCode: MachineCode,
+  rawLocalId: string,
+): { readonly agentId: AgentId; readonly terminalId: TerminalId } {
+  const safeLocal = rawLocalId.replace(/[^A-Za-z0-9._:-]/gu, "_").slice(0, 128);
+  const normalized = safeLocal.length > 0 ? safeLocal : "t0";
+  const scoped = `${machineCode}:${normalized}`;
+  return {
+    agentId: AgentIdSchema.parse(scoped),
+    terminalId: TerminalIdSchema.parse(scoped),
+  };
+}
+
+export function isLocalMachineCode(code: MachineCode): boolean {
+  return code === LOCAL_MACHINE_CODE;
+}
+
+function applyStatusPatch(existing: HerdrTerminal, data: unknown): HerdrTerminal {
+  const parsed = HerdrStatusEventDataSchema.safeParse(data);
+  if (!parsed.success) return existing;
+  return {
+    ...existing,
+    status: parsed.data.status ?? null,
+    records: parsed.data.records ?? existing.records,
+    reported: parsed.data.reported ?? existing.reported,
+    status_ms: parsed.data.status_ms ?? existing.status_ms,
+  };
+}
+
+function applyLabelsPatch(existing: HerdrTerminal, data: unknown): HerdrTerminal {
+  const parsed = HerdrLabelsEventDataSchema.safeParse(data);
+  if (!parsed.success) return existing;
+  return parsed.data.record ?? { ...existing, labels: parsed.data.labels };
+}
+
+function applyForegroundPatch(existing: HerdrTerminal, data: unknown): HerdrTerminal {
+  if (data === null) return { ...existing, foreground: null };
+  const parsed = HerdrForegroundSchema.safeParse(data);
+  return parsed.success ? { ...existing, foreground: parsed.data } : existing;
+}
+
+function applyFinishPatch(
+  existing: HerdrTerminal,
+  data: unknown,
+  isFinished: boolean,
+): HerdrTerminal {
+  const parsed = HerdrFinishedEventDataSchema.safeParse(data);
+  if (!parsed.success) return existing;
+  return {
+    ...existing,
+    state: isFinished ? "finished" : existing.state,
+    reason: parsed.data.reason ?? existing.reason,
+    exit_code: parsed.data.exit_code ?? existing.exit_code,
+    signal: parsed.data.signal ?? existing.signal,
+    finished_ms: parsed.data.finished_ms ?? existing.finished_ms,
+    status: isFinished ? null : existing.status,
+    foreground: isFinished ? null : existing.foreground,
+  };
+}
+
+export function applyFactEventToTerminal(
+  existing: HerdrTerminal | undefined,
+  event: HerdrFactEvent,
+): HerdrTerminal | null {
+  if (event.type === "created" || event.type === "restarted") {
+    const parsed = HerdrTerminalSchema.safeParse(event.data);
+    return parsed.success ? parsed.data : (existing ?? null);
+  }
+  if (existing === undefined) {
+    return null;
+  }
+  switch (event.type) {
+    case "status":
+      return applyStatusPatch(existing, event.data);
+    case "turn": {
+      const parsed = HerdrTurnEventDataSchema.safeParse(event.data);
+      return parsed.success ? { ...existing, turn: parsed.data.turn } : existing;
+    }
+    case "title": {
+      const parsed = HerdrTitleEventDataSchema.safeParse(event.data);
+      return parsed.success ? { ...existing, title: parsed.data.title } : existing;
+    }
+    case "labels":
+      return applyLabelsPatch(existing, event.data);
+    case "foreground":
+      return applyForegroundPatch(existing, event.data);
+    case "finished":
+      return applyFinishPatch(existing, event.data, true);
+    case "lost":
+      return applyFinishPatch(existing, event.data, false);
+    default:
+      return existing;
+  }
+}
+
+export function durableSummaryEquals(
+  a: AgentSummary,
+  b: AgentSummary,
+): boolean {
+  return (
+    a.id === b.id &&
+    a.terminalId === b.terminalId &&
+    a.machineCode === b.machineCode &&
+    a.machineLabel === b.machineLabel &&
+    a.projectId === b.projectId &&
+    a.name === b.name &&
+    a.provider === b.provider &&
+    a.status === b.status &&
+    a.waitingKind === b.waitingKind &&
+    a.statusSince === b.statusSince &&
+    a.turnSeq === b.turnSeq
+  );
+}
+
+export function projectSummaryEquals(
+  a: ProjectSummary,
+  b: ProjectSummary,
+): boolean {
+  return (
+    a.kind === b.kind &&
+    a.id === b.id &&
+    a.machineCode === b.machineCode &&
+    a.name === b.name
+  );
+}
+
+function redactForNonOwner(agent: AgentSummary): AgentSummary {
+  return {
+    ...agent,
+    machineLabel: null,
+    activity: null,
+  };
+}
+
+export function filterProjectGroupsForIdentity(
+  groups: readonly ProjectGroup[],
+  identity: Identity,
+): ProjectGroup[] {
+  if (identity.kind === "owner") {
+    return [...groups];
+  }
+  const filtered: ProjectGroup[] = [];
+  for (const group of groups) {
+    if (identity.kind === "role" && group.id !== identity.projectId) {
+      continue;
+    }
+    const matchingAgents =
+      identity.kind === "standalone_agent"
+        ? group.agents
+            .filter((agent) => agent.id === identity.agentId)
+            .map(redactForNonOwner)
+        : group.agents.map(redactForNonOwner);
+    if (matchingAgents.length === 0) {
+      continue;
+    }
+    if (group.kind === "remote_repo") {
+      filtered.push({
+        kind: "remote_repo",
+        id: group.id,
+        machineCode: null,
+        name: group.name,
+        agents: matchingAgents,
+      });
+    } else {
+      filtered.push({
+        kind: "local",
+        id: group.id,
+        machineCode: group.machineCode,
+        name: group.name,
+        agents: matchingAgents,
+      });
+    }
+  }
+  return filtered;
+}

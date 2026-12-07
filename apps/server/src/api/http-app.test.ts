@@ -1,0 +1,226 @@
+import {
+  CONTRACT_VERSION,
+  CONTRACT_VERSION_HEADER,
+  deriveLocalProjectId,
+  parseJson,
+} from "@orca-board/contract";
+import { expect, it } from "vitest";
+import { z } from "zod";
+import type {
+  HerdrClientHandlers,
+  HerdrClientPort,
+  HerdrTerminal,
+} from "../adapters/herdr-types.ts";
+import { createNoopLogger } from "../adapters/logger.ts";
+import { createSqliteStore } from "../adapters/sqlite-store.ts";
+import { createAuthService } from "../service/auth-service.ts";
+import { createBoardService } from "../service/board-service.ts";
+import { createBoardEventBus } from "../service/event-bus.ts";
+import { createHttpApp } from "./http-app.ts";
+
+class StaticHerdrClient implements HerdrClientPort {
+  private readonly terminals: readonly HerdrTerminal[];
+  constructor(terminals: readonly HerdrTerminal[]) {
+    this.terminals = terminals;
+  }
+  async start(handlers: HerdrClientHandlers): Promise<void> {
+    await handlers.onSnapshot({ source: "initial", seq: 1, terminals: this.terminals, machines: [] });
+  }
+  listTerminals() {
+    return Promise.resolve({ terminals: [...this.terminals], hidden_finished: 0, machines: [] });
+  }
+  listMachines() {
+    return Promise.resolve([]);
+  }
+  execOnMachine() {
+    return Promise.resolve({ code: 0, signal: null, stdout: "", stderr: "", truncated: false, timed_out: false, ms: 1 });
+  }
+  isConnected(): boolean {
+    return true;
+  }
+  close(): Promise<void> {
+    return Promise.resolve();
+  }
+}
+
+async function setupHttpFixture() {
+  const store = createSqliteStore({ dbFile: ":memory:", backupsDir: "" });
+  const logger = createNoopLogger();
+  const authService = createAuthService({
+    store,
+    logger,
+    credentialsFile: null,
+    ownerTokenOverride: null,
+    oneTimeCodeTtlSeconds: 60,
+  });
+  const ownerToken = authService.ensureOwnerToken();
+  const terminal: HerdrTerminal = {
+    address: "t1",
+    name: "claude-main",
+    labels: {},
+    argv: ["claude"],
+    cwd: "/work/app",
+    state: "live",
+    created_ms: Date.parse("2026-12-06T10:00:00.000Z"),
+    title: "",
+    turn: 1,
+    reported: true,
+    status: { state: "done", app: "claude-code", msg: "Ready for review" },
+    status_ms: Date.parse("2026-12-06T10:00:01.000Z"),
+    foreground: null,
+  };
+  const boardService = createBoardService({
+    herdrClient: new StaticHerdrClient([terminal]),
+    projectResolver: {
+      resolveProject: (input) =>
+        Promise.resolve({ kind: "local", id: deriveLocalProjectId(input.machineCode, input.cwd), machineCode: input.machineCode, name: "app" }),
+      clearCache(): void {
+        // no-op
+      },
+    },
+    store,
+    eventBus: createBoardEventBus({ store, retentionMaxEvents: 5000, retentionMaxHours: 24 }),
+    logger,
+    activityThrottleMs: 100,
+    crashedAgentRetentionHours: 24,
+    machinePollIntervalMs: 60_000,
+  });
+  await boardService.start();
+  const app = createHttpApp({ authService, boardService, logger, sseHeartbeatSeconds: 20 });
+  return { app, ownerToken, authService, boardService, store };
+}
+
+it("enforces health, Host guard, contract version, bearer auth, and RBAC", async () => {
+  const { app, ownerToken, authService, boardService, store } = await setupHttpFixture();
+
+  const healthRes = await app.request("http://127.0.0.1:47821/health");
+  expect(healthRes.status).toBe(200);
+  expect(healthRes.headers.get("access-control-allow-origin")).toBeNull();
+
+  const evilHostRes = await app.request("http://127.0.0.1:47821/health", {
+    headers: { host: "evil.example.com" },
+  });
+  expect(evilHostRes.status).toBe(403);
+
+  const noVerRes = await app.request("http://127.0.0.1:47821/api/agents", {
+    headers: { authorization: `Bearer ${ownerToken}` },
+  });
+  expect(noVerRes.status).toBe(426);
+
+  const noAuthRes = await app.request("http://127.0.0.1:47821/api/agents", {
+    headers: { [CONTRACT_VERSION_HEADER]: CONTRACT_VERSION },
+  });
+  expect(noAuthRes.status).toBe(401);
+
+  const listRes = await app.request("http://127.0.0.1:47821/api/agents", {
+    headers: { [CONTRACT_VERSION_HEADER]: CONTRACT_VERSION, authorization: `Bearer ${ownerToken}` },
+  });
+  expect(listRes.status).toBe(200);
+  expect(parseJson(await listRes.text(), z.object({ projects: z.array(z.unknown()) })).projects).toHaveLength(1);
+
+  const standalone = authService.issueCredential({ kind: "standalone_agent", machineCode: "m1", agentId: "m1:t1" });
+  const forbiddenRes = await app.request("http://127.0.0.1:47821/api/agents/m1:t1/read", {
+    method: "POST",
+    headers: {
+      [CONTRACT_VERSION_HEADER]: CONTRACT_VERSION,
+      authorization: `Bearer ${standalone.token}`,
+      "content-type": "application/json",
+    },
+    body: JSON.stringify({}),
+  });
+  expect(forbiddenRes.status).toBe(403);
+
+  await boardService.stop();
+  store.close();
+});
+
+it("exchanges one-time codes once, marks agents read, and returns 404 for unknown agents", async () => {
+  const { app, ownerToken, boardService, store } = await setupHttpFixture();
+
+  const codeRes = await app.request("http://127.0.0.1:47821/api/auth/one-time-code", {
+    method: "POST",
+    headers: { [CONTRACT_VERSION_HEADER]: CONTRACT_VERSION, authorization: `Bearer ${ownerToken}` },
+  });
+  expect(codeRes.status).toBe(200);
+  const minted = parseJson(await codeRes.text(), z.object({ code: z.string() }));
+
+  const exchangeRes = await app.request("http://127.0.0.1:47821/api/auth/exchange", {
+    method: "POST",
+    headers: { [CONTRACT_VERSION_HEADER]: CONTRACT_VERSION, "content-type": "application/json" },
+    body: JSON.stringify({ code: minted.code }),
+  });
+  expect(exchangeRes.status).toBe(200);
+  const exchanged = parseJson(await exchangeRes.text(), z.object({ token: z.string(), tokenType: z.literal("Bearer") }));
+
+  const replayRes = await app.request("http://127.0.0.1:47821/api/auth/exchange", {
+    method: "POST",
+    headers: { [CONTRACT_VERSION_HEADER]: CONTRACT_VERSION, "content-type": "application/json" },
+    body: JSON.stringify({ code: minted.code }),
+  });
+  expect(replayRes.status).toBe(401);
+
+  const markRes = await app.request("http://127.0.0.1:47821/api/agents/m1:t1/read", {
+    method: "POST",
+    headers: {
+      [CONTRACT_VERSION_HEADER]: CONTRACT_VERSION,
+      authorization: `Bearer ${exchanged.token}`,
+      "content-type": "application/json",
+    },
+    body: JSON.stringify({}),
+  });
+  expect(markRes.status).toBe(200);
+  expect(parseJson(await markRes.text(), z.object({ status: z.string(), changed: z.boolean() }))).toEqual({
+    status: "idle",
+    changed: true,
+  });
+
+  const notFoundRes = await app.request("http://127.0.0.1:47821/api/agents/m1:t999/read", {
+    method: "POST",
+    headers: {
+      [CONTRACT_VERSION_HEADER]: CONTRACT_VERSION,
+      authorization: `Bearer ${exchanged.token}`,
+      "content-type": "application/json",
+    },
+    body: JSON.stringify({}),
+  });
+  expect(notFoundRes.status).toBe(404);
+
+  await boardService.stop();
+  store.close();
+});
+
+it("streams SSE events with no-buffering headers", async () => {
+  const { app, ownerToken, boardService, store } = await setupHttpFixture();
+  const ac = new AbortController();
+  const res = await app.request("http://127.0.0.1:47821/api/events", {
+    headers: { [CONTRACT_VERSION_HEADER]: CONTRACT_VERSION, authorization: `Bearer ${ownerToken}` },
+    signal: ac.signal,
+  });
+  expect(res.status).toBe(200);
+  expect(res.headers.get("content-type")).toContain("text/event-stream");
+  expect(res.headers.get("cache-control")).toBe("no-cache, no-transform");
+  expect(res.headers.get("x-accel-buffering")).toBe("no");
+
+  const reader = res.body?.getReader();
+  let collected = "";
+  const decoder = new TextDecoder();
+  while (reader !== undefined && !collected.includes('"kind":"snapshot"')) {
+    const chunk = await reader.read();
+    if (chunk.done) break;
+    if (chunk.value instanceof Uint8Array) {
+      collected += decoder.decode(chunk.value, { stream: true });
+    }
+  }
+  ac.abort();
+  await reader?.cancel();
+  expect(collected).toContain('"kind":"snapshot"');
+  expect(collected).toContain('"reason":"initial"');
+
+  const badAfterSeq = await app.request("http://127.0.0.1:47821/api/events?afterSeq=not-a-number", {
+    headers: { [CONTRACT_VERSION_HEADER]: CONTRACT_VERSION, authorization: `Bearer ${ownerToken}` },
+  });
+  expect(badAfterSeq.status).toBe(400);
+
+  await boardService.stop();
+  store.close();
+});
