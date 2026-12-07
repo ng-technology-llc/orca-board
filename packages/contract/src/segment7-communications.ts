@@ -1,16 +1,11 @@
 import { z } from "zod";
-import {
-  IsoTimestampSchema,
-  RoleInstanceIdSchema,
-  WorkGroupIdSchema,
-} from "./identifiers.ts";
+import { WorkGroupIdSchema } from "./identifiers.ts";
 import {
   GitBlobOidSchema,
   GitCommitShaSchema,
   IssueNumberSchema,
   PanelReviewIdSchema,
   PositiveRevisionSchema,
-  RoleReportIdSchema,
   SafeBodyTextSchema,
   SafeHttpsUrlSchema,
   SafeShortTextSchema,
@@ -22,14 +17,12 @@ import {
 import {
   PanelConsensusItemSchema,
   PanelDivergenceItemSchema,
-  PanelModelRefSchema,
 } from "./segment7-panel.ts";
 import {
   PlanScenarioSchema,
   PlanSubTaskSpecSchema,
-  WorkGroupStateSchema,
 } from "./segment7-workgroups.ts";
-import { RoleKindSchema } from "./vocabulary.ts";
+import type { RoleKind } from "./vocabulary.ts";
 
 export * from "./segment7-questions.ts";
 
@@ -194,6 +187,30 @@ export const ROLE_REPORT_KINDS = [
 export const RoleReportKindSchema = z.enum(ROLE_REPORT_KINDS);
 export type RoleReportKind = z.infer<typeof RoleReportKindSchema>;
 
+export const REPORT_KIND_ALLOWED_ROLES = {
+  plan_submitted: ["planner"],
+  blind_review_completed: ["plan_reviewer"],
+  plan_briefing_submitted: ["liaison"],
+  acceptance_tests_staged: ["verifier"],
+  worker_completed: ["worker"],
+  verification_completed: ["verifier"],
+  audit_completed: ["auditor"],
+  diagnosis_completed: ["diagnostician"],
+  panel_review_submitted: ["panel_reviewer"],
+  panel_synthesis_submitted: ["panel_synthesizer"],
+  final_delivery_reported: ["liaison"],
+} as const satisfies Readonly<
+  Record<RoleReportKind, readonly [RoleKind, ...RoleKind[]]>
+>;
+
+export function canRoleSubmitReportKind(
+  role: RoleKind,
+  kind: RoleReportKind,
+): boolean {
+  const allowed: readonly RoleKind[] = REPORT_KIND_ALLOWED_ROLES[kind];
+  return allowed.includes(role);
+}
+
 export const SubmitRoleReportInputSchema = z.discriminatedUnion("kind", [
   PlanSubmittedReportSchema,
   BlindReviewCompletedReportSchema,
@@ -208,71 +225,3 @@ export const SubmitRoleReportInputSchema = z.discriminatedUnion("kind", [
   FinalDeliveryReportedSchema,
 ]);
 export type SubmitRoleReportInput = z.infer<typeof SubmitRoleReportInputSchema>;
-
-export const RoleReportRecordSchema = z.strictObject({
-  reportId: RoleReportIdSchema,
-  submittedByRole: RoleKindSchema,
-  submittedByRoleInstanceId: RoleInstanceIdSchema.nullable(),
-  derivedModel: PanelModelRefSchema.nullable().optional(),
-  recordedAt: IsoTimestampSchema,
-  payload: SubmitRoleReportInputSchema,
-});
-export type RoleReportRecord = z.infer<typeof RoleReportRecordSchema>;
-
-export const SubmitRoleReportOutputSchema = z.strictObject({
-  reportId: RoleReportIdSchema,
-  workGroupId: WorkGroupIdSchema,
-  kind: RoleReportKindSchema,
-  recordedAt: IsoTimestampSchema,
-  resultingWorkGroupState: WorkGroupStateSchema,
-});
-export type SubmitRoleReportOutput = z.infer<
-  typeof SubmitRoleReportOutputSchema
->;
-
-export const ListRoleReportsInputSchema = z.strictObject({
-  workGroupId: WorkGroupIdSchema,
-  kind: RoleReportKindSchema.optional(),
-});
-export type ListRoleReportsInput = z.infer<typeof ListRoleReportsInputSchema>;
-
-export const ListRoleReportsOutputSchema = z
-  .strictObject({
-    workGroupId: WorkGroupIdSchema,
-    reports: z.array(RoleReportRecordSchema),
-  })
-  .superRefine((output, ctx) => {
-    let synthesisCount = 0;
-    const seenPanelMemberKeys = new Set<string>();
-    for (let i = 0; i < output.reports.length; i += 1) {
-      const rec = output.reports[i];
-      if (rec === undefined) {
-        continue;
-      }
-      if (rec.payload.kind === "panel_synthesis_submitted") {
-        synthesisCount += 1;
-        if (synthesisCount > 1) {
-          ctx.addIssue({
-            code: "custom",
-            path: ["reports", i],
-            message: "panel review synthesis may occur at most once per work group",
-          });
-        }
-      }
-      if (
-        rec.payload.kind === "panel_review_submitted" &&
-        rec.submittedByRoleInstanceId !== null
-      ) {
-        const key = `${rec.payload.panelReviewId}:${rec.submittedByRoleInstanceId}`;
-        if (seenPanelMemberKeys.has(key)) {
-          ctx.addIssue({
-            code: "custom",
-            path: ["reports", i],
-            message: "duplicate panel_review_submitted for the same role instance",
-          });
-        }
-        seenPanelMemberKeys.add(key);
-      }
-    }
-  });
-export type ListRoleReportsOutput = z.infer<typeof ListRoleReportsOutputSchema>;

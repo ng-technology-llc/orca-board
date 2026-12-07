@@ -25,9 +25,9 @@ const SAFE_OPTION_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/u;
 const SAFE_HTTPS_URL_PATTERN = /^https:\/\/[^\s"'`<>]+$/u;
 const EMAIL_PATTERN = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/u;
 const SECRET_TOKEN_PATTERN =
-  /(?:\bBearer\s+[A-Za-z0-9._~+/-]{12,}|\bsk-[A-Za-z0-9_-]{12,}|\bgh[pousr]_[A-Za-z0-9]{16,}|\bAIza[0-9A-Za-z_-]{20,})/u;
+  /(?:\bBearer\s+[A-Za-z0-9._~+/-]{12,}|\bya29\.[A-Za-z0-9._-]{20,}|\bsk-[A-Za-z0-9_-]{12,}|\bgh[pousr]_[A-Za-z0-9]{16,}|\bgithub_pat_[A-Za-z0-9_]{20,}|\bAIza[0-9A-Za-z_-]{20,}|\bA(?:KIA|SIA)[0-9A-Z]{16}\b|\bxox[baprs]-[A-Za-z0-9-]{10,})/u;
 const TILDE_CREDENTIAL_PATH_PATTERN =
-  /(?:^|[\s"'`(<[{,;])~\/(?:\.claude|\.gemini|\.config\/orca-board|\.ssh|\.aws|\.gnupg)(?:\/|[\s"'`)>\]};,]|$)/u;
+  /(?:^|[^A-Za-z0-9_.~/-])~\/+(?:\.claude|\.gemini|\.config\/+orca-board|\.ssh|\.aws|\.gnupg|\.netrc|\.kube)(?:\/|[^A-Za-z0-9_.-]|$)/u;
 
 function hasDisallowedMultilineControl(value: string): boolean {
   return hasControlOrFormatChars(value.replace(/[\t\n\r]/gu, ""));

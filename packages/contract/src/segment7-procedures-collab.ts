@@ -16,11 +16,13 @@ import {
   AskRoleQuestionOutputSchema,
   ListRoleQuestionsInputSchema,
   ListRoleQuestionsOutputSchema,
+  SubmitRoleReportInputSchema,
+} from "./segment7-communications.ts";
+import {
   ListRoleReportsInputSchema,
   ListRoleReportsOutputSchema,
-  SubmitRoleReportInputSchema,
   SubmitRoleReportOutputSchema,
-} from "./segment7-communications.ts";
+} from "./segment7-report-records.ts";
 import {
   INVALID_WORK_GROUP_STATE_ERROR,
   LIAISON_NOTES_LIMIT_REACHED_ERROR,
