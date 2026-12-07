@@ -2,6 +2,9 @@ import { execFile } from "node:child_process";
 import { readdir, readFile, readlink, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
+import { parsePosixPsOutput, type LocalProcessStatus } from "./remote-process-check.ts";
+
+export type { LocalProcessStatus };
 
 const execFileAsync = promisify(execFile);
 
@@ -41,12 +44,6 @@ export interface LocalProcessProbe {
  * Parses Linux `/proc/<pid>/stat` safely even when `comm` inside parentheses
  * contains spaces or nested parentheses (uses lastIndexOf `)`).
  */
-export interface LocalProcessStatus {
-  readonly alive: boolean;
-  readonly comm: string | null;
-  readonly argv: readonly string[];
-}
-
 function parseLinuxProcStatWithState(raw: string): {
   readonly pid: number;
   readonly ppid: number;
@@ -260,16 +257,17 @@ async function inspectPosixLocalProcess(pid: number): Promise<LocalProcessStatus
     if (!(err instanceof Error && "code" in err && err.code === "EPERM")) throw err;
   }
   try {
-    const { stdout } = await execFileAsync("ps", ["-o", "state=,comm=", "-p", String(pid)], {
-      timeout: 2000,
-      maxBuffer: 64 * 1024,
-    });
-    const line = stdout.trim();
-    if (line.length === 0) return { alive: false, comm: null, argv: [] };
-    const [state = "", comm = ""] = line.split(/\s+/u);
-    const commOrNull = comm.length > 0 ? comm : null;
-    if (state.startsWith("Z")) return { alive: false, comm: commOrNull, argv: [] };
-    return { alive: true, comm: commOrNull, argv: commOrNull !== null ? [commOrNull] : [] };
+    const [scRes, argsRes] = await Promise.all([
+      execFileAsync("ps", ["-o", "state=,comm=", "-p", String(pid)], {
+        timeout: 2000,
+        maxBuffer: 64 * 1024,
+      }),
+      execFileAsync("ps", ["-o", "args=", "-p", String(pid)], {
+        timeout: 2000,
+        maxBuffer: 64 * 1024,
+      }),
+    ]);
+    return parsePosixPsOutput(scRes.stdout, argsRes.stdout);
   } catch (err: unknown) {
     if (err instanceof Error && "code" in err && err.code === 1) {
       return { alive: false, comm: null, argv: [] };

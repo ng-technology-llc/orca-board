@@ -164,18 +164,31 @@ export class DeliveryMatcher {
     agentId: AgentId,
     sessionId: ConversationSessionId,
     nowMs: number,
+    explicitOnly = false,
   ): number | null {
     this.pruneExpired(agentId, nowMs);
     const list = this.pendingByAgent.get(agentId);
     if (list === undefined || list.length === 0) return null;
     let earliest: number | null = null;
     for (const record of list) {
+      if (explicitOnly && record.preSendSessionId !== sessionId) continue;
       const off = record.sessionWatermarks.get(sessionId);
       if (off !== undefined && (earliest === null || off < earliest)) {
         earliest = off;
       }
     }
     return earliest;
+  }
+
+  untrack(agentId: AgentId, messageId: OutboundMessageId): void {
+    const list = this.pendingByAgent.get(agentId);
+    if (list === undefined) return;
+    const kept = list.filter((rec) => rec.messageId !== messageId);
+    if (kept.length === 0) {
+      this.pendingByAgent.delete(agentId);
+    } else if (kept.length !== list.length) {
+      this.pendingByAgent.set(agentId, kept);
+    }
   }
 
   hasPending(agentId: AgentId, nowMs: number): boolean {

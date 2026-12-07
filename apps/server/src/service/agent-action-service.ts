@@ -14,6 +14,8 @@ import { extractHerdrRpcErrorKind } from "../adapters/herdr-actions.ts";
 import type { HerdrClientPort } from "../adapters/herdr-types.ts";
 import type { ServerLogger } from "../adapters/logger.ts";
 import { inspectLocalProcess, type LocalProcessStatus } from "../adapters/process-tree.ts";
+import { PerMachineSerialQueue } from "../adapters/remote-file-slice-reader.ts";
+import { createRemoteProcessInspector, type RemoteProcessInspector } from "../adapters/remote-process-check.ts";
 import {
   checkSendableRuntime,
   composeMessagePayload,
@@ -53,6 +55,9 @@ export interface AgentActionServiceOptions {
   readonly cleanupIntervalMs?: number;
   readonly removeLocalFile?: (filePath: string) => Promise<void>;
   readonly inspectLocalProcess?: (pid: number) => Promise<LocalProcessStatus>;
+  readonly inspectRemoteProcess?: RemoteProcessInspector;
+  readonly remoteQueue?: PerMachineSerialQueue;
+  readonly remoteExecTimeoutSeconds?: number;
   readonly now?: () => Date;
 }
 
@@ -68,6 +73,7 @@ class AgentActionServiceImpl implements AgentActionService {
   private readonly options: AgentActionServiceOptions;
   private readonly now: () => Date;
   private readonly images: StagedImageStore;
+  private readonly remoteInspector: RemoteProcessInspector;
   private readonly unsubscribeLifecycle: () => void;
   private cleanupTimer: NodeJS.Timeout | null = null;
 
@@ -82,6 +88,13 @@ class AgentActionServiceImpl implements AgentActionService {
       ...(options.removeLocalFile !== undefined ? { removeLocalFile: options.removeLocalFile } : {}),
       now: this.now,
     });
+    this.remoteInspector =
+      options.inspectRemoteProcess ??
+      createRemoteProcessInspector({
+        herdrClient: options.herdrClient,
+        remoteQueue: options.remoteQueue ?? new PerMachineSerialQueue(),
+        timeoutSeconds: options.remoteExecTimeoutSeconds ?? 5,
+      });
     this.unsubscribeLifecycle = options.boardService.onAgentLifecycleChange((ev) => {
       if (ev.kind === "removed") {
         void this.images.cleanupForAgent(ev.agentId).catch((err: unknown) => {
@@ -182,6 +195,7 @@ class AgentActionServiceImpl implements AgentActionService {
       watermark,
       expectedStatus: input.expectedStatus,
       inspectLocal: this.options.inspectLocalProcess ?? inspectLocalProcess,
+      inspectRemote: this.remoteInspector,
     });
     if (liveBlocked !== null) return liveBlocked;
     if (fresh.hcAddress === null) {
@@ -190,6 +204,11 @@ class AgentActionServiceImpl implements AgentActionService {
     const herdrState = fresh.terminal?.status?.state;
     const ifStatus = herdrState === "working" ? "working" : herdrState === "idle" ? "idle" : undefined;
     const imagePaths = resolvedImages.records.map((r) => r.remotePath);
+    const messageId = OutboundMessageIdSchema.parse(`msg:${randomBytes(12).toString("hex")}`);
+    this.options.conversationService.registerPendingOutboundMessage({
+      agentId: input.agentId, messageId, text: input.text, stagedImagePaths: imagePaths,
+      preSendSessionId: watermark.sessionId, preSendByteOffset: watermark.byteOffset,
+    });
     let sendRes;
     try {
       sendRes = await this.options.herdrClient.sendToTerminal({
@@ -198,19 +217,12 @@ class AgentActionServiceImpl implements AgentActionService {
         ...(ifStatus !== undefined ? { ifStatus } : {}),
       });
     } catch (err: unknown) {
+      this.options.conversationService.untrackOutboundMessage(input.agentId, messageId);
       return mapPutOrSendRpcError(err, fresh, this.options.boardService.getAgentRuntime(input.agentId), input.expectedStatus);
     }
     this.images.markUsed(imageIds);
-    const messageId = OutboundMessageIdSchema.parse(`msg:${randomBytes(12).toString("hex")}`);
     const deliveryState = sendRes.started === false ? "queued" : "delivered";
-    this.options.conversationService.trackOutboundMessage({
-      agentId: input.agentId,
-      messageId,
-      text: input.text,
-      stagedImagePaths: imagePaths,
-      preSendSessionId: watermark.sessionId,
-      preSendByteOffset: watermark.byteOffset,
-    });
+    this.options.conversationService.nudgeAfterSend(input.agentId, watermark.sessionId);
     this.options.logger.operation("agent_message_sent", { agentId: input.agentId, messageId, deliveryState, imageCount: imageIds.length });
     return {
       ok: true,

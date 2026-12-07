@@ -168,7 +168,8 @@ function assembleRuntime(config: ServerConfig, logger: ServerLogger, options?: S
     ...homeOpt, ...nowOpt,
   });
   const agentActionService = createAgentActionService({
-    boardService, conversationService, herdrClient, logger, ...nowOpt,
+    boardService, conversationService, herdrClient, logger, remoteQueue,
+    remoteExecTimeoutSeconds: config.herdr.remote_exec_timeout_seconds, ...nowOpt,
   });
   return { store, authService, ownerToken: authService.ensureOwnerToken(), boardService, conversationService, agentActionService };
 }

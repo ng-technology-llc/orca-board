@@ -15,7 +15,9 @@ import { afterEach, expect, it } from "vitest";
 import { z } from "zod";
 import type { SessionLocatorPort } from "./adapters/conversation-types.ts";
 import { REMOTE_READ_PY, REMOTE_SHELL_DRIVER } from "./adapters/remote-file-slice-reader.ts";
+import { REMOTE_PROCESS_CHECK_SH, parseRemoteProcessCheckBuffer } from "./adapters/remote-process-check.ts";
 import { REMOTE_LOCATE_PY } from "./adapters/session-locator-remote.ts";
+import { isInteractiveBareShell } from "./service/agent-recognition.ts";
 import { startServer } from "./index.ts";
 
 const tempDirs: string[] = [];
@@ -35,7 +37,7 @@ function runRemoteDriver(args: readonly string[], env?: NodeJS.ProcessEnv): Buff
 function makeNoPythonPath(dir: string): string {
   const binDir = join(dir, "no-py-bin");
   mkdirSync(binDir, { recursive: true });
-  for (const cmd of ["sh", "stat", "awk", "tail", "head", "dirname", "basename", "printf"]) {
+  for (const cmd of ["sh", "stat", "awk", "tail", "head", "dirname", "basename", "printf", "cat", "ps"]) {
     try {
       const target = execFileSync("which", [cmd], { encoding: "utf8" }).trim();
       if (target.length > 0) symlinkSync(target, join(binDir, cmd));
@@ -213,6 +215,19 @@ it("Review2 #2: REMOTE_LOCATE_PY allows bash/sh wrapper scripts and blocks bare 
     expect(checkAlive(scriptChild.pid ?? 0)).toBe(true);
     expect(checkAlive(dashCChild.pid ?? 0)).toBe(true);
     expect(checkAlive(bareShell.pid ?? 0)).toBe(false);
+
+    // Also verify python3-free REMOTE_PROCESS_CHECK_SH works identically with no python3 in PATH
+    const noPyEnv = { PATH: makeNoPythonPath(dir) };
+    const runCheck = (pid: number) => {
+      const buf = execFileSync("sh", ["-c", REMOTE_PROCESS_CHECK_SH, "_", String(pid)], { env: noPyEnv });
+      const parsed = parseRemoteProcessCheckBuffer(buf);
+      if (parsed.kind !== "ok") throw new Error("expected ok");
+      return parsed.status.alive && !(parsed.status.comm !== null && isInteractiveBareShell(parsed.status.comm, parsed.status.argv));
+    };
+    expect(runCheck(scriptChild.pid ?? 0)).toBe(true);
+    expect(runCheck(dashCChild.pid ?? 0)).toBe(true);
+    expect(runCheck(bareShell.pid ?? 0)).toBe(false);
+    expect(runCheck(999_999)).toBe(false);
   } finally {
     scriptChild.kill("SIGKILL");
     dashCChild.kill("SIGKILL");

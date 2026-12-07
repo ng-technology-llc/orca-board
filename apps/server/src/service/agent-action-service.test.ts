@@ -116,12 +116,10 @@ function makeActionHarness(params?: {
   const conversationService: ConversationService = {
     getConversation: vi.fn(), listSessions: vi.fn(), getOutput: vi.fn(), subscribeConversation: vi.fn(),
     capturePreSendWatermark: vi.fn().mockResolvedValue({
-      sessionId: null,
-      byteOffset: 0,
-      liveSessionVanished: false,
-      remoteForegroundDead: false,
+      sessionId: null, byteOffset: 0, liveSessionVanished: false, remoteForegroundDead: false,
     }),
-    trackOutboundMessage: vi.fn(), close: vi.fn(),
+    registerPendingOutboundMessage: vi.fn(), untrackOutboundMessage: vi.fn(),
+    nudgeAfterSend: vi.fn(), trackOutboundMessage: vi.fn(), close: vi.fn(),
   };
   const service = createAgentActionService({
     boardService, conversationService, herdrClient, logger: createNoopLogger(),
