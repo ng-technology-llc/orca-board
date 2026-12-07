@@ -1,5 +1,6 @@
 import { chmod, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { parseJson } from "@orca-board/contract";
+import { purgeRecordedClaudeProjects } from "./cleanup-helpers.ts";
 import { runSingleScenario } from "./driver-loop.ts";
 import { buildNotLaunchedSummary, buildObservedSummary } from "./evaluator.ts";
 import { createPracticeFixture } from "./fixture.ts";
@@ -103,55 +104,40 @@ async function prepareIsolationDirs(isolation: PracticeIsolationEnv): Promise<vo
   );
 }
 
-async function tryReadExistingManifest(
-  rootDir: string,
-): Promise<PracticeManifest | null> {
-  try {
-    const raw = await readFile(getManifestPath(rootDir), "utf8");
-    return parseJson(raw, PracticeManifestSchema);
-  } catch (err: unknown) {
-    if (err instanceof Error && "code" in err && err.code === "ENOENT") {
-      return null;
-    }
-    throw err;
-  }
-}
-
-async function purgeRecordedClaudeProjects(
-  rootDir: string,
-  isolation: PracticeIsolationEnv,
-  driver: PracticeHcDriver,
-): Promise<string[]> {
-  const existing = await tryReadExistingManifest(rootDir);
-  if (existing === null || !existing.launched) {
-    return [];
-  }
-  const hasClaude = existing.terminals.some((t) => t.provider === "claude_code");
-  if (!hasClaude) {
-    return [];
-  }
-  const purged: string[] = [];
-  for (const dir of [
-    existing.workspaces.repoDir,
-    existing.workspaces.worktreeDir,
-    existing.workspaces.outsideDir,
-  ]) {
-    if ((await driver.purgeClaudeProject(dir, isolation)).ok) {
-      purged.push(dir);
-    }
-  }
-  return purged;
-}
-
 async function writePracticeOutputs(
   isolation: PracticeIsolationEnv,
   manifest: PracticeManifest,
 ): Promise<void> {
-  await writeFile(getManifestPath(isolation.rootDir), `${JSON.stringify(manifest, null, 2)}\n`, "utf8");
-  await writeFile(getEnvScriptPath(isolation.rootDir), buildPracticeEnvScript(isolation), {
-    encoding: "utf8",
-    mode: 0o600,
-  });
+  await writeFile(
+    getManifestPath(isolation.rootDir),
+    `${JSON.stringify(manifest, null, 2)}\n`,
+    "utf8",
+  );
+  await writeFile(
+    getEnvScriptPath(isolation.rootDir),
+    buildPracticeEnvScript(isolation),
+    { encoding: "utf8", mode: 0o600 },
+  );
+}
+
+function buildInitialRecords(
+  selected: readonly PracticeScenarioSpec[],
+  workspaces: PracticeWorkspaces,
+): PracticeTerminalRecord[] {
+  return selected.map((spec) => ({
+    scenarioId: spec.scenarioId,
+    scenarioKind: spec.scenarioKind,
+    terminalName: spec.terminalName,
+    provider: spec.provider,
+    workspaceKey: spec.workspaceKey,
+    cwd: resolveWorkspaceCwd(workspaces, spec.workspaceKey),
+    expectedProjectName: resolveExpectedProjectName(workspaces, spec.workspaceKey),
+    expectedStatus: spec.expectedStatus,
+    expectedWaitingKind: spec.expectedWaitingKind,
+    expectedExitBehavior: spec.expectedExitBehavior,
+    notes: spec.notes,
+    observed: buildNotLaunchedSummary(),
+  }));
 }
 
 async function launchSelectedScenarios(
@@ -168,12 +154,11 @@ async function launchSelectedScenarios(
     options.sourceEnv ?? process.env,
     options.homeDir,
   );
-  const needsAuthStub = selected.some((spec) => spec.needsAuthStub);
   let authStub: LoopbackAuthStub | null = null;
-  if (needsAuthStub) {
-    authStub = await options.driver.startLoopbackAuthStub();
-  }
   try {
+    if (selected.some((spec) => spec.needsAuthStub)) {
+      authStub = await options.driver.startLoopbackAuthStub();
+    }
     return await mapWithConcurrency(selected, concurrency, (spec) =>
       runSingleScenario({
         spec,
@@ -186,6 +171,9 @@ async function launchSelectedScenarios(
         pollIntervalMs,
       }),
     );
+  } catch (err: unknown) {
+    await options.driver.serverStop(isolation);
+    throw err;
   } finally {
     if (authStub !== null) {
       await authStub.close();
@@ -244,35 +232,34 @@ export async function runPracticeUp(
       : {}),
   });
 
-  const terminals = shouldLaunch
-    ? await launchSelectedScenarios(options, isolation, workspaces, selected)
-    : selected.map((spec): PracticeTerminalRecord => ({
-        scenarioId: spec.scenarioId,
-        scenarioKind: spec.scenarioKind,
-        terminalName: spec.terminalName,
-        provider: spec.provider,
-        workspaceKey: spec.workspaceKey,
-        cwd: resolveWorkspaceCwd(workspaces, spec.workspaceKey),
-        expectedProjectName: resolveExpectedProjectName(workspaces, spec.workspaceKey),
-        expectedStatus: spec.expectedStatus,
-        expectedWaitingKind: spec.expectedWaitingKind,
-        expectedExitBehavior: spec.expectedExitBehavior,
-        notes: spec.notes,
-        observed: buildNotLaunchedSummary(),
-      }));
-
-  const manifest: PracticeManifest = {
+  const initialManifest: PracticeManifest = {
     schemaVersion: 1,
     createdAt: new Date(options.driver.now()).toISOString(),
     launched: shouldLaunch,
     isolation,
     workspaces,
-    terminals,
+    terminals: buildInitialRecords(selected, workspaces),
     unreproducibleNotes: [...PRACTICE_UNREPRODUCIBLE_NOTES],
   };
+  await writePracticeOutputs(isolation, initialManifest);
 
-  await writePracticeOutputs(isolation, manifest);
-  return manifest;
+  if (!shouldLaunch) {
+    return initialManifest;
+  }
+
+  const terminals = await launchSelectedScenarios(
+    options,
+    isolation,
+    workspaces,
+    selected,
+  );
+  const finalManifest: PracticeManifest = {
+    ...initialManifest,
+    createdAt: new Date(options.driver.now()).toISOString(),
+    terminals,
+  };
+  await writePracticeOutputs(isolation, finalManifest);
+  return finalManifest;
 }
 
 export async function runPracticeStatus(

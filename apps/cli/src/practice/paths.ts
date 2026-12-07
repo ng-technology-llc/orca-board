@@ -1,7 +1,7 @@
 import { existsSync, realpathSync } from "node:fs";
 import { readdir } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
-import { dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { sha256Hex } from "@orca-board/contract";
 import { deriveIsolatedPort, readNonEmptyEnv } from "../paths.ts";
 import type { PracticeIsolationEnv } from "./types.ts";
@@ -132,15 +132,32 @@ function findEnclosingGitDir(
   return null;
 }
 
+function isEnoentError(err: unknown): boolean {
+  return err instanceof Error && "code" in err && err.code === "ENOENT";
+}
+
 function resolveExistingRealPath(target: string): string {
-  try {
-    return realpathSync(target);
-  } catch (err: unknown) {
-    if (err instanceof Error && "code" in err && err.code === "ENOENT") {
-      return resolve(target);
+  const trailing: string[] = [];
+  let current = resolve(target);
+  for (let depth = 0; depth < 64; depth += 1) {
+    try {
+      const realBase = realpathSync(current);
+      return trailing.length === 0
+        ? realBase
+        : join(realBase, ...trailing.reverse());
+    } catch (err: unknown) {
+      if (!isEnoentError(err)) {
+        throw err;
+      }
+      const parent = dirname(current);
+      if (parent === current) {
+        return resolve(target);
+      }
+      trailing.push(basename(current));
+      current = parent;
     }
-    throw err;
   }
+  return resolve(target);
 }
 
 function assertSinglePathNotProtected(
@@ -182,9 +199,9 @@ export function assertPracticeRootOutsideRepo(
       : (pathExistsOrOpts ?? {});
   const opts: Required<SafeRootCheckOptions> = {
     pathExists: optsInput.pathExists ?? existsSync,
-    homeDir: resolve(optsInput.homeDir ?? homedir()),
-    tempDir: resolve(optsInput.tempDir ?? tmpdir()),
-    cwd: resolve(optsInput.cwd ?? process.cwd()),
+    homeDir: resolveExistingRealPath(optsInput.homeDir ?? homedir()),
+    tempDir: resolveExistingRealPath(optsInput.tempDir ?? tmpdir()),
+    cwd: resolveExistingRealPath(optsInput.cwd ?? process.cwd()),
   };
   const canonical = resolve(rootDir);
   assertSinglePathNotProtected(canonical, opts);
