@@ -166,3 +166,98 @@ it("handles session switches and triggers reload on conversation_reset", () => {
     })),
   ).toBe("reload_required");
 });
+
+it("does not leave a duplicate pending bubble when SSE arrives before recordOutboundMessage", () => {
+  const store = createConversationStore();
+  store.applyInitialPage(makeConversationPage([makeAssistantBlock("b1", "hi")], null));
+  const msgId = OutboundMessageIdSchema.parse("msg:race12345678");
+
+  store.applyEvent(
+    ConversationEventSchema.parse({
+      kind: "conversation_blocks_appended",
+      seq: 3,
+      serverTime: "2026-12-07T10:02:00.000Z",
+      agentId: "m1:t1",
+      sessionId: "sess-1",
+      blocks: [{
+        id: "u-race",
+        sessionId: "sess-1",
+        timestamp: "2026-12-07T10:02:00.000Z",
+        kind: "owner_message",
+        text: "Fast message",
+        imageCount: 0,
+        outboundMessageId: msgId,
+        deliveryState: "read",
+        truncated: false,
+        outputId: null,
+      }],
+    }),
+  );
+  store.applyEvent(
+    ConversationEventSchema.parse({
+      kind: "conversation_delivery_updated",
+      seq: 4,
+      serverTime: "2026-12-07T10:02:01.000Z",
+      agentId: "m1:t1",
+      messageId: msgId,
+      deliveryState: "read",
+      matchedBlockId: "u-race",
+    }),
+  );
+
+  store.recordOutboundMessage({
+    messageId: msgId,
+    text: "Fast message",
+    imageCount: 0,
+    sentAt: "2026-12-07T10:02:00.000Z",
+    deliveryState: "delivered",
+  });
+
+  expect(store.getSnapshot().trackedMessages).toHaveLength(0);
+  expect(store.getSnapshot().deliveryByBlockId["u-race"]).toBe("read");
+});
+
+it("reconciles pending outbound message against reloaded owner blocks without outboundMessageId without matching older duplicates", () => {
+  const store = createConversationStore();
+  const oldOwnerBlock: ConversationBlock = {
+    id: "u-old",
+    sessionId: "sess-1",
+    timestamp: "2026-12-07T10:00:00.000Z",
+    kind: "owner_message",
+    text: "Repeat me",
+    imageCount: 0,
+    truncated: false,
+    outputId: null,
+  };
+  store.applyInitialPage(makeConversationPage([oldOwnerBlock], null));
+
+  const msgId = OutboundMessageIdSchema.parse("msg:reload123456");
+  store.recordOutboundMessage({
+    messageId: msgId,
+    text: "Repeat me",
+    imageCount: 0,
+    sentAt: "2026-12-07T10:05:00.000Z",
+    deliveryState: "delivered",
+  });
+
+  // Reload BEFORE the newly sent message hits disk: must NOT false-match u-old
+  store.applyResyncedPage(makeConversationPage([oldOwnerBlock], null));
+  expect(store.getSnapshot().trackedMessages).toHaveLength(1);
+  expect(store.getSnapshot().deliveryByBlockId["u-old"]).toBeUndefined();
+
+  // Reload AFTER the newly sent message hits disk (server conversations.get omits outboundMessageId)
+  const newOwnerBlock: ConversationBlock = {
+    id: "u-new",
+    sessionId: "sess-1",
+    timestamp: "2026-12-07T10:05:01.000Z",
+    kind: "owner_message",
+    text: "Repeat me",
+    imageCount: 0,
+    truncated: false,
+    outputId: null,
+  };
+  store.applyResyncedPage(makeConversationPage([oldOwnerBlock, newOwnerBlock], null));
+  expect(store.getSnapshot().trackedMessages).toHaveLength(0);
+  expect(store.getSnapshot().deliveryByBlockId["u-new"]).toBe("read");
+  expect(store.getSnapshot().deliveryByBlockId["u-old"]).toBeUndefined();
+});

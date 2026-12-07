@@ -58,6 +58,8 @@ export const zhCnConversation = {
   "conversation.composer_send": "发送",
   "conversation.composer_sending": "发送中...",
   "conversation.composer_retry_send": "重试发送",
+  "conversation.composer_retry_upload": "重试上传",
+  "conversation.composer_retry_image_aria": "重新上传图片 {name}",
   "conversation.composer_add_image": "加图片",
   "conversation.composer_add_image_aria": "选择要附带的图片",
   "conversation.composer_remove_image_aria": "移除图片 {name}",

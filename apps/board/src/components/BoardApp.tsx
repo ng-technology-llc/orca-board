@@ -109,14 +109,11 @@ function useBoardRuntimeState(props: BoardRuntimeProps) {
     props.session.tokenHolder.set(null);
     props.session.credentialStore.clear();
     props.session.boardStore.clearAll();
-    setSelection(null);
-    setToken(null);
-    setBannerError("UNAUTHORIZED");
+    props.session.queryClient.clear();
+    setSelection(null); setToken(null); setBannerError("UNAUTHORIZED");
   };
   const handleVersionMismatch = (): void => {
-    setVersionMismatch(true);
-    setBannerError("CONTRACT_VERSION_MISMATCH");
-    props.onReload();
+    setVersionMismatch(true); setBannerError("CONTRACT_VERSION_MISMATCH"); props.onReload();
   };
   const actionParams = {
     session: props.session,

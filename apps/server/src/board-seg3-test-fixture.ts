@@ -120,7 +120,7 @@ function writeFakeHcBin(
     "  if (method === 'events.subscribe') return send({ jsonrpc: '2.0', id, result: { seq: 1, terminals } });",
     "  if (method === 'terminal.list') return send({ jsonrpc: '2.0', id, result: { terminals, hidden_finished: 0, machines: [] } });",
     "  if (method === 'machine.list') return send({ jsonrpc: '2.0', id, result: { machines: [] } });",
-    "  if (method === 'terminal.read') return send({ jsonrpc: '2.0', id, result: { text: 'PLAIN_TERMINAL_SCREEN_OK', complete: true, how: 'screen', why: null } });",
+    "  if (method === 'terminal.read') return send({ jsonrpc: '2.0', id, result: { text: '\\u001b[32mPLAIN_TERMINAL_SCREEN_OK\\u001b[0m\\n10%\\r100% done\\n\\u202eCLEAN_BIDI\\u202c', complete: true, how: 'screen', why: null } });",
     "  if (method === 'terminal.put') {",
     "    const p = join(stagedDir, params.name);",
     "    const buf = Buffer.from(params.data, 'base64');",

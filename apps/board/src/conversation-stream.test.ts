@@ -7,26 +7,37 @@ import {
 } from "@orca-board/contract";
 import { ORPCError } from "@orpc/client";
 import { expect, it } from "vitest";
-import { createConversationStore } from "./conversation-store.ts";
+import { createConversationStore, type ConversationStore } from "./conversation-store.ts";
 import {
   startConversationEventStream,
   type ConversationStreamAdapter,
 } from "./conversation-stream.ts";
 
-function toIterable(
-  events: readonly ConversationEvent[],
-  onEnd?: () => void,
-): AsyncIterable<ConversationEvent> {
+function createDeferred(): { readonly promise: Promise<void>; readonly resolve: () => void } {
+  let resolveFn = (): void => undefined;
+  const promise = new Promise<void>((resolve) => {
+    resolveFn = resolve;
+  });
+  return { promise, resolve: () => { resolveFn(); } };
+}
+
+function waitStoreCondition(store: ConversationStore, predicate: () => boolean): Promise<void> {
+  if (predicate()) return Promise.resolve();
+  return new Promise<void>((resolve) => {
+    const unsub = store.subscribe(() => {
+      if (predicate()) { unsub(); resolve(); }
+    });
+  });
+}
+
+function toIterable(events: readonly ConversationEvent[], onEnd?: () => void): AsyncIterable<ConversationEvent> {
   return {
     [Symbol.asyncIterator](): AsyncIterator<ConversationEvent> {
       let i = 0;
       return {
         next(): Promise<IteratorResult<ConversationEvent>> {
           const item = events[i];
-          if (item !== undefined) {
-            i += 1;
-            return Promise.resolve({ done: false, value: item });
-          }
+          if (item !== undefined) { i += 1; return Promise.resolve({ done: false, value: item }); }
           onEnd?.();
           return Promise.resolve({ done: true, value: undefined });
         },
@@ -35,67 +46,213 @@ function toIterable(
   };
 }
 
-function makeResetAndAppendEvents(): {
-  readonly reset: ConversationEvent;
-  readonly appended: ConversationEvent;
-} {
+interface ControllableStream {
+  readonly iterable: AsyncIterable<ConversationEvent>;
+  push(event: ConversationEvent): void;
+  end(): void;
+}
+
+function createControllableStream(): ControllableStream {
+  const queue: ConversationEvent[] = [];
+  let ended = false;
+  let wake: (() => void) | null = null;
+  const notify = (): void => { const fn = wake; wake = null; fn?.(); };
   return {
-    reset: ConversationEventSchema.parse({
-      kind: "conversation_reset", seq: 4, serverTime: "2026-12-07T10:00:05.000Z",
-      agentId: "m1:t1", reason: "file_rotated", sessionId: "sess-1",
-    }),
-    appended: ConversationEventSchema.parse({
-      kind: "conversation_blocks_appended", seq: 5, serverTime: "2026-12-07T10:00:06.000Z",
-      agentId: "m1:t1", sessionId: "sess-1",
-      blocks: [{
-        id: "b1", sessionId: "sess-1", timestamp: "2026-12-07T10:00:06.000Z",
-        kind: "assistant_reply", text: "after reload", isError: false, truncated: false, outputId: null,
-      }],
-    }),
+    iterable: {
+      [Symbol.asyncIterator](): AsyncIterator<ConversationEvent> {
+        return {
+          async next(): Promise<IteratorResult<ConversationEvent>> {
+            while (queue.length === 0 && !ended) {
+              await new Promise<void>((resolve) => { wake = resolve; });
+            }
+            const nextItem = queue.shift();
+            return nextItem !== undefined ? { done: false, value: nextItem } : { done: true, value: undefined };
+          },
+        };
+      },
+    },
+    push(event: ConversationEvent): void { queue.push(event); notify(); },
+    end(): void { ended = true; notify(); },
   };
 }
 
-it("streams conversation updates, passes afterSeq/lastEventId, and reloads on conversation_reset", async () => {
+function makePage(seq: number, texts: readonly string[]) {
+  return GetConversationOutputSchema.parse({
+    agentId: "m1:t1", serverTime: "2026-12-07T10:00:00.000Z", conversationSeq: seq,
+    hasPreviousSessions: false, mode: "conversation", sessionId: "sess-1", isCurrentSession: true,
+    blocks: texts.map((text, idx) => ({
+      id: `b-${String(idx + 1)}`, sessionId: "sess-1", timestamp: "2026-12-07T10:00:00.000Z",
+      kind: "assistant_reply", text, isError: false, truncated: false, outputId: null,
+    })),
+    olderCursor: null, hasMoreOlder: false,
+  });
+}
+
+function makeAppendEvent(seq: number, id: string, text: string): ConversationEvent {
+  return ConversationEventSchema.parse({
+    kind: "conversation_blocks_appended", seq, serverTime: "2026-12-07T10:00:06.000Z",
+    agentId: "m1:t1", sessionId: "sess-1",
+    blocks: [{ id, sessionId: "sess-1", timestamp: "2026-12-07T10:00:06.000Z", kind: "assistant_reply", text, isError: false, truncated: false, outputId: null }],
+  });
+}
+
+function replyTexts(store: ConversationStore): readonly string[] {
+  return store.getSnapshot().blocks.map((b) => (b.kind === "assistant_reply" ? b.text : ""));
+}
+
+it("streams conversation updates and passes afterSeq/lastEventId across reconnects", async () => {
   const store = createConversationStore();
-  store.applyInitialPage(
-    GetConversationOutputSchema.parse({
-      agentId: "m1:t1", serverTime: "2026-12-07T10:00:00.000Z", conversationSeq: 2,
-      hasPreviousSessions: false, mode: "empty", sessionId: null, isCurrentSession: true,
-      blocks: [], olderCursor: null, hasMoreOlder: false,
-    }),
-  );
-
+  store.applyInitialPage(makePage(2, []));
   const calls: { readonly input: SubscribeConversationInput; readonly lastEventId: string | undefined }[] = [];
-  const { reset, appended } = makeResetAndAppendEvents();
-  let reloadCalls = 0;
-  let stopFn: (() => void) | null = null;
-
+  const reset = ConversationEventSchema.parse({
+    kind: "conversation_reset", seq: 4, serverTime: "2026-12-07T10:00:05.000Z",
+    agentId: "m1:t1", reason: "file_rotated", sessionId: "sess-1",
+  });
+  const stream2 = createControllableStream();
+  const reloadReasons: string[] = [];
   const adapter: ConversationStreamAdapter = {
     subscribeConversation(input, options) {
       calls.push({ input, lastEventId: options.lastEventId });
       if (calls.length === 1) return Promise.resolve(toIterable([reset]));
-      return Promise.resolve(toIterable([appended], () => { stopFn?.(); }));
+      stream2.push(makeAppendEvent(5, "b-live", "after reload"));
+      return Promise.resolve(stream2.iterable);
     },
   };
-
   const handle = startConversationEventStream({
-    agentId: AgentIdSchema.parse("m1:t1"),
-    adapter,
-    store,
-    onReloadRequired: () => { reloadCalls += 1; return Promise.resolve(); },
+    agentId: AgentIdSchema.parse("m1:t1"), adapter, store,
+    onReloadRequired: (reason) => {
+      reloadReasons.push(reason);
+      if (reason === "file_rotated" || reason === "reconnect") store.applyInitialPage(makePage(4, []));
+      return Promise.resolve();
+    },
     onUnauthorized: () => { throw new Error("unexpected unauthorized"); },
     onVersionMismatch: () => { throw new Error("unexpected version mismatch"); },
     waitForReconnect: () => Promise.resolve(),
   });
-  stopFn = handle.stop;
+  await waitStoreCondition(store, () => store.getSnapshot().blocks.length === 1);
+  handle.stop();
+  stream2.end();
   await handle.done;
-
-  expect(reloadCalls).toBe(1);
+  expect(reloadReasons).toEqual(["initial", "file_rotated", "reconnect"]);
   expect(calls).toEqual([
     { input: { agentId: "m1:t1", afterSeq: 2 }, lastEventId: "2" },
     { input: { agentId: "m1:t1", afterSeq: 4 }, lastEventId: "4" },
   ]);
   expect(store.getSnapshot().blocks).toHaveLength(1);
+});
+
+it("anchors SSE before initial reload and buffers concurrent SSE frames without aborting", async () => {
+  const store = createConversationStore();
+  const eventsOrder: string[] = [];
+  const stream = createControllableStream();
+  const initialGetStarted = createDeferred();
+  const initialGetGate = createDeferred();
+  const handle = startConversationEventStream({
+    agentId: AgentIdSchema.parse("m1:t1"),
+    adapter: {
+      subscribeConversation: () => { eventsOrder.push("subscribe"); return Promise.resolve(stream.iterable); },
+    },
+    store,
+    onReloadRequired: async () => {
+      eventsOrder.push("get_start");
+      initialGetStarted.resolve();
+      await initialGetGate.promise;
+      store.applyInitialPage(makePage(0, ["from-get"]));
+      eventsOrder.push("get_done");
+    },
+    onUnauthorized: () => { throw new Error("unexpected unauthorized"); },
+    onVersionMismatch: () => { throw new Error("unexpected version mismatch"); },
+    waitForReconnect: () => Promise.reject(new Error("unexpected reconnect backoff")),
+  });
+  await initialGetStarted.promise;
+  stream.push(makeAppendEvent(1, "b-live", "from-sse-during-get"));
+  await Promise.resolve();
+  initialGetGate.resolve();
+  await waitStoreCondition(store, () => store.getSnapshot().conversationSeq === 1);
+  handle.stop();
+  stream.end();
+  await handle.done;
+  expect(eventsOrder.slice(0, 2)).toEqual(["subscribe", "get_start"]);
+  expect(replyTexts(store)).toEqual(["from-get", "from-sse-during-get"]);
+});
+
+it("reloads on SSE reconnect even when conversationSeq is 0 so blocks written during disconnect are not lost", async () => {
+  const store = createConversationStore();
+  let subscribeCount = 0;
+  let getCount = 0;
+  const stream1 = createControllableStream();
+  const stream2 = createControllableStream();
+  const firstGetDone = createDeferred();
+  const secondGetDone = createDeferred();
+  const handle = startConversationEventStream({
+    agentId: AgentIdSchema.parse("m1:t1"),
+    adapter: {
+      subscribeConversation: () => {
+        subscribeCount += 1;
+        return Promise.resolve(subscribeCount === 1 ? stream1.iterable : stream2.iterable);
+      },
+    },
+    store,
+    onReloadRequired: () => {
+      getCount += 1;
+      if (getCount === 1) { store.applyInitialPage(makePage(0, ["initial-msg"])); firstGetDone.resolve(); }
+      else { store.applyResyncedPage(makePage(0, ["initial-msg", "missed-during-disconnect"])); secondGetDone.resolve(); }
+      return Promise.resolve();
+    },
+    onUnauthorized: () => { throw new Error("unexpected unauthorized"); },
+    onVersionMismatch: () => { throw new Error("unexpected version mismatch"); },
+    waitForReconnect: () => Promise.resolve(),
+  });
+  await firstGetDone.promise;
+  stream1.end();
+  await secondGetDone.promise;
+  stream2.push(makeAppendEvent(1, "b-after-reconnect", "live-after-reconnect"));
+  await waitStoreCondition(store, () => store.getSnapshot().blocks.length === 3);
+  handle.stop();
+  stream2.end();
+  await handle.done;
+  expect(subscribeCount).toBe(2);
+  expect(getCount).toBe(2);
+  expect(replyTexts(store)).toEqual(["initial-msg", "missed-during-disconnect", "live-after-reconnect"]);
+});
+
+it("keeps the live SSE stream open across conversation_reset without aborting or waiting for backoff", async () => {
+  const store = createConversationStore();
+  const stream = createControllableStream();
+  let subscribeCount = 0;
+  let getCount = 0;
+  let backoffCalls = 0;
+  const firstGetDone = createDeferred();
+  const handle = startConversationEventStream({
+    agentId: AgentIdSchema.parse("m1:t1"),
+    adapter: {
+      subscribeConversation: () => { subscribeCount += 1; return Promise.resolve(stream.iterable); },
+    },
+    store,
+    onReloadRequired: () => {
+      getCount += 1;
+      if (getCount === 1) { store.applyInitialPage(makePage(2, ["before-rotate"])); firstGetDone.resolve(); }
+      else { store.applyInitialPage(makePage(4, ["after-rotate-from-get"])); }
+      return Promise.resolve();
+    },
+    onUnauthorized: () => { throw new Error("unexpected unauthorized"); },
+    onVersionMismatch: () => { throw new Error("unexpected version mismatch"); },
+    waitForReconnect: () => { backoffCalls += 1; return Promise.resolve(); },
+  });
+  await firstGetDone.promise;
+  stream.push(ConversationEventSchema.parse({
+    kind: "conversation_reset", seq: 4, serverTime: "2026-12-07T10:00:05.000Z",
+    agentId: "m1:t1", reason: "file_rotated", sessionId: "sess-1",
+  }));
+  stream.push(makeAppendEvent(5, "b-after", "after reload"));
+  await waitStoreCondition(store, () => store.getSnapshot().conversationSeq === 5);
+  handle.stop();
+  stream.end();
+  await handle.done;
+  expect(subscribeCount).toBe(1);
+  expect(backoffCalls).toBe(0);
+  expect(getCount).toBe(2);
+  expect(replyTexts(store)).toEqual(["after-rotate-from-get", "after reload"]);
 });
 
 it("stops immediately on 401 UNAUTHORIZED", async () => {

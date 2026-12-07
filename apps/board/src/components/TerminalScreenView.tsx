@@ -15,6 +15,7 @@ import {
   formatBoardApiError,
   formatTerminalIncompleteLabel,
 } from "../labels.ts";
+import { sanitizeTerminalScreenText } from "../terminal-sanitizer.ts";
 
 export interface TerminalScreenViewProps {
   readonly locale: Locale;
@@ -137,7 +138,8 @@ function TerminalScreenBody(props: {
     );
   }
   if (props.data === undefined) return <div />;
-  if (props.data.content.length === 0) {
+  const sanitizedContent = sanitizeTerminalScreenText(props.data.content);
+  if (sanitizedContent.length === 0) {
     return (
       <p className="detail-loading-text">
         {t(props.locale, "conversation.terminal_empty")}
@@ -146,7 +148,7 @@ function TerminalScreenBody(props: {
   }
   return (
     <pre className="terminal-screen-pre" data-testid="terminal-screen-content">
-      {t(props.locale, "conversation.raw_text", { text: props.data.content })}
+      {t(props.locale, "conversation.raw_text", { text: sanitizedContent })}
     </pre>
   );
 }

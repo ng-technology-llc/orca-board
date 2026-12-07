@@ -113,51 +113,80 @@ export function ComposerLockBanner(props: {
   );
 }
 
+function ComposerImageChip(props: {
+  readonly locale: Locale;
+  readonly item: ComposerImageItem;
+  readonly disabled: boolean;
+  readonly canRetry: boolean;
+  readonly onRetry: (localId: string) => void;
+  readonly onRemove: (localId: string) => void;
+}): ReactElement {
+  const { locale, item } = props;
+  return (
+    <div
+      className={`composer-image-chip composer-image-chip--${item.status}`}
+      data-testid={`composer-image-${item.localId}`}
+    >
+      {item.previewDataUrl !== null ? (
+        <img
+          src={item.previewDataUrl}
+          alt={t(locale, "conversation.composer_image_alt", { name: item.name })}
+          className="composer-image-thumb"
+        />
+      ) : null}
+      <span className="composer-image-status">
+        {item.status === "uploading"
+          ? t(locale, "conversation.composer_image_uploading")
+          : item.status === "error"
+            ? t(locale, "conversation.composer_image_failed")
+            : t(locale, "conversation.raw_text", { text: item.name })}
+      </span>
+      {item.status === "error" ? (
+        <button
+          type="button"
+          className="composer-image-retry"
+          data-testid={`composer-image-retry-${item.localId}`}
+          disabled={!props.canRetry}
+          aria-label={t(locale, "conversation.composer_retry_image_aria", { name: item.name })}
+          onClick={() => { props.onRetry(item.localId); }}
+        >
+          {t(locale, "conversation.composer_retry_upload")}
+        </button>
+      ) : null}
+      <button
+        type="button"
+        className="composer-image-remove"
+        disabled={props.disabled}
+        aria-label={t(locale, "conversation.composer_remove_image_aria", { name: item.name })}
+        onClick={() => { props.onRemove(item.localId); }}
+      >
+        <span className="remove-icon" aria-hidden="true" />
+      </button>
+    </div>
+  );
+}
+
 export function ComposerImageStrip(props: {
   readonly locale: Locale;
   readonly images: readonly ComposerImageItem[];
   readonly disabled: boolean;
+  readonly canRetry: boolean;
+  readonly onRetry: (localId: string) => void;
   readonly onRemove: (localId: string) => void;
 }): ReactElement | null {
   if (props.images.length === 0) return null;
   return (
     <div className="composer-image-strip" data-testid="composer-image-strip">
       {props.images.map((item) => (
-        <div
+        <ComposerImageChip
           key={item.localId}
-          className={`composer-image-chip composer-image-chip--${item.status}`}
-          data-testid={`composer-image-${item.localId}`}
-        >
-          {item.previewDataUrl !== null ? (
-            <img
-              src={item.previewDataUrl}
-              alt={t(props.locale, "conversation.composer_image_alt", {
-                name: item.name,
-              })}
-              className="composer-image-thumb"
-            />
-          ) : null}
-          <span className="composer-image-status">
-            {item.status === "uploading"
-              ? t(props.locale, "conversation.composer_image_uploading")
-              : item.status === "error"
-                ? t(props.locale, "conversation.composer_image_failed")
-                : t(props.locale, "conversation.raw_text", { text: item.name })}
-          </span>
-          <button
-            type="button"
-            className="composer-image-remove"
-            disabled={props.disabled}
-            aria-label={t(props.locale, "conversation.composer_remove_image_aria", {
-              name: item.name,
-            })}
-            onClick={() => {
-              props.onRemove(item.localId);
-            }}
-          >
-            <span className="remove-icon" aria-hidden="true" />
-          </button>
-        </div>
+          locale={props.locale}
+          item={item}
+          disabled={props.disabled}
+          canRetry={props.canRetry}
+          onRetry={props.onRetry}
+          onRemove={props.onRemove}
+        />
       ))}
     </div>
   );

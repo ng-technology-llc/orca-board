@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { appendFileSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { CONTRACT_VERSION, CONTRACT_VERSION_HEADER, parseJson } from "@orca-board/contract";
@@ -33,6 +33,17 @@ async function mintOneTimeCode(server: RunningServer): Promise<string> {
   return parseJson(await res.text(), z.object({ code: z.string() })).code;
 }
 
+async function readHtmlOverflow(page: Page): Promise<number> {
+  return z.number().parse(
+    await page.locator("html").evaluate((rawEl: unknown) => {
+      if (typeof rawEl === "object" && rawEl !== null && "scrollWidth" in rawEl && "clientWidth" in rawEl) {
+        return Number(rawEl.scrollWidth) - Number(rawEl.clientWidth);
+      }
+      return 9999;
+    }),
+  );
+}
+
 async function verifyPlainTerminalFlow(page: Page): Promise<void> {
   const toggle = page.locator('[data-testid^="plain-terminals-toggle-"]').first();
   await toggle.waitFor({ state: "visible" });
@@ -40,7 +51,8 @@ async function verifyPlainTerminalFlow(page: Page): Promise<void> {
   await toggle.click();
   await page.getByRole("button", { name: "查看终端 dev-shell 的画面" }).click();
   await page.getByTestId("terminal-screen-content").waitFor({ state: "visible" });
-  expect(await page.getByTestId("terminal-screen-content").textContent()).toContain("PLAIN_TERMINAL_SCREEN_OK");
+  const text = (await page.getByTestId("terminal-screen-content").textContent()) ?? "";
+  expect(text).toBe("PLAIN_TERMINAL_SCREEN_OK\n100% done\nCLEAN_BIDI");
   await page.getByTestId("detail-back-button").click();
 }
 
@@ -49,11 +61,54 @@ const ScrollMetricsSchema = z.object({
   scrollTop: z.number(),
 });
 
-async function verifyChatBlocksAndScrollPreservation(page: Page): Promise<void> {
+async function verifySseReconnectAndChatBlocks(page: Page, convFile: string): Promise<void> {
+  let sseAttempts = 0;
+  const matchSse = (url: URL): boolean =>
+    decodeURIComponent(url.pathname) === "/api/agents/m1:t1/conversation/events";
+  await page.route(matchSse, async (route) => {
+    sseAttempts += 1;
+    if (sseAttempts === 1) {
+      await route.fulfill({
+        status: 200,
+        contentType: "text/event-stream",
+        body: "",
+      });
+      return;
+    }
+    if (sseAttempts === 2) {
+      appendFileSync(
+        convFile,
+        `${JSON.stringify({
+          type: "assistant",
+          timestamp: "2026-12-07T10:01:06.000Z",
+          message: { content: [{ type: "text", text: "RECONNECT_MISSED_MSG" }] },
+        })}\n`,
+        "utf8",
+      );
+    }
+    await route.continue();
+  });
+
   await page.getByTestId("agent-open-m1:t1").click();
   await page.getByText("Ready for review").waitFor({ state: "visible" });
-  expect(await page.getByText("Internal reasoning hidden by default").count()).toBe(0);
+  await page.getByText("RECONNECT_MISSED_MSG").waitFor({ state: "visible" });
 
+  appendFileSync(
+    convFile,
+    `${JSON.stringify({
+      type: "assistant",
+      timestamp: "2026-12-07T10:01:07.000Z",
+      message: { content: [{ type: "text", text: "LIVE_AFTER_RECONNECT_MSG" }] },
+    })}\n`,
+    "utf8",
+  );
+  await page.getByText("LIVE_AFTER_RECONNECT_MSG").waitFor({ state: "visible" });
+  await page.unroute(matchSse);
+  expect(sseAttempts).toBeGreaterThanOrEqual(2);
+}
+
+async function verifyDiffTruncationAndScrollPreservation(page: Page): Promise<void> {
+  expect(await page.getByText("Internal reasoning hidden by default").count()).toBe(0);
   await page.locator('[data-testid^="thinking-toggle-"]').first().click();
   await page.getByText("Internal reasoning hidden by default").waitFor({ state: "visible" });
 
@@ -65,13 +120,11 @@ async function verifyChatBlocksAndScrollPreservation(page: Page): Promise<void> 
   await page.getByTestId("loaded-full-output").waitFor({ state: "visible" });
   expect(await page.getByTestId("loaded-full-output").textContent()).toContain("LONG_TOOL_TAIL_MARKER");
 
-  // Scroll near top and load earlier page; verify scrollTop shifts by added height without jumping to 0
   const scrollMetricsBefore = ScrollMetricsSchema.parse(
     await page.getByTestId("conversation-scroll").evaluate((rawEl: unknown) => {
-      const el = rawEl;
-      if (typeof el === "object" && el !== null && "scrollTop" in el && "scrollHeight" in el) {
-        Object.assign(el, { scrollTop: 120 });
-        return { scrollHeight: Number(el.scrollHeight), scrollTop: Number(el.scrollTop) };
+      if (typeof rawEl === "object" && rawEl !== null && "scrollTop" in rawEl && "scrollHeight" in rawEl) {
+        Object.assign(rawEl, { scrollTop: 120 });
+        return { scrollHeight: Number(rawEl.scrollHeight), scrollTop: Number(rawEl.scrollTop) };
       }
       return { scrollHeight: 0, scrollTop: 0 };
     }),
@@ -90,14 +143,43 @@ async function verifyChatBlocksAndScrollPreservation(page: Page): Promise<void> 
   expect(scrollMetricsAfter.scrollTop).toBeGreaterThan(scrollMetricsBefore.scrollTop);
 }
 
-async function verifySendImageDeliveryAndInterrupt(page: Page): Promise<void> {
+async function verifySendImageRetryDeliveryAndInterrupt(page: Page): Promise<void> {
+  let uploadCalls = 0;
+  const matchImage = (url: URL): boolean =>
+    decodeURIComponent(url.pathname) === "/api/agents/m1:t1/images";
+  await page.route(matchImage, async (route) => {
+    uploadCalls += 1;
+    if (uploadCalls === 1) {
+      await route.fulfill({
+        status: 503,
+        contentType: "application/json",
+        body: JSON.stringify({
+          defined: true,
+          status: 503,
+          code: "TERMINAL_NOT_READY",
+          message: "TERMINAL_NOT_READY",
+          data: { params: { agentId: "m1:t1" }, retryable: true, aiHint: "retry_with_backoff" },
+        }),
+      });
+      return;
+    }
+    await route.continue();
+  });
+
+  await page.getByTestId("composer-textarea").fill("Hello live agent");
   await page.getByTestId("composer-image-input").setInputFiles({
     name: "preview.png",
     mimeType: "image/png",
     buffer: Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
   });
-  await page.getByTestId("composer-image-strip").waitFor({ state: "visible" });
-  await page.getByTestId("composer-textarea").fill("Hello live agent");
+  await page.getByTestId("composer-image-retry-img-1").waitFor({ state: "visible" });
+  expect(await page.getByTestId("composer-send-button").isDisabled()).toBe(true);
+
+  await page.getByTestId("composer-image-retry-img-1").click();
+  await page.getByText("preview.png").waitFor({ state: "visible" });
+  expect(await page.getByTestId("composer-send-button").isDisabled()).toBe(false);
+  await page.unroute(matchImage);
+
   await page.getByTestId("composer-send-button").click();
   await page.getByText("它读到了").waitFor({ state: "visible" });
 
@@ -111,32 +193,39 @@ async function verifySendImageDeliveryAndInterrupt(page: Page): Promise<void> {
   await page.getByTestId("stop-outcome").waitFor({ state: "visible" });
 }
 
-async function readHtmlOverflow(page: Page): Promise<number> {
-  return z.number().parse(
-    await page.locator("html").evaluate((rawEl: unknown) => {
-      if (typeof rawEl === "object" && rawEl !== null && "scrollWidth" in rawEl && "clientWidth" in rawEl) {
-        return Number(rawEl.scrollWidth) - Number(rawEl.clientWidth);
-      }
-      return 9999;
-    }),
-  );
-}
-
-async function verifyLocksAndMobileResponsive(page: Page): Promise<void> {
-  await page.getByTestId("agent-open-m1:t2").click();
-  await page.getByTestId("composer-lock-banner").waitFor({ state: "visible" });
-  expect(await page.getByTestId("composer-lock-banner").textContent()).toContain("等你批准");
-
-  await page.getByTestId("agent-open-m1:t3").click();
-  await page.getByTestId("composer-lock-banner").waitFor({ state: "visible" });
-  expect(await page.getByTestId("composer-lock-banner").textContent()).toContain("不报状态");
-
+async function verifyLocksAndMobileFlows(page: Page): Promise<void> {
   await page.setViewportSize({ width: 390, height: 844 });
+  expect(await page.getByTestId("file-diff-view").isVisible()).toBe(true);
+  expect(await readHtmlOverflow(page)).toBeLessThanOrEqual(1);
+
+  await page.getByTestId("composer-textarea").fill("Mobile follow-up");
+  await page.getByTestId("composer-send-button").click();
+  await page.getByText("Mobile follow-up").waitFor({ state: "visible" });
   expect(await readHtmlOverflow(page)).toBeLessThanOrEqual(1);
 
   await page.getByTestId("detail-back-button").click();
   await page.getByTestId("project-list").waitFor({ state: "visible" });
   expect(await readHtmlOverflow(page)).toBeLessThanOrEqual(1);
+
+  const mobileToggle = page.locator('[data-testid^="plain-terminals-toggle-"]').first();
+  if ((await mobileToggle.getAttribute("aria-expanded")) === "false") {
+    await mobileToggle.click();
+  }
+  await page.getByRole("button", { name: "查看终端 dev-shell 的画面" }).click();
+  await page.getByTestId("terminal-screen-content").waitFor({ state: "visible" });
+  expect(await readHtmlOverflow(page)).toBeLessThanOrEqual(1);
+  await page.getByTestId("detail-back-button").click();
+
+  await page.getByTestId("agent-open-m1:t2").click();
+  await page.getByTestId("composer-lock-banner").waitFor({ state: "visible" });
+  expect(await page.getByTestId("composer-lock-banner").textContent()).toContain("等你批准");
+  expect(await readHtmlOverflow(page)).toBeLessThanOrEqual(1);
+  await page.getByTestId("detail-back-button").click();
+
+  await page.getByTestId("agent-open-m1:t3").click();
+  await page.getByTestId("composer-lock-banner").waitFor({ state: "visible" });
+  expect(await page.getByTestId("composer-lock-banner").textContent()).toContain("不报状态");
+  await page.getByTestId("detail-back-button").click();
 
   await page.getByTestId("locale-toggle").click();
   await page.getByText("Waiting · Approval").waitFor({ state: "visible" });
@@ -149,7 +238,7 @@ afterEach(() => {
   }
 });
 
-it("verifies Segment 3 chat, diff, scroll anchoring, image send, delivery states, stop confirm, plain terminals, and mobile viewport", async () => {
+it("verifies Segment 3 chat, SSE reconnect, upload retry, diff, scroll anchoring, plain terminals, and mobile flows", async () => {
   const rootDir = makeTempDir("orca-board-seg3-e2e-");
   const distDir = join(rootDir, "board-dist");
   const fixture = createSeg3E2eFixture(rootDir);
@@ -196,9 +285,10 @@ it("verifies Segment 3 chat, diff, scroll anchoring, image send, delivery states
     expect(page.url()).toBe(`${server.baseUrl}/`);
 
     await verifyPlainTerminalFlow(page);
-    await verifyChatBlocksAndScrollPreservation(page);
-    await verifySendImageDeliveryAndInterrupt(page);
-    await verifyLocksAndMobileResponsive(page);
+    await verifySseReconnectAndChatBlocks(page, fixture.convFile);
+    await verifyDiffTruncationAndScrollPreservation(page);
+    await verifySendImageRetryDeliveryAndInterrupt(page);
+    await verifyLocksAndMobileFlows(page);
   } finally {
     if (browser !== null) await browser.close();
     await server.stop();
