@@ -174,11 +174,17 @@ it("在 PATH 中跳过替身启动脚本和符号链接，找到后面的真 gh�
 
   const shimBin = join(shimDir, "gh");
   await writeExecutableScript(shimBin, `#!/usr/bin/env bash\nexec node "${SCRIPT_PATH}" "$@"\n`);
+  const largeShimDir = join(tempDir, "large-shim-bin");
+  await mkdir(largeShimDir);
+  await writeExecutableScript(
+    join(largeShimDir, "gh"),
+    `#!/usr/bin/env bash\n# ${SCRIPT_PATH}\n# ${"p".repeat(5000)}\nexec node "${SCRIPT_PATH}" "$@"\n`,
+  );
   await symlink(SCRIPT_PATH, join(linkDir, "gh"));
   const realBin = join(realDir, "gh");
   await writeExecutableScript(realBin, "#!/usr/bin/env bash\necho real-gh\n");
 
-  const pathEnv = [shimDir, linkDir, realDir].join(delimiter);
+  const pathEnv = [shimDir, largeShimDir, linkDir, realDir].join(delimiter);
   expect(await findRealGhBinary({ env: { PATH: pathEnv } })).toBe(realBin);
   expect(
     await findRealGhBinary({ env: { PATH: pathEnv, ORCA_BOARD_GH_SHIM: shimBin } }),

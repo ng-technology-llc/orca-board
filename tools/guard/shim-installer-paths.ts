@@ -1,7 +1,5 @@
 import { homedir } from "node:os";
-import { delimiter, join, resolve } from "node:path";
-import { findRealGitBinary } from "../check-git-push.ts";
-import { findRealGhBinary } from "../check-outbound-github.ts";
+import { delimiter, isAbsolute, join, resolve } from "node:path";
 import {
   checkPrivateConfigReadable,
   isExecutableFile,
@@ -14,9 +12,20 @@ import {
   assertValidShebangBinary,
   type InstallShimsCliOptions,
 } from "./shim-installer-render.ts";
+import {
+  checkBinaryPathTrust,
+  verifyBashBinary,
+  verifyGhBinary,
+  verifyGitleaksBinary,
+} from "./shim-probes.ts";
 import { resolvePrivateConfigPath } from "./types.ts";
 
-const FALLBACK_SYSTEM_PATH = "/usr/bin:/bin";
+const SYSTEM_TRUSTED_BIN_DIRS: readonly string[] = [
+  "/usr/bin",
+  "/bin",
+  "/usr/local/bin",
+  "/opt/homebrew/bin",
+];
 
 export interface InstallShimsParams extends Omit<InstallShimsCliOptions, "showHelp"> {
   readonly env?: Readonly<Record<string, string | undefined>>;
@@ -35,16 +44,63 @@ export interface ResolvedInstallPaths {
   readonly privateConfig: string;
 }
 
-async function findExecutableOnPath(
-  name: string,
+interface WrapperCheckOptions {
+  readonly shimEnvVar: string;
+  readonly selfPaths: readonly string[];
+  readonly wrapperMarkers: readonly string[];
+}
+
+function collectAbsoluteSearchDirs(
+  priorityDirs: readonly string[],
   pathText: string | undefined,
-): Promise<string | null> {
-  for (const dir of (pathText ?? "").split(delimiter)) {
-    if (dir.length === 0) continue;
-    const candidate = join(dir, name);
-    if (await isExecutableFile(candidate)) return candidate;
+): readonly string[] {
+  const seen = new Set<string>();
+  const dirs: string[] = [];
+  for (const dir of [...priorityDirs, ...(pathText ?? "").split(delimiter)]) {
+    const trimmed = dir.trim();
+    if (trimmed.length === 0 || !isAbsolute(trimmed)) continue;
+    const normalized = resolve(trimmed);
+    if (!seen.has(normalized)) {
+      seen.add(normalized);
+      dirs.push(normalized);
+    }
   }
-  return null;
+  return dirs;
+}
+
+async function discoverTrustedBinary(params: {
+  readonly name: string;
+  readonly priorityDirs: readonly string[];
+  readonly pathText: string | undefined;
+  readonly env: Readonly<Record<string, string | undefined>>;
+  readonly wrapperCheck?: WrapperCheckOptions;
+  readonly verify: (candidate: string) => Promise<string | null>;
+}): Promise<{ readonly path: string | null; readonly rejectedReasons: readonly string[] }> {
+  const rejectedReasons: string[] = [];
+  for (const dir of collectAbsoluteSearchDirs(params.priorityDirs, params.pathText)) {
+    const candidate = join(dir, params.name);
+    if (!(await isExecutableFile(candidate))) continue;
+    if (params.wrapperCheck !== undefined) {
+      const notSelf = await verifyExplicitRealBinary({
+        candidatePath: candidate,
+        env: params.env,
+        ...params.wrapperCheck,
+      });
+      if (!notSelf) continue;
+    }
+    const trustErr = await checkBinaryPathTrust(candidate, { checkAncestors: true });
+    if (trustErr !== null) {
+      rejectedReasons.push(`${candidate}（${trustErr}）`);
+      continue;
+    }
+    const verifyErr = await params.verify(candidate);
+    if (verifyErr !== null) {
+      rejectedReasons.push(`${candidate}（${verifyErr}）`);
+      continue;
+    }
+    return { path: candidate, rejectedReasons };
+  }
+  return { path: null, rejectedReasons };
 }
 
 function resolveOptionalAbsolute(raw: string | undefined, cwd: string): string | null {
@@ -53,84 +109,130 @@ function resolveOptionalAbsolute(raw: string | undefined, cwd: string): string |
   return resolve(cwd, trimmed);
 }
 
-async function resolveTargetRealGit(
-  explicit: string | null,
-  env: Readonly<Record<string, string | undefined>>,
-  cwd: string,
-): Promise<string> {
-  const candidate = explicit ?? (await findRealGitBinary({ env }));
-  if (candidate === null) {
-    throw new Error("未找到真正的 git 可执行文件；请用 --real-git <绝对路径> 显式指定。");
+async function validateExplicitBinary(params: {
+  readonly candidate: string;
+  readonly label: string;
+  readonly env: Readonly<Record<string, string | undefined>>;
+  readonly wrapperCheck?: WrapperCheckOptions;
+  readonly verify: (candidate: string) => Promise<string | null>;
+}): Promise<string> {
+  assertSafePathValue(params.candidate, `${params.label} 路径`);
+  if (!(await isExecutableFile(params.candidate))) {
+    throw new Error(`指定的 ${params.label} 不存在或不可执行：${params.candidate}`);
   }
-  assertSafePathValue(candidate, "真 git 路径");
-  const usable = await verifyExplicitRealBinary({
-    candidatePath: candidate,
-    env,
+  if (params.wrapperCheck !== undefined) {
+    const notSelf = await verifyExplicitRealBinary({
+      candidatePath: params.candidate,
+      env: params.env,
+      ...params.wrapperCheck,
+    });
+    if (!notSelf) {
+      throw new Error(`指定的 ${params.label} 不可执行或指向替身自身：${params.candidate}`);
+    }
+  }
+  const trustErr = await checkBinaryPathTrust(params.candidate, { checkAncestors: false });
+  if (trustErr !== null) {
+    throw new Error(`指定的 ${params.label} 权限不可信：${trustErr}`);
+  }
+  const verifyErr = await params.verify(params.candidate);
+  if (verifyErr !== null) {
+    throw new Error(`${params.label} 校验失败（${params.candidate}）：${verifyErr}`);
+  }
+  return params.candidate;
+}
+
+async function resolveSingleBinary(params: {
+  readonly name: string;
+  readonly label: string;
+  readonly flagName: string;
+  readonly explicit: string | null;
+  readonly priorityDirs: readonly string[];
+  readonly env: Readonly<Record<string, string | undefined>>;
+  readonly wrapperCheck?: WrapperCheckOptions;
+  readonly verify: (candidate: string) => Promise<string | null>;
+}): Promise<string> {
+  if (params.explicit !== null) {
+    return validateExplicitBinary({
+      candidate: params.explicit,
+      label: params.label,
+      env: params.env,
+      ...(params.wrapperCheck !== undefined ? { wrapperCheck: params.wrapperCheck } : {}),
+      verify: params.verify,
+    });
+  }
+  const found = await discoverTrustedBinary({
+    name: params.name,
+    priorityDirs: params.priorityDirs,
+    pathText: params.env["PATH"],
+    env: params.env,
+    ...(params.wrapperCheck !== undefined ? { wrapperCheck: params.wrapperCheck } : {}),
+    verify: params.verify,
+  });
+  if (found.path === null) {
+    const detail =
+      found.rejectedReasons.length > 0
+        ? `；已跳过的不可信或无效候选：${found.rejectedReasons.join("；")}`
+        : "";
+    throw new Error(
+      `未找到可信的 ${params.label} 可执行文件${detail}；请用 ${params.flagName} <绝对路径> 显式指定。`,
+    );
+  }
+  return found.path;
+}
+
+interface TargetToolBinaries {
+  readonly bashBin: string;
+  readonly realGit: string;
+  readonly realGh: string;
+  readonly gitleaksBin: string;
+}
+
+async function resolveTargetToolBinaries(params: {
+  readonly input: InstallShimsParams;
+  readonly binDir: string;
+  readonly homeDir: string;
+  readonly env: Readonly<Record<string, string | undefined>>;
+  readonly cwd: string;
+}): Promise<TargetToolBinaries> {
+  const { input, binDir, homeDir, env, cwd } = params;
+  const gitCheck: WrapperCheckOptions = {
     shimEnvVar: "ORCA_BOARD_GIT_SHIM",
-    selfPaths: [],
+    selfPaths: [join(binDir, "git")],
     wrapperMarkers: GIT_WRAPPER_MARKERS,
-  });
-  if (!usable) {
-    throw new Error(`指定的真 git 不可执行或指向替身自身：${candidate}`);
-  }
-  const gitErr = await verifyGitBinary(candidate, cwd, env);
-  if (gitErr !== null) {
-    throw new Error(`真 git 校验失败（${candidate}）：${gitErr}`);
-  }
-  return candidate;
-}
-
-async function resolveTargetRealGh(
-  explicit: string | null,
-  env: Readonly<Record<string, string | undefined>>,
-): Promise<string> {
-  const candidate = explicit ?? (await findRealGhBinary({ env }));
-  if (candidate === null) {
-    throw new Error("未找到真正的 gh 可执行文件；请先安装 GitHub CLI 或用 --real-gh <绝对路径> 指定。");
-  }
-  assertSafePathValue(candidate, "真 gh 路径");
-  const usable = await verifyExplicitRealBinary({
-    candidatePath: candidate,
-    env,
+  };
+  const ghCheck: WrapperCheckOptions = {
     shimEnvVar: "ORCA_BOARD_GH_SHIM",
-    selfPaths: [],
+    selfPaths: [join(binDir, "gh")],
     wrapperMarkers: GH_WRAPPER_MARKERS,
-  });
-  if (!usable) {
-    throw new Error(`指定的真 gh 不可执行或指向替身自身：${candidate}`);
-  }
-  return candidate;
-}
-
-async function resolveTargetBash(
-  explicit: string | null,
-  env: Readonly<Record<string, string | undefined>>,
-): Promise<string> {
-  const searchPath = [env["PATH"] ?? "", FALLBACK_SYSTEM_PATH]
-    .filter((entry) => entry.length > 0)
-    .join(delimiter);
-  const candidate = explicit ?? (await findExecutableOnPath("bash", searchPath));
-  if (candidate === null || !(await isExecutableFile(candidate))) {
-    throw new Error("未找到可执行的 bash；请用 --bash-bin <绝对路径> 显式指定。");
-  }
-  assertValidShebangBinary(candidate);
-  return candidate;
-}
-
-async function resolveTargetGitleaks(
-  explicit: string | null,
-  env: Readonly<Record<string, string | undefined>>,
-): Promise<string> {
-  const fromEnv = env["ORCA_BOARD_GITLEAKS_BIN"]?.trim();
-  const candidate =
-    explicit ??
-    (fromEnv !== undefined && fromEnv.length > 0 ? fromEnv : null) ??
-    (await findExecutableOnPath("gitleaks", env["PATH"]));
-  if (candidate === null || !(await isExecutableFile(candidate))) {
-    throw new Error("未找到可执行的 gitleaks；请先运行 tools/install-gitleaks.sh 或用 --gitleaks-bin 指定。");
-  }
-  assertSafePathValue(candidate, "gitleaks 路径");
-  return candidate;
+  };
+  const [bashBin, realGit, realGh, gitleaksBin] = await Promise.all([
+    resolveSingleBinary({
+      name: "bash", label: "bash", flagName: "--bash-bin",
+      explicit: resolveOptionalAbsolute(input.bashBin, cwd),
+      priorityDirs: SYSTEM_TRUSTED_BIN_DIRS, env,
+      verify: (bin) => verifyBashBinary(bin, cwd, env),
+    }),
+    resolveSingleBinary({
+      name: "git", label: "真 git", flagName: "--real-git",
+      explicit: resolveOptionalAbsolute(input.realGit, cwd),
+      priorityDirs: SYSTEM_TRUSTED_BIN_DIRS, env, wrapperCheck: gitCheck,
+      verify: (bin) => verifyGitBinary(bin, cwd, env),
+    }),
+    resolveSingleBinary({
+      name: "gh", label: "真 gh", flagName: "--real-gh",
+      explicit: resolveOptionalAbsolute(input.realGh, cwd),
+      priorityDirs: SYSTEM_TRUSTED_BIN_DIRS, env, wrapperCheck: ghCheck,
+      verify: (bin) => verifyGhBinary(bin, cwd, env),
+    }),
+    resolveSingleBinary({
+      name: "gitleaks", label: "gitleaks", flagName: "--gitleaks-bin",
+      explicit: resolveOptionalAbsolute(input.gitleaksBin, cwd),
+      priorityDirs: [join(homeDir, ".local", "bin"), ...SYSTEM_TRUSTED_BIN_DIRS], env,
+      verify: (bin) => verifyGitleaksBinary(bin, cwd, env),
+    }),
+  ]);
+  assertValidShebangBinary(bashBin);
+  return { bashBin, realGit, realGh, gitleaksBin };
 }
 
 export async function resolveAllInstallPaths(
@@ -148,27 +250,21 @@ export async function resolveAllInstallPaths(
   const sourceRoot = resolve(cwd, params.sourceRoot ?? resolve(import.meta.dirname, "..", ".."));
   const binDir = resolve(cwd, params.binDir ?? join(homeDir, ".local", "bin"));
   const installDir = resolve(cwd, params.installDir ?? join(defaultDataRoot, "orca-board", "shims"));
-  const nodeBin = resolveOptionalAbsolute(params.nodeBin, cwd) ?? process.execPath;
-  assertSafePathValue(nodeBin, "node 路径");
-  if (!(await isExecutableFile(nodeBin))) {
-    throw new Error(`指定的 node 不可执行：${nodeBin}`);
-  }
+  const nodeBin = await validateExplicitBinary({
+    candidate: resolveOptionalAbsolute(params.nodeBin, cwd) ?? process.execPath,
+    label: "node",
+    env,
+    verify: () => Promise.resolve(null),
+  });
 
   const privateConfig =
-    resolveOptionalAbsolute(params.privateConfig, cwd) ??
-    resolvePrivateConfigPath(env, homeDir);
+    resolveOptionalAbsolute(params.privateConfig, cwd) ?? resolvePrivateConfigPath(env, homeDir);
   assertSafePathValue(privateConfig, "本机私人词配置路径");
   const privErr = await checkPrivateConfigReadable(privateConfig);
   if (privErr !== null) {
     throw new Error(`本机私人词配置不可用（${privateConfig}：${privErr}），请先按 docs/privacy-words.md 配置。`);
   }
 
-  const [bashBin, realGit, realGh, gitleaksBin] = await Promise.all([
-    resolveTargetBash(resolveOptionalAbsolute(params.bashBin, cwd), env),
-    resolveTargetRealGit(resolveOptionalAbsolute(params.realGit, cwd), env, cwd),
-    resolveTargetRealGh(resolveOptionalAbsolute(params.realGh, cwd), env),
-    resolveTargetGitleaks(resolveOptionalAbsolute(params.gitleaksBin, cwd), env),
-  ]);
-
-  return { sourceRoot, binDir, installDir, bashBin, nodeBin, realGit, realGh, gitleaksBin, privateConfig };
+  const tools = await resolveTargetToolBinaries({ input: params, binDir, homeDir, env, cwd });
+  return { sourceRoot, binDir, installDir, nodeBin, privateConfig, ...tools };
 }

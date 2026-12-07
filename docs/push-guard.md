@@ -4,13 +4,14 @@
 
 ## 工作方式与范围
 
-- **日常命令零感知**：`git-push-shim.sh` 用纯 bash 内建语法跳过全局参数判断子命令，不调用 `env`、`dirname`、`readlink` 等外部命令；不是 `push`（如 `status`、`diff`、`log`、`commit`、`rev-parse`）以及帮助/版本命令，直接 `exec` 写死的真 `git` 绝对路径，不启动 Node。
+- **日常命令零感知**：安装脚本生成的 `git` 启动文件直接内联纯 bash 快速分流，不调用 `env`、`dirname`、`readlink` 等外部命令，也不读快照外部脚本；不是 `push`（如 `status`、`diff`、`log`、`commit`、`rev-parse`）以及帮助/版本命令，直接 `exec` 写死的真 `git` 绝对路径，不启动 Node。
 - **不依赖运行时的 `HOME` 与 `PATH`**：
-  - 安装脚本会在安装时解析真 `git`、真 `gh`、`bash`、`node`、`gitleaks` 和本机私人词配置的绝对路径，全部写死进启动文件，启动文件与替身脚本的 shebang 也写死为真实 `bash` 绝对路径。
+  - 安装脚本会在安装时从系统可信路径发现真 `git`、真 `gh`、`bash`、`node`、`gitleaks` 和本机私人词配置的绝对路径（不继承调用方的 `ORCA_BOARD_REAL_*` 环境变量，跳过相对路径段，核对属主为 root 或当前账号且无 group/other 写权限，并对 `git`、`gh`、`bash`、`gitleaks` 做版本/检出探针校验），全部写死进启动文件，启动文件与快照钩子的 shebang 也写死为真实 `bash` 绝对路径。
   - 别的项目跑测试时换掉 `HOME`（例如指向空临时目录）或把 `PATH` 收窄到只剩替身目录，非推送命令仍照常执行，推送仍按写死的路径正常检查。
   - 启动文件缺了任何一项必需的绝对路径（`ORCA_BOARD_REAL_GIT`、`ORCA_BOARD_NODE_BIN`、`ORCA_BOARD_GITLEAKS_BIN`、`ORCA_BOARD_PRIVATE_GITLEAKS`）时，替身直接报错并提示重装，不会悄悄退回按 `HOME` 或 `PATH` 推导。
-- **版本化快照隔离主工作副本**：
-  - 安装脚本把检查脚本和它们的依赖（`zod` 等）打包成仅依赖 Node 内置模块的独立产物，写入带版本的独立目录（默认 `${XDG_DATA_HOME:-$HOME/.local/share}/orca-board/shims/releases/<版本>/`，并原子更新 `current` 软链与启动文件）。
+- **版本化只读快照与完整性校验**：
+  - 安装脚本把检查脚本和它们的依赖（`zod` 等）打包成仅依赖 Node 内置模块的独立产物，写入带版本的独立目录（默认 `${XDG_DATA_HOME:-$HOME/.local/share}/orca-board/shims/releases/<版本>/`），收紧全部文件与目录为只读（`0444`/`0555`），把整个快照目录的完整 SHA-256 摘要写死进启动文件（`ORCA_BOARD_SHIM_DIGEST`），再原子更新启动文件与 `current` 软链。
+  - 进入 Node 检查时实时核对快照全目录 SHA-256，快照被改动或损坏会立即拦下并提示重装；重新运行安装脚本会核对已有同名快照的内容哈希与只读权限，发现异常时原子替换为干净快照。
   - 替身运行时不读取主检出里随时在变的 `tools/` 代码和 `node_modules`，因此主检出拉新代码但尚未跑 `pnpm install` 时，不会拖挂整台机器上其他仓库的 `git push`。
   - 升级替身需要显式重新运行安装脚本。
 - **只在 `push` 时查提交**：

@@ -1,5 +1,5 @@
 import { mkdir, readFile, readlink, rm, symlink } from "node:fs/promises";
-import { delimiter, join, resolve } from "node:path";
+import { delimiter, join } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { installShims } from "./guard/shim-installer.ts";
 import {
@@ -160,8 +160,7 @@ it("主检出 tools/ 换成引了没装依赖的版本后，推送与 gh 照样�
   expect(ghBlocked.stderr).toContain("github-pat");
 });
 
-it("已有旧替身排在 PATH 前面时，再次运行安装脚本能自动跳过旧替身找到真 git 与真 gh 完成重装（#61）", async () => {
-  const realGhDir = resolve(fx.realGhPath, "..");
+it("已有旧替身排在 PATH 前面时，再次运行安装脚本能自动跳过旧替身找到系统可信真 git 与真 gh 完成重装（#61）", async () => {
   const firstInstall = await installShims({
     sourceRoot: REPO_ROOT,
     binDir: fx.binDir,
@@ -179,13 +178,15 @@ it("已有旧替身排在 PATH 前面时，再次运行安装脚本能自动跳�
     binDir: fx.binDir,
     installDir: fx.installDir,
     nodeBin: process.execPath,
+    gitleaksBin: fx.gitleaksPath,
     privateConfig: fx.privateConfigPath,
     env: {
-      PATH: [fx.binDir, realGhDir, fx.toolBinDir].join(delimiter),
+      PATH: [fx.binDir, fx.toolBinDir].join(delimiter),
       HOME: join(fx.tempDir, "reinstall-home"),
     },
   });
-  expect(reinstall.version).toBe(firstInstall.version);
   expect(reinstall.resolvedPaths.realGit).not.toBe(join(fx.binDir, "git"));
-  expect(reinstall.resolvedPaths.realGh).toBe(fx.realGhPath);
+  expect(reinstall.resolvedPaths.realGh).not.toBe(join(fx.binDir, "gh"));
+  expect(reinstall.digest).toMatch(/^[0-9a-f]{64}$/u);
+  expect(reinstall.releaseDir).toContain(firstInstall.installDir);
 });
