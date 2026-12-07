@@ -9,7 +9,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { basename, join, resolve } from "node:path";
 import {
   CONTRACT_VERSION,
   CONTRACT_VERSION_HEADER,
@@ -157,7 +157,28 @@ async function mintOneTimeCode(server: RunningServer): Promise<string> {
   return parseJson(await res.text(), z.object({ code: z.string() })).code;
 }
 
-async function setupE2eServer() {
+interface StepTimer {
+  readonly mark: (step: string, detail?: string) => void;
+}
+
+function createStepTimer(): StepTimer {
+  const startedAt = performance.now();
+  let lastAt = startedAt;
+  return {
+    mark(step: string, detail?: string): void {
+      const now = performance.now();
+      const totalMs = Math.round(now - startedAt);
+      const deltaMs = Math.round(now - lastAt);
+      lastAt = now;
+      const suffix = detail !== undefined ? ` ${detail}` : "";
+      process.stdout.write(
+        `[board.e2e] ${step} +${String(totalMs)}ms (${String(deltaMs)}ms)${suffix}\n`,
+      );
+    },
+  };
+}
+
+async function setupE2eServer(timer: StepTimer) {
   const rootDir = makeTempDir("orca-board-e2e-");
   const orcaHome = join(rootDir, "orca-home");
   const alphaDir = join(rootDir, "alpha-repo");
@@ -174,13 +195,26 @@ async function setupE2eServer() {
     logLevel: "silent",
     build: { outDir: DEFAULT_BOARD_DIST, emptyOutDir: true },
   });
+  timer.mark("vite_build");
   // Intentionally omit boardDistDir and ORCA_BOARD_DIST_DIR to verify default fallback (review #3)
   const server = await startServer({
     configOptions: {
       env: { ORCA_HOME: orcaHome, ORCA_PORT: "0", ORCA_HC_BIN: fakeHc, HC_SESSION: "isolated-board-e2e-57" },
     },
   });
+  timer.mark("start_server");
   return { server, sessionDumpFile, pidFile };
+}
+
+function attachNetworkTimingListeners(page: Page, timer: StepTimer): void {
+  page.on("response", (response) => {
+    const pathname = new URL(response.url()).pathname;
+    if (pathname.endsWith("/api/auth/exchange")) {
+      timer.mark("exchange_code", `status=${String(response.status())}`);
+    } else if (pathname.endsWith("/api/events")) {
+      timer.mark("sse_response", `status=${String(response.status())}`);
+    }
+  });
 }
 
 async function verifyBoardInteractions(
@@ -188,15 +222,18 @@ async function verifyBoardInteractions(
   baseUrl: string,
   code: string,
   pidFile: string,
+  timer: StepTimer,
 ): Promise<void> {
+  attachNetworkTimingListeners(page, timer);
   await page.goto(`${baseUrl}/#code=${encodeURIComponent(code)}`);
+  timer.mark("page_goto");
   await page.getByTestId("project-list").waitFor({ state: "visible" });
   expect(page.url()).toBe(`${baseUrl}/`);
-
   const headings = await page.locator("h2.project-name").allTextContents();
   expect(headings).toEqual(["zebra-repo", "alpha-repo"]);
   expect(await page.getByText("等你 · 要批准").isVisible()).toBe(true);
   expect(await page.getByText("有新回复").isVisible()).toBe(true);
+  timer.mark("first_screen");
 
   // Verify narrow desktop split-screen (800px) does not clip the rightmost action hint (review #6)
   await page.setViewportSize({ width: 800, height: 800 });
@@ -205,27 +242,31 @@ async function verifyBoardInteractions(
   expect(hintBox).not.toBeNull();
   expect(sectionBox).not.toBeNull();
   if (hintBox !== null && sectionBox !== null) {
-    expect(hintBox.x + hintBox.width).toBeLessThanOrEqual(
-      sectionBox.x + sectionBox.width + 1,
-    );
+    expect(hintBox.x + hintBox.width).toBeLessThanOrEqual(sectionBox.x + sectionBox.width + 1);
   }
   await page.setViewportSize({ width: 1280, height: 800 });
+  timer.mark("viewport_check");
 
   await page.getByRole("button", { name: "将 claude-reply 标为看过" }).click();
   await page.getByText("空着").waitFor({ state: "visible" });
+  timer.mark("mark_read");
 
   await page.getByTestId("locale-toggle").click();
   await page.getByText("Waiting · Approval").waitFor({ state: "visible" });
   await page.getByText("Idle").waitFor({ state: "visible" });
+  timer.mark("locale_switch");
 
   await page.reload();
+  timer.mark("page_reload");
   await page.getByTestId("project-list").waitFor({ state: "visible" });
   await page.getByText("Waiting · Approval").waitFor({ state: "visible" });
+  timer.mark("reload_screen");
 
   const eventsPid = Number.parseInt(readFileSync(pidFile, "utf8").trim(), 10);
   process.kill(eventsPid, "SIGUSR1");
   await page.getByText("Live streaming update").waitFor({ state: "visible" });
   await page.getByText("Working").waitFor({ state: "visible" });
+  timer.mark("live_sse_update");
 }
 
 afterEach(() => {
@@ -240,26 +281,33 @@ afterEach(() => {
 });
 
 it("completes one-time-code login, renders sorted projects, marks read, switches locale, and receives live SSE updates", async () => {
-  const { server, sessionDumpFile, pidFile } = await setupE2eServer();
+  const timer = createStepTimer();
+  const { server, sessionDumpFile, pidFile } = await setupE2eServer(timer);
   let browser: Browser | null = null;
   try {
     expect(readFileSync(sessionDumpFile, "utf8")).toBe("isolated-board-e2e-57");
     const code = await mintOneTimeCode(server);
+    timer.mark("mint_code");
+    const executablePath = resolveChromiumExecutable();
     browser = await chromium.launch({
-      executablePath: resolveChromiumExecutable(),
+      executablePath,
       headless: true,
       args: ["--no-sandbox"],
     });
+    timer.mark("browser_launch", `bin=${basename(executablePath)}`);
     const context = await browser.newContext({
       viewport: { width: 1280, height: 800 },
       locale: "zh-CN",
     });
     const page = await context.newPage();
-    await verifyBoardInteractions(page, server.baseUrl, code, pidFile);
+    timer.mark("new_page");
+    await verifyBoardInteractions(page, server.baseUrl, code, pidFile, timer);
   } finally {
     if (browser !== null) {
       await browser.close();
+      timer.mark("browser_close");
     }
     await server.stop();
+    timer.mark("server_stop");
   }
 });
