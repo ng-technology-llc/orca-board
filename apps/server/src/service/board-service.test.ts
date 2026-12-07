@@ -4,7 +4,7 @@ import {
   deriveRemoteProjectId,
   type ProjectSummary,
   type RemoteRepoProjectId,
-  type Segment5BoardEvent,
+  type Segment6BoardEvent,
 } from "@orca-board/contract";
 import { expect, it, vi } from "vitest";
 import type {
@@ -223,7 +223,7 @@ it("throttles rapid working activity updates and never persists activity text in
     });
     await service.start();
     const ac = new AbortController();
-    const received: Segment5BoardEvent[] = [];
+    const received: Segment6BoardEvent[] = [];
     const streamTask = (async () => {
       for await (const ev of service.subscribeEvents(undefined, ac.signal)) received.push(ev);
     })();

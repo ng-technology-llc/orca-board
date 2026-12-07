@@ -1,10 +1,10 @@
 import {
   AgentIdSchema, LOCAL_MACHINE_CODE, groupAndSortProjectItems,
-  type AgentId, type AgentSummary, type Identity, type ListAgentsOutput,
-  type MachineCode, type MarkAgentReadOutput, type PlainTerminalSummary,
-  type ProjectGroup, type ProjectSummary, type QuestionId,
+  type AgentId, type AgentSummary, type FrontGateBlockId, type FrontGateChangedEvent,
+  type Identity, type ListAgentsOutput, type MachineCode, type MarkAgentReadOutput,
+  type PlainTerminalSummary, type ProjectGroup, type ProjectSummary, type QuestionId,
   type QuestionsChangedEvent, type ReadTerminalScreenOutput,
-  type Segment5BoardEvent, type TerminalId, type TerminalScreenIncompleteReason,
+  type Segment6BoardEvent, type TerminalId, type TerminalScreenIncompleteReason,
 } from "@orca-board/contract";
 import { extractHerdrRpcErrorKind } from "../adapters/herdr-actions.ts";
 import type { KnownCommandRule } from "../adapters/config-schema.ts";
@@ -41,7 +41,7 @@ export interface BoardService {
   stop(): Promise<void>;
   listAgents(identity: Identity): ListAgentsOutput;
   markAgentRead(agentId: AgentId, upToTurn?: number): MarkReadResult;
-  subscribeEvents(afterSeq: number | undefined, signal?: AbortSignal): AsyncGenerator<Segment5BoardEvent, void, void>;
+  subscribeEvents(afterSeq: number | undefined, signal?: AbortSignal): AsyncGenerator<Segment6BoardEvent, void, void>;
   listMachineStates(): readonly MachineRuntimeInfo[];
   pollMachinesOnce(): Promise<void>;
   pruneExpiredCrashesOnce(): void;
@@ -49,6 +49,7 @@ export interface BoardService {
   getTerminalRuntime(terminalId: TerminalId): TerminalRuntimeTarget | null;
   notifyConversationUpdated(agentId: AgentId, conversationSeq: number): void;
   notifyQuestionsChanged?(changeKind: QuestionsChangedEvent["changeKind"], questionId: QuestionId | null, pendingCount: number): void;
+  notifyFrontGateChanged?(changeKind: FrontGateChangedEvent["changeKind"], blockId: FrontGateBlockId | null, pendingCount: number): void;
   onAgentLifecycleChange(listener: AgentLifecycleListener): () => void;
   readTerminalScreen(terminalId: TerminalId, lines?: number): Promise<ReadTerminalScreenResult>;
 }

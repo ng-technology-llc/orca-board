@@ -62,12 +62,30 @@ const HubSectionSchema = z.strictObject({
   reconcile_timeout_ms: z.number().int().min(1000).max(120000),
 });
 
+const FrontGateSectionSchema = z.strictObject({
+  gitleaks_bin: z.string().min(1).max(512),
+  git_bin: z.string().min(1).max(512),
+  gh_bin: z.string().min(1).max(512),
+  private_gitleaks_config: z.string().min(1).max(1024).optional(),
+  allowed_git_author_email: z.string().min(1).max(256).optional(),
+  owner_quote_prose_threshold_units: z.number().int().min(6).max(500),
+  owner_quote_unstripped_threshold_units: z.number().int().min(10).max(1000),
+  owner_quote_shingle_k: z.number().int().min(3).max(20),
+  owner_quote_max_gap_tokens: z.number().int().min(0).max(20),
+  max_binary_file_bytes: z.number().int().min(1024).max(50 * 1024 * 1024),
+  protected_branches: z.array(z.string().min(1).max(200)).max(50),
+  tailscale_hostnames: z.array(z.string().min(1).max(256)).max(100),
+  owner_emails: z.array(z.string().min(3).max(256)).max(50),
+  memos_url: z.string().min(1).max(512).optional(),
+});
+
 export const RawConfigSchema = z
   .strictObject({
     server: ServerSectionSchema,
     herdr: HerdrSectionSchema,
     logging: LoggingSectionSchema,
     hub: HubSectionSchema,
+    front_gate: FrontGateSectionSchema,
     models: z.array(ModelAssignmentSchema).optional(),
     agents: AgentsSectionSchema.optional(),
   })
@@ -88,6 +106,7 @@ export const PartialOverrideConfigSchema = z.strictObject({
   herdr: HerdrSectionSchema.partial().optional(),
   logging: LoggingSectionSchema.partial().optional(),
   hub: HubSectionSchema.partial().optional(),
+  front_gate: FrontGateSectionSchema.partial().optional(),
   models: z.array(ModelAssignmentSchema).optional(),
   agents: AgentsSectionSchema.partial().optional(),
 });

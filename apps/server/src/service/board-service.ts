@@ -1,4 +1,4 @@
-import { AgentIdSchema, TerminalIdSchema, type AgentId, type AgentSummary, type Identity, type ListAgentsOutput, type MachineCode, type ProjectGroup, type ProjectSummary, type QuestionId, type QuestionsChangedEvent, type Segment5BoardEvent, type TerminalId } from "@orca-board/contract";
+import { AgentIdSchema, TerminalIdSchema, type AgentId, type AgentSummary, type FrontGateBlockId, type FrontGateChangedEvent, type Identity, type ListAgentsOutput, type MachineCode, type ProjectGroup, type ProjectSummary, type QuestionId, type QuestionsChangedEvent, type Segment6BoardEvent, type TerminalId } from "@orca-board/contract";
 import type { HerdrFactEvent, HerdrSnapshotPayload, HerdrTerminal } from "../adapters/herdr-types.ts";
 import { createActivityThrottler, type ActivityThrottler } from "./activity-throttler.ts";
 import { recognizeAgentProvider } from "./agent-recognition.ts";
@@ -281,7 +281,7 @@ class BoardServiceImpl implements BoardService {
     return { ok: true, output: { agentId, readUpToTurn: nextRead, status: nextSummary.status, changed } };
   }
 
-  subscribeEvents(afterSeq: number | undefined, signal?: AbortSignal): AsyncGenerator<Segment5BoardEvent, void, void> {
+  subscribeEvents(afterSeq: number | undefined, signal?: AbortSignal): AsyncGenerator<Segment6BoardEvent, void, void> {
     return this.options.eventBus.subscribe(afterSeq, { getSnapshotProjects: () => this.buildOwnerProjectGroups(), getLiveActivities: () => new Map(this.activitiesByAgentId) }, signal);
   }
   listMachineStates(): readonly MachineRuntimeInfo[] { return this.machines.list(); }
@@ -305,6 +305,7 @@ class BoardServiceImpl implements BoardService {
     this.options.eventBus.publishConversationUpdated(agentId, conversationSeq);
   }
   notifyQuestionsChanged(changeKind: QuestionsChangedEvent["changeKind"], questionId: QuestionId | null, pendingCount: number): void { this.options.eventBus.publishQuestionsChanged(changeKind, questionId, pendingCount); }
+  notifyFrontGateChanged(changeKind: FrontGateChangedEvent["changeKind"], blockId: FrontGateBlockId | null, pendingCount: number): void { this.options.eventBus.publishFrontGateChanged(changeKind, blockId, pendingCount); }
   onAgentLifecycleChange(listener: AgentLifecycleListener): () => void { this.lifecycleListeners.add(listener); return () => { this.lifecycleListeners.delete(listener); }; }
   readTerminalScreen(terminalId: TerminalId, lines?: number): Promise<ReadTerminalScreenResult> { return executeReadTerminalScreen({ target: this.getTerminalRuntime(terminalId), terminalId, lines, herdrClient: this.options.herdrClient, now: this.now }); }
 }
