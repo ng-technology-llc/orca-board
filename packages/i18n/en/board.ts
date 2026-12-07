@@ -57,6 +57,20 @@ export const enBoard = defineTranslation<typeof zhCnBoard>()({
   "board.machine_label": "{label}",
   "board.machine_unreachable": "Machine unreachable",
   "board.role_unisolated": "Unisolated",
+  "board.agent_unisolated_manual_hint":
+    "Unisolated: manually started AI running in your own system account",
+  "board.agent_unisolated_degraded_hint":
+    "Unisolated: role confirmed to run in your own system account",
+  "board.isolation_no_account_title":
+    "AI can reach your keys — AI account isolation is off",
+  "board.isolation_no_account_body":
+    "No AI account is configured yet. Roles run under your own account; the front gate still scans outbound traffic, but only prevents accidents.",
+  "board.isolation_self_check_failed_title":
+    "Isolation self-check failed — dispatch to AI account halted",
+  "board.isolation_self_check_failed_body":
+    "AI account isolation checks failed and AI may reach your keys or local data. Fix the failed checks below.",
+  "board.isolation_machine_label": "Machine {machine}",
+  "board.isolation_failed_check_item": "{checkName}: {summary}",
   "board.provider_claude_code": "Claude Code",
   "board.provider_agy": "agy",
   "board.provider_codex": "Codex",

@@ -4,6 +4,10 @@ import { useState, type ReactElement } from "react";
 import type { BoardApiClientBundle } from "../api-client.ts";
 import type { ConversationStreamAdapter } from "../conversation-stream.ts";
 import {
+  formatAgentUnisolatedHint,
+  isAgentUnisolated,
+} from "../front-gate-labels.ts";
+import {
   formatAgentStatusLabel,
   formatBoardApiError,
   formatFallbackReasonLabel,
@@ -30,6 +34,34 @@ export interface ConversationViewProps {
   readonly onVersionMismatch: () => void;
 }
 
+function ConversationTitleMeta(props: {
+  readonly locale: Locale;
+  readonly agent: AgentSummary | null;
+  readonly agentId: AgentId;
+}): ReactElement {
+  const { locale, agent, agentId } = props;
+  return (
+    <div className="conversation-title-group">
+      <h2 className="detail-title">{t(locale, "board.agent_name", { name: agent?.name ?? agentId })}</h2>
+      {agent !== null ? (
+        <>
+          <span className="conversation-provider-meta">{formatProviderLabel(locale, agent.provider)}</span>
+          <span className={`status-badge status-badge--${agent.status}`}>{formatAgentStatusLabel(locale, agent)}</span>
+          {isAgentUnisolated(agent) && agent.isolationMode !== undefined ? (
+            <span
+              className="unisolated-tag"
+              data-testid="conversation-unisolated-badge"
+              title={formatAgentUnisolatedHint(locale, agent.isolationMode)}
+            >
+              {t(locale, "board.role_unisolated")}
+            </span>
+          ) : null}
+        </>
+      ) : null}
+    </div>
+  );
+}
+
 function ConversationHeaderBar(props: {
   readonly locale: Locale;
   readonly apiBundle: BoardApiClientBundle;
@@ -50,15 +82,7 @@ function ConversationHeaderBar(props: {
         <button type="button" className="detail-back-button" data-testid="detail-back-button" onClick={props.onBack}>
           {t(locale, "board.back_to_list")}
         </button>
-        <div className="conversation-title-group">
-          <h2 className="detail-title">{t(locale, "board.agent_name", { name: agent?.name ?? agentId })}</h2>
-          {agent !== null ? (
-            <>
-              <span className="conversation-provider-meta">{formatProviderLabel(locale, agent.provider)}</span>
-              <span className={`status-badge status-badge--${agent.status}`}>{formatAgentStatusLabel(locale, agent)}</span>
-            </>
-          ) : null}
-        </div>
+        <ConversationTitleMeta locale={locale} agent={agent} agentId={agentId} />
       </div>
       <div className="detail-header-right">
         <button
@@ -76,11 +100,8 @@ function ConversationHeaderBar(props: {
           </button>
         ) : null}
         <InterruptControl
-          locale={locale}
-          apiBundle={props.apiBundle}
-          agent={agent}
-          onUnauthorized={props.onUnauthorized}
-          onVersionMismatch={props.onVersionMismatch}
+          locale={locale} apiBundle={props.apiBundle} agent={agent}
+          onUnauthorized={props.onUnauthorized} onVersionMismatch={props.onVersionMismatch}
         />
       </div>
     </header>

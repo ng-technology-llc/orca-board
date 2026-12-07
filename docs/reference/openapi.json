@@ -1,8 +1,8 @@
 {
   "info": {
     "title": "orca-board API",
-    "version": "v1-c2b60a97f303fb4f",
-    "description": "Generated from packages/contract. Every request must send x-orca-contract-version: v1-c2b60a97f303fb4f. Do not edit manually; run pnpm run generate:openapi."
+    "version": "v1-23b2e6f05f3ba498",
+    "description": "Generated from packages/contract. Every request must send x-orca-contract-version: v1-23b2e6f05f3ba498. Do not edit manually; run pnpm run generate:openapi."
   },
   "components": {
     "securitySchemes": {
@@ -281,7 +281,8 @@
               "isolationMode": {
                 "enum": [
                   "ai_account",
-                  "owner_account_degraded"
+                  "owner_account_degraded",
+                  "owner_account_manual"
                 ],
                 "type": "string"
               },
@@ -408,7 +409,8 @@
               "isolationMode": {
                 "enum": [
                   "ai_account",
-                  "owner_account_degraded"
+                  "owner_account_degraded",
+                  "owner_account_manual"
                 ],
                 "type": "string"
               },

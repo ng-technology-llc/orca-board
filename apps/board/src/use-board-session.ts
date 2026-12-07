@@ -14,6 +14,10 @@ import {
   type LocationHistoryLike,
 } from "./auth.ts";
 import { createBoardStore, type BoardStore } from "./board-store.ts";
+import {
+  createFrontGateStore,
+  type FrontGateStore,
+} from "./front-gate-store.ts";
 import { createQuestionStore, type QuestionStore } from "./question-store.ts";
 import {
   createOrpcConversationStreamAdapter,
@@ -37,6 +41,7 @@ export interface BoardSessionOptions {
   readonly credentialStore?: CredentialStore;
   readonly boardStore?: BoardStore;
   readonly questionStore?: QuestionStore;
+  readonly frontGateStore?: FrontGateStore;
   readonly queryClient?: QueryClient;
   readonly locationHistory?: LocationHistoryLike;
 }
@@ -55,6 +60,7 @@ export interface BoardSessionSetup {
   readonly credentialStore: CredentialStore;
   readonly boardStore: BoardStore;
   readonly questionStore: QuestionStore;
+  readonly frontGateStore: FrontGateStore;
   readonly queryClient: QueryClient;
   readonly apiBundle: BoardApiClientBundle;
   readonly ownerSendClient: OwnerSendClient;
@@ -84,63 +90,43 @@ function getDefaultBaseUrl(): string {
     : "http://127.0.0.1:47130";
 }
 
+function createDefaultQueryClient(): QueryClient {
+  return new QueryClient({
+    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+  });
+}
+
 export function initBoardSession(
   options: BoardSessionOptions,
 ): BoardSessionSetup {
-  const credentialStore =
-    options.credentialStore ?? createBrowserCredentialStore();
+  const credentialStore = options.credentialStore ?? createBrowserCredentialStore();
   const boardStore = options.boardStore ?? createBoardStore();
   const questionStore = options.questionStore ?? createQuestionStore();
-  const queryClient =
-    options.queryClient ??
-    new QueryClient({
-      defaultOptions: {
-        queries: { retry: false },
-        mutations: { retry: false },
-      },
-    });
+  const frontGateStore = options.frontGateStore ?? createFrontGateStore();
+  const queryClient = options.queryClient ?? createDefaultQueryClient();
   const locationTarget =
-    options.locationHistory ??
-    (typeof window !== "undefined" ? window : undefined);
+    options.locationHistory ?? (typeof window !== "undefined" ? window : undefined);
   const initialCode =
-    locationTarget !== undefined
-      ? consumeOneTimeCodeFromLocation(locationTarget)
-      : null;
+    locationTarget !== undefined ? consumeOneTimeCodeFromLocation(locationTarget) : null;
   const initialToken = initialCode === null ? credentialStore.read() : null;
   const tokenHolder = createTokenHolder(initialToken);
   const apiBaseUrl = options.baseUrl ?? getDefaultBaseUrl();
   const apiBundle =
     options.apiBundle ??
-    createBoardApiClient({
-      baseUrl: apiBaseUrl,
-      getToken: () => tokenHolder.get(),
-    });
+    createBoardApiClient({ baseUrl: apiBaseUrl, getToken: () => tokenHolder.get() });
   const ownerSendClient =
     options.ownerSendClient ??
-    createOwnerSendClient({
-      baseUrl: apiBaseUrl,
-      getToken: () => tokenHolder.get(),
-    });
+    createOwnerSendClient({ baseUrl: apiBaseUrl, getToken: () => tokenHolder.get() });
   const eventStreamAdapter =
-    options.eventStreamAdapter ??
-    createOrpcEventStreamAdapter(apiBundle.client);
+    options.eventStreamAdapter ?? createOrpcEventStreamAdapter(apiBundle.client);
   const conversationStreamAdapter =
-    options.conversationStreamAdapter ??
-    createOrpcConversationStreamAdapter(apiBundle.client);
+    options.conversationStreamAdapter ?? createOrpcConversationStreamAdapter(apiBundle.client);
 
   return {
-    credentialStore,
-    boardStore,
-    questionStore,
-    queryClient,
-    apiBundle,
-    ownerSendClient,
-    eventStreamAdapter,
-    conversationStreamAdapter,
-    tokenHolder,
-    locationTarget,
-    initialAttempt:
-      initialCode !== null ? { code: initialCode, attemptId: 1 } : null,
+    credentialStore, boardStore, questionStore, frontGateStore, queryClient,
+    apiBundle, ownerSendClient, eventStreamAdapter, conversationStreamAdapter,
+    tokenHolder, locationTarget,
+    initialAttempt: initialCode !== null ? { code: initialCode, attemptId: 1 } : null,
     initialToken,
   };
 }

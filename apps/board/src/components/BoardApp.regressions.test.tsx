@@ -185,34 +185,18 @@ it("falls back to existing stored credential when a stale #code= fails exchange 
     getToken: () => credentialStore.read(),
     fetch: (input, init) => {
       const req = input instanceof Request ? input : new Request(input, init);
-      const url = new URL(req.url);
-      if (url.pathname === "/api/questions") {
-        return Promise.resolve(
-          new Response(
-            JSON.stringify({
-              serverTime: "2026-12-06T12:15:00.000Z",
-              totalCount: 0,
-              questions: [],
-              groups: [],
-            }),
-            { status: 200, headers: { "content-type": "application/json" } },
-          ),
-        );
+      const path = new URL(req.url).pathname;
+      const jsonHeaders = { "content-type": "application/json" };
+      if (path === "/api/questions") {
+        return Promise.resolve(new Response(JSON.stringify({ serverTime: "2026-12-06T12:15:00.000Z", totalCount: 0, questions: [], groups: [] }), { status: 200, headers: jsonHeaders }));
       }
-      return Promise.resolve(
-        new Response(
-          JSON.stringify({
-            code: "INVALID_ONE_TIME_CODE",
-            message: "INVALID_ONE_TIME_CODE",
-            data: {
-              params: {},
-              retryable: false,
-              aiHint: "refresh_one_time_code",
-            },
-          }),
-          { status: 401, headers: { "content-type": "application/json" } },
-        ),
-      );
+      if (path === "/api/front-gate/blocked") {
+        return Promise.resolve(new Response(JSON.stringify({ serverTime: "2026-12-06T12:15:00.000Z", pendingCount: 0, items: [] }), { status: 200, headers: jsonHeaders }));
+      }
+      if (path === "/api/front-gate/isolation") {
+        return Promise.resolve(new Response(JSON.stringify({ serverTime: "2026-12-06T12:15:00.000Z", overallState: "isolated", machines: [{ machineCode: "m2", machineLabel: "orca-ai", state: "isolated", checkedAt: "2026-12-06T12:15:00.000Z", failedChecks: [], dispatchHalted: false }] }), { status: 200, headers: jsonHeaders }));
+      }
+      return Promise.resolve(new Response(JSON.stringify({ code: "INVALID_ONE_TIME_CODE", message: "INVALID_ONE_TIME_CODE", data: { params: {}, retryable: false, aiHint: "refresh_one_time_code" } }), { status: 401, headers: jsonHeaders }));
     },
   });
 

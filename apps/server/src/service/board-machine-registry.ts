@@ -1,6 +1,7 @@
 import {
   LOCAL_MACHINE_CODE,
   type AgentId,
+  type AgentIsolationMode,
   type AgentSummary,
   type MachineCode,
   type ProjectSummary,
@@ -154,7 +155,13 @@ export function loadActiveCrashEntries(
     const project = buildRestoredProject(record);
     if (project === null) continue;
     const roleRecord = store.roleRuntime.getRoleInstanceByAgentId(record.agentId);
-    const isolationMode = roleRecord?.roleInstance.isolationMode;
+    const roleIsolationMode = roleRecord?.roleInstance.isolationMode;
+    const isolationMode: AgentIsolationMode | undefined =
+      record.machineCode === LOCAL_MACHINE_CODE
+        ? roleIsolationMode === "owner_account_degraded"
+          ? "owner_account_degraded"
+          : "owner_account_manual"
+        : roleIsolationMode;
     const summary: AgentSummary = {
       id: record.agentId,
       terminalId: record.terminalId,

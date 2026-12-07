@@ -151,57 +151,62 @@ export function formatInterruptOutcomeLabel(
   }
 }
 
+function formatFrontGateApiError(
+  locale: Locale,
+  code: BoardApiErrorCode,
+): LocalizedText | null {
+  if (code === "FRONT_GATE_BLOCK_NOT_FOUND") return t(locale, "blocked.feedback_not_found");
+  if (code === "FRONT_GATE_APPROVAL_FORBIDDEN") return t(locale, "blocked.feedback_approval_forbidden");
+  if (code === "FRONT_GATE_BLOCK_ALREADY_APPROVED") return t(locale, "blocked.feedback_already_approved");
+  if (code === "FRONT_GATE_FINGERPRINT_MISMATCH") return t(locale, "blocked.feedback_fingerprint_mismatch");
+  if (code === "GITHUB_ACTION_NOT_ALLOWED") return t(locale, "errors.message.forbidden");
+  if (code === "PROJECT_REPO_NOT_REGISTERED") return t(locale, "errors.message.agent_not_found");
+  if (code === "FRONT_GATE_SCANNER_UNAVAILABLE" || code === "FRONT_GATE_UPSTREAM_FAILED") {
+    return t(locale, "errors.message.backend_unavailable");
+  }
+  return null;
+}
+
+function formatConversationOrQuestionError(
+  locale: Locale,
+  code: BoardApiErrorCode,
+): LocalizedText | null {
+  if (code === "TERMINAL_NOT_READY") return t(locale, "conversation.error_terminal_not_ready");
+  if (code === "AGENT_STATUS_NOT_SENDABLE") return t(locale, "conversation.error_status_not_sendable");
+  if (code === "AGENT_NOT_RUNNING") return t(locale, "conversation.error_agent_not_running");
+  if (code === "IMAGE_TOO_LARGE") return t(locale, "conversation.error_image_too_large");
+  if (code === "UNSUPPORTED_IMAGE_TYPE") return t(locale, "conversation.error_image_type");
+  if (code === "IMAGE_ATTACHMENT_NOT_FOUND") return t(locale, "conversation.error_image_expired");
+  if (code === "MACHINE_UNREACHABLE") return t(locale, "conversation.error_machine_unreachable");
+  if (
+    code === "TERMINAL_NOT_FOUND" ||
+    code === "CONVERSATION_SESSION_NOT_FOUND" ||
+    code === "CONVERSATION_OUTPUT_NOT_FOUND" ||
+    code === "MACHINE_NOT_FOUND"
+  ) {
+    return t(locale, "conversation.error_not_found");
+  }
+  if (code === "QUESTION_NOT_FOUND") return t(locale, "questions.feedback_withdrawn");
+  if (code === "QUESTION_ALREADY_RESOLVED") return t(locale, "questions.feedback_already_answered");
+  if (code === "QUESTION_NOT_ANSWERABLE_ON_BOARD") return t(locale, "questions.error_not_answerable");
+  if (code === "BOARD_DEVICE_CREDENTIAL_REQUIRED") return t(locale, "questions.error_board_device_required");
+  if (code === "INVALID_QUESTION_ANSWER" || code === "LAUNCH_PROVIDER_UNSUPPORTED") {
+    return t(locale, "questions.error_invalid_answer");
+  }
+  if (code === "AGENT_LAUNCH_FAILED") return t(locale, "errors.message.backend_unavailable");
+  if (code === "INVALID_CURSOR") return t(locale, "errors.message.invalid_cursor");
+  return null;
+}
+
 export function formatBoardApiError(
   locale: Locale,
   code: BoardApiErrorCode,
 ): LocalizedText {
-  switch (code) {
-    case "TERMINAL_NOT_READY":
-      return t(locale, "conversation.error_terminal_not_ready");
-    case "AGENT_STATUS_NOT_SENDABLE":
-      return t(locale, "conversation.error_status_not_sendable");
-    case "AGENT_NOT_RUNNING":
-      return t(locale, "conversation.error_agent_not_running");
-    case "IMAGE_TOO_LARGE":
-      return t(locale, "conversation.error_image_too_large");
-    case "UNSUPPORTED_IMAGE_TYPE":
-      return t(locale, "conversation.error_image_type");
-    case "IMAGE_ATTACHMENT_NOT_FOUND":
-      return t(locale, "conversation.error_image_expired");
-    case "MACHINE_UNREACHABLE":
-      return t(locale, "conversation.error_machine_unreachable");
-    case "TERMINAL_NOT_FOUND":
-    case "CONVERSATION_SESSION_NOT_FOUND":
-    case "CONVERSATION_OUTPUT_NOT_FOUND":
-    case "MACHINE_NOT_FOUND":
-      return t(locale, "conversation.error_not_found");
-    case "QUESTION_NOT_FOUND":
-      return t(locale, "questions.feedback_withdrawn");
-    case "QUESTION_ALREADY_RESOLVED":
-      return t(locale, "questions.feedback_already_answered");
-    case "QUESTION_NOT_ANSWERABLE_ON_BOARD":
-      return t(locale, "questions.error_not_answerable");
-    case "BOARD_DEVICE_CREDENTIAL_REQUIRED":
-      return t(locale, "questions.error_board_device_required");
-    case "INVALID_QUESTION_ANSWER":
-    case "LAUNCH_PROVIDER_UNSUPPORTED":
-      return t(locale, "questions.error_invalid_answer");
-    case "AGENT_LAUNCH_FAILED":
-      return t(locale, "errors.message.backend_unavailable");
-    case "INVALID_CURSOR":
-      return t(locale, "errors.message.invalid_cursor");
-    case "UNAUTHORIZED":
-    case "FORBIDDEN":
-    case "CONTRACT_VERSION_MISMATCH":
-    case "INVALID_INPUT":
-    case "AGENT_NOT_FOUND":
-    case "INVALID_ONE_TIME_CODE":
-    case "BACKEND_UNAVAILABLE":
-    case "INTERNAL_ERROR":
-    case "NETWORK_ERROR":
-    case "UNKNOWN_ERROR":
-      return t(locale, getErrorMessageKey(code));
-  }
+  const frontGateMsg = formatFrontGateApiError(locale, code);
+  if (frontGateMsg !== null) return frontGateMsg;
+  const domainMsg = formatConversationOrQuestionError(locale, code);
+  if (domainMsg !== null) return domainMsg;
+  return t(locale, getErrorMessageKey(code));
 }
 
 export function formatByteSizeText(locale: Locale, bytes: number): LocalizedText {

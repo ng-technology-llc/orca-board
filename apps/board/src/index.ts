@@ -70,6 +70,13 @@ export {
   type OwnerSendClient,
 } from "./owner-send-client.ts";
 export {
+  createFrontGateStore,
+  type FrontGateFeedbackNotice,
+  type FrontGateFilterStatus,
+  type FrontGateStore,
+  type FrontGateStoreSnapshot,
+} from "./front-gate-store.ts";
+export {
   createQuestionStore,
   type QuestionFeedbackNotice,
   type QuestionStore,

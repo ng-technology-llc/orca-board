@@ -1,0 +1,76 @@
+/**
+ * 中文前台拦下列表与交办人放行界面文案（按功能模块拆分的 blocked 词典）。
+ * 键名统一以 `blocked.` 开头，使用 `lower_snake_case`。
+ */
+export const zhCnBlocked = {
+  "blocked.nav_button": "拦下",
+  "blocked.nav_count": { other: "{count} 条" },
+  "blocked.nav_button_aria": "打开前台拦下列表",
+  "blocked.banner_pending_summary": {
+    other: "前台拦下了 {count} 条待处理的外发请求",
+  },
+  "blocked.go_view_button": "去查看",
+  "blocked.view_title": "前台拦下列表",
+  "blocked.pending_badge": { other: "{count} 条待处理" },
+  "blocked.filter_pending": "待处理",
+  "blocked.filter_all": "全部记录",
+  "blocked.refresh_button": "刷新",
+  "blocked.refreshing_button": "刷新中...",
+  "blocked.loading": "正在获取前台拦下列表...",
+  "blocked.empty_title": "现在没有被拦下的外发请求",
+  "blocked.empty_body":
+    "当 AI 往外推送代码、发往 GitHub 或写入调研库撞上防泄露检查时，会按类别和位置显示在这里。",
+  "blocked.privacy_notice":
+    "看板只显示撞上的类别与结构化位置，绝不显示被拦内容的原文。",
+  "blocked.status_pending": "待处理",
+  "blocked.status_approved": "已放行",
+  "blocked.status_consumed": "已使用",
+  "blocked.channel_git_push": "推送代码",
+  "blocked.channel_github_write": "GitHub 写入",
+  "blocked.channel_research_write": "调研库写入",
+  "blocked.non_approvable_badge": "不可放行",
+  "blocked.actor_label": "触发 AI：{actor}",
+  "blocked.project_label": "项目：{project}",
+  "blocked.project_unassigned": "未归入项目",
+  "blocked.target_label": "目标：{target}",
+  "blocked.fingerprint_label": "内容指纹：{fingerprint}",
+  "blocked.findings_heading": "拦下原因与位置",
+  "blocked.finding_location": "{location}",
+  "blocked.finding_cannot_approve_tag": "不能放行",
+  "blocked.category_secret": "密钥",
+  "blocked.category_private_word": "本机私人词",
+  "blocked.category_owner_quote": "原话照搬",
+  "blocked.category_home_path_or_hostname": "家目录路径或机器名",
+  "blocked.category_email": "邮箱",
+  "blocked.category_protected_workflow_or_check_config": "工作流或检查配置",
+  "blocked.category_git_disallowed_ref": "禁止的 Git 引用",
+  "blocked.category_git_protected_branch": "受保护分支",
+  "blocked.category_git_invalid_author": "不合规提交作者",
+  "blocked.category_git_disallowed_submodule": "禁止的子模块",
+  "blocked.category_git_disallowed_lfs": "禁止的 Git LFS",
+  "blocked.category_git_large_binary": "超大二进制文件",
+  "blocked.category_git_invalid_bundle": "无效代码包",
+  "blocked.secret_cannot_approve_notice":
+    "包含密钥类命中，没有放行按钮。请让 AI 移除密钥后重新发送。",
+  "blocked.policy_cannot_approve_notice":
+    "包含不可放行的规则项，没有放行按钮。请让 AI 修正后重新发送。",
+  "blocked.approve_button": "放行这一次",
+  "blocked.approve_confirm_title": "确认仅放行这一次、这一处？",
+  "blocked.approve_confirm_scope":
+    "只有你能放行。本次放行只对这一份内容（指纹 {fingerprint}）的这一次发送有效；只要改过内容，前台会重新拦下。",
+  "blocked.approve_confirm_findings_intro": "即将放行以下类别与位置：",
+  "blocked.approve_confirm_button": "确认放行这一次",
+  "blocked.approve_cancel_button": "取消",
+  "blocked.approving_button": "放行中...",
+  "blocked.approved_waiting_retry_note": "已由你放行这一次，等待 AI 原样重发。",
+  "blocked.consumed_note": "本次放行已使用并完成发送。",
+  "blocked.feedback_approved": "已放行这一次、这一处；AI 原样重发即可通过。",
+  "blocked.feedback_already_approved": "该条记录已放行，已为你刷新列表。",
+  "blocked.feedback_fingerprint_mismatch":
+    "该条记录的内容指纹已变化，已为你刷新列表，请重新核对。",
+  "blocked.feedback_not_found": "未找到该条拦下记录，已为你刷新列表。",
+  "blocked.feedback_approval_forbidden": "该条记录包含不可放行项，已被后台拒绝。",
+  "blocked.feedback_board_device_required":
+    "放行仅认已配对设备的看板凭证，请使用 orca open 重新打开看板。",
+  "blocked.feedback_dismiss": "知道了",
+} as const;

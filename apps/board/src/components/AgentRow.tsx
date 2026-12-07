@@ -5,6 +5,10 @@ import {
 import { t, type Locale, type LocalizedText } from "@orca-board/i18n";
 import { memo, type ReactElement } from "react";
 import { formatStatusDuration } from "../duration.ts";
+import {
+  formatAgentUnisolatedHint,
+  isAgentUnisolated,
+} from "../front-gate-labels.ts";
 import { formatAgentStatusLabel, formatProviderLabel } from "../labels.ts";
 
 export interface AgentRowProps {
@@ -81,8 +85,12 @@ function AgentRowCells(props: {
             {t(locale, "board.machine_unreachable")}
           </span>
         ) : null}
-        {agent.isolationMode === "owner_account_degraded" ? (
-          <span className="unisolated-tag" data-testid="agent-unisolated-badge">
+        {isAgentUnisolated(agent) && agent.isolationMode !== undefined ? (
+          <span
+            className="unisolated-tag"
+            data-testid="agent-unisolated-badge"
+            title={formatAgentUnisolatedHint(locale, agent.isolationMode)}
+          >
             {t(locale, "board.role_unisolated")}
           </span>
         ) : null}
