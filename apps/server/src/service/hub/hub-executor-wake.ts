@@ -71,7 +71,7 @@ function rollbackFailedWake(ctx: WakeExecContext, role: StoredHubRole, wakeId: s
   const nowDate = ctx.now();
   const nowIso = nowDate.toISOString();
   const nextCount = role.actionRetryCount + 1;
-  const nextRetryAt = nextCount >= ctx.maxRetries ? null : computeBackoffIso(nowDate.getTime(), nextCount, ctx.retryBaseMs);
+  const nextRetryAt = computeBackoffIso(nowDate.getTime(), nextCount, ctx.retryBaseMs);
   ctx.hubStore.rollbackDispatchingWake({ roleSlotKey: role.roleSlotKey, wakeId, nowIso, nextRetryAt });
   if (nextCount === ctx.maxRetries) {
     appendActionFailedEvent({
@@ -82,13 +82,17 @@ function rollbackFailedWake(ctx: WakeExecContext, role: StoredHubRole, wakeId: s
   }
 }
 
+function isRetryBlocked(role: StoredHubRole, maxRetries: number, nowMs: number): boolean {
+  if (role.nextActionRetryAt !== null) return Date.parse(role.nextActionRetryAt) > nowMs;
+  return role.actionRetryCount >= maxRetries;
+}
+
 function checkRoleEligibility(ctx: WakeExecContext, role: StoredHubRole | null, nowDate: Date): boolean {
   const skipBreaker = ctx.testSabotage?.skipCircuitBreaker === true;
   if (role === null || role.agentId === null) return false;
   if (!skipBreaker && (role.desiredState !== "running" || role.confirmedState !== "running" || role.trippedReason !== null)) return false;
   if (!skipBreaker && isEntityHaltedOrDisbanded(ctx.hubStore, role)) return false;
-  if (role.actionRetryCount >= ctx.maxRetries) return false;
-  if (role.nextActionRetryAt !== null && Date.parse(role.nextActionRetryAt) > nowDate.getTime()) return false;
+  if (isRetryBlocked(role, ctx.maxRetries, nowDate.getTime())) return false;
   return !ctx.hubStore.listDispatchingInbox().some((m) => m.roleSlotKey === role.roleSlotKey);
 }
 
@@ -147,12 +151,17 @@ function rollbackSentWake(
   const nowDate = ctx.now();
   const nowIso = nowDate.toISOString();
   const nextCount = resetRetries ? 0 : role.actionRetryCount + 1;
-  const nextRetryAt = resetRetries || nextCount >= ctx.maxRetries
-    ? null
-    : computeBackoffIso(nowDate.getTime(), nextCount, ctx.retryBaseMs);
+  const nextRetryAt = resetRetries ? null : computeBackoffIso(nowDate.getTime(), nextCount, ctx.retryBaseMs);
   ctx.hubStore.rollbackDispatchingWake({
     roleSlotKey: role.roleSlotKey, wakeId, nowIso, nextRetryAt, includeSent: true, resetRetries,
   });
+  if (!resetRetries && nextCount === ctx.maxRetries) {
+    appendActionFailedEvent({
+      hubStore: ctx.hubStore, nowIso, projectId: role.projectId,
+      workGroupId: role.workGroupId, issueNumber: role.issueNumber,
+      actionKind: "confirm_wake", targetKey: role.roleSlotKey,
+    });
+  }
 }
 
 async function confirmSentWakeOrBackoff(
@@ -177,7 +186,7 @@ async function confirmSentWakeOrBackoff(
   }
   recordRoleActionRetry({
     hubStore: ctx.hubStore, role, actionKind: "confirm_wake",
-    maxRetries: ctx.maxRetries, retryBaseMs: ctx.retryBaseMs, nowDate: ctx.now(),
+    maxRetries: ctx.maxRetries, retryBaseMs: ctx.retryBaseMs, nowDate: ctx.now(), keepCooldownRetry: true,
   });
   return { ok: false, reason: "confirm_wake_pending" };
 }
@@ -225,11 +234,8 @@ export async function executeInFlightWakeConfirm(
   if (role === null) return { ok: false, reason: "missing_role" };
   const { checkAgentId, agentChanged, staleTarget } = inspectInFlightTarget(ctx, role, params.targetAgentId);
 
-  if (!staleTarget) {
-    if (role.actionRetryCount >= ctx.maxRetries) return { ok: false, reason: "retry_exhausted" };
-    if (role.nextActionRetryAt !== null && Date.parse(role.nextActionRetryAt) > ctx.now().getTime()) {
-      return { ok: false, reason: "backoff" };
-    }
+  if (!staleTarget && isRetryBlocked(role, ctx.maxRetries, ctx.now().getTime())) {
+    return { ok: false, reason: "backoff" };
   }
   if (checkAgentId === null) {
     rollbackSentWake(ctx, role, params.wakeId, true);
@@ -251,7 +257,7 @@ export async function executeInFlightWakeConfirm(
   }
   recordRoleActionRetry({
     hubStore: ctx.hubStore, role, actionKind: "confirm_wake",
-    maxRetries: ctx.maxRetries, retryBaseMs: ctx.retryBaseMs, nowDate: ctx.now(),
+    maxRetries: ctx.maxRetries, retryBaseMs: ctx.retryBaseMs, nowDate: ctx.now(), keepCooldownRetry: true,
   });
   return { ok: false, reason: "confirm_pending" };
 }

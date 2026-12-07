@@ -15,7 +15,8 @@ export interface InvariantViolation {
     | "INV3_STATE_WAKE_MISMATCH"
     | "INV4_EVENT_UNSETTLED"
     | "INV5_COUNTER_EXCEEDED_CAP"
-    | "INV6_STUCK_AI_UNDETECTED";
+    | "INV6_STUCK_AI_UNDETECTED"
+    | "INV7_SLOT_LIVELOCK";
   readonly detail: string;
 }
 
@@ -155,13 +156,23 @@ function checkSendableRolesDrained(
 ): void {
   const inFlight = repo.listDispatchingInbox();
   for (const role of repo.listRoles()) {
-    const term = role.agentId !== null ? terminals.get(role.agentId) : undefined;
-    if (isEntityHaltedOrDisbanded(repo, role) || role.desiredState !== "running" || role.confirmedState !== "running" || role.trippedReason !== null || !isSendableTerminal(term)) {
+    if (isEntityHaltedOrDisbanded(repo, role) || role.desiredState !== "running" || role.trippedReason !== null) {
       continue;
     }
     const pending = repo.listPendingInboxForSlot(role.roleSlotKey);
     const slotInFlight = inFlight.filter((m) => m.roleSlotKey === role.roleSlotKey);
-    if (pending.length > 0 || slotInFlight.length > 0) {
+    if (pending.length === 0 && slotInFlight.length === 0) continue;
+    const term = role.agentId !== null ? terminals.get(role.agentId) : undefined;
+    const stuckNotRunning = role.confirmedState !== "running";
+    if (!isSendableTerminal(term) && !stuckNotRunning) continue;
+    const hasAlert = repo.listHubAlerts({ projectId: role.projectId, unresolvedOnly: true }).length > 0;
+    if (!hasAlert) {
+      violations.push({
+        code: "INV7_SLOT_LIVELOCK",
+        detail: `role ${role.roleSlotKey} (confirmed=${role.confirmedState}) stuck with ${String(pending.length)} pending / ${String(slotInFlight.length)} in-flight and 0 alerts`,
+      });
+    }
+    if (isSendableTerminal(term)) {
       violations.push({
         code: "INV3_STATE_WAKE_MISMATCH",
         detail: `alive idle non-tripped role ${role.roleSlotKey} still has ${String(pending.length)} pending and ${String(slotInFlight.length)} in-flight message(s)`,

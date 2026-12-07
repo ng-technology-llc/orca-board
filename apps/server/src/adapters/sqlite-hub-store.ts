@@ -197,7 +197,7 @@ export class SqliteHubRepo implements HubStoragePort {
 
   listRolesNeedingRespawn(): readonly StoredHubRole[] {
     return this.db
-      .prepare("SELECT * FROM hub_roles WHERE desired_state = 'running' AND confirmed_state = 'lost' AND tripped_reason IS NULL ORDER BY role_slot_key ASC")
+      .prepare("SELECT * FROM hub_roles WHERE desired_state = 'running' AND confirmed_state IN ('stopped', 'lost') AND tripped_reason IS NULL ORDER BY role_slot_key ASC")
       .all()
       .map((raw) => mapHubRoleRow(HubRoleRowSchema.parse(raw)));
   }

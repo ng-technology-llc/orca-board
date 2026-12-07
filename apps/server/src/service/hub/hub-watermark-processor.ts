@@ -100,7 +100,7 @@ function handleAliveWatermarkInTx(
   const confirmed = role.desiredState === "running" && role.confirmedState !== "running"
     ? ctx.hubStore.upsertRole({ ...role, confirmedState: "running", updatedAt: ctx.nowIso })
     : role;
-  const afterTurn = applyTurnAdvanceInTx(ctx, confirmed, wm.lastTurn, wm.statusChangedAtMs, true);
+  const afterTurn = applyTurnAdvanceInTx(ctx, confirmed, wm.lastTurn, wm.statusChangedAtMs, wm.status === "working");
   if (wm.status === "waiting") {
     ctx.hubStore.pauseArmedAlarmsForSlot(afterTurn.roleSlotKey, ctx.nowIso);
     return;
