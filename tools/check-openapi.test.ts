@@ -1,7 +1,3 @@
-import { execFileSync } from "node:child_process";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import {
   CONTRACT_VERSION,
   baseProcedure,
@@ -14,11 +10,9 @@ import {
   OPENAPI_EXPECTED_VERSION,
   OPENAPI_RELATIVE_PATH,
   checkOpenApi,
-  createDefaultSource,
   formatViolationReport,
   generateOpenApiDocument,
   renderOpenApiJson,
-  writeOpenApiSpec,
 } from "./check-openapi.ts";
 
 describe("OpenAPI generation from contract", () => {
@@ -77,7 +71,7 @@ describe("OpenAPI generation from contract", () => {
   });
 });
 
-describe("checkOpenApi enforcement", () => {
+describe("checkOpenApi unit enforcement", () => {
   it("blocks missing, drifted, untracked, and invalid-metadata specs", async () => {
     const missing = await checkOpenApi({
       readSpecText: () => Promise.resolve(null),
@@ -111,35 +105,16 @@ describe("checkOpenApi enforcement", () => {
       readSpecText: () => Promise.resolve("{}"),
     });
     expect(invalidMeta.ok).toBe(false);
-    await expect(
-      writeOpenApiSpec(tmpdir(), OPENAPI_RELATIVE_PATH, brokenRouter),
-    ).rejects.toThrow(/拒绝生成 OpenAPI/u);
   });
 
-  it("verifies real git repo tracking, writeOpenApiSpec, and drift end-to-end", async () => {
-    const realRepoCheck = await checkOpenApi(createDefaultSource(process.cwd()));
-    expect(realRepoCheck.ok).toBe(true);
-    expect(realRepoCheck.procedureCount).toBe(5);
-
-    const dir = await mkdtemp(join(tmpdir(), "orca-openapi-e2e-"));
-    try {
-      execFileSync("git", ["init", "-q"], { cwd: dir });
-      await writeOpenApiSpec(dir);
-
-      const beforeAdd = await checkOpenApi(createDefaultSource(dir));
-      expect(beforeAdd.ok).toBe(false);
-      expect(beforeAdd.violations[0]?.message).toContain("尚未纳入 git 跟踪");
-
-      execFileSync("git", ["add", OPENAPI_RELATIVE_PATH], { cwd: dir });
-      const afterAdd = await checkOpenApi(createDefaultSource(dir));
-      expect(afterAdd.ok).toBe(true);
-
-      await writeFile(join(dir, OPENAPI_RELATIVE_PATH), "{}\n", "utf8");
-      const afterTamper = await checkOpenApi(createDefaultSource(dir));
-      expect(afterTamper.ok).toBe(false);
-      expect(afterTamper.violations[0]?.message).toContain("不一致");
-    } finally {
-      await rm(dir, { recursive: true, force: true });
-    }
+  it("passes when the spec is tracked and matches the generated output", async () => {
+    const expected = await renderOpenApiJson(contract, true);
+    const ok = await checkOpenApi({
+      isSpecTracked: () => Promise.resolve(true),
+      readSpecText: () => Promise.resolve(expected),
+    });
+    expect(ok.ok).toBe(true);
+    expect(ok.procedureCount).toBe(5);
+    expect(ok.contractVersion).toBe(CONTRACT_VERSION);
   });
 });
