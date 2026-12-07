@@ -1,0 +1,168 @@
+import { isAbsolute } from "node:path";
+
+export interface InstallShimsCliOptions {
+  readonly showHelp: boolean;
+  readonly sourceRoot?: string;
+  readonly binDir?: string;
+  readonly installDir?: string;
+  readonly realGit?: string;
+  readonly realGh?: string;
+  readonly nodeBin?: string;
+  readonly gitleaksBin?: string;
+  readonly privateConfig?: string;
+  readonly bashBin?: string;
+}
+
+export interface LauncherRenderParams {
+  readonly version: string;
+  readonly bashBin: string;
+  readonly nodeBin: string;
+  readonly realGit: string;
+  readonly realGh: string;
+  readonly gitleaksBin: string;
+  readonly privateConfig: string;
+  readonly gitShimPath: string;
+  readonly ghShimPath: string;
+  readonly releaseDir: string;
+}
+
+const VALUE_FLAG_KEYS: Readonly<Record<string, keyof Omit<InstallShimsCliOptions, "showHelp">>> = {
+  "--source-root": "sourceRoot",
+  "--bin-dir": "binDir",
+  "--install-dir": "installDir",
+  "--real-git": "realGit",
+  "--real-gh": "realGh",
+  "--node-bin": "nodeBin",
+  "--gitleaks-bin": "gitleaksBin",
+  "--private-config": "privateConfig",
+  "--bash-bin": "bashBin",
+};
+
+export const INSTALL_SHIMS_USAGE = [
+  "用法：node tools/install-shims.ts [选项]",
+  "",
+  "把防泄露替身（git、gh）及其检查代码和依赖打包安装到带版本的独立快照目录，",
+  "并生成路径全部写死、不依赖 HOME 或 PATH 的两个启动文件。",
+  "",
+  "选项：",
+  "  --bin-dir <dir>         启动文件目录（默认 $HOME/.local/bin）",
+  "  --install-dir <dir>     版本快照根目录（默认 ${XDG_DATA_HOME:-$HOME/.local/share}/orca-board/shims）",
+  "  --source-root <dir>     orca-board 仓库根目录（默认当前脚本所在仓库）",
+  "  --real-git <path>       真 git 绝对路径（默认自动跳过替身从 PATH 发现）",
+  "  --real-gh <path>        真 gh 绝对路径（默认自动跳过替身从 PATH 发现）",
+  "  --node-bin <path>       node 绝对路径（默认当前运行的 node）",
+  "  --gitleaks-bin <path>   gitleaks 绝对路径（默认 ORCA_BOARD_GITLEAKS_BIN 或从 PATH 发现）",
+  "  --private-config <path> 本机私人词配置绝对路径（默认 ORCA_BOARD_PRIVATE_GITLEAKS 或 ~/.config/orca-board/gitleaks-private.toml）",
+  "  --bash-bin <path>       bash 绝对路径（默认从 PATH 或 /usr/bin:/bin 发现）",
+  "  -h, --help              显示此帮助",
+  "",
+].join("\n");
+
+export function assertSafePathValue(value: string, label: string): void {
+  if (value.length === 0 || !isAbsolute(value)) {
+    throw new Error(`${label} 必须是绝对路径：${value}`);
+  }
+  if (/[\0\r\n]/u.test(value)) {
+    throw new Error(`${label} 不能包含空字节或换行符`);
+  }
+}
+
+export function assertValidShebangBinary(bashBin: string): void {
+  assertSafePathValue(bashBin, "bash 路径");
+  if (/\s/u.test(bashBin)) {
+    throw new Error(`bash 路径不能包含空白字符（shebang 不支持含空格的路径）：${bashBin}`);
+  }
+}
+
+export function shellSingleQuote(value: string): string {
+  if (/[\0\r\n]/u.test(value)) {
+    throw new Error("启动脚本字段不能包含空字节或换行符");
+  }
+  return `'${value.replaceAll("'", "'\\''")}'`;
+}
+
+export function rewriteScriptShebang(scriptContent: string, bashBin: string): string {
+  assertValidShebangBinary(bashBin);
+  const normalized = scriptContent.replace(/\r\n/gu, "\n");
+  if (!normalized.startsWith("#!")) {
+    return `#!${bashBin}\n${normalized}`;
+  }
+  const firstNewline = normalized.indexOf("\n");
+  return firstNewline === -1
+    ? `#!${bashBin}\n`
+    : `#!${bashBin}${normalized.slice(firstNewline)}`;
+}
+
+export function renderGitLauncherScript(params: LauncherRenderParams): string {
+  assertValidShebangBinary(params.bashBin);
+  const shimEntry = `${params.releaseDir}/git-push-shim.sh`;
+  return [
+    `#!${params.bashBin}`,
+    `# 由 orca-board tools/install-shims.ts 生成（version: ${params.version}）`,
+    "# 路径全部写死，不依赖 HOME 或 PATH；升级或改动路径后请重新运行安装脚本。",
+    `ORCA_BOARD_SHIM_VERSION=${shellSingleQuote(params.version)} \\`,
+    `ORCA_BOARD_GIT_SHIM=${shellSingleQuote(params.gitShimPath)} \\`,
+    `ORCA_BOARD_REAL_GIT=${shellSingleQuote(params.realGit)} \\`,
+    `ORCA_BOARD_NODE_BIN=${shellSingleQuote(params.nodeBin)} \\`,
+    `ORCA_BOARD_GITLEAKS_BIN=${shellSingleQuote(params.gitleaksBin)} \\`,
+    `ORCA_BOARD_PRIVATE_GITLEAKS=${shellSingleQuote(params.privateConfig)} \\`,
+    `exec ${shellSingleQuote(params.bashBin)} ${shellSingleQuote(shimEntry)} "$@"`,
+    "",
+  ].join("\n");
+}
+
+export function renderGhLauncherScript(params: LauncherRenderParams): string {
+  assertValidShebangBinary(params.bashBin);
+  const checkEntry = `${params.releaseDir}/check-outbound-github.mjs`;
+  return [
+    `#!${params.bashBin}`,
+    `# 由 orca-board tools/install-shims.ts 生成（version: ${params.version}）`,
+    "# 路径全部写死，不依赖 HOME 或 PATH；升级或改动路径后请重新运行安装脚本。",
+    `ORCA_BOARD_SHIM_VERSION=${shellSingleQuote(params.version)} \\`,
+    `ORCA_BOARD_GH_SHIM=${shellSingleQuote(params.ghShimPath)} \\`,
+    `ORCA_BOARD_REAL_GH=${shellSingleQuote(params.realGh)} \\`,
+    `ORCA_BOARD_REAL_GIT=${shellSingleQuote(params.realGit)} \\`,
+    `ORCA_BOARD_GITLEAKS_BIN=${shellSingleQuote(params.gitleaksBin)} \\`,
+    `ORCA_BOARD_PRIVATE_GITLEAKS=${shellSingleQuote(params.privateConfig)} \\`,
+    `exec ${shellSingleQuote(params.nodeBin)} ${shellSingleQuote(checkEntry)} "$@"`,
+    "",
+  ].join("\n");
+}
+
+function buildCliOptions(parsed: Readonly<Record<string, string>>): InstallShimsCliOptions {
+  return {
+    showHelp: false,
+    ...(parsed["sourceRoot"] !== undefined ? { sourceRoot: parsed["sourceRoot"] } : {}),
+    ...(parsed["binDir"] !== undefined ? { binDir: parsed["binDir"] } : {}),
+    ...(parsed["installDir"] !== undefined ? { installDir: parsed["installDir"] } : {}),
+    ...(parsed["realGit"] !== undefined ? { realGit: parsed["realGit"] } : {}),
+    ...(parsed["realGh"] !== undefined ? { realGh: parsed["realGh"] } : {}),
+    ...(parsed["nodeBin"] !== undefined ? { nodeBin: parsed["nodeBin"] } : {}),
+    ...(parsed["gitleaksBin"] !== undefined ? { gitleaksBin: parsed["gitleaksBin"] } : {}),
+    ...(parsed["privateConfig"] !== undefined ? { privateConfig: parsed["privateConfig"] } : {}),
+    ...(parsed["bashBin"] !== undefined ? { bashBin: parsed["bashBin"] } : {}),
+  };
+}
+
+export function parseInstallShimsArgs(
+  argv: readonly string[],
+): { readonly ok: true; readonly options: InstallShimsCliOptions } | { readonly ok: false; readonly error: string } {
+  const parsed: Record<string, string> = {};
+  for (let i = 0; i < argv.length; ) {
+    const arg = argv[i] ?? "";
+    if (arg === "-h" || arg === "--help") {
+      return { ok: true, options: { showHelp: true } };
+    }
+    const field = VALUE_FLAG_KEYS[arg];
+    if (field === undefined) {
+      return { ok: false, error: `未知参数：${arg}\n\n${INSTALL_SHIMS_USAGE}` };
+    }
+    const nextValue = argv[i + 1];
+    if (nextValue === undefined || nextValue.trim().length === 0) {
+      return { ok: false, error: `参数 ${arg} 缺少路径值\n\n${INSTALL_SHIMS_USAGE}` };
+    }
+    parsed[field] = nextValue;
+    i += 2;
+  }
+  return { ok: true, options: buildCliOptions(parsed) };
+}

@@ -2,7 +2,7 @@
   "$schema": "https://unpkg.com/knip@6/schema.json",
   "workspaces": {
     ".": {
-      "entry": ["tools/check-*.ts"],
+      "entry": ["tools/check-*.ts", "tools/install-*.ts"],
       "project": ["tools/**/*.ts"]
     },
     "apps/*": {

@@ -1,4 +1,30 @@
-#!/usr/bin/env bash
+#!/bin/bash
 set -euo pipefail
-self_dir="$(cd "$(dirname "$0")" && pwd)"
-exec "${ORCA_BOARD_NODE_BIN:-node}" "${self_dir}/../check-git-push.ts" --orca-pre-push-hook "$@"
+
+reinstall_hint="请运行 node tools/install-shims.ts 重新安装防泄露替身（见 docs/push-guard.md）。"
+
+node_bin="${ORCA_BOARD_NODE_BIN:-}"
+if [ -z "$node_bin" ] || [[ "$node_bin" != /* ]] || [ ! -x "$node_bin" ] || [ -d "$node_bin" ]; then
+  echo "已拦下 git push：缺少有效的 node 绝对路径（ORCA_BOARD_NODE_BIN）。${reinstall_hint}" >&2
+  exit 1
+fi
+
+script_path="${BASH_SOURCE[0]}"
+if [[ "$script_path" == */* ]]; then
+  self_dir="${script_path%/*}"
+  [ -z "$self_dir" ] && self_dir="/"
+else
+  self_dir="."
+fi
+parent_dir="$(cd "${self_dir}/.." && pwd -P)"
+
+if [ -f "${parent_dir}/check-git-push.mjs" ]; then
+  check_script="${parent_dir}/check-git-push.mjs"
+elif [ -f "${parent_dir}/check-git-push.ts" ]; then
+  check_script="${parent_dir}/check-git-push.ts"
+else
+  echo "已拦下 git push：未找到检查脚本（${parent_dir}/check-git-push.mjs 或 .ts）。${reinstall_hint}" >&2
+  exit 1
+fi
+
+exec "$node_bin" "$check_script" --orca-pre-push-hook "$@"

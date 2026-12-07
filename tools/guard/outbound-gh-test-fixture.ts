@@ -27,6 +27,7 @@ export interface OutboundGhFixture {
   readonly tempDir: string;
   readonly fakeHomeDir: string;
   readonly fakePrivateConfigPath: string;
+  readonly gitleaksPath: string;
   readonly toolBinDir: string;
   readonly createTestDeps: (overrides?: {
     readonly privateConfigPath?: string | null;
@@ -47,12 +48,17 @@ export async function createOutboundGhFixture(): Promise<OutboundGhFixture> {
     hostEnv: process.env,
     includeGitleaks: true,
   });
+  if (tools.gitleaksPath === null) {
+    throw new Error("测试环境未找到 gitleaks");
+  }
   const toolBinDir = tools.binDir;
+  const gitleaksPath = tools.gitleaksPath;
 
   const createTestDeps: OutboundGhFixture["createTestDeps"] = (overrides) => {
     const env: Record<string, string | undefined> = {
       PATH: toolBinDir,
       HOME: fakeHomeDir,
+      ORCA_BOARD_GITLEAKS_BIN: overrides?.gitleaksBin ?? gitleaksPath,
     };
     if (overrides?.privateConfigPath !== null) {
       env["ORCA_BOARD_PRIVATE_GITLEAKS"] =
@@ -81,6 +87,7 @@ export async function createOutboundGhFixture(): Promise<OutboundGhFixture> {
     tempDir,
     fakeHomeDir,
     fakePrivateConfigPath,
+    gitleaksPath,
     toolBinDir,
     createTestDeps,
     cleanup: () => rm(tempDir, { recursive: true, force: true }),

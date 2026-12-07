@@ -85,6 +85,7 @@ it(
       env: {
         PATH: fx.toolBinDir,
         HOME: fx.fakeHomeDir,
+        ORCA_BOARD_GITLEAKS_BIN: fx.gitleaksPath,
         ORCA_BOARD_PRIVATE_GITLEAKS: fx.fakePrivateConfigPath,
       },
     });
@@ -139,6 +140,8 @@ it(
     const env: Record<string, string | undefined> = {
       PATH: [shimDir, realDir, isolated.binDir].join(delimiter),
       HOME: fx.fakeHomeDir,
+      ORCA_BOARD_REAL_GH: join(realDir, "gh"),
+      ORCA_BOARD_GITLEAKS_BIN: isolated.gitleaksPath ?? fx.gitleaksPath,
       ORCA_BOARD_PRIVATE_GITLEAKS: fx.fakePrivateConfigPath,
     };
     expect(env["PATH"]).not.toContain(hostShimDir);
@@ -237,6 +240,8 @@ it(
       env: {
         PATH: binDir,
         HOME: fx.fakeHomeDir,
+        ORCA_BOARD_REAL_GIT: realGitPath,
+        ORCA_BOARD_GITLEAKS_BIN: fx.gitleaksPath,
         ORCA_BOARD_PRIVATE_GITLEAKS: fx.fakePrivateConfigPath,
       },
       homeDir: fx.fakeHomeDir,
