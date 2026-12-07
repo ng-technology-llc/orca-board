@@ -3,19 +3,25 @@ import {
   AgentProviderSchema,
   AgentRemovedEventSchema,
   AgentUpsertedEventSchema,
+  ConversationSessionIdSchema,
   MachineCodeSchema,
   ProjectIdSchema,
   ProjectKindSchema,
   TerminalIdSchema,
+  TerminalRemovedEventSchema,
+  TerminalUpsertedEventSchema,
   type AgentId,
   type AgentProvider,
   type AgentRemovedEvent,
   type AgentUpsertedEvent,
+  type ConversationSessionId,
   type Identity,
   type MachineCode,
   type ProjectId,
   type ProjectKind,
   type TerminalId,
+  type TerminalRemovedEvent,
+  type TerminalUpsertedEvent,
 } from "@orca-board/contract";
 import { z } from "zod";
 import type { MigrationRunResult } from "./sqlite-migrations.ts";
@@ -57,11 +63,41 @@ export interface UpsertAgentRecordInput {
   readonly updatedAt: string;
 }
 
-export type DurableBoardEvent = AgentUpsertedEvent | AgentRemovedEvent;
+export interface StoredConversationSession {
+  readonly agentId: AgentId;
+  readonly sessionId: ConversationSessionId;
+  readonly order: number;
+  readonly provider: AgentProvider;
+  readonly filePath: string | null;
+  readonly fullFilePath: string | null;
+  readonly startedAt: string;
+  readonly lastActivityAt: string;
+  readonly title: string | null;
+  readonly isCurrent: boolean;
+}
+
+export interface UpsertConversationSessionInput {
+  readonly agentId: AgentId;
+  readonly sessionId: ConversationSessionId;
+  readonly provider: AgentProvider;
+  readonly filePath?: string | null;
+  readonly fullFilePath?: string | null;
+  readonly nowIso: string;
+  readonly title?: string | null;
+  readonly markCurrent: boolean;
+}
+
+export type DurableBoardEvent =
+  | AgentUpsertedEvent
+  | AgentRemovedEvent
+  | TerminalUpsertedEvent
+  | TerminalRemovedEvent;
 
 export type DurableBoardEventDraft =
   | Omit<AgentUpsertedEvent, "seq">
-  | Omit<AgentRemovedEvent, "seq">;
+  | Omit<AgentRemovedEvent, "seq">
+  | Omit<TerminalUpsertedEvent, "seq">
+  | Omit<TerminalRemovedEvent, "seq">;
 
 export interface EventRetentionBounds {
   readonly oldestRetainedSeq: number | null;
@@ -86,6 +122,15 @@ export interface StoragePort {
     updatedAt: string,
   ): void;
   deleteAgentRecord(agentId: AgentId): void;
+  listConversationSessions(agentId: AgentId): readonly StoredConversationSession[];
+  getConversationSession(
+    agentId: AgentId,
+    sessionId: ConversationSessionId,
+  ): StoredConversationSession | null;
+  upsertConversationSession(
+    input: UpsertConversationSessionInput,
+  ): StoredConversationSession;
+  deleteConversationSessions(agentId: AgentId): void;
   saveCredential(params: {
     readonly tokenHash: string;
     readonly identity: Identity;
@@ -141,8 +186,26 @@ export const CredentialRowSchema = z.object({
 
 export const BoardEventRowSchema = z.object({
   seq: z.number().int().min(1),
-  kind: z.enum(["agent_upserted", "agent_removed"]),
+  kind: z.enum([
+    "agent_upserted",
+    "agent_removed",
+    "terminal_upserted",
+    "terminal_removed",
+  ]),
   payload_json: z.string(),
+});
+
+export const ConversationSessionRowSchema = z.object({
+  agent_id: AgentIdSchema,
+  session_id: ConversationSessionIdSchema,
+  session_order: z.number().int().min(1),
+  provider: AgentProviderSchema,
+  file_path: z.string().nullable(),
+  full_file_path: z.string().nullable(),
+  started_at: z.string(),
+  last_activity_at: z.string(),
+  title: z.string().nullable(),
+  is_current: z.number().int().min(0).max(1),
 });
 
 export const SeqBoundsRowSchema = z.object({
@@ -157,7 +220,26 @@ export const SqliteSequenceRowSchema = z.object({
 export const DurableBoardEventSchema = z.discriminatedUnion("kind", [
   AgentUpsertedEventSchema,
   AgentRemovedEventSchema,
+  TerminalUpsertedEventSchema,
+  TerminalRemovedEventSchema,
 ]);
+
+export function mapConversationSessionRow(
+  row: z.infer<typeof ConversationSessionRowSchema>,
+): StoredConversationSession {
+  return {
+    agentId: row.agent_id,
+    sessionId: row.session_id,
+    order: row.session_order,
+    provider: row.provider,
+    filePath: row.file_path,
+    fullFilePath: row.full_file_path,
+    startedAt: row.started_at,
+    lastActivityAt: row.last_activity_at,
+    title: row.title,
+    isCurrent: row.is_current === 1,
+  };
+}
 
 export function mapAgentRow(
   row: z.infer<typeof AgentRecordRowSchema>,

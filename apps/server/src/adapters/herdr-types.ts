@@ -32,6 +32,8 @@ export const HerdrTerminalSchema = z.object({
   pid: z.number().int().nullable().optional(),
   template: z.string().nullable().optional(),
   title: z.string().default(""),
+  cols: z.number().int().min(1).max(65535).optional(),
+  rows: z.number().int().min(1).max(65535).optional(),
   turn: z.number().int().nonnegative().default(0),
   reported: z.boolean().default(false),
   status: HerdrStatusSchema.nullable().optional(),
@@ -89,6 +91,33 @@ export const HerdrExecResultSchema = z.object({
   ms: z.number().int().nonnegative(),
 });
 export type HerdrExecResult = z.infer<typeof HerdrExecResultSchema>;
+
+export const HerdrReadResultSchema = z.object({
+  text: z.string(),
+  complete: z.boolean(),
+  how: z.string(),
+  why: z.string().nullable().optional(),
+});
+export type HerdrReadResult = z.infer<typeof HerdrReadResultSchema>;
+
+export const HerdrSendResultSchema = z.object({
+  started: z.boolean().nullable().optional(),
+  status: z.string().nullable().optional(),
+  turn: z.number().int().nonnegative(),
+});
+export type HerdrSendResult = z.infer<typeof HerdrSendResultSchema>;
+
+export const HerdrPutResultSchema = z.object({
+  path: z.string().min(1),
+  bytes: z.number().int().nonnegative(),
+});
+export type HerdrPutResult = z.infer<typeof HerdrPutResultSchema>;
+
+export const HerdrInterruptResultSchema = z.object({
+  outcome: z.string().min(1),
+  key: z.string().min(1),
+});
+export type HerdrInterruptResult = z.infer<typeof HerdrInterruptResultSchema>;
 
 export const HerdrEventNotificationParamsSchema = z.object({
   seq: z.number().int().nonnegative(),
@@ -165,11 +194,37 @@ export interface RemoteExecParams {
   readonly timeoutSeconds: number;
 }
 
+export interface HerdrSendParams {
+  readonly terminal: string;
+  readonly text: string;
+  readonly ifStatus?: "idle" | "working";
+}
+
+export interface HerdrReadParams {
+  readonly terminal: string;
+  readonly lines?: number;
+}
+
+export interface HerdrPutParams {
+  readonly terminal: string;
+  readonly name: string;
+  readonly dataBase64: string;
+}
+
+export interface HerdrInterruptParams {
+  readonly terminal: string;
+  readonly timeoutSeconds?: number;
+}
+
 export interface HerdrClientPort {
   start(handlers: HerdrClientHandlers): Promise<void>;
   listTerminals(all?: boolean): Promise<HerdrListResult>;
   listMachines(): Promise<readonly HerdrMachineView[]>;
   execOnMachine(params: RemoteExecParams): Promise<HerdrExecResult>;
+  readTerminalScreen?(params: HerdrReadParams): Promise<HerdrReadResult>;
+  sendToTerminal?(params: HerdrSendParams): Promise<HerdrSendResult>;
+  putTerminalFile?(params: HerdrPutParams): Promise<HerdrPutResult>;
+  interruptTerminal?(params: HerdrInterruptParams): Promise<HerdrInterruptResult>;
   isConnected(): boolean;
   close(): Promise<void>;
 }

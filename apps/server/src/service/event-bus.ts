@@ -2,8 +2,9 @@ import {
   decideSseResumeAction,
   type AgentActivityEvent,
   type AgentId,
-  type BoardEvent,
+  type ConversationUpdatedEvent,
   type ProjectGroup,
+  type Segment3BoardEvent,
   type SnapshotEvent,
 } from "@orca-board/contract";
 import type {
@@ -25,7 +26,7 @@ interface SnapshotSource {
 }
 
 interface SubscriberQueue {
-  readonly buffer: BoardEvent[];
+  readonly buffer: Segment3BoardEvent[];
   notify: (() => void) | null;
   closed: boolean;
 }
@@ -36,19 +37,23 @@ export interface BoardEventBus {
     liveActivity?: string | null,
   ): DurableBoardEvent;
   publishActivity(agentId: AgentId, activity: string | null): AgentActivityEvent;
+  publishConversationUpdated(
+    agentId: AgentId,
+    conversationSeq: number,
+  ): ConversationUpdatedEvent;
   getLatestSeq(): number;
   subscribe(
     afterSeq: number | undefined,
     source: SnapshotSource,
     signal?: AbortSignal,
-  ): AsyncGenerator<BoardEvent, void, void>;
+  ): AsyncGenerator<Segment3BoardEvent, void, void>;
   closeAllSubscribers(): void;
 }
 
 function hydrateLiveActivity(
   persisted: DurableBoardEvent,
   liveActivity: string | null | undefined,
-): BoardEvent {
+): Segment3BoardEvent {
   if (persisted.kind === "agent_upserted" && liveActivity !== undefined) {
     return {
       ...persisted,
@@ -62,16 +67,26 @@ function hydrateLiveActivity(
 }
 
 function shouldEmitQueuedEvent(
-  event: BoardEvent,
+  event: Segment3BoardEvent,
   watermarkSeq: number,
 ): boolean {
   if (event.kind === "snapshot") {
     return true;
   }
-  if (event.kind === "agent_activity") {
+  if (event.kind === "agent_activity" || event.kind === "conversation_updated") {
     return event.seq >= watermarkSeq;
   }
   return event.seq > watermarkSeq;
+}
+
+function isDurableSequenceEvent(event: Segment3BoardEvent): boolean {
+  return (
+    event.kind === "agent_upserted" ||
+    event.kind === "agent_removed" ||
+    event.kind === "terminal_upserted" ||
+    event.kind === "terminal_removed" ||
+    event.kind === "snapshot"
+  );
 }
 
 function waitForQueueWake(
@@ -105,7 +120,7 @@ class BoardEventBusImpl implements BoardEventBus {
     this.now = options.now ?? (() => new Date());
   }
 
-  private pushToAll(event: BoardEvent): void {
+  private pushToAll(event: Segment3BoardEvent): void {
     for (const sub of this.subscribers) {
       if (sub.closed) {
         continue;
@@ -150,6 +165,22 @@ class BoardEventBusImpl implements BoardEventBus {
     return event;
   }
 
+  publishConversationUpdated(
+    agentId: AgentId,
+    conversationSeq: number,
+  ): ConversationUpdatedEvent {
+    const latestSeq = this.options.store.getEventRetentionBounds().latestSeq;
+    const event: ConversationUpdatedEvent = {
+      kind: "conversation_updated",
+      seq: latestSeq,
+      serverTime: this.now().toISOString(),
+      agentId,
+      conversationSeq,
+    };
+    this.pushToAll(event);
+    return event;
+  }
+
   getLatestSeq(): number {
     return this.options.store.getEventRetentionBounds().latestSeq;
   }
@@ -157,7 +188,10 @@ class BoardEventBusImpl implements BoardEventBus {
   private buildInitialFrames(
     afterSeq: number | undefined,
     source: SnapshotSource,
-  ): { readonly frames: readonly BoardEvent[]; readonly watermarkSeq: number } {
+  ): {
+    readonly frames: readonly Segment3BoardEvent[];
+    readonly watermarkSeq: number;
+  } {
     const bounds = this.options.store.getEventRetentionBounds();
     const action = decideSseResumeAction({
       afterSeq,
@@ -182,7 +216,7 @@ class BoardEventBusImpl implements BoardEventBus {
       replayAfter,
       bounds.latestSeq,
     );
-    const frames: BoardEvent[] = [...replayed];
+    const frames: Segment3BoardEvent[] = [...replayed];
     const activities = source.getLiveActivities();
     for (const [agentId, activity] of activities.entries()) {
       frames.push({
@@ -200,17 +234,14 @@ class BoardEventBusImpl implements BoardEventBus {
     afterSeq: number | undefined,
     source: SnapshotSource,
     signal?: AbortSignal,
-  ): AsyncGenerator<BoardEvent, void, void> {
-    // Attach live queue BEFORE reading SQLite bounds/replay so no event slips through.
+  ): AsyncGenerator<Segment3BoardEvent, void, void> {
     const queue: SubscriberQueue = { buffer: [], notify: null, closed: false };
     this.subscribers.add(queue);
     try {
       const initial = this.buildInitialFrames(afterSeq, source);
       let watermarkSeq = initial.watermarkSeq;
       for (const frame of initial.frames) {
-        if (signal?.aborted === true) {
-          return;
-        }
+        if (signal?.aborted === true) return;
         yield frame;
       }
 
@@ -220,13 +251,10 @@ class BoardEventBusImpl implements BoardEventBus {
           continue;
         }
         const next = queue.buffer.shift();
-        if (next === undefined) {
+        if (next === undefined || !shouldEmitQueuedEvent(next, watermarkSeq)) {
           continue;
         }
-        if (!shouldEmitQueuedEvent(next, watermarkSeq)) {
-          continue;
-        }
-        if (next.kind === "agent_upserted" || next.kind === "agent_removed" || next.kind === "snapshot") {
+        if (isDurableSequenceEvent(next)) {
           watermarkSeq = next.seq;
         }
         yield next;

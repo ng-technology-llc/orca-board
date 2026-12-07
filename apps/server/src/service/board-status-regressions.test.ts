@@ -1,7 +1,7 @@
 import {
   AgentIdSchema,
   deriveRemoteProjectId,
-  type BoardEvent,
+  type Segment3BoardEvent,
 } from "@orca-board/contract";
 import { expect, it, vi } from "vitest";
 import type {
@@ -128,7 +128,7 @@ it("suppresses false idle on working->done and pre-exit status:null sequences (r
   await herdr.handlers?.onEvent({ seq: 4, type: "status", terminal: "t1", data: { status: { state: "done", app: "claude-code" }, reported: true, status_ms: nowMs } });
   await herdr.handlers?.onEvent({ seq: 5, type: "turn", terminal: "t1", data: { turn: 2, state: "done" } });
 
-  const doneEvents: readonly BoardEvent[] = store.listBoardEventsAfter(seqBeforeDone);
+  const doneEvents: readonly Segment3BoardEvent[] = store.listBoardEventsAfter(seqBeforeDone);
   expect(doneEvents.filter((ev) => ev.kind === "agent_upserted").map((ev) => ev.agent.status)).toEqual(["new_reply"]);
 
   const seqBeforeExit = store.getEventRetentionBounds().latestSeq;

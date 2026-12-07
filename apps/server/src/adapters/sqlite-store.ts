@@ -5,11 +5,13 @@ import {
   LOCAL_MACHINE_CODE,
   MachineCodeSchema,
   type AgentId,
+  type ConversationSessionId,
   type Identity,
   type MachineCode,
 } from "@orca-board/contract";
 import { z } from "zod";
 import { SqliteAuthAndEventRepo } from "./sqlite-auth-events.ts";
+import { SqliteConversationSessionRepo } from "./sqlite-conversation-sessions.ts";
 import {
   runSqliteMigrations,
   type MigrationRunResult,
@@ -24,8 +26,10 @@ import {
   type EventRetentionBounds,
   type StoragePort,
   type StoredAgentRecord,
+  type StoredConversationSession,
   type StoredMachine,
   type UpsertAgentRecordInput,
+  type UpsertConversationSessionInput,
 } from "./sqlite-types.ts";
 
 export type {
@@ -33,6 +37,7 @@ export type {
   DurableBoardEventDraft,
   StoragePort,
   StoredAgentRecord,
+  StoredConversationSession,
 };
 
 export interface CreateSqliteStoreOptions {
@@ -77,6 +82,7 @@ class SqliteStorage implements StoragePort {
   private readonly db: DatabaseSync;
   private readonly isMemory: boolean;
   private readonly authEvents: SqliteAuthAndEventRepo;
+  private readonly sessions: SqliteConversationSessionRepo;
   private readonly migrationResult: MigrationRunResult;
 
   constructor(options: CreateSqliteStoreOptions) {
@@ -98,6 +104,7 @@ class SqliteStorage implements StoragePort {
       chmodSync(options.dbFile, 0o600);
     }
     this.authEvents = new SqliteAuthAndEventRepo(this.db);
+    this.sessions = new SqliteConversationSessionRepo(this.db);
   }
 
   getMigrationResult(): MigrationRunResult {
@@ -223,7 +230,29 @@ class SqliteStorage implements StoragePort {
   }
 
   deleteAgentRecord(agentId: AgentId): void {
+    this.sessions.deleteForAgent(agentId);
     this.db.prepare("DELETE FROM agent_records WHERE agent_id = ?").run(agentId);
+  }
+
+  listConversationSessions(agentId: AgentId): readonly StoredConversationSession[] {
+    return this.sessions.list(agentId);
+  }
+
+  getConversationSession(
+    agentId: AgentId,
+    sessionId: ConversationSessionId,
+  ): StoredConversationSession | null {
+    return this.sessions.get(agentId, sessionId);
+  }
+
+  upsertConversationSession(
+    input: UpsertConversationSessionInput,
+  ): StoredConversationSession {
+    return this.sessions.upsert(input);
+  }
+
+  deleteConversationSessions(agentId: AgentId): void {
+    this.sessions.deleteForAgent(agentId);
   }
 
   saveCredential(params: {

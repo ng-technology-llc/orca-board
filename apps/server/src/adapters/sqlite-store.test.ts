@@ -4,12 +4,13 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import {
   AgentIdSchema,
+  ConversationSessionIdSchema,
   MachineCodeSchema,
   RemoteRepoProjectIdSchema,
   TerminalIdSchema,
 } from "@orca-board/contract";
 import { afterEach, expect, it } from "vitest";
-import { SQLITE_MIGRATIONS, type SqliteMigration } from "./sqlite-migrations.ts";
+import { SQLITE_MIGRATIONS } from "./sqlite-migrations.ts";
 import { createSqliteStore } from "./sqlite-store.ts";
 
 const createdDirs: string[] = [];
@@ -37,7 +38,7 @@ it("enables WAL + INCREMENTAL auto_vacuum and backs up via VACUUM INTO before mi
   const v1Store = createSqliteStore({
     dbFile,
     backupsDir,
-    migrations: SQLITE_MIGRATIONS,
+    migrations: SQLITE_MIGRATIONS.slice(0, 1),
     now: () => new Date("2026-12-06T10:00:00.000Z"),
   });
   expect(
@@ -50,17 +51,10 @@ it("enables WAL + INCREMENTAL auto_vacuum and backs up via VACUUM INTO before mi
   ).toBe("m2");
   v1Store.close();
 
-  const v2Migration: SqliteMigration = {
-    version: 2,
-    name: "add_test_marker_table",
-    up(db: DatabaseSync): void {
-      db.exec("CREATE TABLE migration_test_v2 (id INTEGER PRIMARY KEY) STRICT;");
-    },
-  };
   const v2Store = createSqliteStore({
     dbFile,
     backupsDir,
-    migrations: [...SQLITE_MIGRATIONS, v2Migration],
+    migrations: SQLITE_MIGRATIONS,
     now: () => new Date("2026-12-06T11:00:00.000Z"),
   });
   const res = v2Store.getMigrationResult();
@@ -141,5 +135,53 @@ it("strips agent activity before persisting board_events and keeps machine codes
   });
   expect(store.consumeOneTimeCode("hash1", "2026-12-06T10:00:30.000Z")).toBe(true);
   expect(store.consumeOneTimeCode("hash1", "2026-12-06T10:00:31.000Z")).toBe(false);
+  store.close();
+});
+
+it("persists conversation_sessions per agent and deletes them when agent record is removed", () => {
+  const store = createSqliteStore({ dbFile: ":memory:", backupsDir: "" });
+  const agentId = AgentIdSchema.parse("m1:t1");
+  store.upsertAgentRecord({
+    agentId,
+    terminalId: TerminalIdSchema.parse("m1:t1"),
+    machineCode: MachineCodeSchema.parse("m1"),
+    provider: "claude_code",
+    lastProjectId: RemoteRepoProjectIdSchema.parse("repo:0123456789abcdef01234567"),
+    lastProjectKind: "remote_repo",
+    lastProjectName: "demo",
+    lastName: "worker",
+    updatedAt: "2026-12-06T10:00:00.000Z",
+  });
+
+  const s1 = ConversationSessionIdSchema.parse("sess-1");
+  const s2 = ConversationSessionIdSchema.parse("sess-2");
+  store.upsertConversationSession({
+    agentId,
+    sessionId: s1,
+    provider: "claude_code",
+    filePath: "/tmp/fake/sess-1.jsonl",
+    title: "First",
+    nowIso: "2026-12-06T10:00:00.000Z",
+    markCurrent: true,
+  });
+  store.upsertConversationSession({
+    agentId,
+    sessionId: s2,
+    provider: "claude_code",
+    filePath: "/tmp/fake/sess-2.jsonl",
+    title: null,
+    nowIso: "2026-12-06T10:06:00.000Z",
+    markCurrent: true,
+  });
+
+  const sessions = store.listConversationSessions(agentId);
+  expect(sessions.map((s) => [s.sessionId, s.order, s.isCurrent])).toEqual([
+    [s1, 1, false],
+    [s2, 2, true],
+  ]);
+  expect(store.getConversationSession(agentId, s1)?.title).toBe("First");
+
+  store.deleteAgentRecord(agentId);
+  expect(store.listConversationSessions(agentId)).toEqual([]);
   store.close();
 });

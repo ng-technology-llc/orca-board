@@ -3,10 +3,13 @@ import type {
   AgentProvider,
   AgentSummary,
   MachineCode,
+  PlainTerminalSummary,
   ProjectSummary,
   TerminalId,
 } from "@orca-board/contract";
+import { LOCAL_MACHINE_CODE } from "@orca-board/contract";
 import type { HerdrTerminal } from "../adapters/herdr-types.ts";
+import { sanitizeExecutableName, sanitizeTerminalTitle } from "../adapters/path-scrubber.ts";
 import type { ProjectResolverPort } from "../adapters/project-resolver.ts";
 import type { StoragePort, StoredAgentRecord } from "../adapters/sqlite-store.ts";
 import {
@@ -249,4 +252,41 @@ export async function projectLiveTerminal(params: {
     turnSeq: params.terminal.turn,
   });
   return { action: "publish", summary, project, activity };
+}
+
+export async function projectLivePlainTerminal(params: {
+  readonly terminal: HerdrTerminal;
+  readonly machineInfo: ResolvedMachineTarget;
+  readonly terminalId: TerminalId;
+  readonly projectResolver: ProjectResolverPort;
+  readonly homeDir?: string;
+}): Promise<{
+  readonly summary: PlainTerminalSummary;
+  readonly project: ProjectSummary;
+}> {
+  const project = await params.projectResolver.resolveProject({
+    machineCode: params.machineInfo.machineCode,
+    hcMachineName: params.machineInfo.hcMachineName,
+    cwd: getEffectiveCwd(params.terminal),
+    machineConnected: params.machineInfo.machineConnected,
+  });
+  const rawCommand =
+    params.terminal.foreground?.name ?? params.terminal.argv[0] ?? null;
+  const reachability =
+    params.machineInfo.machineCode !== LOCAL_MACHINE_CODE &&
+    !params.machineInfo.machineConnected
+      ? { machineReachable: false as const }
+      : {};
+  const summary: PlainTerminalSummary = {
+    id: params.terminalId,
+    machineCode: params.machineInfo.machineCode,
+    machineLabel: params.machineInfo.hcMachineName,
+    projectId: project.id,
+    name: extractAgentDisplayName(params.terminal),
+    title: sanitizeTerminalTitle(params.terminal.title, params.homeDir),
+    command: sanitizeExecutableName(rawCommand),
+    startedAt: new Date(params.terminal.created_ms).toISOString(),
+    ...reachability,
+  };
+  return { summary, project };
 }

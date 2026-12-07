@@ -83,7 +83,7 @@ function isShellCommandFlag(arg: string): boolean {
   return /^-[A-Za-z]*c[A-Za-z]*$/u.test(arg) || arg === "/c" || arg === "/C";
 }
 
-function isInteractiveBareShell(
+export function isInteractiveBareShell(
   processName: string,
   argv: readonly string[],
 ): boolean {
