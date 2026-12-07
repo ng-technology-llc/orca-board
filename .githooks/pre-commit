@@ -1,8 +1,4 @@
 #!/usr/bin/env bash
 # 提交前扫这次要提交的改动：仓库自带的密钥规则一遍，本机私人词一遍，扫出就拦下。
 set -euo pipefail
-. "$(dirname "$0")/lib.sh"
-need_gitleaks
-priv=$(private_config)
-gitleaks git --pre-commit --staged --redact --no-banner --config .gitleaks.toml
-gitleaks git --pre-commit --staged --redact --no-banner --config "$priv"
+exec node "$(dirname "$0")/../tools/guard-shared.ts" scan-git --staged --config .gitleaks.toml --private
