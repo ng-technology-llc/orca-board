@@ -8,6 +8,57 @@ import {
   MIGRATION_V5_HUB_INBOX_DROP_AUDIT_SQL,
 } from "./sqlite-hub-schema.ts";
 
+const MIGRATION_V7_ROLE_RUNTIME_SQL = `
+  CREATE TABLE hub_role_instances (
+    role_instance_id TEXT PRIMARY KEY,
+    role_slot_key TEXT NOT NULL,
+    agent_id TEXT NOT NULL,
+    terminal_id TEXT NOT NULL,
+    machine_code TEXT NOT NULL,
+    isolation_mode TEXT NOT NULL,
+    project_id TEXT NOT NULL,
+    role TEXT NOT NULL,
+    work_group_id TEXT,
+    issue_number INTEGER,
+    provider TEXT NOT NULL,
+    configured_model TEXT NOT NULL,
+    configured_model_raw TEXT NOT NULL,
+    verified_model TEXT,
+    model_verification_status TEXT NOT NULL,
+    account_slot INTEGER,
+    single_provider_fallback INTEGER NOT NULL DEFAULT 0,
+    lifecycle_state TEXT NOT NULL,
+    wake_count INTEGER NOT NULL DEFAULT 0,
+    max_wake_count INTEGER NOT NULL,
+    bypass_turn_count INTEGER NOT NULL DEFAULT 0,
+    max_bypass_turn_count INTEGER NOT NULL,
+    started_at TEXT NOT NULL,
+    stopped_at TEXT,
+    staged_location TEXT NOT NULL,
+    staged_machine_name TEXT,
+    staged_dir_path TEXT NOT NULL,
+    log_file_path TEXT,
+    stop_failure_file_path TEXT,
+    updated_at TEXT NOT NULL
+  ) STRICT;
+
+  CREATE INDEX idx_hub_role_instances_agent ON hub_role_instances(agent_id);
+  CREATE INDEX idx_hub_role_instances_slot ON hub_role_instances(role_slot_key, lifecycle_state);
+  CREATE INDEX idx_hub_role_instances_project ON hub_role_instances(project_id, work_group_id, role, lifecycle_state);
+
+  CREATE TABLE hub_account_fallback_blacklist (
+    scope_key TEXT NOT NULL,
+    provider TEXT NOT NULL,
+    account_slot INTEGER NOT NULL,
+    expected_model TEXT NOT NULL,
+    actual_model TEXT NOT NULL,
+    blacklisted_at TEXT NOT NULL,
+    PRIMARY KEY (scope_key, provider, account_slot)
+  ) STRICT;
+
+  CREATE INDEX idx_hub_acct_blacklist_provider ON hub_account_fallback_blacklist(provider, scope_key);
+`;
+
 export interface SqliteMigration {
   readonly version: number;
   readonly name: string;
@@ -139,6 +190,13 @@ export const SQLITE_MIGRATIONS: readonly SqliteMigration[] = [
     name: "segment_6_front_gate",
     up(db: DatabaseSync): void {
       db.exec(MIGRATION_V5_FRONT_GATE_SQL);
+    },
+  },
+  {
+    version: 7,
+    name: "segment_7_role_instances_and_blacklist",
+    up(db: DatabaseSync): void {
+      db.exec(MIGRATION_V7_ROLE_RUNTIME_SQL);
     },
   },
 ];

@@ -16,3 +16,14 @@ export interface HubRoleRuntimeCapabilities {
 export type HubRoleRuntimeFactory = (
   capabilities: HubRoleRuntimeCapabilities,
 ) => HubRoleRuntimePort;
+
+export { createHubRoleRuntime } from "./role-runtime-service.ts";
+export type {
+  HubRoleRuntimeService,
+  IsolationCheckerPort,
+  RoleRuntimeError,
+  RoleTranscriptSourcePort,
+  SpawnRoleExtraContext,
+  SpawnRoleResult,
+  StopRoleResult,
+} from "./role-runtime-types.ts";
