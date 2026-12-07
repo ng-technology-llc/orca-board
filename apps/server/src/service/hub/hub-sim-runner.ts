@@ -61,6 +61,7 @@ export interface HubSimRunOptions {
   readonly path?: string;
   readonly commandsReplayPath?: string;
   readonly testSabotage?: HubTestSabotage;
+  readonly omitStateWriterWrap?: boolean;
   readonly endOnFailure?: boolean;
 }
 
@@ -139,9 +140,10 @@ export async function checkPropertySimulation(
   };
   const details = await fc.check(
     fc.asyncProperty(fc.commands(buildHubCommandArbs(), cmdOptions), async (cmds) => {
-      const world = new HubSimWorld(
-        options.testSabotage !== undefined ? { testSabotage: options.testSabotage } : {},
-      );
+      const world = new HubSimWorld({
+        ...(options.testSabotage !== undefined ? { testSabotage: options.testSabotage } : {}),
+        ...(options.omitStateWriterWrap === true ? { omitStateWriterWrap: true } : {}),
+      });
       try {
         await world.hub.start();
         const model: HubSimModel = { step: 0, eventCounter: 0, alarmArmed: false };
@@ -193,6 +195,7 @@ export async function runSabotageExpectingFailure(options: {
   readonly numRuns: number;
   readonly seed: number;
   readonly testSabotage: HubTestSabotage;
+  readonly omitStateWriterWrap?: boolean;
 }): Promise<string> {
   try {
     await runPropertySimulation({ ...options, endOnFailure: true });

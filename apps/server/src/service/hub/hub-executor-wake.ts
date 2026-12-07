@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
 import type { AgentId, HubAlert } from "@orca-board/contract";
 import type { ServerLogger } from "../../adapters/logger.ts";
+import type { HubStateWritePort } from "../../adapters/sqlite-hub-state-writer.ts";
 import type { HubInboxMessage, HubStoragePort, StoredHubRole } from "../../adapters/sqlite-hub-types.ts";
 import {
   appendActionFailedEvent,
@@ -22,6 +23,7 @@ import type {
 
 export interface WakeExecContext {
   readonly hubStore: HubStoragePort;
+  readonly stateWriter: HubStateWritePort;
   readonly runtime: HubRoleRuntimePort;
   readonly logger: ServerLogger;
   readonly limits: HubLimitsConfig;
@@ -112,7 +114,7 @@ function checkLimitsAndClaimWake(
 
     if (!skipBreaker && role.wakeCount >= role.maxWakeCount) {
       tripRoleSlotInTx(
-        { hubStore: ctx.hubStore, rules: ctx.rules, limits: ctx.limits, nowIso, emittedAlerts },
+        { hubStore: ctx.hubStore, stateWriter: ctx.stateWriter, rules: ctx.rules, limits: ctx.limits, nowIso, emittedAlerts },
         { roleSlotKey, projectId: role.projectId, workGroupId: role.workGroupId, issueNumber: role.issueNumber, role: role.role, reason: "wake_limit", count: role.wakeCount, limit: role.maxWakeCount },
       );
       return null;
@@ -121,7 +123,7 @@ function checkLimitsAndClaimWake(
       const elapsedMin = Math.max(1, Math.ceil((nowDate.getTime() - Date.parse(role.startedAt)) / 60_000));
       const limitMin = Math.max(1, Math.ceil((Date.parse(role.timeoutAt) - Date.parse(role.startedAt)) / 60_000));
       tripRoleSlotInTx(
-        { hubStore: ctx.hubStore, rules: ctx.rules, limits: ctx.limits, nowIso, emittedAlerts },
+        { hubStore: ctx.hubStore, stateWriter: ctx.stateWriter, rules: ctx.rules, limits: ctx.limits, nowIso, emittedAlerts },
         { roleSlotKey, projectId: role.projectId, workGroupId: role.workGroupId, issueNumber: role.issueNumber, role: role.role, reason: "stuck_after_restart", count: elapsedMin, limit: limitMin },
       );
       return null;

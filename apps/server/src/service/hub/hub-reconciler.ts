@@ -1,5 +1,6 @@
 import type { AgentId, HubAlert, HubTriggerEvent } from "@orca-board/contract";
 import type { ServerLogger } from "../../adapters/logger.ts";
+import type { HubStateWritePort } from "../../adapters/sqlite-hub-state-writer.ts";
 import type { HubRuleLayer, HubStoragePort, StoredHubRole } from "../../adapters/sqlite-hub-types.ts";
 import { isSimulatedKillError, withTimeout } from "./hub-executor-actions.ts";
 import type { SyncStepContext } from "./hub-processor-rules.ts";
@@ -223,6 +224,7 @@ function reconcileRolesAgainstTerminalsInTx(
 
 export function commitReconcileBaselineInTx(params: {
   readonly hubStore: HubStoragePort;
+  readonly stateWriter: HubStateWritePort;
   readonly rules: readonly HubTransitionRule[];
   readonly limits: HubLimitsConfig;
   readonly round: number;
@@ -234,7 +236,7 @@ export function commitReconcileBaselineInTx(params: {
   const emittedAlerts: HubAlert[] = [];
   const skippedStaleWatermarks = params.hubStore.runSyncTx(() => {
     reconcileRolesAgainstTerminalsInTx(
-      { hubStore: params.hubStore, rules: params.rules, limits: params.limits, nowIso: params.nowIso, emittedAlerts },
+      { hubStore: params.hubStore, stateWriter: params.stateWriter, rules: params.rules, limits: params.limits, nowIso: params.nowIso, emittedAlerts },
       params.terminals,
       params.snapshotSeq,
     );

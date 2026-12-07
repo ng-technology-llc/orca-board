@@ -1,5 +1,6 @@
 import type { AgentId, HubAlert, HubAlertId, ProjectId, WorkGroupId } from "@orca-board/contract";
 import type { ServerLogger } from "../../adapters/logger.ts";
+import type { HubStateWritePort } from "../../adapters/sqlite-hub-state-writer.ts";
 import type {
   HubInboxMessage,
   HubStoragePort,
@@ -39,6 +40,7 @@ export interface HubTestSabotage {
   readonly dropAllWakes?: boolean;
   readonly dropAllProbes?: boolean;
   readonly splitProcessingTx?: boolean;
+  readonly splitStateWriteTx?: boolean;
   readonly splitAlarmFireTx?: boolean;
   readonly splitBreakerResetTx?: boolean;
   readonly skipConfirmWakeRead?: boolean;
@@ -48,6 +50,7 @@ export interface HubTestSabotage {
 
 export interface CreateHubServiceOptions {
   readonly hubStore: HubStoragePort;
+  readonly stateWriter: HubStateWritePort;
   readonly runtime: HubRoleRuntimePort;
   readonly factProbe: HubFactProbePort;
   readonly externalSnapshot: HubExternalSnapshotPort;

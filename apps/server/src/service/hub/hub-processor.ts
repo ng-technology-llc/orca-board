@@ -1,5 +1,6 @@
 import type { AgentId, HubAlert } from "@orca-board/contract";
 import { z } from "zod";
+import type { HubStateWritePort } from "../../adapters/sqlite-hub-state-writer.ts";
 import type { HubStoragePort, StoredHubAlarm, StoredHubEvent } from "../../adapters/sqlite-hub-types.ts";
 import { evaluateStuckFacts } from "./hub-alarm-eval.ts";
 import {
@@ -131,7 +132,7 @@ function handleWorkGroupDisbandedInTx(ctx: SyncStepContext, event: StoredHubEven
   if (event.workGroupId === null) return;
   const wg = ctx.hubStore.getWorkGroup(event.workGroupId);
   if (wg !== null) {
-    ctx.hubStore.upsertWorkGroup({ ...wg, state: "disbanded", archivedAt: ctx.nowIso, updatedAt: ctx.nowIso });
+    ctx.stateWriter.updateWorkGroup({ ...wg, state: "disbanded", archivedAt: ctx.nowIso, updatedAt: ctx.nowIso });
   }
   const deadAgentIds: AgentId[] = [];
   for (const role of ctx.hubStore.listRoles()) {
@@ -187,6 +188,7 @@ function pickNextRunnableEvent(hubStore: HubStoragePort, queueKey: string): Stor
 
 function haltQueueAfterSyncError(
   hubStore: HubStoragePort,
+  stateWriter: HubStateWritePort,
   event: StoredHubEvent,
   errorCode: string,
   nowIso: string,
@@ -199,8 +201,8 @@ function haltQueueAfterSyncError(
   };
   hubStore.runSyncTx(() => {
     hubStore.markEventHalted(event.eventSeq, errorCode, nowIso);
-    if (event.workGroupId !== null) hubStore.setWorkGroupQueueHalted(event.workGroupId, true, errorCode, nowIso);
-    else hubStore.setLiaisonQueueHalted(event.projectId, true, errorCode, nowIso);
+    if (event.workGroupId !== null) stateWriter.setWorkGroupQueueHalted(event.workGroupId, true, errorCode, nowIso);
+    else stateWriter.setLiaisonQueueHalted(event.projectId, true, errorCode, nowIso);
     hubStore.saveHubAlert(alert);
   });
   return alert;
@@ -251,6 +253,7 @@ function runSingleEventTx(params: {
 
 function drainSingleQueueSync(params: {
   readonly hubStore: HubStoragePort;
+  readonly stateWriter: HubStateWritePort;
   readonly queueKey: string;
   readonly makeCtx: () => SyncStepContext;
   readonly nowIso: string;
@@ -270,7 +273,7 @@ function drainSingleQueueSync(params: {
     } catch (err: unknown) {
       if (err instanceof Error && err.name === "SimulatedProcessKillError") throw err;
       const errorCode = err instanceof Error ? err.message.slice(0, 120) : "sync_tx_error";
-      params.emittedAlerts.push(haltQueueAfterSyncError(params.hubStore, next, errorCode, params.nowIso));
+      params.emittedAlerts.push(haltQueueAfterSyncError(params.hubStore, params.stateWriter, next, errorCode, params.nowIso));
       return { processed, halted: 1 };
     }
   }
@@ -278,6 +281,7 @@ function drainSingleQueueSync(params: {
 
 export function runHubProcessingLoopSync(params: {
   readonly hubStore: HubStoragePort;
+  readonly stateWriter: HubStateWritePort;
   readonly rules: readonly HubTransitionRule[];
   readonly limits: HubLimitsConfig;
   readonly nowIso: string;
@@ -285,7 +289,7 @@ export function runHubProcessingLoopSync(params: {
 }): ProcessLoopResult {
   const emittedAlerts: HubAlert[] = [];
   const makeCtx = (): SyncStepContext => ({
-    hubStore: params.hubStore, rules: params.rules, limits: params.limits,
+    hubStore: params.hubStore, stateWriter: params.stateWriter, rules: params.rules, limits: params.limits,
     nowIso: params.nowIso, emittedAlerts,
     ...(params.testSabotage !== undefined ? { testSabotage: params.testSabotage } : {}),
   });
@@ -295,7 +299,7 @@ export function runHubProcessingLoopSync(params: {
 
   for (const queueKey of params.hubStore.listPendingQueueKeys()) {
     const res = drainSingleQueueSync({
-      hubStore: params.hubStore, queueKey, makeCtx, nowIso: params.nowIso,
+      hubStore: params.hubStore, stateWriter: params.stateWriter, queueKey, makeCtx, nowIso: params.nowIso,
       testSabotage: params.testSabotage, emittedAlerts,
     });
     processedEvents += res.processed;

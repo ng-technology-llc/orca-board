@@ -1,32 +1,23 @@
 import type { DatabaseSync } from "node:sqlite";
-import type { AgentId, ProjectId, WorkGroupId } from "@orca-board/contract";
+import type { AgentId } from "@orca-board/contract";
 import {
   HubEventRowSchema,
   KnownFactRowSchema,
-  LiaisonRowSchema,
   QueueKeyRowSchema,
   ReconcileMetaRowSchema,
-  SubTaskRowSchema,
   TerminalWatermarkRowSchema,
-  WorkGroupRowSchema,
   mapHubEventRow,
   mapKnownFactRow,
-  mapLiaisonRow,
   mapReconcileMetaRow,
-  mapSubTaskRow,
   mapWatermarkRow,
-  mapWorkGroupRow,
 } from "./sqlite-hub-mappers.ts";
 import type {
   AppendHubEventInput,
   HubEventStatus,
   StoredHubEvent,
   StoredKnownFact,
-  StoredLiaison,
   StoredReconcileMeta,
-  StoredSubTask,
   StoredTerminalWatermark,
-  StoredWorkGroup,
   UpsertTerminalWatermarkInput,
 } from "./sqlite-hub-types.ts";
 
@@ -71,28 +62,6 @@ const UPSERT_FACT_SQL = `INSERT INTO hub_known_facts (
 ON CONFLICT(scope_key, fact_category) DO UPDATE SET
   fact_event = excluded.fact_event, subject_key = excluded.subject_key,
   payload_json = excluded.payload_json, observed_at = excluded.observed_at`;
-
-const UPSERT_WG_SQL = `INSERT INTO hub_work_groups (
-  work_group_id, project_id, issue_number, track, state, pre_halt_state, queue_halted, halted_reason, archived_at, updated_at
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-ON CONFLICT(work_group_id) DO UPDATE SET
-  track = excluded.track, state = excluded.state, pre_halt_state = excluded.pre_halt_state,
-  queue_halted = excluded.queue_halted, halted_reason = excluded.halted_reason,
-  archived_at = excluded.archived_at, updated_at = excluded.updated_at`;
-
-const UPSERT_ST_SQL = `INSERT INTO hub_sub_tasks (
-  work_group_id, issue_number, project_id, state, pre_halt_state, pr_number, head_sha, halted_reason, updated_at
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-ON CONFLICT(work_group_id, issue_number) DO UPDATE SET
-  state = excluded.state, pre_halt_state = excluded.pre_halt_state, pr_number = excluded.pr_number,
-  head_sha = excluded.head_sha, halted_reason = excluded.halted_reason, updated_at = excluded.updated_at`;
-
-const UPSERT_LIAISON_SQL = `INSERT INTO hub_liaisons (
-  project_id, state, pre_halt_state, queue_halted, halted_reason, updated_at
-) VALUES (?, ?, ?, ?, ?, ?)
-ON CONFLICT(project_id) DO UPDATE SET
-  state = excluded.state, pre_halt_state = excluded.pre_halt_state, queue_halted = excluded.queue_halted,
-  halted_reason = excluded.halted_reason, updated_at = excluded.updated_at`;
 
 export class SqliteHubEventsRepo {
   private readonly db: DatabaseSync;
@@ -220,71 +189,6 @@ export class SqliteHubEventsRepo {
       .prepare("SELECT * FROM hub_known_facts WHERE scope_key = ? ORDER BY observed_at ASC, fact_category ASC")
       .all(scopeKey)
       .map((raw) => mapKnownFactRow(KnownFactRowSchema.parse(raw)));
-  }
-
-  upsertWorkGroup(wg: StoredWorkGroup): StoredWorkGroup {
-    this.db.prepare(UPSERT_WG_SQL).run(
-      wg.workGroupId, wg.projectId, wg.issueNumber, wg.track, wg.state, wg.preHaltState,
-      wg.queueHalted ? 1 : 0, wg.haltedReason, wg.archivedAt, wg.updatedAt,
-    );
-    return mapWorkGroupRow(WorkGroupRowSchema.parse(this.db.prepare("SELECT * FROM hub_work_groups WHERE work_group_id = ?").get(wg.workGroupId)));
-  }
-
-  getWorkGroup(workGroupId: WorkGroupId): StoredWorkGroup | null {
-    const row = this.db.prepare("SELECT * FROM hub_work_groups WHERE work_group_id = ?").get(workGroupId);
-    return row === undefined ? null : mapWorkGroupRow(WorkGroupRowSchema.parse(row));
-  }
-
-  listWorkGroups(): readonly StoredWorkGroup[] {
-    return this.db
-      .prepare("SELECT * FROM hub_work_groups ORDER BY work_group_id ASC")
-      .all()
-      .map((raw) => mapWorkGroupRow(WorkGroupRowSchema.parse(raw)));
-  }
-
-  setWorkGroupQueueHalted(workGroupId: WorkGroupId, halted: boolean, reason: string | null, nowIso: string): void {
-    this.db
-      .prepare("UPDATE hub_work_groups SET queue_halted = ?, halted_reason = ?, updated_at = ? WHERE work_group_id = ?")
-      .run(halted ? 1 : 0, reason, nowIso, workGroupId);
-  }
-
-  upsertSubTask(st: StoredSubTask): StoredSubTask {
-    this.db.prepare(UPSERT_ST_SQL).run(
-      st.workGroupId, st.issueNumber, st.projectId, st.state, st.preHaltState, st.prNumber, st.headSha, st.haltedReason, st.updatedAt,
-    );
-    return mapSubTaskRow(
-      SubTaskRowSchema.parse(this.db.prepare("SELECT * FROM hub_sub_tasks WHERE work_group_id = ? AND issue_number = ?").get(st.workGroupId, st.issueNumber)),
-    );
-  }
-
-  getSubTask(workGroupId: WorkGroupId, issueNumber: number): StoredSubTask | null {
-    const row = this.db.prepare("SELECT * FROM hub_sub_tasks WHERE work_group_id = ? AND issue_number = ?").get(workGroupId, issueNumber);
-    return row === undefined ? null : mapSubTaskRow(SubTaskRowSchema.parse(row));
-  }
-
-  listSubTasks(workGroupId: WorkGroupId): readonly StoredSubTask[] {
-    return this.db
-      .prepare("SELECT * FROM hub_sub_tasks WHERE work_group_id = ? ORDER BY issue_number ASC")
-      .all(workGroupId)
-      .map((raw) => mapSubTaskRow(SubTaskRowSchema.parse(raw)));
-  }
-
-  upsertLiaison(liaison: StoredLiaison): StoredLiaison {
-    this.db.prepare(UPSERT_LIAISON_SQL).run(
-      liaison.projectId, liaison.state, liaison.preHaltState, liaison.queueHalted ? 1 : 0, liaison.haltedReason, liaison.updatedAt,
-    );
-    return mapLiaisonRow(LiaisonRowSchema.parse(this.db.prepare("SELECT * FROM hub_liaisons WHERE project_id = ?").get(liaison.projectId)));
-  }
-
-  getLiaison(projectId: ProjectId): StoredLiaison | null {
-    const row = this.db.prepare("SELECT * FROM hub_liaisons WHERE project_id = ?").get(projectId);
-    return row === undefined ? null : mapLiaisonRow(LiaisonRowSchema.parse(row));
-  }
-
-  setLiaisonQueueHalted(projectId: ProjectId, halted: boolean, reason: string | null, nowIso: string): void {
-    this.db
-      .prepare("UPDATE hub_liaisons SET queue_halted = ?, halted_reason = ?, updated_at = ? WHERE project_id = ?")
-      .run(halted ? 1 : 0, reason, nowIso, projectId);
   }
 
   getReconcileMeta(): StoredReconcileMeta {

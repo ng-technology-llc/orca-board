@@ -204,7 +204,7 @@ it("Repro #4c: 3-layer sub_task alarm fires wr:st-stuck-diagnose and GitHub snap
     expect(world.wakeAudit.some((w) => w.ruleIds.includes("wr:st-stuck-diagnose"))).toBe(true);
 
     // GitHub snapshot for an active sub_task routes ci_passed to sub_task layer (not hardcoded work_group)
-    world.repo.upsertSubTask({
+    world.repo.createSubTask({
       workGroupId: SIM_IDS.wg2, issueNumber: 102, projectId: SIM_IDS.projectId,
       state: "awaiting_ci", preHaltState: null, prNumber: 502, headSha: "bbbb222",
       haltedReason: null, updatedAt: world.clock.now().toISOString(),

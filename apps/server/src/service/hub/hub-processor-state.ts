@@ -9,6 +9,7 @@ import {
   SubTaskStateSchema,
   WorkGroupStateSchema,
 } from "@orca-board/contract";
+import type { HubStateWritePort } from "../../adapters/sqlite-hub-state-writer.ts";
 import {
   HUB_LIAISON_STATES,
   type HubLiaisonState,
@@ -22,6 +23,7 @@ import type { HubEntityState, HubLimitsConfig, HubTransitionRule } from "./hub-t
 
 export interface SyncStepContext {
   readonly hubStore: HubStoragePort;
+  readonly stateWriter: HubStateWritePort;
   readonly rules: readonly HubTransitionRule[];
   readonly limits: HubLimitsConfig;
   readonly nowIso: string;
@@ -86,7 +88,7 @@ export function syncSubTaskRefInTx(ctx: SyncStepContext, params: BusinessTrigger
   const nextSha = extractShaFromEvent(params.subjectKey, params.payload) ?? st.headSha;
   const nextPr = extractPrFromEvent(params.subjectKey, params.payload) ?? st.prNumber;
   if (nextSha !== st.headSha || nextPr !== st.prNumber) {
-    ctx.hubStore.upsertSubTask({ ...st, headSha: nextSha, prNumber: nextPr, updatedAt: ctx.nowIso });
+    ctx.stateWriter.updateSubTask({ ...st, headSha: nextSha, prNumber: nextPr, updatedAt: ctx.nowIso });
   }
 }
 
@@ -128,7 +130,7 @@ export function writeEntityStateInTx(
     const wg = ctx.hubStore.getWorkGroup(params.workGroupId);
     const parsed = WorkGroupStateSchema.safeParse(nextState);
     if (wg !== null && parsed.success && wg.state !== parsed.data) {
-      ctx.hubStore.upsertWorkGroup({ ...wg, state: parsed.data, updatedAt: ctx.nowIso });
+      ctx.stateWriter.updateWorkGroup({ ...wg, state: parsed.data, updatedAt: ctx.nowIso });
     }
     return;
   }
@@ -136,13 +138,13 @@ export function writeEntityStateInTx(
     const st = ctx.hubStore.getSubTask(params.workGroupId, params.issueNumber);
     const parsed = SubTaskStateSchema.safeParse(nextState);
     if (st !== null && parsed.success && st.state !== parsed.data) {
-      ctx.hubStore.upsertSubTask({ ...st, state: parsed.data, updatedAt: ctx.nowIso });
+      ctx.stateWriter.updateSubTask({ ...st, state: parsed.data, updatedAt: ctx.nowIso });
     }
     return;
   }
   if (params.layer === "liaison" && isLiaisonState(nextState)) {
     const liaison = ctx.hubStore.getLiaison(params.projectId);
-    ctx.hubStore.upsertLiaison({
+    ctx.stateWriter.saveLiaison({
       projectId: params.projectId, state: nextState, preHaltState: liaison?.preHaltState ?? null,
       queueHalted: liaison?.queueHalted ?? false, haltedReason: liaison?.haltedReason ?? null, updatedAt: ctx.nowIso,
     });
@@ -166,7 +168,7 @@ function haltWorkGroupEntitiesInTx(
   if (issueNumber !== null) {
     const st = ctx.hubStore.getSubTask(workGroupId, issueNumber);
     if (st !== null && st.state !== "halted" && st.state !== "merged") {
-      ctx.hubStore.upsertSubTask({
+      ctx.stateWriter.updateSubTask({
         ...st, state: "halted", preHaltState: st.preHaltState ?? st.state,
         haltedReason: reason, updatedAt: ctx.nowIso,
       });
@@ -174,7 +176,7 @@ function haltWorkGroupEntitiesInTx(
   }
   const wg = ctx.hubStore.getWorkGroup(workGroupId);
   if (wg !== null && wg.state !== "halted" && wg.state !== "disbanded" && wg.state !== "completed") {
-    ctx.hubStore.upsertWorkGroup({
+    ctx.stateWriter.updateWorkGroup({
       ...wg, state: "halted", preHaltState: wg.preHaltState ?? wg.state,
       haltedReason: reason, updatedAt: ctx.nowIso,
     });
@@ -199,7 +201,7 @@ export function haltEntitiesForTrippedRoleInTx(
   }
   const liaison = ctx.hubStore.getLiaison(params.projectId);
   if (liaison !== null && liaison.state !== "halted") {
-    ctx.hubStore.upsertLiaison({
+    ctx.stateWriter.saveLiaison({
       ...liaison, state: "halted", preHaltState: liaison.preHaltState ?? liaison.state,
       haltedReason: params.reason, updatedAt: ctx.nowIso,
     });
@@ -214,13 +216,13 @@ function restoreWorkGroupEntitiesInTx(
   if (allRoles.some((r) => r.workGroupId === workGroupId && r.trippedReason !== null)) return;
   const wg = ctx.hubStore.getWorkGroup(workGroupId);
   if (wg !== null && wg.state === "halted" && wg.preHaltState !== null) {
-    ctx.hubStore.upsertWorkGroup({
+    ctx.stateWriter.updateWorkGroup({
       ...wg, state: wg.preHaltState, preHaltState: null, haltedReason: null, updatedAt: ctx.nowIso,
     });
   }
   for (const st of ctx.hubStore.listSubTasks(workGroupId)) {
     if (st.state === "halted" && st.preHaltState !== null) {
-      ctx.hubStore.upsertSubTask({
+      ctx.stateWriter.updateSubTask({
         ...st, state: st.preHaltState, preHaltState: null, haltedReason: null, updatedAt: ctx.nowIso,
       });
     }
@@ -241,7 +243,7 @@ export function restoreHaltedEntitiesAfterResetInTx(ctx: SyncStepContext, role: 
   if (allRoles.some((r) => r.projectId === role.projectId && r.workGroupId === null && r.trippedReason !== null)) return;
   const liaison = ctx.hubStore.getLiaison(role.projectId);
   if (liaison !== null && liaison.state === "halted" && liaison.preHaltState !== null) {
-    ctx.hubStore.upsertLiaison({
+    ctx.stateWriter.saveLiaison({
       ...liaison, state: liaison.preHaltState, preHaltState: null, haltedReason: null, updatedAt: ctx.nowIso,
     });
   }

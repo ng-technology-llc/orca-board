@@ -63,7 +63,7 @@ class HubServiceImpl implements HubService {
     this.completedRound = meta.completedRound;
 
     this.executor = new HubExecutor({
-      hubStore: options.hubStore, runtime: options.runtime, factProbe: options.factProbe,
+      hubStore: options.hubStore, stateWriter: options.stateWriter, runtime: options.runtime, factProbe: options.factProbe,
       limits: options.limits, rules: this.rules, logger: options.logger, now: this.now,
       scheduler: options.scheduler ?? createNodeTimerScheduler(),
       ...(options.boardPush !== undefined ? { boardPush: options.boardPush } : {}),
@@ -103,7 +103,7 @@ class HubServiceImpl implements HubService {
   private runProcessingAndPush(): Promise<number> {
     if (!this.isGateOpen()) return Promise.resolve(0);
     const res = runHubProcessingLoopSync({
-      hubStore: this.options.hubStore, rules: this.rules,
+      hubStore: this.options.hubStore, stateWriter: this.options.stateWriter, rules: this.rules,
       limits: this.options.limits, nowIso: this.now().toISOString(),
       ...(this.options.testSabotage !== undefined ? { testSabotage: this.options.testSabotage } : {}),
     });
@@ -154,7 +154,7 @@ class HubServiceImpl implements HubService {
       }
 
       const committed = commitReconcileBaselineInTx({
-        hubStore: this.options.hubStore, rules: this.rules, limits: this.options.limits,
+        hubStore: this.options.hubStore, stateWriter: this.options.stateWriter, rules: this.rules, limits: this.options.limits,
         round, snapshotSeq: herdr.seq, terminals: herdr.terminals, githubItems: github.items,
         nowIso: this.now().toISOString(),
       });
@@ -202,7 +202,7 @@ class HubServiceImpl implements HubService {
   }
 
   initWorkGroup(input: HubWorkGroupInitInput): StoredWorkGroup {
-    return this.options.hubStore.upsertWorkGroup({
+    return this.options.hubStore.createWorkGroup({
       workGroupId: input.workGroupId, projectId: input.projectId, issueNumber: input.issueNumber,
       track: input.track, state: input.initialState ?? "awaiting_plan", preHaltState: null,
       queueHalted: false, haltedReason: null, archivedAt: null, updatedAt: this.now().toISOString(),
@@ -212,7 +212,7 @@ class HubServiceImpl implements HubService {
   getWorkGroup(workGroupId: WorkGroupId): StoredWorkGroup | null { return this.options.hubStore.getWorkGroup(workGroupId); }
 
   initSubTask(input: HubSubTaskInitInput): StoredSubTask {
-    return this.options.hubStore.upsertSubTask({
+    return this.options.hubStore.createSubTask({
       workGroupId: input.workGroupId, issueNumber: input.issueNumber, projectId: input.projectId,
       state: input.initialState ?? "queued", preHaltState: null, prNumber: null, headSha: null,
       haltedReason: null, updatedAt: this.now().toISOString(),
@@ -222,7 +222,7 @@ class HubServiceImpl implements HubService {
   getSubTask(workGroupId: WorkGroupId, issueNumber: number): StoredSubTask | null { return this.options.hubStore.getSubTask(workGroupId, issueNumber); }
 
   initLiaison(projectId: ProjectId): StoredLiaison {
-    return this.options.hubStore.upsertLiaison({
+    return this.options.hubStore.ensureLiaison({
       projectId, state: "active", preHaltState: null, queueHalted: false, haltedReason: null, updatedAt: this.now().toISOString(),
     });
   }

@@ -46,17 +46,15 @@ export interface HubStoragePort {
   upsertKnownFact(fact: StoredKnownFact): void;
   listKnownFactsByScope(scopeKey: string): readonly StoredKnownFact[];
 
-  // Two-layer state + liaison
-  upsertWorkGroup(wg: StoredWorkGroup): StoredWorkGroup;
+  // Two-layer state + liaison (read + insert-only create; mutations live on HubStateWritePort)
+  createWorkGroup(wg: StoredWorkGroup): StoredWorkGroup;
   getWorkGroup(workGroupId: WorkGroupId): StoredWorkGroup | null;
   listWorkGroups(): readonly StoredWorkGroup[];
-  setWorkGroupQueueHalted(workGroupId: WorkGroupId, halted: boolean, reason: string | null, nowIso: string): void;
-  upsertSubTask(st: StoredSubTask): StoredSubTask;
+  createSubTask(st: StoredSubTask): StoredSubTask;
   getSubTask(workGroupId: WorkGroupId, issueNumber: number): StoredSubTask | null;
   listSubTasks(workGroupId: WorkGroupId): readonly StoredSubTask[];
-  upsertLiaison(liaison: StoredLiaison): StoredLiaison;
+  ensureLiaison(liaison: StoredLiaison): StoredLiaison;
   getLiaison(projectId: ProjectId): StoredLiaison | null;
-  setLiaisonQueueHalted(projectId: ProjectId, halted: boolean, reason: string | null, nowIso: string): void;
 
   // Rule counters & wake locks
   getRuleTriggerCount(scopeKey: string, ruleId: WakeRuleId): number;

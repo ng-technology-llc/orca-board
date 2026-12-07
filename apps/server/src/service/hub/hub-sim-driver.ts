@@ -1,6 +1,7 @@
 import type { DatabaseSync } from "node:sqlite";
 import { AgentIdSchema, TerminalIdSchema, type AgentId, type HubAlert, type RoleKind, type WorkGroupId } from "@orca-board/contract";
-import { SqliteHubRepo } from "../../adapters/sqlite-hub-store.ts";
+import type { HubStateWritePort } from "../../adapters/sqlite-hub-state-writer.ts";
+import { createSqliteHubBundle } from "../../adapters/sqlite-hub-store.ts";
 import type { HubStoragePort } from "../../adapters/sqlite-hub-types.ts";
 import type { HubTestSabotage } from "./hub-service-types.ts";
 import { createHubService, type HubService } from "./hub-service.ts";
@@ -10,33 +11,16 @@ import {
   wrapHubStoreWithCrashHook,
 } from "./hub-sim-crash-store.ts";
 import {
-  SIM_IDS,
-  SimClock,
-  cloneDbAcrossCrash,
-  createClonedMigratedDb,
-  createDefaultFaultState,
-  createSilentSimLogger,
-  makeTerminalState,
-  toFactSnapshot,
-  toHerdrSnapshot,
-  type FakeGitHubWorkItem,
-  type FakeTerminalState,
-  type SimFaultState,
+  SIM_IDS, SimClock, cloneDbAcrossCrash, createClonedMigratedDb, createDefaultFaultState,
+  createSilentSimLogger, makeTerminalState, toFactSnapshot, toHerdrSnapshot,
+  type FakeGitHubWorkItem, type FakeTerminalState, type SimFaultState,
 } from "./hub-sim-env.ts";
 import {
-  assertFinalLivenessInvariants,
-  assertStepInvariants,
-  auditWakeImmediately,
-  type ExpectedMatchedEvent,
-  type InvariantViolation,
-  type SimWakeAudit,
+  assertFinalLivenessInvariants, assertStepInvariants, auditWakeImmediately,
+  type ExpectedMatchedEvent, type InvariantViolation, type SimWakeAudit,
 } from "./hub-sim-invariants.ts";
 import type {
-  HubEventInput,
-  HubHerdrLiveSignal,
-  HubLimitsConfig,
-  HubRoleRuntimePort,
-  HubTransitionRule,
+  HubEventInput, HubHerdrLiveSignal, HubLimitsConfig, HubRoleRuntimePort, HubTransitionRule,
 } from "./hub-types.ts";
 import { DEFAULT_HUB_RULES, buildRoleSlotKey } from "./hub-wake-rules.ts";
 
@@ -87,6 +71,7 @@ function seedSimHubEntities(hub: HubService, terminals: ReadonlyMap<AgentId, Fak
 export interface HubSimWorldOptions {
   readonly rules?: readonly HubTransitionRule[];
   readonly testSabotage?: HubTestSabotage;
+  readonly omitStateWriterWrap?: boolean;
 }
 
 export class HubSimWorld {
@@ -104,6 +89,7 @@ export class HubSimWorld {
 
   db: DatabaseSync;
   repo: HubStoragePort;
+  stateWriter: HubStateWritePort;
   hub: HubService;
   herdrSeq = 10;
   factProbeCalls = 0;
@@ -120,12 +106,16 @@ export class HubSimWorld {
   private readonly deadDbs: DatabaseSync[] = [];
   private readonly rules: readonly HubTransitionRule[];
   private readonly testSabotage: HubTestSabotage | undefined;
+  private readonly omitStateWriterWrap: boolean;
 
   constructor(options: HubSimWorldOptions = {}) {
     this.rules = options.rules ?? DEFAULT_HUB_RULES;
     this.testSabotage = options.testSabotage;
+    this.omitStateWriterWrap = options.omitStateWriterWrap === true;
     this.db = createClonedMigratedDb();
-    this.repo = wrapHubStoreWithCrashHook(new SqliteHubRepo(this.db), this.crashController);
+    const wrapped = wrapHubStoreWithCrashHook(createSqliteHubBundle(this.db), this.crashController, { omitStateWriterWrap: this.omitStateWriterWrap });
+    this.repo = wrapped.hubStore;
+    this.stateWriter = wrapped.stateWriter;
     this.seedTerminalsAndGitHub();
     this.hub = this.buildHub();
     seedSimHubEntities(this.hub, this.terminals);
@@ -209,7 +199,7 @@ export class HubSimWorld {
 
   private buildHub(): HubService {
     return createHubService({
-      hubStore: this.repo, runtime: this.createRuntimePort(), limits: SIM_LIMITS,
+      hubStore: this.repo, stateWriter: this.stateWriter, runtime: this.createRuntimePort(), limits: SIM_LIMITS,
       logger: createSilentSimLogger(), rules: this.rules, now: () => this.clock.now(), scheduler: this.clock,
       boardPush: { onAlert: (alert) => { this.boardAlerts.push(alert); } },
       ...(this.testSabotage !== undefined ? { testSabotage: this.testSabotage } : {}),
@@ -249,7 +239,9 @@ export class HubSimWorld {
     });
     this.deadDbs.push(this.db);
     this.db = cloneDbAcrossCrash(this.db, true);
-    this.repo = wrapHubStoreWithCrashHook(new SqliteHubRepo(this.db), this.crashController);
+    const wrapped = wrapHubStoreWithCrashHook(createSqliteHubBundle(this.db), this.crashController, { omitStateWriterWrap: this.omitStateWriterWrap });
+    this.repo = wrapped.hubStore;
+    this.stateWriter = wrapped.stateWriter;
     this.hub = this.buildHub();
   }
 
