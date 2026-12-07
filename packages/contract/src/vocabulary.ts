@@ -1,0 +1,98 @@
+import { z } from "zod";
+
+/**
+ * Canonical English machine names aligned 1-to-1 with GLOSSARY.md.
+ */
+export const GLOSSARY_TERMS = {
+  owner: "owner",
+  project: "project",
+  status: "status",
+  conversation: "conversation",
+  question: "question",
+  alert: "alert",
+  charter: "charter",
+  leakGuard: "leak_guard",
+  liaison: "liaison",
+  workGroup: "work_group",
+  planner: "planner",
+  worker: "worker",
+  verifier: "verifier",
+  auditor: "auditor",
+  fastTrack: "fast_track",
+  board: "board",
+  terminal: "terminal",
+  practiceProject: "practice_project",
+} as const;
+
+export type GlossaryTermKey = keyof typeof GLOSSARY_TERMS;
+export type GlossaryMachineName = (typeof GLOSSARY_TERMS)[GlossaryTermKey];
+
+/**
+ * Agent statuses in display priority order ("waiting" comes first).
+ */
+export const AGENT_STATUSES = [
+  "waiting",
+  "working",
+  "new_reply",
+  "error",
+  "idle",
+  "unreported",
+] as const;
+
+export const AgentStatusSchema = z.enum(AGENT_STATUSES);
+export type AgentStatus = z.infer<typeof AgentStatusSchema>;
+
+export const NON_WAITING_AGENT_STATUSES = [
+  "working",
+  "new_reply",
+  "error",
+  "idle",
+  "unreported",
+] as const;
+
+export const NonWaitingAgentStatusSchema = z.enum(NON_WAITING_AGENT_STATUSES);
+export type NonWaitingAgentStatus = z.infer<typeof NonWaitingAgentStatusSchema>;
+
+export const WAITING_KINDS = ["approval", "answer", "login"] as const;
+export const WaitingKindSchema = z.enum(WAITING_KINDS);
+export type WaitingKind = z.infer<typeof WaitingKindSchema>;
+
+export const AGENT_PROVIDERS = [
+  "claude_code",
+  "agy",
+  "codex",
+  "other",
+] as const;
+export const AgentProviderSchema = z.enum(AGENT_PROVIDERS);
+export type AgentProvider = z.infer<typeof AgentProviderSchema>;
+
+export const IDENTITY_KINDS = [
+  "owner",
+  "role",
+  "standalone_agent",
+] as const;
+export const IdentityKindSchema = z.enum(IDENTITY_KINDS);
+export type IdentityKind = z.infer<typeof IdentityKindSchema>;
+
+export const ROLE_KINDS = [
+  "liaison",
+  "planner",
+  "worker",
+  "verifier",
+  "auditor",
+] as const;
+export const RoleKindSchema = z.enum(ROLE_KINDS);
+export type RoleKind = z.infer<typeof RoleKindSchema>;
+
+export const EVENT_KINDS = [
+  "snapshot",
+  "agent_upserted",
+  "agent_removed",
+  "agent_activity",
+] as const;
+export const EventKindSchema = z.enum(EVENT_KINDS);
+export type EventKind = z.infer<typeof EventKindSchema>;
+
+export const SNAPSHOT_REASONS = ["initial", "resync"] as const;
+export const SnapshotReasonSchema = z.enum(SNAPSHOT_REASONS);
+export type SnapshotReason = z.infer<typeof SnapshotReasonSchema>;

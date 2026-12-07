@@ -35,6 +35,8 @@ jobs:
         run: pnpm run lint
       - name: Test
         run: pnpm run test
+      - name: Check OpenAPI matches contract
+        run: pnpm run check:openapi
       - name: Check directory layout
         run: pnpm run check:layout
       - name: Check module boundaries
