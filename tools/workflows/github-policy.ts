@@ -13,6 +13,12 @@ const WorkflowPathConditionSchema = z.object({
   exclude: z.array(z.string()).default([]),
 });
 
+const PolicyConditionsSchema = z
+  .object({
+    workflow_path: WorkflowPathConditionSchema.optional(),
+  })
+  .catchall(z.unknown());
+
 const PolicyRuleSchema = z.object({
   type: z.string().min(1),
   parameters: z.record(z.string(), z.unknown()).optional(),
@@ -26,11 +32,7 @@ const GitHubActionsPolicySummarySchema = z.object({
   id: z.number().int().positive(),
   name: z.string().min(1),
   enforcement: z.enum(["active", "evaluate", "disabled"]),
-  conditions: z
-    .object({
-      workflow_path: WorkflowPathConditionSchema.optional(),
-    })
-    .optional(),
+  conditions: PolicyConditionsSchema.optional(),
   rules: z.array(PolicyRuleSchema).optional(),
   _links: z
     .object({
@@ -43,11 +45,7 @@ const GitHubActionsPolicySchema = z.object({
   id: z.number().int().positive(),
   name: z.string().min(1),
   enforcement: z.enum(["active", "evaluate", "disabled"]),
-  conditions: z
-    .object({
-      workflow_path: WorkflowPathConditionSchema.optional(),
-    })
-    .optional(),
+  conditions: PolicyConditionsSchema.optional(),
   rules: z.array(PolicyRuleSchema).default([]),
 });
 
@@ -62,23 +60,27 @@ function compileWorkflowGlob(pattern: string): RegExp {
   let regexSource = "^";
   let i = 0;
   while (i < pattern.length) {
-    const ch = pattern[i];
-    if (ch === "*" && pattern[i + 1] === "*") {
+    if (pattern.startsWith("**/", i)) {
+      regexSource += "(?:.+/)?";
+      i += 3;
+      continue;
+    }
+    if (pattern.startsWith("/**", i) && i + 3 === pattern.length) {
+      regexSource += "(?:/.*)?";
+      i += 3;
+      continue;
+    }
+    if (pattern.startsWith("**", i)) {
       regexSource += ".*";
       i += 2;
       continue;
     }
+    const ch = pattern[i];
     if (ch === "*") {
       regexSource += "[^/]*";
-      i += 1;
-      continue;
-    }
-    if (ch === "?") {
+    } else if (ch === "?") {
       regexSource += "[^/]";
-      i += 1;
-      continue;
-    }
-    if (ch !== undefined) {
+    } else if (ch !== undefined) {
       regexSource += ch.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
     }
     i += 1;
@@ -125,6 +127,15 @@ export function matchesWorkflowPathCondition(
   return matchesAnyPattern(workflowPath, wfCond.include);
 }
 
+function listExtraConditionKeys(policy: GitHubActionsPolicy): readonly string[] {
+  if (policy.conditions === undefined) {
+    return [];
+  }
+  return Object.entries(policy.conditions)
+    .filter(([key, val]) => key !== "workflow_path" && val !== undefined && val !== null)
+    .map(([key]) => key);
+}
+
 function extractAllowedEventsFromPolicy(
   policy: GitHubActionsPolicy,
 ): readonly string[] | null {
@@ -163,11 +174,12 @@ export function evaluateGitHubActionsPolicies(params: {
   );
 
   for (const wfPath of params.requiredPullRequestTargetWorkflows) {
-    const applicableEventPolicies = activePolicies
+    const applicable = activePolicies
       .filter((policy) => matchesWorkflowPathCondition(wfPath, policy))
       .map((policy) => ({
         policy,
         allowedEvents: extractAllowedEventsFromPolicy(policy),
+        extraConditionKeys: listExtraConditionKeys(policy),
       }))
       .filter(
         (
@@ -175,19 +187,29 @@ export function evaluateGitHubActionsPolicies(params: {
         ): entry is {
           readonly policy: GitHubActionsPolicy;
           readonly allowedEvents: readonly string[];
+          readonly extraConditionKeys: readonly string[];
         } => entry.allowedEvents !== null,
       );
 
-    if (applicableEventPolicies.length === 0) {
+    const unconditionalAllow = applicable.filter(
+      (entry) =>
+        entry.allowedEvents.includes("pull_request_target") &&
+        entry.extraConditionKeys.length === 0,
+    );
+    if (unconditionalAllow.length === 0) {
+      const restrictedNote =
+        applicable.length > 0
+          ? `（发现额外限制条件：${applicable.flatMap((e) => e.extraConditionKeys).join("、")}，无法保证默认分支必然放行）`
+          : "";
       violations.push({
         path: wfPath,
         rule: "github-actions-policy-pull-request-target",
-        message: `GitHub 仓库未配置针对 "${wfPath}" 生效（active）的 Actions event policy。公开仓库默认拦截 pull_request_target，工作流将在 GitHub 上直接 startup_failure；请在仓库 Settings -> Actions -> Policies 创建仅包含 "${wfPath}" 且允许 pull_request_target 的 active 策略。`,
+        message: `GitHub 仓库未配置针对 "${wfPath}" 无额外分支/条件限制且生效（active）的 Actions event policy${restrictedNote}。公开仓库默认拦截 pull_request_target，工作流将在 GitHub 上直接 startup_failure；请在仓库 Settings -> Actions -> Policies 创建仅包含 "${wfPath}" 且允许 pull_request_target 的 active 策略。`,
       });
       continue;
     }
 
-    const blockingPolicies = applicableEventPolicies.filter(
+    const blockingPolicies = applicable.filter(
       (entry) => !entry.allowedEvents.includes("pull_request_target"),
     );
     if (blockingPolicies.length > 0) {
@@ -237,6 +259,7 @@ export async function fetchRepositoryActionsPolicies(
   options: GitHubApiClientOptions,
 ): Promise<readonly GitHubActionsPolicy[]> {
   const summaries: z.infer<typeof GitHubActionsPolicySummarySchema>[] = [];
+  let expectedTotal: number | null = null;
   for (let page = 1; page <= 10; page += 1) {
     const url = `${repoApiBase(options.repo)}/actions/policies?per_page=100&page=${String(page)}`;
     const res = await githubRequestText(options, url);
@@ -251,10 +274,18 @@ export async function fetchRepositoryActionsPolicies(
       );
     }
     const parsed = parseJson(res.body, GitHubActionsPoliciesResponseSchema);
+    if (parsed.total_count !== undefined) {
+      expectedTotal = parsed.total_count;
+    }
     summaries.push(...parsed.policies);
     if (parsed.policies.length < 100) {
       break;
     }
+  }
+  if (expectedTotal !== null && summaries.length < expectedTotal) {
+    throw new Error(
+      `仓库 Actions Policies 总数为 ${String(expectedTotal)}，但仅返回 ${String(summaries.length)} 条（超过分页上限或返回被截断），无法安全判定策略完整性。`,
+    );
   }
   return Promise.all(
     summaries.map((summary) => fetchPolicyDetailsIfNeeded(options, summary)),
