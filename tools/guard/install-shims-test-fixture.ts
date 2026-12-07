@@ -20,6 +20,7 @@ export interface InstallerFixture {
   readonly realGitPath: string;
   readonly realGhPath: string;
   readonly realGhLogPath: string;
+  readonly nodePath: string;
   readonly gitleaksPath: string;
   readonly bashPath: string;
   readonly toolBinDir: string;
@@ -106,6 +107,10 @@ export async function createInstallerFixture(): Promise<InstallerFixture> {
     throw new Error("测试环境缺少真 git 或 gitleaks");
   }
   const bashPath = join(tools.binDir, "bash");
+  const nodeDir = join(tempDir, "isolated-node-bin");
+  await mkdir(nodeDir);
+  const nodePath = join(nodeDir, "node");
+  await writeExecutableScript(nodePath, `#!${bashPath}\nexec '${process.execPath}' "$@"\n`);
   const { realGhPath, realGhLogPath } = await createFakeRealGh(tempDir, bashPath);
 
   const repos = await initFixtureGitRepos({
@@ -121,6 +126,7 @@ export async function createInstallerFixture(): Promise<InstallerFixture> {
     realGitPath,
     realGhPath,
     realGhLogPath,
+    nodePath,
     gitleaksPath: tools.gitleaksPath,
     bashPath,
     toolBinDir: tools.binDir,
