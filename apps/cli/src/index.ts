@@ -12,6 +12,7 @@ export {
   callContractProcedure,
   createOrcaOpenApiLink,
   normalizeTransportError,
+  resolveSegment2Router,
   type CliFetchFn,
   type OrcaClientOptions,
   type RpcCallResult,
@@ -40,6 +41,17 @@ export {
   type CredentialSource,
   type ResolveCredentialOptions,
 } from "./credentials.ts";
+export {
+  checkDeviceTerminalGuard,
+  executeDeviceListCommand,
+  executeDeviceRevokeCommand,
+  formatDeviceHelp,
+  formatDeviceLsHelp,
+  formatDeviceRevokeHelp,
+  parseDeviceCommandArgs,
+  type DeviceCommandArgsResult,
+  type ExecuteDeviceRpcOptions,
+} from "./device-command.ts";
 export {
   CLI_EXIT_CODES,
   mapErrorCodeToExitCode,
@@ -94,6 +106,28 @@ export {
   type OpenCommandArgsResult,
   type OpenCommandOutput,
 } from "./open-command.ts";
+export {
+  checkPairTerminalGuard,
+  executePairCommand,
+  formatPairHelp,
+  formatPairingScreenContent,
+  parsePairCommandArgs,
+  type ExecutePairCommandOptions,
+  type PairCommandArgsResult,
+  type PairCommandOutcome,
+} from "./pair-command.ts";
+export {
+  ALT_SCREEN_ENTER,
+  ALT_SCREEN_EXIT,
+  CURSOR_HIDE,
+  CURSOR_SHOW,
+  SCREEN_CLEAR_HOME,
+  createDefaultPairingScreenSession,
+  renderTerminalQrCode,
+  type PairingScreenExitReason,
+  type PairingScreenSession,
+  type PairingScreenShowOptions,
+} from "./qr.ts";
 export {
   createDefaultCliDeps,
   runOrcaCli,
@@ -173,6 +207,27 @@ export {
   type ServiceOpResult,
   type ServiceStatusOutput,
 } from "./service-types.ts";
+export {
+  TAILSCALE_ADMIN_DNS_URL,
+  checkTailscaleSetup,
+  createDefaultTailscaleRunner,
+  type CheckTailscaleOptions,
+  type TailscaleCheckIssue,
+  type TailscaleCheckMatrix,
+  type TailscaleCheckReport,
+  type TailscaleCommandOutcome,
+  type TailscaleCommandRunner,
+  type TailscaleIssueCode,
+  type TailscaleReadOnlyArgs,
+} from "./tailscale.ts";
+export {
+  buildTailscaleNotReadyFailure,
+  checkTailscaleTerminalGuard,
+  formatTailscaleCheckHelp,
+  formatTailscaleHelp,
+  parseTailscaleCommandArgs,
+  type TailscaleCommandArgsResult,
+} from "./tailscale-command.ts";
 export {
   CliMergedTomlSchema,
   CliOverrideTomlSchema,

@@ -1,6 +1,15 @@
 import { CONTRACT_VERSION, computeContractVersion, contract, type AnyContractRouter, type BearerToken } from "@orca-board/contract";
 import { parseGeneratedCommandArgs } from "./arg-input.ts";
 import { routeCliArgv, type GlobalCliFlags } from "./arg-router.ts";
+import {
+  handleDeviceCommand,
+  handleOpenCommand,
+  handlePairCommand,
+  handleServeCommand,
+  handleServiceCommand,
+  handleTailscaleCommand,
+  type BuiltinHandlerContext,
+} from "./builtin-handlers.ts";
 import { callContractProcedure, type CliFetchFn } from "./client.ts";
 import { resolveCliConfig, type ResolvedCliConfig } from "./config.ts";
 import { resolveCliCredential } from "./credentials.ts";
@@ -8,10 +17,11 @@ import { CLI_EXIT_CODES, type CliExitCode } from "./exit-codes.ts";
 import { defaultFileExists, defaultReadFileOutcome, defaultRealPathOutcome, defaultStatFileOutcome, resolveSystemHomeDir, type ReadFileOutcome, type RealPathOutcome, type StatFileOutcome } from "./fs-defaults.ts";
 import { DEFAULT_CLI_ALIASES, formatCommandHelp, formatRootHelp, generateCliCommands, type GeneratedCommandSpec } from "./generator.ts";
 import { buildCliFailure, createI18nCliTranslator, resolveCliLocale, type CliFailure, type CliTranslator } from "./messages.ts";
-import { checkOpenTerminalGuard, createDefaultBrowserOpener, executeOpenCommand, formatOpenHelp, parseOpenCommandArgs, type BrowserOpener } from "./open-command.ts";
-import { checkServeTerminalGuard, createDefaultServerLauncher, executeServeCommand, formatServeHelp, parseServeCommandArgs, type ServerLauncher } from "./serve-command.ts";
-import { checkServiceTerminalGuard, executeServiceCommand, formatServiceHelp, parseServiceCommandArgs } from "./service-command.ts";
+import { createDefaultBrowserOpener, type BrowserOpener } from "./open-command.ts";
+import { createDefaultPairingScreenSession, type PairingScreenSession } from "./qr.ts";
+import { createDefaultServerLauncher, type ServerLauncher } from "./serve-command.ts";
 import { createDefaultServicePlatformAdapter, type ServicePlatformAdapter } from "./service-platform.ts";
+import { createDefaultTailscaleRunner, type TailscaleCommandRunner } from "./tailscale.ts";
 
 export interface CliRuntimeDeps {
   readonly env: Readonly<Record<string, string | undefined>>;
@@ -29,6 +39,8 @@ export interface CliRuntimeDeps {
   readonly openBrowser: BrowserOpener;
   readonly launchServer: ServerLauncher;
   readonly serviceAdapter: ServicePlatformAdapter;
+  readonly runTailscaleCommand: TailscaleCommandRunner;
+  readonly pairingScreen: PairingScreenSession;
   readonly translator: CliTranslator;
 }
 
@@ -56,6 +68,10 @@ export function createDefaultCliDeps(overrides?: Partial<CliRuntimeDeps>): CliRu
         fileExists: overrides?.fileExists ?? defaultFileExists,
         ...(overrides?.fetchImpl !== undefined ? { fetchImpl: overrides.fetchImpl } : {}),
       }),
+    runTailscaleCommand:
+      overrides?.runTailscaleCommand ?? createDefaultTailscaleRunner(),
+    pairingScreen:
+      overrides?.pairingScreen ?? createDefaultPairingScreenSession(),
     translator: overrides?.translator ?? createI18nCliTranslator(resolveCliLocale(env)),
   };
 }
@@ -69,19 +85,13 @@ function emitFailure(deps: CliRuntimeDeps, failure: CliFailure): CliExitCode {
   return failure.exitCode;
 }
 
-function resolveConfigWithDeps(
-  deps: CliRuntimeDeps,
-  overrides: { readonly orcaHomeOverride?: string; readonly urlOverride?: string; readonly portOverride?: string },
-) {
-  return resolveCliConfig({ ...deps, ...overrides });
-}
-
 async function resolveAuthenticatedContext(
   deps: CliRuntimeDeps,
   urlOverride: string | undefined,
   orcaHomeOverride: string | undefined,
 ): Promise<{ readonly ok: true; readonly config: ResolvedCliConfig; readonly token: BearerToken } | { readonly ok: false; readonly failure: CliFailure }> {
-  const resolved = await resolveConfigWithDeps(deps, {
+  const resolved = await resolveCliConfig({
+    ...deps,
     ...(orcaHomeOverride !== undefined ? { orcaHomeOverride } : {}),
     ...(urlOverride !== undefined ? { urlOverride } : {}),
   });
@@ -109,7 +119,10 @@ async function runAuthenticatedAction(
       readonly translator: CliTranslator;
     },
     config: ResolvedCliConfig,
-  ) => Promise<{ readonly ok: true; readonly data: unknown } | { readonly ok: false; readonly failure: CliFailure }>,
+  ) => Promise<
+    | { readonly ok: true; readonly data: unknown; readonly emitStdout?: boolean }
+    | { readonly ok: false; readonly failure: CliFailure }
+  >,
 ): Promise<CliExitCode> {
   const ctx = await resolveAuthenticatedContext(
     deps,
@@ -129,96 +142,56 @@ async function runAuthenticatedAction(
     ctx.config,
   );
   if (!result.ok) return emitFailure(deps, result.failure);
-  emitJson(deps.writeStdout, result.data);
+  if (result.emitStdout !== false) {
+    emitJson(deps.writeStdout, result.data);
+  }
   return CLI_EXIT_CODES.OK;
 }
 
-async function handleOpenCommand(
-  args: readonly string[],
-  globals: GlobalCliFlags,
-  contractVersion: string,
-  deps: CliRuntimeDeps,
-): Promise<CliExitCode> {
-  const parsed = parseOpenCommandArgs(args, deps.translator);
-  if (!parsed.ok) return emitFailure(deps, parsed.failure);
-  if (parsed.help || globals.help) {
-    deps.writeStdout(formatOpenHelp(contractVersion, deps.translator));
-    return CLI_EXIT_CODES.OK;
-  }
-  const blocked = checkOpenTerminalGuard(deps.env, deps.translator);
-  if (blocked !== null) return emitFailure(deps, blocked);
-  return runAuthenticatedAction(deps, globals, parsed, contractVersion, async (opts, cfg) => {
-    const out = await executeOpenCommand({ ...opts, env: deps.env, baseUrl: cfg.baseUrl, openBrowser: deps.openBrowser });
-    return out.ok ? { ok: true, data: out.output } : out;
-  });
-}
-
-async function handleServeCommand(
-  args: readonly string[],
-  globals: GlobalCliFlags,
-  contractVersion: string,
-  deps: CliRuntimeDeps,
-): Promise<CliExitCode> {
-  const parsed = parseServeCommandArgs(args, deps.translator);
-  if (!parsed.ok) return emitFailure(deps, parsed.failure);
-  if (parsed.help || globals.help) {
-    deps.writeStdout(formatServeHelp(contractVersion, deps.translator));
-    return CLI_EXIT_CODES.OK;
-  }
-  const blocked = checkServeTerminalGuard(deps.env, deps.translator);
-  if (blocked !== null) return emitFailure(deps, blocked);
-  const orcaHomeOverride = parsed.orcaHomeOverride ?? globals.orcaHome;
-  const resolved = await resolveConfigWithDeps(deps, {
-    ...(orcaHomeOverride !== undefined ? { orcaHomeOverride } : {}),
-    ...(parsed.portOverride !== undefined ? { portOverride: parsed.portOverride } : {}),
-  });
-  if (!resolved.ok) return emitFailure(deps, resolved.failure);
-  const out = await executeServeCommand({
-    env: deps.env,
-    config: resolved.config,
-    ...(orcaHomeOverride !== undefined ? { orcaHomeOverride } : {}),
-    fileExists: deps.fileExists,
-    launchServer: deps.launchServer,
-    translator: deps.translator,
-  });
-  return out.ok ? out.exitCode : emitFailure(deps, out.failure);
-}
-
-async function handleServiceCommand(
-  args: readonly string[],
-  globals: GlobalCliFlags,
-  contractVersion: string,
-  deps: CliRuntimeDeps,
-): Promise<CliExitCode> {
-  const parsed = parseServiceCommandArgs(args, deps.translator);
-  if (!parsed.ok) return emitFailure(deps, parsed.failure);
-  if (parsed.help || globals.help) {
-    deps.writeStdout(formatServiceHelp(contractVersion, deps.translator));
-    return CLI_EXIT_CODES.OK;
-  }
-  const blocked = checkServiceTerminalGuard(deps.env, deps.translator);
-  if (blocked !== null) return emitFailure(deps, blocked);
-  const orcaHomeOverride = parsed.orcaHomeOverride ?? globals.orcaHome;
-  const resolved = await resolveConfigWithDeps(deps, {
-    ...(orcaHomeOverride !== undefined ? { orcaHomeOverride } : {}),
-    ...(parsed.portOverride !== undefined ? { portOverride: parsed.portOverride } : {}),
-  });
-  if (!resolved.ok) return emitFailure(deps, resolved.failure);
-  const out = await executeServiceCommand({
-    action: parsed.action,
+function buildBuiltinContext(deps: CliRuntimeDeps): BuiltinHandlerContext {
+  return {
     env: deps.env,
     homeDir: deps.homeDir,
-    config: resolved.config,
-    ...(parsed.nameOverride !== undefined ? { nameOverride: parsed.nameOverride } : {}),
-    ...(orcaHomeOverride !== undefined ? { orcaHomeOverride } : {}),
-    ...(parsed.portOverride !== undefined ? { portOverride: parsed.portOverride } : {}),
-    timeoutMs: parsed.timeoutMs,
-    adapter: deps.serviceAdapter,
+    writeStdout: deps.writeStdout,
+    fileExists: deps.fileExists,
+    openBrowser: deps.openBrowser,
+    launchServer: deps.launchServer,
+    serviceAdapter: deps.serviceAdapter,
+    runTailscaleCommand: deps.runTailscaleCommand,
+    pairingScreen: deps.pairingScreen,
     translator: deps.translator,
-  });
-  if (!out.ok) return emitFailure(deps, out.failure);
-  emitJson(deps.writeStdout, out.data);
-  return CLI_EXIT_CODES.OK;
+    emitJsonStdout: (value: unknown) => {
+      emitJson(deps.writeStdout, value);
+    },
+    emitFailure: (failure: CliFailure) => emitFailure(deps, failure),
+    resolveConfig: (overrides) => resolveCliConfig({ ...deps, ...overrides }),
+    runAuthenticated: (globals, overrides, contractVersion, action) =>
+      runAuthenticatedAction(deps, globals, overrides, contractVersion, action),
+  };
+}
+
+function dispatchBuiltinCommand(
+  name: "open" | "serve" | "service" | "pair" | "device" | "tailscale",
+  args: readonly string[],
+  globals: GlobalCliFlags,
+  contractVersion: string,
+  deps: CliRuntimeDeps,
+): Promise<CliExitCode> {
+  const ctx = buildBuiltinContext(deps);
+  switch (name) {
+    case "open":
+      return handleOpenCommand(args, globals, contractVersion, ctx);
+    case "serve":
+      return handleServeCommand(args, globals, contractVersion, ctx);
+    case "service":
+      return handleServiceCommand(args, globals, contractVersion, ctx);
+    case "pair":
+      return handlePairCommand(args, globals, contractVersion, ctx);
+    case "device":
+      return handleDeviceCommand(args, globals, contractVersion, ctx);
+    case "tailscale":
+      return handleTailscaleCommand(args, globals, contractVersion, ctx);
+  }
 }
 
 async function handleGeneratedCommand(
@@ -252,9 +225,13 @@ async function dispatchCli(argv: readonly string[], deps: CliRuntimeDeps): Promi
       emitJson(deps.writeStdout, { contractVersion: ver });
       return CLI_EXIT_CODES.OK;
     case "builtin":
-      if (routed.match.name === "open") return handleOpenCommand(routed.match.args, routed.match.globals, ver, deps);
-      if (routed.match.name === "serve") return handleServeCommand(routed.match.args, routed.match.globals, ver, deps);
-      return handleServiceCommand(routed.match.args, routed.match.globals, ver, deps);
+      return dispatchBuiltinCommand(
+        routed.match.name,
+        routed.match.args,
+        routed.match.globals,
+        ver,
+        deps,
+      );
     case "generated":
       return handleGeneratedCommand(routed.match.command, routed.match.args, routed.match.globals, ver, deps);
   }

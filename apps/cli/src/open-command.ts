@@ -8,7 +8,7 @@ import {
   formatBuiltinCommandHelp,
   parseStrictStringFlags,
 } from "./arg-router.ts";
-import { callContractProcedure, type CliFetchFn } from "./client.ts";
+import { callParsedContractProcedure, type CliFetchFn } from "./client.ts";
 import { isInsideHerdrTerminal } from "./credentials.ts";
 import {
   CLI_DETAIL_I18N_KEYS,
@@ -157,7 +157,7 @@ export async function executeOpenCommand(
     }
   }
 
-  const rpcResult = await callContractProcedure(
+  const rpcResult = await callParsedContractProcedure(
     {
       router: options.router,
       apiBaseUrl: options.apiBaseUrl,
@@ -170,35 +170,20 @@ export async function executeOpenCommand(
     },
     ["auth", "createOneTimeCode"],
     undefined,
+    CreateOneTimeCodeOutputSchema,
   );
   if (!rpcResult.ok) {
     return rpcResult;
   }
 
-  const parsed = CreateOneTimeCodeOutputSchema.safeParse(rpcResult.data);
-  if (!parsed.success) {
-    return {
-      ok: false,
-      failure: buildCliFailure({
-        code: "INTERNAL_ERROR",
-        params: {},
-        retryable: false,
-        aiHint: "report_internal_error",
-        ...(options.translator !== undefined
-          ? { translator: options.translator }
-          : {}),
-      }),
-    };
-  }
-
-  const url = buildBoardOpenUrl(options.baseUrl, parsed.data.code);
+  const url = buildBoardOpenUrl(options.baseUrl, rpcResult.data.code);
   const browserOutcome = await options.openBrowser(url);
   return {
     ok: true,
     output: {
       url,
-      expiresAt: parsed.data.expiresAt,
-      ttlSeconds: parsed.data.ttlSeconds,
+      expiresAt: rpcResult.data.expiresAt,
+      ttlSeconds: rpcResult.data.ttlSeconds,
       opened: browserOutcome.opened,
       ...(!browserOutcome.opened
         ? { warningKey: CLI_DETAIL_I18N_KEYS.BROWSER_OPEN_FAILED }
