@@ -27,6 +27,11 @@ async function buildLeakedTypeProbeOverrides(): Promise<ReadonlyMap<string, stri
     "export interface HubStoragePort {",
     "export interface HubStoragePort {\n  updateWorkGroup(wg: unknown): unknown;",
   );
+  const sqliteTypesPath = join(REPO_ROOT, "apps/server/src/adapters/sqlite-types.ts");
+  const leakedSqliteTypes = (await readFile(sqliteTypesPath, "utf8")).replace(
+    "export interface StoragePort {",
+    "export interface StoragePort {\n  readonly frontGate: { approveBlockedItem: () => void };",
+  );
   const sqliteStorePath = join(REPO_ROOT, F.sqliteStore);
   const leakedSqliteStore = `${await readFile(sqliteStorePath, "utf8")}\nexport * from "./sqlite-storage-core.ts";\n`;
   const orpcRouterPath = join(REPO_ROOT, F.orpcRouter);
@@ -42,6 +47,7 @@ async function buildLeakedTypeProbeOverrides(): Promise<ReadonlyMap<string, stri
   return new Map([
     [herdrTypesPath, leakedHerdrTypes],
     [hubPortPath, leakedHubPort],
+    [sqliteTypesPath, leakedSqliteTypes],
     [sqliteStorePath, leakedSqliteStore],
     [orpcRouterPath, leakedOrpcRouter],
     [boardClientPath, leakedBoardClient],
@@ -82,6 +88,7 @@ describe("ADR 0022 存在性、导出与真实 tsconfig 编译探针（故意弄
     const scopes = probeResult.violations.map((v) => v.scope);
     expect(scopes).toContain("ts-probe:server-herdr-client-no-send");
     expect(scopes).toContain("ts-probe:server-hub-storage-no-update-wg");
+    expect(scopes).toContain("ts-probe:server-storage-no-front-gate");
     expect(scopes).toContain("ts-probe:server-sqlite-store-no-open-db");
     expect(scopes).toContain("ts-probe:server-sqlite-store-no-sqlite-storage");
     expect(scopes).toContain("ts-probe:server-orpc-router-no-send-message");
@@ -125,5 +132,52 @@ describe("ADR 0022 两条纯 AST 语法规则在真实 eslint.config.ts 下的�
       "apps/server/src/adapters/sqlite-hub-state-writer.ts",
     );
     expect(writerExemptRules).not.toContain("orca/no-hub-state-sql-bypass");
+  });
+});
+
+describe("ADR 0018 / 0022 内置 ESLint 规则封堵全局 fetch / WebSocket 外发", () => {
+  it("真实 eslint 配置用内置规则拦下服务端与 packages 里的全局 fetch / WebSocket，且精准豁免两处合法出口", async () => {
+    const directFetch = await lintRepoSnippetSyntaxOnly(
+      syntaxEslint,
+      'export function bad(): Promise<unknown> { return fetch("https://example.com"); }\n',
+      "apps/server/src/service/question-service.ts",
+    );
+    expect(directFetch).toContain("no-restricted-globals");
+
+    const pkgFetch = await lintRepoSnippetSyntaxOnly(
+      syntaxEslint,
+      'export function bad(): Promise<unknown> { return fetch("https://example.com"); }\n',
+      "packages/leak-scan/src/index.ts",
+    );
+    expect(pkgFetch).toContain("no-restricted-globals");
+
+    const globalThisBypass = await lintRepoSnippetSyntaxOnly(
+      syntaxEslint,
+      'export function bad(): unknown { const { fetch: f } = globalThis; return [f, globalThis["WebSocket"], global.fetch]; }\n',
+      "apps/server/src/service/question-service.ts",
+    );
+    expect(globalThisBypass).toContain("no-restricted-properties");
+
+    const hookAllowed = await lintRepoSnippetSyntaxOnly(
+      syntaxEslint,
+      'export function ok(): Promise<unknown> { return fetch("http://127.0.0.1:8787/hook"); }\n',
+      "apps/server/src/adapters/claude-permission-hook.ts",
+    );
+    expect(hookAllowed).not.toContain("no-restricted-globals");
+
+    const researchAllowed = await lintRepoSnippetSyntaxOnly(
+      syntaxEslint,
+      'export function ok(): Promise<unknown> { return fetch("https://memos.example.com/api"); }\n',
+      "apps/server/src/adapters/front-gate/research-http-adapter.ts",
+    );
+    expect(researchAllowed).not.toContain("no-restricted-globals");
+
+    const propAccessAllowed = await lintRepoSnippetSyntaxOnly(
+      syntaxEslint,
+      "export function ok(app: { fetch: (r: Request) => unknown }, req: Request): unknown { return app.fetch(req); }\n",
+      "apps/server/src/index.ts",
+    );
+    expect(propAccessAllowed).not.toContain("no-restricted-globals");
+    expect(propAccessAllowed).not.toContain("no-restricted-properties");
   });
 });

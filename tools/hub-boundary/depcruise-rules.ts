@@ -1,5 +1,6 @@
 import type { IForbiddenRuleType } from "dependency-cruiser";
 import {
+  ALL_TEST_AND_FIXTURE_FILES,
   APP_OR_PKG,
   OWNER_ROLE_SPAWN_SERVICE_PATTERN,
   PRIMITIVE_AND_EXIT_RULES,
@@ -9,6 +10,11 @@ import {
   anchoredExactFiles,
 } from "./depcruise-primitive-rules.ts";
 import { HUB_BOUNDARY_FILES as F } from "./manifest.ts";
+
+const FRONT_GATE_ADAPTER_WIRING_PATTERN =
+  "apps/server/src/adapters/front-gate/(?:create-front-gate-ports|git-bare-repo-adapter)\\.ts$";
+const FRONT_GATE_LEAK_SCAN_ADAPTERS_PATTERN =
+  "apps/server/src/adapters/front-gate/(?:create-front-gate-ports|git-bare-repo-adapter|git-bare-repo-helpers|github-cli-adapter|gitleaks-adapter)\\.ts$";
 
 const HUB_AND_SURFACE_RULES: readonly IForbiddenRuleType[] = [
   {
@@ -169,14 +175,14 @@ const HUB_AND_SURFACE_RULES: readonly IForbiddenRuleType[] = [
     name: "hub-boundary-front-gate-adapters-allowlist",
     severity: "error",
     comment:
-      "能力边界违规（ADR 0018 / 0022）：前台外发适配模块（apps/server/src/adapters/front-gate/*，除纯类型 outbound-types.ts 与存储适配 sqlite-*.ts）只许组合根（index.ts / *-assembly.ts）、前台适配目录内部与测试引用，禁止其他业务或路由绕过前台直连外发适配器。",
+      "能力边界违规（ADR 0018 / 0022）：前台外发适配模块（apps/server/src/adapters/front-gate/*，除纯类型 outbound-types.ts 与存储适配 sqlite-*.ts）只许组合根（index.ts / *-assembly.ts）、前台内部组装文件（create-front-gate-ports.ts / git-bare-repo-adapter.ts）与测试引用，禁止业务层、纯类型文件或写库适配绕过前台直连外发适配器。",
     from: {
       path: APP_OR_PKG,
       pathNot: anchoredAllowlist(
         [F.serverIndex],
         [
           SERVER_ASSEMBLY_PATTERN,
-          "apps/server/src/adapters/front-gate/",
+          FRONT_GATE_ADAPTER_WIRING_PATTERN,
           SERVER_TESTS,
         ],
       ),
@@ -191,12 +197,12 @@ const HUB_AND_SURFACE_RULES: readonly IForbiddenRuleType[] = [
     name: "hub-boundary-front-gate-store-allowlist",
     severity: "error",
     comment:
-      "能力边界违规（ADR 0018 / 0022）：前台写库适配（apps/server/src/adapters/front-gate/sqlite-*.ts）只许存储组装与迁移处（sqlite-migrations.ts / sqlite-storage-core.ts / sqlite-store-bundle.ts）、前台适配内部与测试引用，禁止业务层或路由层直接获取前台写库能力。",
+      "能力边界违规（ADR 0018 / 0022）：前台写库适配（apps/server/src/adapters/front-gate/sqlite-*.ts）只许迁移处（sqlite-migrations.ts）、受控存储包（sqlite-store-bundle.ts）、组合根（index.ts / *-assembly.ts）与测试引用，禁止挂入公共 sqlite-storage-core.ts / StoragePort 或被纯类型文件、业务层、路由层引用。",
     from: {
       path: APP_OR_PKG,
       pathNot: anchoredAllowlist(
-        [F.sqliteMigrations, F.sqliteStorageCore, F.sqliteStoreBundle],
-        ["apps/server/src/adapters/front-gate/", SERVER_TESTS],
+        [F.sqliteMigrations, F.sqliteStoreBundle, F.serverIndex],
+        [SERVER_ASSEMBLY_PATTERN, SERVER_TESTS],
       ),
     },
     to: {
@@ -216,6 +222,26 @@ const HUB_AND_SURFACE_RULES: readonly IForbiddenRuleType[] = [
       ),
     },
     to: { path: "^apps/server/src/api/front-gate-route\\.ts$" },
+  },
+  {
+    name: "hub-boundary-leak-scan-allowlist",
+    severity: "error",
+    comment:
+      "能力边界违规（ADR 0018 / 0022）：@orca-board/leak-scan（packages/leak-scan/）包含 gitleaks 与只读 git 子进程运行器，apps/* 与 packages/* 内只许其包内部、组合根（index.ts / *-assembly.ts）、前台服务与非类型前台适配文件及测试引用，禁止其他业务模块或纯类型文件引入。",
+    from: {
+      path: APP_OR_PKG,
+      pathNot: anchoredAllowlist(
+        [F.serverIndex],
+        [
+          "packages/leak-scan/",
+          SERVER_ASSEMBLY_PATTERN,
+          "apps/server/src/service/front-gate/",
+          FRONT_GATE_LEAK_SCAN_ADAPTERS_PATTERN,
+          ALL_TEST_AND_FIXTURE_FILES,
+        ],
+      ),
+    },
+    to: { path: "^(?:packages/leak-scan/|@orca-board/leak-scan(?:/|$))" },
   },
 ];
 

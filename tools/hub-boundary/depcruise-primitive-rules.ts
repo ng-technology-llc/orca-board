@@ -27,14 +27,18 @@ export const OWNER_ROLE_SPAWN_SERVICE_PATTERN =
   "apps/server/src/service/owner-role-spawn-service\\.ts$";
 const OWNER_ROLE_SPAWN_ROUTE_PATTERN =
   "apps/server/src/api/owner-role-spawn-route\\.ts$";
-const FRONT_GATE_ADAPTERS_PATTERN = "apps/server/src/adapters/front-gate/[^/]+\\.ts$";
-const LEAK_SCAN_PKG_PATTERN = "packages/leak-scan/src/";
+const FRONT_GATE_CHILD_PROCESS_ADAPTERS_PATTERN =
+  "apps/server/src/adapters/front-gate/(?:git-bare-repo-helpers|github-cli-adapter|gitleaks-adapter)\\.ts$";
+const FRONT_GATE_HTTP_ADAPTER_PATTERN =
+  "apps/server/src/adapters/front-gate/research-http-adapter\\.ts$";
+const LEAK_SCAN_CHILD_PROCESS_PATTERN =
+  "packages/leak-scan/src/(?:gitleaks-runner|git-command)\\.ts$";
 const LOCAL_QUOTA_ADAPTER_PATTERN = "apps/server/src/adapters/account-pool-quota\\.ts$";
 const SQLITE_ADAPTER_PATTERN =
   "apps/server/src/adapters/(?:front-gate/)?sqlite-[^/]+\\.ts$";
-const INTEGRATION_OR_E2E_TESTS =
-  "(?:apps|packages)/.+\\.(?:integration|e2e)\\.test\\.tsx?$";
-const ALL_TEST_AND_FIXTURE_FILES =
+const INTEGRATION_OR_E2E_TEST_FILES =
+  "(?:apps|packages)/.+\\.(?:integration|e2e)(?:\\.test|-helper)\\.tsx?$";
+export const ALL_TEST_AND_FIXTURE_FILES =
   "(?:apps|packages)/.+(?:\\.test|\\.(?:integration|e2e)-helper|-test-fixture)\\.tsx?$";
 
 export const PRIMITIVE_AND_EXIT_RULES: readonly IForbiddenRuleType[] = [
@@ -42,7 +46,7 @@ export const PRIMITIVE_AND_EXIT_RULES: readonly IForbiddenRuleType[] = [
     name: "hub-boundary-child-process-allowlist",
     severity: "error",
     comment:
-      "能力边界违规（ADR 0022）：node:child_process 只许白名单内的底层适配文件（含前台适配、packages/leak-scan/src/ 扫描核心与本机查额度窄适配）引用。请通过受控适配器或中枢能力口调用，不要在业务层或路由层直接起子进程。",
+      "能力边界违规（ADR 0022）：node:child_process 只许白名单内的底层适配文件（含前台 3 个子进程适配文件、packages/leak-scan 的 gitleaks-runner/git-command 与本机查额度窄适配）引用。请通过受控适配器或中枢能力口调用，不要在业务层、类型文件或路由层直接起子进程。",
     from: {
       path: APP_OR_PKG,
       pathNot: anchoredAllowlist(
@@ -58,10 +62,10 @@ export const PRIMITIVE_AND_EXIT_RULES: readonly IForbiddenRuleType[] = [
           F.cliPracticeHcDriver,
         ],
         [
-          FRONT_GATE_ADAPTERS_PATTERN,
-          LEAK_SCAN_PKG_PATTERN,
+          FRONT_GATE_CHILD_PROCESS_ADAPTERS_PATTERN,
+          LEAK_SCAN_CHILD_PROCESS_PATTERN,
           LOCAL_QUOTA_ADAPTER_PATTERN,
-          INTEGRATION_OR_E2E_TESTS,
+          INTEGRATION_OR_E2E_TEST_FILES,
         ],
       ),
     },
@@ -71,15 +75,22 @@ export const PRIMITIVE_AND_EXIT_RULES: readonly IForbiddenRuleType[] = [
     name: "hub-boundary-node-http-allowlist",
     severity: "error",
     comment:
-      "能力边界违规（ADR 0018 / 0022）：底层网络模块（node:http / https / http2 / net / tls）只许前台适配目录 apps/server/src/adapters/front-gate/、服务端 HTTP 生命周期与练习驱动引用，禁止业务层绕过前台直接发外网请求。",
+      "能力边界违规（ADR 0018 / 0022）：底层网络模块（node:http / https / http2 / net / tls / dns / dgram、undici、web-push）只许前台调研库适配文件 research-http-adapter.ts、服务端 HTTP 生命周期与练习驱动引用，禁止业务层、纯类型文件或扫描包绕过前台直接发外网请求。",
     from: {
       path: APP_OR_PKG,
       pathNot: anchoredAllowlist(
         [F.serverLifecycle, F.boardSeg5SseProxy, F.cliPracticeHcDriver],
-        ["apps/server/src/adapters/front-gate/", ALL_TEST_AND_FIXTURE_FILES],
+        [FRONT_GATE_HTTP_ADAPTER_PATTERN, ALL_TEST_AND_FIXTURE_FILES],
       ),
     },
-    to: { path: "^(?:node:)?(?:http|https|http2|net|tls)$" },
+    to: {
+      path: [
+        "^(?:node:)?(?:http|https|http2|net|tls|dns|dgram)$",
+        "^(?:undici|web-push)(?:/|$)",
+        "^node_modules/(?:undici|web-push)(?:/|$)",
+        "^(?:apps|packages)/[^/]+/node_modules/(?:undici|web-push)(?:/|$)",
+      ],
+    },
   },
   {
     name: "hub-boundary-sqlite-allowlist",
@@ -237,12 +248,12 @@ export const PRIMITIVE_AND_EXIT_RULES: readonly IForbiddenRuleType[] = [
     name: "hub-boundary-store-bundle-allowlist",
     severity: "error",
     comment:
-      "能力边界违规（ADR 0022）：sqlite-store-bundle.ts 同时返回 store 与 stateWriter，只许组合根（index.ts / *-assembly.ts）与自身单测引用。其余模块请引用公共 sqlite-store.ts。",
+      "能力边界违规（ADR 0022）：sqlite-store-bundle.ts 同时返回 store、stateWriter 与前台写库能力，正式代码只许组合根（index.ts / *-assembly.ts）引用（测试文件可通过 SERVER_TESTS 组装真实存储）。其余模块请引用公共 sqlite-store.ts。",
     from: {
       path: APP_OR_PKG,
       pathNot: anchoredAllowlist(
         [F.serverIndex, F.sqliteStoreBundleTest],
-        [SERVER_ASSEMBLY_PATTERN],
+        [SERVER_ASSEMBLY_PATTERN, SERVER_TESTS],
       ),
     },
     to: { path: anchoredExactFiles([F.sqliteStoreBundle]) },

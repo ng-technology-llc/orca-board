@@ -240,4 +240,11 @@ export const HUB_CLI_BOARD_AND_FRONT_GATE_CASES: readonly DepInjectionCase[] = [
         'import { createFrontGateRouteHandler } from "./front-gate-route.ts"; export const x = createFrontGateRouteHandler;\n',
     },
   },
+  {
+    rule: "hub-boundary-leak-scan-allowlist",
+    files: {
+      "apps/server/src/service/question-service.ts":
+        'import { runLeakScan } from "@orca-board/leak-scan"; export const x = runLeakScan;\n',
+    },
+  },
 ];
