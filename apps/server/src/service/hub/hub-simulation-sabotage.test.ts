@@ -40,3 +40,18 @@ it("Sabotage self-test N3 (skipConfirmWakeRead): skipping conversation wakeId ve
   const detail = await runSabotageExpectingFailure({ numRuns: 100, seed: 20261207, testSabotage: { skipConfirmWakeRead: true } });
   expect(detail).toMatch(/INV4_EVENT_UNSETTLED/u);
 });
+
+it("Sabotage self-test N4a (splitStateWriteTx): splitting stateWriter mutation outside runSyncTx MUST turn simulation RED via crash-wrapped stateWriter", async () => {
+  const detail = await runSabotageExpectingFailure({ numRuns: 80, seed: 20261207, testSabotage: { splitStateWriteTx: true } });
+  expect(detail).toMatch(/INV3_STATE_WAKE_MISMATCH|INV4_EVENT_UNSETTLED/u);
+});
+
+it("Sabotage self-test N4b (omitStateWriterWrap): intentionally omitting stateWriter from crash wrapper blinds N4a so splitStateWriteTx slips through GREEN", async () => {
+  const detail = await runSabotageExpectingFailure({
+    numRuns: 40,
+    seed: 20261207,
+    testSabotage: { splitStateWriteTx: true },
+    omitStateWriterWrap: true,
+  });
+  expect(detail).toBe("");
+});

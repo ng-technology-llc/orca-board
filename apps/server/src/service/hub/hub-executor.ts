@@ -1,5 +1,6 @@
 import type { AgentId, HubAlert } from "@orca-board/contract";
 import type { ServerLogger } from "../../adapters/logger.ts";
+import type { HubStateWritePort } from "../../adapters/sqlite-hub-state-writer.ts";
 import type { HubStoragePort, StoredHubAlarm, StoredHubRole } from "../../adapters/sqlite-hub-types.ts";
 import {
   executeAlarmProbeAction,
@@ -29,6 +30,7 @@ const DEFAULT_RETRY_BASE_MS = 1_000;
 
 export interface HubExecutorOptions {
   readonly hubStore: HubStoragePort;
+  readonly stateWriter: HubStateWritePort;
   readonly runtime: HubRoleRuntimePort;
   readonly factProbe: HubFactProbePort;
   readonly limits: HubLimitsConfig;
@@ -81,7 +83,7 @@ export class HubExecutor {
 
   private wakeCtx(): WakeExecContext {
     return {
-      hubStore: this.options.hubStore, runtime: this.options.runtime, logger: this.options.logger,
+      hubStore: this.options.hubStore, stateWriter: this.options.stateWriter, runtime: this.options.runtime, logger: this.options.logger,
       limits: this.options.limits, rules: this.options.rules, maxRetries: this.maxRetries(),
       retryBaseMs: this.retryBaseMs(), now: this.options.now,
       ...(this.options.testSabotage !== undefined ? { testSabotage: this.options.testSabotage } : {}),

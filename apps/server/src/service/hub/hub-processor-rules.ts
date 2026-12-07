@@ -213,6 +213,7 @@ function replayKnownFactsOnceInTx(
 export function applyBusinessTriggerInTx(
   ctx: SyncStepContext,
   params: BusinessTriggerParams,
+  overrideInitialState?: HubEntityState,
 ): void {
   syncSubTaskRefInTx(ctx, params);
   const factScope = buildFactScopeKey(params);
@@ -227,7 +228,7 @@ export function applyBusinessTriggerInTx(
   if (params.triggerEvent === "owner_question_answered" && params.workGroupId !== null) {
     ctx.hubStore.resumePausedAlarmsForWorkGroup(params.workGroupId, params.issueNumber, ctx.nowIso);
   }
-  let state = readCurrentEntityState(ctx.hubStore, params);
+  let state = overrideInitialState ?? readCurrentEntityState(ctx.hubStore, params);
   if (state === null) return;
 
   let nextState = applyMatchedListInTx(ctx, state, params);

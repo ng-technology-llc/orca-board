@@ -9,6 +9,11 @@ import {
   mapHubAlertRow,
   mapHubRoleRow,
 } from "./sqlite-hub-mappers.ts";
+import {
+  SqliteHubStateReadCreateRepo,
+  SqliteHubStateWriter,
+  type HubStateWritePort,
+} from "./sqlite-hub-state-writer.ts";
 import { SqliteHubInboxAlarmRepo, SqliteHubTxRunner } from "./sqlite-hub-tx.ts";
 import type {
   AppendHubEventInput,
@@ -63,12 +68,14 @@ export class SqliteHubRepo implements HubStoragePort {
   private readonly db: DatabaseSync;
   private readonly tx: SqliteHubTxRunner;
   private readonly events: SqliteHubEventsRepo;
+  private readonly stateReadCreate: SqliteHubStateReadCreateRepo;
   private readonly inboxAlarms: SqliteHubInboxAlarmRepo;
 
-  constructor(db: DatabaseSync) {
+  constructor(db: DatabaseSync, sharedTx?: SqliteHubTxRunner) {
     this.db = db;
-    this.tx = new SqliteHubTxRunner(db);
+    this.tx = sharedTx ?? new SqliteHubTxRunner(db);
     this.events = new SqliteHubEventsRepo(db);
+    this.stateReadCreate = new SqliteHubStateReadCreateRepo(db);
     this.inboxAlarms = new SqliteHubInboxAlarmRepo(db, this.tx);
   }
 
@@ -93,16 +100,14 @@ export class SqliteHubRepo implements HubStoragePort {
   upsertKnownFact(fact: StoredKnownFact): void { this.events.upsertKnownFact(fact); }
   listKnownFactsByScope(scopeKey: string): readonly StoredKnownFact[] { return this.events.listKnownFactsByScope(scopeKey); }
 
-  upsertWorkGroup(wg: StoredWorkGroup): StoredWorkGroup { return this.events.upsertWorkGroup(wg); }
-  getWorkGroup(workGroupId: WorkGroupId): StoredWorkGroup | null { return this.events.getWorkGroup(workGroupId); }
-  listWorkGroups(): readonly StoredWorkGroup[] { return this.events.listWorkGroups(); }
-  setWorkGroupQueueHalted(workGroupId: WorkGroupId, halted: boolean, reason: string | null, nowIso: string): void { this.events.setWorkGroupQueueHalted(workGroupId, halted, reason, nowIso); }
-  upsertSubTask(st: StoredSubTask): StoredSubTask { return this.events.upsertSubTask(st); }
-  getSubTask(workGroupId: WorkGroupId, issueNumber: number): StoredSubTask | null { return this.events.getSubTask(workGroupId, issueNumber); }
-  listSubTasks(workGroupId: WorkGroupId): readonly StoredSubTask[] { return this.events.listSubTasks(workGroupId); }
-  upsertLiaison(liaison: StoredLiaison): StoredLiaison { return this.events.upsertLiaison(liaison); }
-  getLiaison(projectId: ProjectId): StoredLiaison | null { return this.events.getLiaison(projectId); }
-  setLiaisonQueueHalted(projectId: ProjectId, halted: boolean, reason: string | null, nowIso: string): void { this.events.setLiaisonQueueHalted(projectId, halted, reason, nowIso); }
+  createWorkGroup(wg: StoredWorkGroup): StoredWorkGroup { return this.stateReadCreate.createWorkGroup(wg); }
+  getWorkGroup(workGroupId: WorkGroupId): StoredWorkGroup | null { return this.stateReadCreate.getWorkGroup(workGroupId); }
+  listWorkGroups(): readonly StoredWorkGroup[] { return this.stateReadCreate.listWorkGroups(); }
+  createSubTask(st: StoredSubTask): StoredSubTask { return this.stateReadCreate.createSubTask(st); }
+  getSubTask(workGroupId: WorkGroupId, issueNumber: number): StoredSubTask | null { return this.stateReadCreate.getSubTask(workGroupId, issueNumber); }
+  listSubTasks(workGroupId: WorkGroupId): readonly StoredSubTask[] { return this.stateReadCreate.listSubTasks(workGroupId); }
+  ensureLiaison(liaison: StoredLiaison): StoredLiaison { return this.stateReadCreate.ensureLiaison(liaison); }
+  getLiaison(projectId: ProjectId): StoredLiaison | null { return this.stateReadCreate.getLiaison(projectId); }
 
   getRuleTriggerCount(scopeKey: string, ruleId: WakeRuleId): number {
     const row = this.db.prepare("SELECT trigger_count FROM hub_rule_counters WHERE scope_key = ? AND rule_id = ?").get(scopeKey, ruleId);
@@ -246,4 +251,15 @@ export class SqliteHubRepo implements HubStoragePort {
       .run(resolvedAtIso, alertId);
     return Number(res.changes) === 1;
   }
+}
+
+export function createSqliteHubBundle(db: DatabaseSync): {
+  readonly hubStore: HubStoragePort;
+  readonly stateWriter: HubStateWritePort;
+} {
+  const sharedTx = new SqliteHubTxRunner(db);
+  return {
+    hubStore: new SqliteHubRepo(db, sharedTx),
+    stateWriter: new SqliteHubStateWriter(db, sharedTx),
+  };
 }

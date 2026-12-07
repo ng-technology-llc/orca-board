@@ -1,3 +1,4 @@
+import type { HubStateWritePort } from "../../adapters/sqlite-hub-state-writer.ts";
 import type { HubStoragePort } from "../../adapters/sqlite-hub-types.ts";
 
 export class SimulatedProcessKillError extends Error {
@@ -84,22 +85,14 @@ function buildEventAndStateDelegates(
     },
     upsertKnownFact: (f: Parameters<HubStoragePort["upsertKnownFact"]>[0]) => { inner.upsertKnownFact(f); maybeCommit("upsertKnownFact"); },
     listKnownFactsByScope: (s: string) => inner.listKnownFactsByScope(s),
-    upsertWorkGroup: (wg: Parameters<HubStoragePort["upsertWorkGroup"]>[0]) => { const r = inner.upsertWorkGroup(wg); maybeCommit("upsertWorkGroup"); return r; },
+    createWorkGroup: (wg: Parameters<HubStoragePort["createWorkGroup"]>[0]) => { const r = inner.createWorkGroup(wg); maybeCommit("createWorkGroup"); return r; },
     getWorkGroup: (id: Parameters<HubStoragePort["getWorkGroup"]>[0]) => inner.getWorkGroup(id),
     listWorkGroups: () => inner.listWorkGroups(),
-    setWorkGroupQueueHalted: (id: Parameters<HubStoragePort["setWorkGroupQueueHalted"]>[0], h: boolean, r: string | null, iso: string) => {
-      inner.setWorkGroupQueueHalted(id, h, r, iso);
-      maybeCommit("setWorkGroupQueueHalted");
-    },
-    upsertSubTask: (st: Parameters<HubStoragePort["upsertSubTask"]>[0]) => { const r = inner.upsertSubTask(st); maybeCommit("upsertSubTask"); return r; },
+    createSubTask: (st: Parameters<HubStoragePort["createSubTask"]>[0]) => { const r = inner.createSubTask(st); maybeCommit("createSubTask"); return r; },
     getSubTask: (wg: Parameters<HubStoragePort["getSubTask"]>[0], issue: number) => inner.getSubTask(wg, issue),
     listSubTasks: (wg: Parameters<HubStoragePort["listSubTasks"]>[0]) => inner.listSubTasks(wg),
-    upsertLiaison: (l: Parameters<HubStoragePort["upsertLiaison"]>[0]) => { const r = inner.upsertLiaison(l); maybeCommit("upsertLiaison"); return r; },
+    ensureLiaison: (l: Parameters<HubStoragePort["ensureLiaison"]>[0]) => { const r = inner.ensureLiaison(l); maybeCommit("ensureLiaison"); return r; },
     getLiaison: (p: Parameters<HubStoragePort["getLiaison"]>[0]) => inner.getLiaison(p),
-    setLiaisonQueueHalted: (p: Parameters<HubStoragePort["setLiaisonQueueHalted"]>[0], h: boolean, r: string | null, iso: string) => {
-      inner.setLiaisonQueueHalted(p, h, r, iso);
-      maybeCommit("setLiaisonQueueHalted");
-    },
   };
 }
 
@@ -189,32 +182,65 @@ function buildRoleAlarmDelegates(
   };
 }
 
+export interface CrashWrappedHubStorage {
+  readonly hubStore: HubStoragePort;
+  readonly stateWriter: HubStateWritePort;
+}
+
+function buildStateWriterDelegates(
+  inner: HubStateWritePort,
+  wrapTx: <T>(runner: (work: () => T) => T, work: () => T) => T,
+  maybeCommit: (site: string) => void,
+): HubStateWritePort {
+  return {
+    runSyncTx: <T>(work: () => T): T => wrapTx((fn) => inner.runSyncTx(fn), work),
+    updateWorkGroup: (wg) => { const r = inner.updateWorkGroup(wg); maybeCommit("updateWorkGroup"); return r; },
+    setWorkGroupQueueHalted: (id, halted, reason, iso) => {
+      inner.setWorkGroupQueueHalted(id, halted, reason, iso);
+      maybeCommit("setWorkGroupQueueHalted");
+    },
+    updateSubTask: (st) => { const r = inner.updateSubTask(st); maybeCommit("updateSubTask"); return r; },
+    saveLiaison: (liaison) => { const r = inner.saveLiaison(liaison); maybeCommit("saveLiaison"); return r; },
+    setLiaisonQueueHalted: (projectId, halted, reason, iso) => {
+      inner.setLiaisonQueueHalted(projectId, halted, reason, iso);
+      maybeCommit("setLiaisonQueueHalted");
+    },
+  };
+}
+
 /**
- * Wraps a real SqliteHubRepo to inject deterministic SIGKILL immediately after
- * ANY N-th top-level SQLite commit, guaranteeing crashes land BETWEEN any two transactions.
+ * Wraps both HubStoragePort and HubStateWritePort with a single shared txDepth counter
+ * so SIGKILL lands between top-level commits across either port without false mid-tx fires.
  */
 export function wrapHubStoreWithCrashHook(
-  inner: HubStoragePort,
+  bundle: CrashWrappedHubStorage,
   controller: CommitCrashController,
-): HubStoragePort {
+  options?: { readonly omitStateWriterWrap?: boolean },
+): CrashWrappedHubStorage {
   let txDepth = 0;
   const maybeCommit = (site: string): void => {
     if (txDepth === 0) controller.onCommit(site);
   };
-  return {
-    runSyncTx: <T>(work: () => T): T => {
-      txDepth += 1;
-      let result: T;
-      try {
-        result = inner.runSyncTx(work);
-      } finally {
-        txDepth -= 1;
-      }
-      if (txDepth === 0) controller.onCommit("runSyncTx");
-      return result;
-    },
-    ...buildEventAndStateDelegates(inner, maybeCommit),
-    ...buildInboxDelegates(inner, maybeCommit),
-    ...buildRoleAlarmDelegates(inner, maybeCommit),
+  const wrapTx = <T>(runner: (work: () => T) => T, work: () => T): T => {
+    txDepth += 1;
+    let result: T;
+    try {
+      result = runner(work);
+    } finally {
+      txDepth -= 1;
+    }
+    if (txDepth === 0) controller.onCommit("runSyncTx");
+    return result;
   };
+  const hubStore: HubStoragePort = {
+    runSyncTx: <T>(work: () => T): T => wrapTx((fn) => bundle.hubStore.runSyncTx(fn), work),
+    ...buildEventAndStateDelegates(bundle.hubStore, maybeCommit),
+    ...buildInboxDelegates(bundle.hubStore, maybeCommit),
+    ...buildRoleAlarmDelegates(bundle.hubStore, maybeCommit),
+  };
+  const stateWriter: HubStateWritePort =
+    options?.omitStateWriterWrap === true
+      ? bundle.stateWriter
+      : buildStateWriterDelegates(bundle.stateWriter, wrapTx, maybeCommit);
+  return { hubStore, stateWriter };
 }
