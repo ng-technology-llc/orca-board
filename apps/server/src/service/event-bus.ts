@@ -214,7 +214,7 @@ class BoardEventBusImpl implements BoardEventBus {
         yield frame;
       }
 
-      while (!queue.closed && signal?.aborted !== true) {
+      while (signal?.aborted !== true && (!queue.closed || queue.buffer.length > 0)) {
         if (queue.buffer.length === 0) {
           await waitForQueueWake(queue, signal);
           continue;

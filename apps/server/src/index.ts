@@ -1,7 +1,7 @@
 import { realpathSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { serve, type ServerType } from "@hono/node-server";
+import type { ServerType } from "@hono/node-server";
 import { createBoardStaticAssetReader } from "./adapters/board-static.ts";
 import { ConfigValidationError, loadServerConfig, type LoadConfigOptions, type ServerConfig } from "./adapters/config.ts";
 import { createOwnerCredentialFileStore } from "./adapters/credential-file.ts";
@@ -13,6 +13,7 @@ import { createFileLogger, type ServerLogger } from "./adapters/logger.ts";
 import { createProjectResolver, type ProjectResolverPort } from "./adapters/project-resolver.ts";
 import { createSqliteStore, type StoragePort } from "./adapters/sqlite-store.ts";
 import { API_PREFIX, createHttpApp } from "./api/http-app.ts";
+import { attachProcessLifecycleHandlers, closeHttpServerGracefully, isServiceModeEnv, listenHttpServer, recordStartupFailure } from "./server-lifecycle.ts";
 import { createAuthService, type AuthService } from "./service/auth-service.ts";
 import { createBoardService, type BoardService } from "./service/board-service.ts";
 import { createBoardEventBus, type BoardEventBus } from "./service/event-bus.ts";
@@ -48,50 +49,18 @@ export interface RunningServer {
   readonly host: string;
   readonly port: number;
   readonly baseUrl: string;
+  readonly startedAt: string;
   readonly ownerToken: string;
   readonly authService: AuthService;
   readonly boardService: BoardService;
   readonly store: StoragePort;
   readonly logger: ServerLogger;
+  isShuttingDown(): boolean;
   stop(): Promise<void>;
 }
 
-function listenHttpServer(
-  fetchHandler: (req: Request) => Response | Promise<Response>,
-  host: string,
-  port: number,
-): Promise<{ readonly server: ServerType; readonly boundPort: number }> {
-  return new Promise((resolveListen, rejectListen) => {
-    const server = serve({ fetch: fetchHandler, hostname: host, port });
-    const onError = (err: Error): void => {
-      rejectListen(err);
-    };
-    server.once("error", onError);
-    server.once("listening", () => {
-      server.removeListener("error", onError);
-      const addr = server.address();
-      const boundPort =
-        typeof addr === "object" && addr !== null ? addr.port : port;
-      resolveListen({ server, boundPort });
-    });
-  });
-}
-
-function closeHttpServer(server: ServerType): Promise<void> {
-  return new Promise((resolveClose, rejectClose) => {
-    server.close((err) => {
-      if (err !== undefined) rejectClose(err);
-      else resolveClose();
-    });
-  });
-}
-
-function createDefaultLogger(
-  config: ServerConfig,
-  options?: StartServerOptions,
-): ServerLogger {
-  const homeDir =
-    options?.configOptions?.homeDir ?? options?.configOptions?.env?.["HOME"];
+function createDefaultLogger(config: ServerConfig, options?: StartServerOptions): ServerLogger {
+  const homeDir = options?.configOptions?.homeDir ?? options?.configOptions?.env?.["HOME"];
   return createFileLogger({
     logDir: config.paths.logDir,
     maxDiagnosticFileBytes: config.logging.max_diagnostic_file_bytes,
@@ -108,6 +77,16 @@ function createDefaultLogger(
   });
 }
 
+function resolveHerdrEnv(
+  rawHerdrEnv: Readonly<Record<string, string | undefined>> | undefined,
+): Readonly<Record<string, string | undefined>> | undefined {
+  if (rawHerdrEnv === undefined) return undefined;
+  if (!("PATH" in rawHerdrEnv) && process.env["PATH"] !== undefined) {
+    return { PATH: process.env["PATH"], ...rawHerdrEnv };
+  }
+  return rawHerdrEnv;
+}
+
 interface AssembledRuntime {
   readonly store: StoragePort;
   readonly authService: AuthService;
@@ -115,11 +94,7 @@ interface AssembledRuntime {
   readonly boardService: BoardService;
 }
 
-function assembleRuntime(
-  config: ServerConfig,
-  logger: ServerLogger,
-  options?: StartServerOptions,
-): AssembledRuntime {
+function assembleRuntime(config: ServerConfig, logger: ServerLogger, options?: StartServerOptions): AssembledRuntime {
   const nowOpt = options?.now !== undefined ? { now: options.now } : {};
   const store = createSqliteStore({ dbFile: config.paths.dbFile, backupsDir: config.paths.backupsDir, ...nowOpt });
   const authService = createAuthService({
@@ -130,31 +105,21 @@ function assembleRuntime(
     oneTimeCodeTtlSeconds: config.server.one_time_code_ttl_seconds,
     ...nowOpt,
   });
-  const rawHerdrEnv = options?.configOptions?.env;
-  const herdrEnv =
-    rawHerdrEnv !== undefined
-      ? !("PATH" in rawHerdrEnv) && process.env["PATH"] !== undefined
-        ? { PATH: process.env["PATH"], ...rawHerdrEnv }
-        : rawHerdrEnv
-      : undefined;
-  const herdrClient =
-    options?.herdrClient ??
-    createHerdrClient({
-      bin: config.herdr.bin,
-      ...(herdrEnv !== undefined ? { env: herdrEnv } : {}),
-      reconnectInitialMs: config.herdr.reconnect_initial_ms,
-      reconnectMaxMs: config.herdr.reconnect_max_ms,
-      heartbeatTimeoutMs: config.herdr.heartbeat_timeout_ms,
-      logger,
-    });
-  const projectResolver =
-    options?.projectResolver ??
-    createProjectResolver({
-      herdrClient,
-      cacheTtlMs: config.herdr.project_cache_ttl_ms,
-      remoteExecTimeoutSeconds: config.herdr.remote_exec_timeout_seconds,
-      logger,
-    });
+  const herdrEnv = resolveHerdrEnv(options?.configOptions?.env);
+  const herdrClient = options?.herdrClient ?? createHerdrClient({
+    bin: config.herdr.bin,
+    ...(herdrEnv !== undefined ? { env: herdrEnv } : {}),
+    reconnectInitialMs: config.herdr.reconnect_initial_ms,
+    reconnectMaxMs: config.herdr.reconnect_max_ms,
+    heartbeatTimeoutMs: config.herdr.heartbeat_timeout_ms,
+    logger,
+  });
+  const projectResolver = options?.projectResolver ?? createProjectResolver({
+    herdrClient,
+    cacheTtlMs: config.herdr.project_cache_ttl_ms,
+    remoteExecTimeoutSeconds: config.herdr.remote_exec_timeout_seconds,
+    logger,
+  });
   const eventBus = createBoardEventBus({
     store,
     retentionMaxEvents: config.server.sse_retention_max_events,
@@ -179,30 +144,40 @@ function assembleRuntime(
 function createRunningServerHandle(params: {
   readonly config: ServerConfig;
   readonly boundPort: number;
+  readonly startedAt: string;
   readonly runtime: AssembledRuntime;
   readonly httpServer: ServerType;
   readonly lock: ExclusiveFileLock;
   readonly logger: ServerLogger;
+  readonly shutdownState: { shuttingDown: boolean };
 }): RunningServer {
-  let stopped = false;
+  let stopPromise: Promise<void> | null = null;
+  const performStop = async (): Promise<void> => {
+    params.shutdownState.shuttingDown = true;
+    const httpClosePromise = closeHttpServerGracefully(params.httpServer, params.config.server.shutdown_grace_ms);
+    await params.runtime.boardService.stop();
+    const closeOutcome = await httpClosePromise;
+    params.runtime.store.close();
+    params.lock.release();
+    params.logger.operation("server_stopped", { forcedHttpClose: closeOutcome.forced });
+  };
   return {
     config: params.config,
     host: params.config.server.host,
     port: params.boundPort,
     baseUrl: `http://${params.config.server.host}:${String(params.boundPort)}`,
+    startedAt: params.startedAt,
     ownerToken: params.runtime.ownerToken,
     authService: params.runtime.authService,
     boardService: params.runtime.boardService,
     store: params.runtime.store,
     logger: params.logger,
-    async stop(): Promise<void> {
-      if (stopped) return;
-      stopped = true;
-      await params.runtime.boardService.stop();
-      await closeHttpServer(params.httpServer);
-      params.runtime.store.close();
-      params.lock.release();
-      params.logger.operation("server_stopped");
+    isShuttingDown(): boolean {
+      return params.shutdownState.shuttingDown;
+    },
+    stop(): Promise<void> {
+      stopPromise ??= performStop();
+      return stopPromise;
     },
   };
 }
@@ -212,24 +187,24 @@ const DEFAULT_BOARD_DIST_DIR = resolve(import.meta.dirname, "../../board/dist");
 function resolveBoardStaticReader(options?: StartServerOptions) {
   if (options?.boardDistDir !== undefined) {
     const trimmed = options.boardDistDir.trim();
-    return trimmed.length > 0
-      ? (createBoardStaticAssetReader(trimmed) ?? undefined)
-      : undefined;
+    return trimmed.length > 0 ? (createBoardStaticAssetReader(trimmed) ?? undefined) : undefined;
   }
   const envMap = options?.configOptions?.env ?? process.env;
   const fromEnv = envMap["ORCA_BOARD_DIST_DIR"]?.trim();
-  const targetDir =
-    fromEnv !== undefined && fromEnv.length > 0 ? fromEnv : DEFAULT_BOARD_DIST_DIR;
+  const targetDir = fromEnv !== undefined && fromEnv.length > 0 ? fromEnv : DEFAULT_BOARD_DIST_DIR;
   return createBoardStaticAssetReader(targetDir) ?? undefined;
 }
 
-export async function startServer(
-  options?: StartServerOptions,
-): Promise<RunningServer> {
+export async function startServer(options?: StartServerOptions): Promise<RunningServer> {
   const config = options?.config ?? loadServerConfig(options?.configOptions);
   const logger = options?.logger ?? createDefaultLogger(config, options);
-  const lock: ExclusiveFileLock = acquireExclusiveLock({ lockFile: config.paths.lockFile, port: config.server.port, ...(options?.now !== undefined ? { now: options.now } : {}) });
-
+  const lock: ExclusiveFileLock = acquireExclusiveLock({
+    lockFile: config.paths.lockFile,
+    port: config.server.port,
+    ...(options?.now !== undefined ? { now: options.now } : {}),
+  });
+  const startedAt = (options?.now ?? (() => new Date()))().toISOString();
+  const shutdownState = { shuttingDown: false };
   let runtime: AssembledRuntime | null = null;
   let httpServer: ServerType | null = null;
   try {
@@ -242,13 +217,24 @@ export async function startServer(
       logger,
       sseHeartbeatSeconds: config.server.sse_heartbeat_seconds,
       ...(readBoardStaticAsset !== undefined ? { readBoardStaticAsset } : {}),
+      isShuttingDown: () => shutdownState.shuttingDown,
+      pid: process.pid,
+      startedAt,
     });
-    const listened = await listenHttpServer((req) => app.fetch(req), config.server.host, config.server.port);
+    const listened = await listenHttpServer(
+      (req) => app.fetch(req),
+      config.server.host,
+      config.server.port,
+      () => shutdownState.shuttingDown,
+    );
     httpServer = listened.server;
     logger.operation("server_started", { host: config.server.host, port: listened.boundPort, isolated: config.paths.isolated });
-    return createRunningServerHandle({ config, boundPort: listened.boundPort, runtime, httpServer, lock, logger });
+    return createRunningServerHandle({
+      config, boundPort: listened.boundPort, startedAt, runtime, httpServer, lock, logger, shutdownState,
+    });
   } catch (err: unknown) {
-    if (httpServer !== null) await closeHttpServer(httpServer);
+    shutdownState.shuttingDown = true;
+    if (httpServer !== null) await closeHttpServerGracefully(httpServer, config.server.shutdown_grace_ms);
     if (runtime !== null) {
       await runtime.boardService.stop();
       runtime.store.close();
@@ -260,47 +246,33 @@ export async function startServer(
 
 export async function runServeCli(): Promise<void> {
   const running = await startServer();
-  process.stdout.write(
-    `orca-board server listening on ${running.baseUrl}${API_PREFIX}\n`,
-  );
-  let shuttingDown = false;
-  const handleSignal = (): void => {
-    if (shuttingDown) return;
-    shuttingDown = true;
-    void running.stop().then(
-      () => {
-        process.exitCode = 0;
-      },
-      (err: unknown) => {
-        process.stderr.write(`Failed to stop server cleanly: ${String(err)}\n`);
-        process.exitCode = 1;
-      },
-    );
-  };
-  process.once("SIGINT", handleSignal);
-  process.once("SIGTERM", handleSignal);
+  if (!isServiceModeEnv(process.env)) {
+    process.stdout.write(`orca-board server listening on ${running.baseUrl}${API_PREFIX}\n`);
+  }
+  attachProcessLifecycleHandlers({
+    baseUrl: running.baseUrl,
+    apiPrefix: API_PREFIX,
+    shutdownGraceMs: running.config.server.shutdown_grace_ms,
+    logger: running.logger,
+    stop: () => running.stop(),
+  });
 }
 
 function isExecutedDirectly(): boolean {
   const argv1 = process.argv[1];
   if (argv1 === undefined || argv1.length === 0) return false;
   try {
-    return (
-      realpathSync(resolve(argv1)) ===
-      realpathSync(fileURLToPath(import.meta.url))
-    );
+    return realpathSync(resolve(argv1)) === realpathSync(fileURLToPath(import.meta.url));
   } catch (err: unknown) {
-    if (err instanceof Error && "code" in err && err.code === "ENOENT") {
-      return false;
-    }
+    if (err instanceof Error && "code" in err && err.code === "ENOENT") return false;
     throw err;
   }
 }
 
 if (isExecutedDirectly()) {
-  void runServeCli().catch((err: unknown) => {
-    const message = err instanceof Error ? err.message : String(err);
-    process.stderr.write(`${message}\n`);
+  runServeCli().catch((err: unknown) => {
+    const clean = recordStartupFailure(err, process.env);
+    if (!isServiceModeEnv(process.env)) process.stderr.write(`${clean}\n`);
     process.exitCode = 1;
   });
 }

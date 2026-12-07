@@ -24,6 +24,7 @@ const ServerSectionSchema = z.strictObject({
   sse_retention_max_events: z.number().int().min(10).max(100000),
   sse_retention_max_hours: z.number().int().min(1).max(168),
   crashed_agent_retention_hours: z.number().int().min(1).max(168),
+  shutdown_grace_ms: z.number().int().min(100).max(30000),
 });
 
 const HerdrSectionSchema = z.strictObject({
