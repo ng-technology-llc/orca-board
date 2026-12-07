@@ -1,6 +1,7 @@
 import { expect, it } from "vitest";
 import {
   evaluateGitHubActionsPolicies,
+  fetchRepositoryActionsPolicies,
   matchesWorkflowPathCondition,
   type GitHubActionsPolicy,
 } from "./github-policy.ts";
@@ -206,4 +207,66 @@ it("触发器提取兼容字符串、数组与映射三种写法，并能识别�
       },
     ]),
   ).toEqual([".github/workflows/pr-policy-guard.yml"]);
+});
+
+it("fetchRepositoryActionsPolicies 在列表接口仅返回摘要时自动拉取策略详情并还原 conditions 与 rules", async () => {
+  const requestedUrls: string[] = [];
+  const fetchImpl = (input: string): Promise<Response> => {
+    requestedUrls.push(input);
+    if (input.includes("/actions/policies?")) {
+      return Promise.resolve(
+        new Response(
+          JSON.stringify({
+            total_count: 1,
+            policies: [
+              {
+                id: 25342,
+                name: "allow-pr-policy-guard",
+                enforcement: "active",
+                _links: {
+                  self: {
+                    href: "https://api.github.com/repos/org/repo/actions/policies/25342",
+                  },
+                },
+              },
+            ],
+          }),
+          { status: 200 },
+        ),
+      );
+    }
+    if (input === "https://api.github.com/repos/org/repo/actions/policies/25342") {
+      return Promise.resolve(
+        new Response(
+          JSON.stringify(
+            createEventPolicy({
+              id: 25342,
+              name: "allow-pr-policy-guard",
+              enforcement: "active",
+              include: [".github/workflows/pr-policy-guard.yml"],
+              allowedEvents: ["pull_request_target"],
+            }),
+          ),
+          { status: 200 },
+        ),
+      );
+    }
+    return Promise.resolve(new Response("not found", { status: 404 }));
+  };
+
+  const policies = await fetchRepositoryActionsPolicies({
+    repo: { owner: "org", repo: "repo" },
+    token: "test-token",
+    fetchImpl,
+  });
+  expect(requestedUrls).toEqual([
+    "https://api.github.com/repos/org/repo/actions/policies?per_page=100&page=1",
+    "https://api.github.com/repos/org/repo/actions/policies/25342",
+  ]);
+  expect(
+    evaluateGitHubActionsPolicies({
+      requiredPullRequestTargetWorkflows: [".github/workflows/pr-policy-guard.yml"],
+      policies,
+    }),
+  ).toEqual([]);
 });
