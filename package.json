@@ -26,7 +26,12 @@
     "check:i18n": "node tools/run-with-ci-env.ts node tools/check-i18n.ts",
     "check:docs": "node tools/run-with-ci-env.ts node tools/check-docs.ts",
     "check:workflows": "node tools/run-with-ci-env.ts node tools/check-workflows.ts",
-    "check": "pnpm run typecheck && pnpm run lint && pnpm run test && pnpm run check:openapi && pnpm run check:layout && pnpm run check:deps && pnpm run check:dup && pnpm run check:unused && pnpm run check:stopgap && pnpm run check:adr && pnpm run check:glossary && pnpm run check:i18n && pnpm run check:docs && pnpm run check:workflows"
+    "check": "pnpm run typecheck && pnpm run lint && pnpm run test && pnpm run check:openapi && pnpm run check:layout && pnpm run check:deps && pnpm run check:dup && pnpm run check:unused && pnpm run check:stopgap && pnpm run check:adr && pnpm run check:glossary && pnpm run check:i18n && pnpm run check:docs && pnpm run check:workflows",
+    "release:preflight": "node tools/run-with-ci-env.ts node tools/release-preflight.ts",
+    "release:package": "node tools/run-with-ci-env.ts node tools/release-package.ts",
+    "release:keygen": "node tools/release-sign.ts keygen",
+    "release:sign": "node tools/release-sign.ts sign",
+    "release:fingerprint": "node tools/release-sign.ts fingerprint"
   },
   "dependencies": {
     "@orca-board/contract": "workspace:*",
@@ -40,6 +45,7 @@
     "@types/node": "catalog:",
     "@typescript-eslint/rule-tester": "catalog:",
     "@typescript-eslint/utils": "catalog:",
+    "@vitejs/plugin-react": "catalog:",
     "@vitest/coverage-v8": "catalog:",
     "@vitest/eslint-plugin": "catalog:",
     "dependency-cruiser": "catalog:",

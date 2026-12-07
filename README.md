@@ -22,6 +22,38 @@ pnpm run check
 
 Local checks also require `gitleaks` on `PATH` (on Linux, run `bash tools/install-gitleaks.sh`; on macOS, install `gitleaks` via Homebrew or the official release). If your machine has no system Chrome/Chromium (or to use the same pinned headless browser as CI), install the SHA-256-verified Playwright headless shell first with `bash tools/install-chromium-headless-shell.sh`, or point `ORCA_PLAYWRIGHT_EXECUTABLE_PATH` at a local Chromium/Chrome binary.
 
+## Release Verification and Key Rotation
+
+Every official release manifest (`release-manifest.json`, carrying a strictly monotonic `releaseSeq` and SHA-256 checksums for all four platform bundles) is signed offline by the repository owner using a passphrase-protected Ed25519 key (`release-manifest.sig.json`), and also includes GitHub build provenance attestations.
+
+The pinned Ed25519 public key lives at `apps/cli/src/release/release-signing.pub.pem`. Before the owner generates and commits this public key, both the release workflow and runtime signature verification refuse to proceed.
+
+### Verifying the Public Key Fingerprint
+
+Compute the SHA-256 fingerprint of the DER-encoded SPKI public key directly with OpenSSL (or run `pnpm run release:fingerprint` in a checkout):
+
+```bash
+# Linux
+openssl pkey -pubin -in apps/cli/src/release/release-signing.pub.pem -outform DER | sha256sum
+
+# macOS
+openssl pkey -pubin -in apps/cli/src/release/release-signing.pub.pem -outform DER | shasum -a 256
+```
+
+Compare the resulting 64-character hex digest against `keyFingerprint` in `release-manifest.sig.json` and the fingerprint announced on the official GitHub Release page. If you have the GitHub CLI (`gh`) installed, you can additionally verify the build provenance attestation of any release archive with:
+
+```bash
+gh attestation verify orca-board-v<version>-<target>.tar.gz --repo ng-technology-llc/orca-board
+```
+
+### If the Signing Key Is Lost or Compromised
+
+If the owner's offline signing key is lost or suspected of compromise:
+
+1. The owner generates a fresh passphrase-protected Ed25519 key pair (`pnpm run release:keygen -- --force`) and commits the new public key to `apps/cli/src/release/release-signing.pub.pem` with a public key-rotation notice and the new fingerprint.
+2. Existing installations still pin the old public key and will automatically reject future releases signed with the new key.
+3. People who already installed `orca-board` should verify the new public key fingerprint out of band and perform a one-time manual reinstall of the rotated release; subsequent `orca upgrade` runs will trust the new pinned key.
+
 ## License
 
 orca-board is licensed under the GNU Affero General Public License v3.0 only (AGPL-3.0-only). See [LICENSE](LICENSE).

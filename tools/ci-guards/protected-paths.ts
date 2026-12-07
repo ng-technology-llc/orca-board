@@ -1,4 +1,4 @@
-import { parseJson } from "@orca-board/contract";
+import { RELEASE_PUBLIC_KEY_REPO_PATH, parseJson } from "@orca-board/contract";
 import { z } from "zod";
 import { compareCodeUnitOrder, formatUnknownError } from "../check-shared.ts";
 
@@ -55,6 +55,40 @@ function getBasename(filePath: string): string {
   return slashIdx === -1 ? filePath : filePath.slice(slashIdx + 1);
 }
 
+function classifyProtectedConfigBasename(
+  filePath: string,
+  baseName: string,
+): ProtectedPathClassification | null {
+  if (
+    /^eslint\.config\.[^/]+$/u.test(baseName) ||
+    /^\.eslintrc(?:\.[^/]+)?$/u.test(baseName)
+  ) {
+    return { kind: "full", category: "ESLint 配置" };
+  }
+  if (/^tsconfig[^/]*\.json$/u.test(baseName)) {
+    return { kind: "full", category: "TypeScript 编译配置（tsconfig*.json）" };
+  }
+  if (/^vitest\.config\.[^/]+$/u.test(baseName)) {
+    return { kind: "full", category: "Vitest 测试配置" };
+  }
+  if (baseName === ".npmrc") {
+    return { kind: "full", category: "依赖与供应链配置（.npmrc）" };
+  }
+  if (/^\.dependency-cruiser\.[^/]+$/u.test(baseName)) {
+    return { kind: "full", category: "模块边界检查配置（.dependency-cruiser.*）" };
+  }
+  if (baseName === ".gitleaks.toml" || baseName === ".gitleaksignore") {
+    return { kind: "full", category: "防泄露检查配置（.gitleaks*）" };
+  }
+  if (
+    /\.acceptance\.test\.[^/]+$/u.test(baseName) ||
+    /(?:^|\/)acceptance\/.+\.test\.[^/]+$/u.test(filePath)
+  ) {
+    return { kind: "full", category: "验收预写的测试" };
+  }
+  return null;
+}
+
 /**
  * 按 ADR 0012「防止把检查改松」对仓库相对路径进行受保护分类。
  * 根 package.json 整文件受保护；仅子包 apps/* 和 packages/* 的 package.json 按字段受保护；
@@ -63,6 +97,12 @@ function getBasename(filePath: string): string {
 export function classifyProtectedPath(
   filePath: string,
 ): ProtectedPathClassification {
+  if (filePath === RELEASE_PUBLIC_KEY_REPO_PATH) {
+    return {
+      kind: "full",
+      category: `发版验签公钥（${RELEASE_PUBLIC_KEY_REPO_PATH}）`,
+    };
+  }
   if (filePath === "package.json") {
     return {
       kind: "full",
@@ -91,34 +131,7 @@ export function classifyProtectedPath(
   if (filePath.startsWith("tools/")) {
     return { kind: "full", category: "仓库检查脚本与工具（tools/）" };
   }
-  if (
-    /^eslint\.config\.[^/]+$/u.test(baseName) ||
-    /^\.eslintrc(?:\.[^/]+)?$/u.test(baseName)
-  ) {
-    return { kind: "full", category: "ESLint 配置" };
-  }
-  if (/^tsconfig[^/]*\.json$/u.test(baseName)) {
-    return { kind: "full", category: "TypeScript 编译配置（tsconfig*.json）" };
-  }
-  if (/^vitest\.config\.[^/]+$/u.test(baseName)) {
-    return { kind: "full", category: "Vitest 测试配置" };
-  }
-  if (baseName === ".npmrc") {
-    return { kind: "full", category: "依赖与供应链配置（.npmrc）" };
-  }
-  if (/^\.dependency-cruiser\.[^/]+$/u.test(baseName)) {
-    return { kind: "full", category: "模块边界检查配置（.dependency-cruiser.*）" };
-  }
-  if (baseName === ".gitleaks.toml" || baseName === ".gitleaksignore") {
-    return { kind: "full", category: "防泄露检查配置（.gitleaks*）" };
-  }
-  if (
-    /\.acceptance\.test\.[^/]+$/u.test(baseName) ||
-    /(?:^|\/)acceptance\/.+\.test\.[^/]+$/u.test(filePath)
-  ) {
-    return { kind: "full", category: "验收预写的测试" };
-  }
-  return { kind: "none" };
+  return classifyProtectedConfigBasename(filePath, baseName) ?? { kind: "none" };
 }
 
 function parsePackageJsonObject(

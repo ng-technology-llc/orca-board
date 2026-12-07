@@ -250,3 +250,31 @@ export {
   findTomlFieldLine,
   type CliMergedTomlConfig,
 } from "./toml-config.ts";
+export {
+  PINNED_RELEASE_PUBLIC_KEY_FILENAME,
+  PINNED_RELEASE_PUBLIC_KEY_PATH,
+  computePublicKeyFingerprintHex,
+  loadPinnedReleasePublicKey,
+  parseEd25519PublicKeyPem,
+  type LoadPinnedPublicKeyOptions,
+  type LoadPinnedPublicKeyResult,
+  type LoadedReleasePublicKey,
+  type ParsePublicKeyResult,
+} from "./release/public-key.ts";
+export {
+  verifySignedReleaseManifest,
+  type ReleaseVerificationErrorCode,
+  type ReleaseVerificationFailure,
+  type VerifiedReleaseManifestResult,
+  type VerifyReleaseManifestResult,
+  type VerifySignedReleaseManifestOptions,
+} from "./release/verify.ts";
+export {
+  computeFileSha256AndSize,
+  readInstalledReleaseMetadata,
+  verifySignedReleaseArtifact,
+  type ReadInstalledMetadataResult,
+  type VerifiedReleaseArtifactResult,
+  type VerifyReleaseArtifactResult,
+  type VerifySignedReleaseArtifactOptions,
+} from "./release/artifact-verify.ts";

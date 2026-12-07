@@ -266,3 +266,25 @@ it("触发器提取兼容字符串、数组与映射三种写法，并能识别�
     ]),
   ).toEqual([".github/workflows/pr-policy-guard.yml"]);
 });
+
+it("所有工作流引用外部动作时必须钉死 40 位提交哈希，禁止标签或分支引用", () => {
+  const unpinnedYaml = `name: release
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./local-action
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8
+`;
+  const violations = evaluateWorkflowFilePolicies({
+    path: ".github/workflows/release.yml",
+    content: unpinnedYaml,
+  });
+  expect(violations.map((v) => v.rule)).toEqual(["action-must-pin-commit-sha"]);
+  expect(violations[0]?.message).toContain("actions/checkout@v7");
+});
