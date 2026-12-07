@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   DecidePanelDivergencesInputSchema,
+  DecidePanelDivergencesOutputSchema,
   PanelReviewSchema,
   Segment7BoardEventSchema,
   deriveRemoteProjectId,
@@ -32,6 +33,15 @@ const BASE_PANEL_REVIEW = {
       recommendedIssueChanges: ["Update scope"],
       submittedAt: TS,
     },
+    {
+      memberId: "pm:agy001",
+      provider: "agy" as const,
+      model: "gemini-4-carbon",
+      status: "submitted" as const,
+      summary: "Option B preferred.",
+      recommendedIssueChanges: ["Clarify queueing"],
+      submittedAt: TS,
+    },
   ],
   consensusItems: [],
   divergences: [
@@ -61,7 +71,7 @@ const BASE_PANEL_REVIEW = {
 };
 
 describe("Segment 7 panel review schema invariants", () => {
-  it("enforces cross-provider synthesizer, non-empty divergences, and unique divergence decisions", () => {
+  it("enforces cross-provider synthesizer, multi-provider members, and unique members", () => {
     expect(PanelReviewSchema.safeParse(BASE_PANEL_REVIEW).success).toBe(true);
     expect(
       PanelReviewSchema.safeParse({
@@ -75,14 +85,26 @@ describe("Segment 7 panel review schema invariants", () => {
         ...BASE_PANEL_REVIEW,
         synthesizerProvider: "claude_code",
         singleProviderFallback: true,
+        members: [BASE_PANEL_REVIEW.members[0]],
       }).success,
     ).toBe(true);
     expect(
       PanelReviewSchema.safeParse({
         ...BASE_PANEL_REVIEW,
-        divergences: [],
+        members: [
+          BASE_PANEL_REVIEW.members[0],
+          { ...BASE_PANEL_REVIEW.members[0], memberId: "pm:dupmod" },
+        ],
       }).success,
     ).toBe(false);
+    expect(
+      PanelReviewSchema.safeParse({ ...BASE_PANEL_REVIEW, divergences: [] }).success,
+    ).toBe(false);
+  });
+});
+
+describe("Segment 7 panel divergence decision invariants", () => {
+  it("rejects duplicate divergence decisions and unresolved output, accepts resolved output", () => {
     expect(
       DecidePanelDivergencesInputSchema.safeParse({
         workGroupId: "m1:wg-109",
@@ -93,6 +115,28 @@ describe("Segment 7 panel review schema invariants", () => {
         ],
       }).success,
     ).toBe(false);
+    expect(
+      DecidePanelDivergencesOutputSchema.safeParse({
+        panelReview: { ...BASE_PANEL_REVIEW, status: "resolved", resolvedAt: TS },
+        resultingWorkGroupState: "executing",
+      }).success,
+    ).toBe(false);
+    expect(
+      DecidePanelDivergencesOutputSchema.safeParse({
+        panelReview: {
+          ...BASE_PANEL_REVIEW,
+          status: "resolved",
+          resolvedAt: TS,
+          divergences: [
+            {
+              ...BASE_PANEL_REVIEW.divergences[0],
+              resolution: { chosenOptionId: "fifo", ownerNote: "Use FIFO.", decidedAt: TS },
+            },
+          ],
+        },
+        resultingWorkGroupState: "executing",
+      }).success,
+    ).toBe(true);
   });
 });
 

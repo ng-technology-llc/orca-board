@@ -21,9 +21,10 @@ import {
   shouldApplySegment3BoardEvent,
 } from "./segment3-events.ts";
 import { ConversationSessionIdSchema } from "./segment3-identifiers.ts";
+import { HubAlertSchema } from "./segment7-alerts.ts";
 import { RoleQuestionSchema } from "./segment7-communications.ts";
 import { PanelReviewSummarySchema } from "./segment7-panel.ts";
-import { HubAlertSchema, WorkGroupSummarySchema } from "./segment7-workgroups.ts";
+import { WorkGroupSummarySchema } from "./segment7-workgroups.ts";
 
 export const SEGMENT7_EVENT_KINDS = [
   "work_group_upserted",

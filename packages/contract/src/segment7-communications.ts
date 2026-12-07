@@ -1,21 +1,18 @@
 import { z } from "zod";
 import {
   IsoTimestampSchema,
-  ProjectIdSchema,
+  RoleInstanceIdSchema,
   WorkGroupIdSchema,
 } from "./identifiers.ts";
 import {
   GitBlobOidSchema,
   GitCommitShaSchema,
   IssueNumberSchema,
-  ModelNameSchema,
   PanelReviewIdSchema,
   PositiveRevisionSchema,
-  RoleQuestionIdSchema,
   RoleReportIdSchema,
   SafeBodyTextSchema,
   SafeHttpsUrlSchema,
-  SafeOptionIdSchema,
   SafeShortTextSchema,
   SafeSummaryTextSchema,
   SanitizedRepoRelativePathSchema,
@@ -25,106 +22,16 @@ import {
 import {
   PanelConsensusItemSchema,
   PanelDivergenceItemSchema,
+  PanelModelRefSchema,
 } from "./segment7-panel.ts";
 import {
   PlanScenarioSchema,
   PlanSubTaskSpecSchema,
   WorkGroupStateSchema,
 } from "./segment7-workgroups.ts";
-import { AgentProviderSchema, RoleKindSchema } from "./vocabulary.ts";
+import { RoleKindSchema } from "./vocabulary.ts";
 
-export const ROLE_QUESTION_STATUSES = [
-  "pending",
-  "answered",
-  "withdrawn",
-] as const;
-export const RoleQuestionStatusSchema = z.enum(ROLE_QUESTION_STATUSES);
-export type RoleQuestionStatus = z.infer<typeof RoleQuestionStatusSchema>;
-
-export const RoleQuestionOptionSchema = z.strictObject({
-  optionId: SafeOptionIdSchema,
-  label: SafeShortTextSchema,
-  rationale: SafeSummaryTextSchema,
-  recommended: z.boolean(),
-});
-export type RoleQuestionOption = z.infer<typeof RoleQuestionOptionSchema>;
-
-export const RoleQuestionAnswerSchema = z.strictObject({
-  selectedOptionId: SafeOptionIdSchema.nullable(),
-  text: SafeBodyTextSchema,
-  answeredAt: IsoTimestampSchema,
-});
-export type RoleQuestionAnswer = z.infer<typeof RoleQuestionAnswerSchema>;
-
-/**
- * Questions asked by roles via `orca` CLI commands (ADR 0010 & ADR 0020).
- * Bound to `(projectId, workGroupId, issueNumber, askedByRole)` rather than a
- * transient process so answers still reach restarted or rotated roles.
- */
-export const RoleQuestionSchema = z.strictObject({
-  questionId: RoleQuestionIdSchema,
-  questionNumber: z.number().int().min(1),
-  projectId: ProjectIdSchema,
-  workGroupId: WorkGroupIdSchema.nullable(),
-  issueNumber: IssueNumberSchema.nullable(),
-  askedByRole: RoleKindSchema,
-  routedByLiaison: z.boolean(),
-  summary: SafeShortTextSchema,
-  details: SafeBodyTextSchema,
-  options: z.array(RoleQuestionOptionSchema).max(10),
-  status: RoleQuestionStatusSchema,
-  answer: RoleQuestionAnswerSchema.nullable(),
-  askedAt: IsoTimestampSchema,
-});
-export type RoleQuestion = z.infer<typeof RoleQuestionSchema>;
-
-export const ListRoleQuestionsInputSchema = z.strictObject({
-  projectId: ProjectIdSchema.optional(),
-  workGroupId: WorkGroupIdSchema.optional(),
-  status: RoleQuestionStatusSchema.optional(),
-});
-export type ListRoleQuestionsInput = z.infer<
-  typeof ListRoleQuestionsInputSchema
->;
-
-export const ListRoleQuestionsOutputSchema = z.strictObject({
-  serverTime: IsoTimestampSchema,
-  questions: z.array(RoleQuestionSchema),
-});
-export type ListRoleQuestionsOutput = z.infer<
-  typeof ListRoleQuestionsOutputSchema
->;
-
-export const AskRoleQuestionInputSchema = z.strictObject({
-  projectId: ProjectIdSchema,
-  workGroupId: WorkGroupIdSchema.nullable(),
-  issueNumber: IssueNumberSchema.nullable(),
-  summary: SafeShortTextSchema,
-  details: SafeBodyTextSchema,
-  options: z.array(RoleQuestionOptionSchema).max(10).optional(),
-});
-export type AskRoleQuestionInput = z.infer<typeof AskRoleQuestionInputSchema>;
-
-export const AskRoleQuestionOutputSchema = z.strictObject({
-  question: RoleQuestionSchema,
-});
-export type AskRoleQuestionOutput = z.infer<typeof AskRoleQuestionOutputSchema>;
-
-export const AnswerRoleQuestionInputSchema = z.strictObject({
-  questionId: RoleQuestionIdSchema,
-  selectedOptionId: SafeOptionIdSchema.nullable().optional(),
-  text: SafeBodyTextSchema,
-});
-export type AnswerRoleQuestionInput = z.infer<
-  typeof AnswerRoleQuestionInputSchema
->;
-
-export const AnswerRoleQuestionOutputSchema = z.strictObject({
-  question: RoleQuestionSchema,
-});
-export type AnswerRoleQuestionOutput = z.infer<
-  typeof AnswerRoleQuestionOutputSchema
->;
+export * from "./segment7-questions.ts";
 
 export const AcceptanceTestFileManifestSchema = z.strictObject({
   path: SanitizedRepoRelativePathSchema,
@@ -160,8 +67,7 @@ const ReportBaseFields = {
 const PlanSubmittedReportSchema = z.strictObject({
   ...ReportBaseFields,
   kind: z.literal("plan_submitted"),
-  plainSummary: SafeBodyTextSchema,
-  scenarios: z.array(PlanScenarioSchema).min(1).max(20),
+  planSummary: SafeBodyTextSchema,
   plannedScope: z.array(ScopePatternSchema).min(1).max(200),
   subTasks: z.array(PlanSubTaskSpecSchema).min(1).max(100),
 });
@@ -172,6 +78,18 @@ const BlindReviewCompletedReportSchema = z.strictObject({
   planRevision: PositiveRevisionSchema,
   verdict: z.enum(["passed", "changes_requested"]),
   findings: SafeBodyTextSchema,
+});
+
+/**
+ * Submitted exclusively by `liaison` after blind review passes to present the
+ * plan and concrete scenarios in plain language for owner approval (ADR 0009).
+ */
+const PlanBriefingSubmittedReportSchema = z.strictObject({
+  ...ReportBaseFields,
+  kind: z.literal("plan_briefing_submitted"),
+  planRevision: PositiveRevisionSchema,
+  plainSummary: SafeBodyTextSchema,
+  scenarios: z.array(PlanScenarioSchema).min(1).max(20),
 });
 
 const AcceptanceTestsStagedReportSchema = z.strictObject({
@@ -232,12 +150,15 @@ const DiagnosisCompletedReportSchema = z.strictObject({
   details: SafeBodyTextSchema,
 });
 
+/**
+ * Independent panel member submission: caller MUST NOT supply `provider` or
+ * `model`; the server derives `(memberId, provider, verifiedModel)` strictly
+ * from the caller's authenticated `roleInstanceId` credential.
+ */
 const PanelReviewSubmittedReportSchema = z.strictObject({
   ...ReportBaseFields,
   kind: z.literal("panel_review_submitted"),
   panelReviewId: PanelReviewIdSchema,
-  provider: AgentProviderSchema,
-  model: ModelNameSchema,
   recommendedIssueChanges: z.array(SafeSummaryTextSchema).max(30),
   findings: SafeBodyTextSchema,
 });
@@ -260,6 +181,7 @@ const FinalDeliveryReportedSchema = z.strictObject({
 export const ROLE_REPORT_KINDS = [
   "plan_submitted",
   "blind_review_completed",
+  "plan_briefing_submitted",
   "acceptance_tests_staged",
   "worker_completed",
   "verification_completed",
@@ -275,6 +197,7 @@ export type RoleReportKind = z.infer<typeof RoleReportKindSchema>;
 export const SubmitRoleReportInputSchema = z.discriminatedUnion("kind", [
   PlanSubmittedReportSchema,
   BlindReviewCompletedReportSchema,
+  PlanBriefingSubmittedReportSchema,
   AcceptanceTestsStagedReportSchema,
   WorkerCompletedReportSchema,
   VerificationCompletedReportSchema,
@@ -289,6 +212,8 @@ export type SubmitRoleReportInput = z.infer<typeof SubmitRoleReportInputSchema>;
 export const RoleReportRecordSchema = z.strictObject({
   reportId: RoleReportIdSchema,
   submittedByRole: RoleKindSchema,
+  submittedByRoleInstanceId: RoleInstanceIdSchema.nullable(),
+  derivedModel: PanelModelRefSchema.nullable().optional(),
   recordedAt: IsoTimestampSchema,
   payload: SubmitRoleReportInputSchema,
 });
@@ -311,8 +236,43 @@ export const ListRoleReportsInputSchema = z.strictObject({
 });
 export type ListRoleReportsInput = z.infer<typeof ListRoleReportsInputSchema>;
 
-export const ListRoleReportsOutputSchema = z.strictObject({
-  workGroupId: WorkGroupIdSchema,
-  reports: z.array(RoleReportRecordSchema),
-});
+export const ListRoleReportsOutputSchema = z
+  .strictObject({
+    workGroupId: WorkGroupIdSchema,
+    reports: z.array(RoleReportRecordSchema),
+  })
+  .superRefine((output, ctx) => {
+    let synthesisCount = 0;
+    const seenPanelMemberKeys = new Set<string>();
+    for (let i = 0; i < output.reports.length; i += 1) {
+      const rec = output.reports[i];
+      if (rec === undefined) {
+        continue;
+      }
+      if (rec.payload.kind === "panel_synthesis_submitted") {
+        synthesisCount += 1;
+        if (synthesisCount > 1) {
+          ctx.addIssue({
+            code: "custom",
+            path: ["reports", i],
+            message: "panel review synthesis may occur at most once per work group",
+          });
+        }
+      }
+      if (
+        rec.payload.kind === "panel_review_submitted" &&
+        rec.submittedByRoleInstanceId !== null
+      ) {
+        const key = `${rec.payload.panelReviewId}:${rec.submittedByRoleInstanceId}`;
+        if (seenPanelMemberKeys.has(key)) {
+          ctx.addIssue({
+            code: "custom",
+            path: ["reports", i],
+            message: "duplicate panel_review_submitted for the same role instance",
+          });
+        }
+        seenPanelMemberKeys.add(key);
+      }
+    }
+  });
 export type ListRoleReportsOutput = z.infer<typeof ListRoleReportsOutputSchema>;

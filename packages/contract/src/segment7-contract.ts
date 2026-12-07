@@ -2,6 +2,7 @@ import type {
   InferContractRouterInputs,
   InferContractRouterOutputs,
 } from "@orpc/contract";
+import { HubAlertSchema } from "./segment7-alerts.ts";
 import {
   AnswerRoleQuestionInputSchema,
   AnswerRoleQuestionOutputSchema,
@@ -17,6 +18,7 @@ import {
   SubmitRoleReportOutputSchema,
 } from "./segment7-communications.ts";
 import { Segment7BoardEventSchema } from "./segment7-events.ts";
+import { WakeRuleSchema, WakeRuleTableSchema } from "./segment7-hub-rules.ts";
 import {
   DeleteLiaisonNoteInputSchema,
   DeleteLiaisonNoteOutputSchema,
@@ -80,11 +82,10 @@ import {
   ListWorkGroupsOutputSchema,
   RequestScopeChangeInputSchema,
   RequestScopeChangeOutputSchema,
+  WorkGroupDetailSchema,
 } from "./segment7-workgroup-io.ts";
 import {
   FrozenScopeSchema,
-  HubAlertSchema,
-  WorkGroupDetailSchema,
   WorkGroupSummarySchema,
 } from "./segment7-workgroups.ts";
 import { computeContractVersion } from "./version.ts";
@@ -188,4 +189,6 @@ export const SEGMENT7_COMMON_SCHEMAS = {
   DecidePanelDivergencesInput: { schema: DecidePanelDivergencesInputSchema },
   DecidePanelDivergencesOutput: { schema: DecidePanelDivergencesOutputSchema },
   Segment7BoardEvent: { schema: Segment7BoardEventSchema },
+  WakeRule: { schema: WakeRuleSchema },
+  WakeRuleTable: { schema: WakeRuleTableSchema },
 } as const;

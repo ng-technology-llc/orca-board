@@ -1,12 +1,14 @@
 import { z } from "zod";
+import { RoleInstanceIdSchema, type RoleInstanceId } from "./identifiers.ts";
 import {
   hasControlOrFormatChars,
   hasUnscrubbedHomePath,
 } from "./segment3-identifiers.ts";
 
+export { RoleInstanceIdSchema, type RoleInstanceId };
+
 const GIT_COMMIT_SHA_PATTERN = /^[0-9a-f]{40}$/u;
 const SHA256_HEX_PATTERN = /^[0-9a-f]{64}$/u;
-const ROLE_INSTANCE_ID_PATTERN = /^rol:[A-Za-z0-9][A-Za-z0-9_-]{7,63}$/u;
 const ROLE_QUESTION_ID_PATTERN = /^rq:[A-Za-z0-9][A-Za-z0-9_-]{7,63}$/u;
 const ROLE_REPORT_ID_PATTERN = /^rpt:[A-Za-z0-9][A-Za-z0-9_-]{7,63}$/u;
 const LIAISON_NOTE_ID_PATTERN = /^nte:[A-Za-z0-9][A-Za-z0-9_-]{7,63}$/u;
@@ -16,13 +18,28 @@ const PANEL_MEMBER_ID_PATTERN = /^pm:[A-Za-z0-9][A-Za-z0-9_-]{3,63}$/u;
 const PANEL_ITEM_ID_PATTERN = /^pi:[A-Za-z0-9][A-Za-z0-9_-]{3,63}$/u;
 const DIVERGENCE_ID_PATTERN = /^div:[A-Za-z0-9][A-Za-z0-9_-]{3,63}$/u;
 const HUB_ALERT_ID_PATTERN = /^alt:[A-Za-z0-9][A-Za-z0-9_-]{7,63}$/u;
+const WAKE_RULE_ID_PATTERN = /^wr:[A-Za-z0-9][A-Za-z0-9_-]{2,63}$/u;
 const MODEL_NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:/+-]{0,159}$/u;
 const CAPABILITY_NAME_PATTERN = /^[a-z][a-z0-9_]{1,63}$/u;
 const SAFE_OPTION_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/u;
 const SAFE_HTTPS_URL_PATTERN = /^https:\/\/[^\s"'`<>]+$/u;
+const EMAIL_PATTERN = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/u;
+const SECRET_TOKEN_PATTERN =
+  /(?:\bBearer\s+[A-Za-z0-9._~+/-]{12,}|\bsk-[A-Za-z0-9_-]{12,}|\bgh[pousr]_[A-Za-z0-9]{16,}|\bAIza[0-9A-Za-z_-]{20,})/u;
+const TILDE_CREDENTIAL_PATH_PATTERN =
+  /(?:^|[\s"'`(<[{,;])~\/(?:\.claude|\.gemini|\.config\/orca-board|\.ssh|\.aws|\.gnupg)(?:\/|[\s"'`)>\]};,]|$)/u;
 
 function hasDisallowedMultilineControl(value: string): boolean {
   return hasControlOrFormatChars(value.replace(/[\t\n\r]/gu, ""));
+}
+
+export function hasSensitiveTextLeak(value: string): boolean {
+  return (
+    hasUnscrubbedHomePath(value) ||
+    TILDE_CREDENTIAL_PATH_PATTERN.test(value) ||
+    EMAIL_PATTERN.test(value) ||
+    SECRET_TOKEN_PATTERN.test(value)
+  );
 }
 
 function createPrefixedIdSchema(
@@ -41,15 +58,6 @@ function createPrefixedIdSchema(
       `${name} must be an opaque ${prefix}<id> identifier without host paths or control characters`,
     );
 }
-
-export const RoleInstanceIdSchema = createPrefixedIdSchema(
-  "roleInstanceId",
-  "rol:",
-  ROLE_INSTANCE_ID_PATTERN,
-  12,
-  68,
-);
-export type RoleInstanceId = z.infer<typeof RoleInstanceIdSchema>;
 
 export const RoleQuestionIdSchema = createPrefixedIdSchema(
   "questionId",
@@ -132,6 +140,15 @@ export const HubAlertIdSchema = createPrefixedIdSchema(
 );
 export type HubAlertId = z.infer<typeof HubAlertIdSchema>;
 
+export const WakeRuleIdSchema = createPrefixedIdSchema(
+  "ruleId",
+  "wr:",
+  WAKE_RULE_ID_PATTERN,
+  6,
+  67,
+);
+export type WakeRuleId = z.infer<typeof WakeRuleIdSchema>;
+
 export const GitCommitShaSchema = z
   .string()
   .length(40)
@@ -177,8 +194,8 @@ export const SafeHttpsUrlSchema = z
   .max(1000)
   .regex(SAFE_HTTPS_URL_PATTERN, "evidence URL must be an https:// URL")
   .refine(
-    (value) => !hasControlOrFormatChars(value) && !hasUnscrubbedHomePath(value),
-    "evidence URL must not contain control characters or host home paths",
+    (value) => !hasControlOrFormatChars(value) && !hasSensitiveTextLeak(value),
+    "evidence URL must not contain control characters or sensitive paths/tokens",
   );
 export type SafeHttpsUrl = z.infer<typeof SafeHttpsUrlSchema>;
 
@@ -197,10 +214,6 @@ function isSafeRepoRelativePath(value: string): boolean {
   return segments.every((seg) => seg.length > 0 && seg !== "." && seg !== "..");
 }
 
-/**
- * Repo-relative file path or scope glob pattern (no leading slash, no `..`,
- * no backslashes, no control characters, and no unscrubbed OS home paths).
- */
 export const ScopePatternSchema = z
   .string()
   .min(1)
@@ -230,8 +243,8 @@ export function createSanitizedTextSchema(maxLen: number): z.ZodString {
       "text must not contain disallowed control or bidi characters",
     )
     .refine(
-      (value) => !hasUnscrubbedHomePath(value),
-      "text must not contain unscrubbed OS home directory paths",
+      (value) => !hasSensitiveTextLeak(value),
+      "text must not contain unscrubbed home paths, credential paths, emails, or tokens",
     );
 }
 

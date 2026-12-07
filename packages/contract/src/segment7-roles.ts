@@ -142,6 +142,7 @@ export const RoleInstanceSchema = z
     wakeCount: z.number().int().nonnegative(),
     maxWakeCount: z.number().int().min(1),
     bypassTurnCount: z.number().int().nonnegative(),
+    maxBypassTurnCount: z.number().int().min(1),
     startedAt: IsoTimestampSchema,
     stoppedAt: IsoTimestampSchema.nullable(),
   })
@@ -224,6 +225,7 @@ export const StopRoleOutputSchema = z.strictObject({
   roleInstanceId: RoleInstanceIdSchema,
   lifecycleState: z.enum(["stopping", "stopped"]),
   releasedSlot: z.boolean(),
+  credentialRevoked: z.literal(true),
   stoppedAt: IsoTimestampSchema,
 });
 export type StopRoleOutput = z.infer<typeof StopRoleOutputSchema>;

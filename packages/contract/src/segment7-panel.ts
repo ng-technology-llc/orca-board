@@ -142,6 +142,41 @@ export const PanelReviewSchema = z
           "panel synthesizer must use a different provider from planner unless singleProviderFallback is true",
       });
     }
+    const seenMemberIds = new Set<string>();
+    const seenProviderModels = new Set<string>();
+    const distinctProviders = new Set<string>();
+    for (let i = 0; i < panel.members.length; i += 1) {
+      const m = panel.members[i];
+      if (m === undefined) {
+        continue;
+      }
+      if (seenMemberIds.has(m.memberId)) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["members", i, "memberId"],
+          message: "duplicate memberId in panel review members",
+        });
+      }
+      seenMemberIds.add(m.memberId);
+      const pmKey = `${m.provider}:${m.model}`;
+      if (seenProviderModels.has(pmKey)) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["members", i],
+          message: "duplicate (provider, model) pair in panel review members",
+        });
+      }
+      seenProviderModels.add(pmKey);
+      distinctProviders.add(m.provider);
+    }
+    if (!panel.singleProviderFallback && distinctProviders.size < 2) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["members"],
+        message:
+          "panel review requires at least 2 distinct providers unless singleProviderFallback is true",
+      });
+    }
     if (panel.status === "awaiting_owner_decision" && panel.divergences.length === 0) {
       ctx.addIssue({
         code: "custom",

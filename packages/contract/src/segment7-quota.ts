@@ -1,9 +1,6 @@
 import { z } from "zod";
 import { IsoTimestampSchema } from "./identifiers.ts";
-import {
-  AccountSlotSchema,
-  SafeShortTextSchema,
-} from "./segment7-identifiers.ts";
+import { AccountSlotSchema } from "./segment7-identifiers.ts";
 
 export const QUOTA_PROVIDERS = ["claude_code", "agy", "codex"] as const;
 export const QuotaProviderSchema = z.enum(QUOTA_PROVIDERS);
@@ -32,9 +29,37 @@ export const AccountUsageStatusSchema = z.enum(ACCOUNT_USAGE_STATUSES);
 export type AccountUsageStatus = z.infer<typeof AccountUsageStatusSchema>;
 
 /**
- * Normalized quota window entry reconciling `cswap` (`pct`, `fiveHour`/`sevenDay`)
- * and `agy-swap` (`usedPct`, `gemini-5h`/`3p-5h`) without exposing account emails.
+ * Controlled reason codes for limited quota pools (ADR 0012 & ADR 0018):
+ * never carries raw CLI stderr, emails, tokens, or filesystem paths.
  */
+export const POOL_LIMIT_REASONS = [
+  "quota_exhausted",
+  "rate_limited",
+  "cooldown_active",
+  "account_disabled",
+  "account_quarantined",
+  "model_fallback_blacklisted",
+  "unknown",
+] as const;
+export const PoolLimitReasonSchema = z.enum(POOL_LIMIT_REASONS);
+export type PoolLimitReason = z.infer<typeof PoolLimitReasonSchema>;
+
+/**
+ * Controlled probe failure codes for external quota commands (ADR 0012 & ADR 0018):
+ * rendered via bilingual dictionary; never exposes raw CLI stderr or credentials.
+ */
+export const QUOTA_PROBE_ERROR_CODES = [
+  "command_not_found",
+  "command_failed",
+  "timeout",
+  "invalid_json",
+  "schema_mismatch",
+  "auth_expired",
+  "usage_unavailable",
+] as const;
+export const QuotaProbeErrorCodeSchema = z.enum(QUOTA_PROBE_ERROR_CODES);
+export type QuotaProbeErrorCode = z.infer<typeof QuotaProbeErrorCodeSchema>;
+
 export const QuotaWindowUsageSchema = z.strictObject({
   pool: QuotaPoolKindSchema,
   window: QuotaWindowKindSchema,
@@ -46,7 +71,7 @@ export type QuotaWindowUsage = z.infer<typeof QuotaWindowUsageSchema>;
 export const PoolLimitNoticeSchema = z.strictObject({
   pool: QuotaPoolKindSchema,
   limitedUntil: IsoTimestampSchema.nullable(),
-  reason: SafeShortTextSchema.nullable(),
+  reason: PoolLimitReasonSchema.nullable(),
   firm: z.boolean(),
 });
 export type PoolLimitNotice = z.infer<typeof PoolLimitNoticeSchema>;
@@ -92,7 +117,7 @@ export const ProviderQuotaPoolSchema = z
     activeAccountSlot: AccountSlotSchema.nullable(),
     checkedAt: IsoTimestampSchema.nullable(),
     accounts: z.array(AccountQuotaSummarySchema).max(200),
-    probeError: SafeShortTextSchema.nullable(),
+    probeError: QuotaProbeErrorCodeSchema.nullable(),
   })
   .superRefine((pool, ctx) => {
     const seenSlots = new Set<number>();

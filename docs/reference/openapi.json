@@ -67,6 +67,12 @@
                   },
                   "issueNumber": {
                     "type": "null"
+                  },
+                  "roleInstanceId": {
+                    "type": "string",
+                    "minLength": 12,
+                    "maxLength": 68,
+                    "pattern": "^rol:[A-Za-z0-9][A-Za-z0-9_-]{7,63}$"
                   }
                 },
                 "required": [
@@ -130,6 +136,12 @@
                     "type": "integer",
                     "minimum": 1,
                     "maximum": 9007199254740991
+                  },
+                  "roleInstanceId": {
+                    "type": "string",
+                    "minLength": 12,
+                    "maxLength": 68,
+                    "pattern": "^rol:[A-Za-z0-9][A-Za-z0-9_-]{7,63}$"
                   }
                 },
                 "required": [
