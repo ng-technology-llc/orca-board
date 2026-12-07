@@ -1,6 +1,5 @@
 import { buildObservedSummary, matchesScenarioExpectation } from "./evaluator.ts";
 import type { PracticeHcDriver } from "./hc-driver.ts";
-import type { OriginalXdgPaths } from "./paths.ts";
 import {
   buildScenarioLaunchArgv,
   resolveExpectedProjectName,
@@ -21,7 +20,7 @@ export interface DriveScenarioParams {
   readonly spec: PracticeScenarioSpec;
   readonly isolation: PracticeIsolationEnv;
   readonly workspaces: PracticeWorkspaces;
-  readonly originalXdg: OriginalXdgPaths;
+  readonly originalXdgDataHome: string;
   readonly authStubBaseUrl: string | null;
   readonly driver: PracticeHcDriver;
   readonly timeoutMs: number;
@@ -173,16 +172,6 @@ async function driveLaunchedTerminal(
       detail: null,
     };
   }
-  if (spec.provider === "agy" && spec.scenarioKind === "waiting_approval") {
-    const blocked = await pollUntil(
-      driver,
-      timeoutMs,
-      pollIntervalMs,
-      () => driver.getTerminal(isolation, spec.terminalName),
-      (term) => matchesScenarioExpectation(spec, term),
-    );
-    return { terminal: blocked, detail: null };
-  }
   const idleState = await driveToIdlePastTrust(params);
   return driveTerminalAfterIdle(params, idleState);
 }
@@ -198,8 +187,9 @@ export async function runSingleScenario(
   );
   const commandArgv = buildScenarioLaunchArgv({
     spec,
-    originalXdg: params.originalXdg,
-    orcaHome: isolation.orcaHome,
+    isolation,
+    cwd,
+    originalXdgDataHome: params.originalXdgDataHome,
     authStubBaseUrl: params.authStubBaseUrl,
   });
 

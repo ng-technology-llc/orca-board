@@ -1,3 +1,4 @@
+import { PRACTICE_SCRUBBED_ENV_KEYS } from "./paths.ts";
 import type {
   PracticeIsolationEnv,
   PracticeManifest,
@@ -12,7 +13,7 @@ export function buildPracticeEnvScript(isolation: PracticeIsolationEnv): string 
   return [
     "# Source or inspect this file to attach an isolated orca-board instance",
     "# to the practice herdr-core session without touching owner data.",
-    "unset HC_TERMINAL_ID HC_SOCKET ORCA_OWNER_TOKEN ORCA_TOKEN ORCA_TOKEN_FILE",
+    `unset ${PRACTICE_SCRUBBED_ENV_KEYS.join(" ")}`,
     `export ORCA_HOME=${shellQuote(isolation.orcaHome)}`,
     `export HC_SESSION=${shellQuote(isolation.hcSession)}`,
     `export XDG_CONFIG_HOME=${shellQuote(isolation.hcXdgConfigHome)}`,
@@ -95,8 +96,9 @@ export function formatPracticeChecklist(manifest: PracticeManifest): string {
   const matchedCount = manifest.terminals.filter(
     (t) => t.observed.matchedExpectation,
   ).length;
+  const unsetArgs = PRACTICE_SCRUBBED_ENV_KEYS.map((key) => `-u ${key}`).join(" ");
   const serveCmd = [
-    "env -u HC_TERMINAL_ID -u HC_SOCKET",
+    `env ${unsetArgs}`,
     `ORCA_HOME=${shellQuote(iso.orcaHome)}`,
     `HC_SESSION=${shellQuote(iso.hcSession)}`,
     `XDG_CONFIG_HOME=${shellQuote(iso.hcXdgConfigHome)}`,

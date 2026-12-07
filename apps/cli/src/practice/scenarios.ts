@@ -1,9 +1,9 @@
-import type { OriginalXdgPaths } from "./paths.ts";
 import {
   ALL_PRACTICE_SCENARIOS,
   PRACTICE_UNREPRODUCIBLE_NOTES,
 } from "./scenario-catalog.ts";
 import type {
+  PracticeIsolationEnv,
   PracticeProvider,
   PracticeScenarioKind,
   PracticeScenarioSpec,
@@ -64,18 +64,29 @@ export function resolveExpectedProjectName(
 
 export interface BuildLaunchCommandOptions {
   readonly spec: PracticeScenarioSpec;
-  readonly originalXdg: OriginalXdgPaths;
-  readonly orcaHome: string;
+  readonly isolation: PracticeIsolationEnv;
+  readonly cwd: string;
+  readonly originalXdgDataHome: string;
   readonly authStubBaseUrl: string | null;
 }
 
 function buildClaudeLaunchArgs(
-  spec: PracticeScenarioSpec,
-  baseEnvPairs: readonly string[],
-  authStubBaseUrl: string | null,
+  options: BuildLaunchCommandOptions,
 ): readonly string[] {
-  const envPairs = [...baseEnvPairs];
-  const cliArgs: string[] = [];
+  const { spec, isolation, authStubBaseUrl } = options;
+  const envPairs = [
+    `XDG_CONFIG_HOME=${isolation.aiXdgConfigHome}`,
+    `XDG_DATA_HOME=${isolation.aiXdgDataHome}`,
+    `XDG_STATE_HOME=${isolation.aiXdgStateHome}`,
+    `ORCA_HOME=${isolation.orcaHome}`,
+    "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1",
+  ];
+  const cliArgs = [
+    "--safe-mode",
+    "--setting-sources",
+    "",
+    "--strict-mcp-config",
+  ];
 
   if (spec.scenarioKind === "unreported") {
     envPairs.push("CLAUDE_CODE_DISABLE_TERMINAL_TITLE=1");
@@ -102,17 +113,21 @@ function buildClaudeLaunchArgs(
 }
 
 function buildAgyLaunchArgs(
-  spec: PracticeScenarioSpec,
-  baseEnvPairs: readonly string[],
+  options: BuildLaunchCommandOptions,
 ): readonly string[] {
-  const envPairs = [...baseEnvPairs];
-  const cliArgs: string[] = [];
+  const { spec, isolation, cwd, originalXdgDataHome } = options;
+  const envPairs = [
+    `XDG_CONFIG_HOME=${isolation.aiXdgConfigHome}`,
+    `XDG_DATA_HOME=${originalXdgDataHome}`,
+    `XDG_STATE_HOME=${isolation.aiXdgStateHome}`,
+    `ORCA_HOME=${isolation.orcaHome}`,
+    spec.scenarioKind === "unreported"
+      ? "AGY_CLI_OSC7501=off"
+      : "AGY_CLI_OSC7501=on",
+  ];
+  const sessionSettings = JSON.stringify({ trustedWorkspaces: [cwd] });
+  const cliArgs = ["--settings", sessionSettings];
 
-  if (spec.scenarioKind === "unreported") {
-    envPairs.push("AGY_CLI_OSC7501=off");
-  } else {
-    envPairs.push("AGY_CLI_OSC7501=on");
-  }
   if (spec.scenarioKind === "error") {
     envPairs.push(
       `HTTPS_PROXY=${BROKEN_PROXY_URL}`,
@@ -122,6 +137,8 @@ function buildAgyLaunchArgs(
   }
   if (spec.scenarioKind === "working") {
     cliArgs.push("--dangerously-skip-permissions");
+  } else if (spec.scenarioKind === "waiting_approval") {
+    cliArgs.push("--mode", "plan");
   }
   return ["env", ...envPairs, "agy", ...cliArgs];
 }
@@ -129,13 +146,7 @@ function buildAgyLaunchArgs(
 export function buildScenarioLaunchArgv(
   options: BuildLaunchCommandOptions,
 ): readonly string[] {
-  const baseEnvPairs = [
-    `XDG_CONFIG_HOME=${options.originalXdg.configHome}`,
-    `XDG_DATA_HOME=${options.originalXdg.dataHome}`,
-    `XDG_STATE_HOME=${options.originalXdg.stateHome}`,
-    `ORCA_HOME=${options.orcaHome}`,
-  ];
   return options.spec.provider === "claude_code"
-    ? buildClaudeLaunchArgs(options.spec, baseEnvPairs, options.authStubBaseUrl)
-    : buildAgyLaunchArgs(options.spec, baseEnvPairs);
+    ? buildClaudeLaunchArgs(options)
+    : buildAgyLaunchArgs(options);
 }

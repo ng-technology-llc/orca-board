@@ -159,8 +159,10 @@ const AGY_SCENARIOS: readonly PracticeScenarioSpec[] = [
     expectedWaitingKind: "approval",
     expectedExitBehavior: "live",
     needsAuthStub: false,
-    prompt: null,
-    notes: "Kept on real Trust this folder? approval dialog (blocked/permission).",
+    prompt:
+      "Without reading files or running commands, immediately submit a minimal 2-line plan to add a comment to src/calc.mjs and ask for approval.",
+    notes:
+      "In-session --mode plan triggers real Approve plan blocked/permission without folder-trust races.",
   },
   {
     scenarioId: "agy:waiting_answer",

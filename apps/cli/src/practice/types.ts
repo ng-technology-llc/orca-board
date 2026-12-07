@@ -59,6 +59,9 @@ const PracticeIsolationEnvSchema = z.object({
   hcXdgDataHome: z.string().min(1),
   hcXdgStateHome: z.string().min(1),
   hcXdgRuntimeDir: z.string().min(1),
+  aiXdgConfigHome: z.string().min(1),
+  aiXdgDataHome: z.string().min(1),
+  aiXdgStateHome: z.string().min(1),
 });
 export type PracticeIsolationEnv = z.infer<typeof PracticeIsolationEnvSchema>;
 

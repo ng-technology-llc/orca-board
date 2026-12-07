@@ -49,6 +49,10 @@ export interface PracticeHcDriver {
     text: string,
   ): Promise<HcCommandOutcome>;
   killPid(pid: number, signal: NodeJS.Signals): boolean;
+  purgeClaudeProject(
+    workspaceDir: string,
+    isolation: PracticeIsolationEnv,
+  ): Promise<{ readonly ok: boolean; readonly detail: string }>;
   startLoopbackAuthStub(): Promise<LoopbackAuthStub>;
   sleep(ms: number): Promise<void>;
   now(): number;
@@ -56,6 +60,7 @@ export interface PracticeHcDriver {
 
 export interface DefaultHcDriverOptions {
   readonly hcBin?: string;
+  readonly claudeBin?: string;
   readonly sourceEnv?: Readonly<Record<string, string | undefined>>;
 }
 
@@ -166,10 +171,36 @@ function delayMs(ms: number): Promise<void> {
   });
 }
 
+async function execClaudePurge(
+  claudeBin: string,
+  workspaceDir: string,
+  isolation: PracticeIsolationEnv,
+  sourceEnv: Readonly<Record<string, string | undefined>>,
+): Promise<{ readonly ok: boolean; readonly detail: string }> {
+  const env = buildIsolatedHcEnv(isolation, sourceEnv);
+  env["XDG_CONFIG_HOME"] = isolation.aiXdgConfigHome;
+  env["XDG_DATA_HOME"] = isolation.aiXdgDataHome;
+  env["XDG_STATE_HOME"] = isolation.aiXdgStateHome;
+  env["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"] = "1";
+  try {
+    await execFileAsync(claudeBin, ["purge", "--yes", workspaceDir], {
+      env,
+      timeout: 15000,
+      maxBuffer: 512 * 1024,
+    });
+    return { ok: true, detail: "purged" };
+  } catch (err: unknown) {
+    const stderr = readExecErrorField(err, "stderr");
+    const fallback = err instanceof Error ? err.message : String(err);
+    return { ok: false, detail: stderr.length > 0 ? stderr.trim() : fallback };
+  }
+}
+
 export function createDefaultHcDriver(
   options?: DefaultHcDriverOptions,
 ): PracticeHcDriver {
   const hcBin = options?.hcBin ?? "hc";
+  const claudeBin = options?.claudeBin ?? "claude";
   const sourceEnv = options?.sourceEnv ?? process.env;
   const run = (
     isolation: PracticeIsolationEnv,
@@ -208,6 +239,8 @@ export function createDefaultHcDriver(
     sendText: (isolation, name, text) =>
       run(isolation, ["send", name, text], 15000),
     killPid: sendSignalToPid,
+    purgeClaudeProject: (workspaceDir, isolation) =>
+      execClaudePurge(claudeBin, workspaceDir, isolation, sourceEnv),
     startLoopbackAuthStub: listenLoopbackStub,
     sleep: delayMs,
     now: () => Date.now(),
