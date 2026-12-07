@@ -6,11 +6,13 @@ import { createPracticeFixture } from "./fixture.ts";
 import { buildPracticeEnvScript } from "./format.ts";
 import type { LoopbackAuthStub, PracticeHcDriver } from "./hc-driver.ts";
 import {
+  assertPracticeDirSafeToModify,
   assertPracticeRootOutsideRepo,
   buildPracticeIsolationEnv,
   getEnvScriptPath,
   getManifestPath,
-  resolveOriginalXdgPaths,
+  getMarkerPath,
+  resolveOriginalXdgDataHome,
 } from "./paths.ts";
 import {
   PRACTICE_UNREPRODUCIBLE_NOTES,
@@ -62,6 +64,7 @@ export interface PracticeDownResult {
   readonly hcSession: string;
   readonly serverStopped: boolean;
   readonly serverDetail: string;
+  readonly purgedClaudeDirs: readonly string[];
   readonly removedDir: boolean;
 }
 
@@ -85,32 +88,70 @@ async function mapWithConcurrency<T, R>(
 }
 
 async function prepareIsolationDirs(isolation: PracticeIsolationEnv): Promise<void> {
-  await mkdir(isolation.orcaHome, { recursive: true });
-  await mkdir(isolation.hcXdgConfigHome, { recursive: true });
-  await mkdir(isolation.hcXdgDataHome, { recursive: true });
-  await mkdir(isolation.hcXdgStateHome, { recursive: true });
-  await mkdir(isolation.hcXdgRuntimeDir, { recursive: true });
+  for (const dir of [
+    isolation.rootDir, isolation.orcaHome, isolation.hcXdgConfigHome,
+    isolation.hcXdgDataHome, isolation.hcXdgStateHome, isolation.hcXdgRuntimeDir,
+    isolation.aiXdgConfigHome, isolation.aiXdgDataHome, isolation.aiXdgStateHome,
+  ]) {
+    await mkdir(dir, { recursive: true });
+  }
   await chmod(isolation.hcXdgRuntimeDir, 0o700);
+  await writeFile(
+    getMarkerPath(isolation.rootDir),
+    `${JSON.stringify({ marker: "orca-board-practice", schemaVersion: 1 })}\n`,
+    "utf8",
+  );
 }
 
-function buildNotLaunchedRecords(
-  selected: readonly PracticeScenarioSpec[],
-  workspaces: PracticeWorkspaces,
-): PracticeTerminalRecord[] {
-  return selected.map((spec) => ({
-    scenarioId: spec.scenarioId,
-    scenarioKind: spec.scenarioKind,
-    terminalName: spec.terminalName,
-    provider: spec.provider,
-    workspaceKey: spec.workspaceKey,
-    cwd: resolveWorkspaceCwd(workspaces, spec.workspaceKey),
-    expectedProjectName: resolveExpectedProjectName(workspaces, spec.workspaceKey),
-    expectedStatus: spec.expectedStatus,
-    expectedWaitingKind: spec.expectedWaitingKind,
-    expectedExitBehavior: spec.expectedExitBehavior,
-    notes: spec.notes,
-    observed: buildNotLaunchedSummary(),
-  }));
+async function tryReadExistingManifest(
+  rootDir: string,
+): Promise<PracticeManifest | null> {
+  try {
+    const raw = await readFile(getManifestPath(rootDir), "utf8");
+    return parseJson(raw, PracticeManifestSchema);
+  } catch (err: unknown) {
+    if (err instanceof Error && "code" in err && err.code === "ENOENT") {
+      return null;
+    }
+    throw err;
+  }
+}
+
+async function purgeRecordedClaudeProjects(
+  rootDir: string,
+  isolation: PracticeIsolationEnv,
+  driver: PracticeHcDriver,
+): Promise<string[]> {
+  const existing = await tryReadExistingManifest(rootDir);
+  if (existing === null || !existing.launched) {
+    return [];
+  }
+  const hasClaude = existing.terminals.some((t) => t.provider === "claude_code");
+  if (!hasClaude) {
+    return [];
+  }
+  const purged: string[] = [];
+  for (const dir of [
+    existing.workspaces.repoDir,
+    existing.workspaces.worktreeDir,
+    existing.workspaces.outsideDir,
+  ]) {
+    if ((await driver.purgeClaudeProject(dir, isolation)).ok) {
+      purged.push(dir);
+    }
+  }
+  return purged;
+}
+
+async function writePracticeOutputs(
+  isolation: PracticeIsolationEnv,
+  manifest: PracticeManifest,
+): Promise<void> {
+  await writeFile(getManifestPath(isolation.rootDir), `${JSON.stringify(manifest, null, 2)}\n`, "utf8");
+  await writeFile(getEnvScriptPath(isolation.rootDir), buildPracticeEnvScript(isolation), {
+    encoding: "utf8",
+    mode: 0o600,
+  });
 }
 
 async function launchSelectedScenarios(
@@ -123,7 +164,7 @@ async function launchSelectedScenarios(
   const pollIntervalMs = options.pollIntervalMs ?? DEFAULT_POLL_INTERVAL_MS;
   const concurrency = Math.max(1, options.concurrency ?? DEFAULT_CONCURRENCY);
   await options.driver.serverStart(isolation);
-  const originalXdg = resolveOriginalXdgPaths(
+  const originalXdgDataHome = resolveOriginalXdgDataHome(
     options.sourceEnv ?? process.env,
     options.homeDir,
   );
@@ -138,7 +179,7 @@ async function launchSelectedScenarios(
         spec,
         isolation,
         workspaces,
-        originalXdg,
+        originalXdgDataHome,
         authStubBaseUrl: authStub?.baseUrl ?? null,
         driver: options.driver,
         timeoutMs,
@@ -156,8 +197,14 @@ export async function runPracticeDown(
   options: PracticeDownOptions,
 ): Promise<PracticeDownResult> {
   assertPracticeRootOutsideRepo(options.rootDir, options.pathExists);
+  await assertPracticeDirSafeToModify(options.rootDir, options.pathExists);
   const isolation = buildPracticeIsolationEnv(options.rootDir);
   const stopRes = await options.driver.serverStop(isolation);
+  const purgedClaudeDirs = await purgeRecordedClaudeProjects(
+    isolation.rootDir,
+    isolation,
+    options.driver,
+  );
   await rm(isolation.hcXdgRuntimeDir, { recursive: true, force: true });
   await rm(isolation.rootDir, { recursive: true, force: true });
   return {
@@ -165,6 +212,7 @@ export async function runPracticeDown(
     hcSession: isolation.hcSession,
     serverStopped: stopRes.stopped,
     serverDetail: stopRes.detail,
+    purgedClaudeDirs,
     removedDir: true,
   };
 }
@@ -173,10 +221,12 @@ export async function runPracticeUp(
   options: PracticeUpOptions,
 ): Promise<PracticeManifest> {
   assertPracticeRootOutsideRepo(options.rootDir, options.pathExists);
+  await assertPracticeDirSafeToModify(options.rootDir, options.pathExists);
   const isolation = buildPracticeIsolationEnv(options.rootDir);
   const shouldLaunch = options.launch ?? true;
 
   await options.driver.serverStop(isolation);
+  await purgeRecordedClaudeProjects(isolation.rootDir, isolation, options.driver);
   await rm(isolation.hcXdgRuntimeDir, { recursive: true, force: true });
   await rm(isolation.rootDir, { recursive: true, force: true });
   await prepareIsolationDirs(isolation);
@@ -196,7 +246,20 @@ export async function runPracticeUp(
 
   const terminals = shouldLaunch
     ? await launchSelectedScenarios(options, isolation, workspaces, selected)
-    : buildNotLaunchedRecords(selected, workspaces);
+    : selected.map((spec): PracticeTerminalRecord => ({
+        scenarioId: spec.scenarioId,
+        scenarioKind: spec.scenarioKind,
+        terminalName: spec.terminalName,
+        provider: spec.provider,
+        workspaceKey: spec.workspaceKey,
+        cwd: resolveWorkspaceCwd(workspaces, spec.workspaceKey),
+        expectedProjectName: resolveExpectedProjectName(workspaces, spec.workspaceKey),
+        expectedStatus: spec.expectedStatus,
+        expectedWaitingKind: spec.expectedWaitingKind,
+        expectedExitBehavior: spec.expectedExitBehavior,
+        notes: spec.notes,
+        observed: buildNotLaunchedSummary(),
+      }));
 
   const manifest: PracticeManifest = {
     schemaVersion: 1,
@@ -208,16 +271,7 @@ export async function runPracticeUp(
     unreproducibleNotes: [...PRACTICE_UNREPRODUCIBLE_NOTES],
   };
 
-  await writeFile(
-    getManifestPath(isolation.rootDir),
-    `${JSON.stringify(manifest, null, 2)}\n`,
-    "utf8",
-  );
-  await writeFile(
-    getEnvScriptPath(isolation.rootDir),
-    buildPracticeEnvScript(isolation),
-    { encoding: "utf8", mode: 0o600 },
-  );
+  await writePracticeOutputs(isolation, manifest);
   return manifest;
 }
 

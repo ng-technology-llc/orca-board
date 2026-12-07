@@ -6,12 +6,7 @@ import { runPracticeCli } from "./cli.ts";
 import { buildPracticeEnvScript, formatPracticeChecklist } from "./format.ts";
 import type { PracticeHcDriver } from "./hc-driver.ts";
 import { runPracticeDown, runPracticeStatus, runPracticeUp } from "./orchestrator.ts";
-import { ALL_PRACTICE_SCENARIOS } from "./scenarios.ts";
-import type {
-  HerdrObservedTerminal,
-  PracticeScenarioSpec,
-  PracticeWorkspaces,
-} from "./types.ts";
+import type { HerdrObservedTerminal, PracticeWorkspaces } from "./types.ts";
 
 const tempDirs: string[] = [];
 
@@ -30,99 +25,139 @@ afterEach(() => {
   }
 });
 
-function createFakeLaunchTerminal(
+interface SimulatedProcess {
+  readonly commandArgv: readonly string[];
+  readonly cwd: string;
+  readonly provider: "claude_code" | "agy";
+  terminal: HerdrObservedTerminal;
+}
+
+function getFlagValue(argv: readonly string[], flag: string): string | null {
+  const idx = argv.indexOf(flag);
+  return idx >= 0 ? (argv[idx + 1] ?? null) : null;
+}
+
+function createBehaviorProcess(
   name: string,
   cwd: string,
+  commandArgv: readonly string[],
   pid: number,
-): HerdrObservedTerminal {
-  const spec = ALL_PRACTICE_SCENARIOS.find((s) => s.terminalName === name);
-  const app = spec?.provider === "agy" ? "antigravity" : "claude-code";
-  const isUnreported = spec?.scenarioKind === "unreported";
+): SimulatedProcess {
+  const isAgy = commandArgv.includes("agy");
+  const provider = isAgy ? "agy" : "claude_code";
+  const app = isAgy ? "antigravity" : "claude-code";
+  const isUnreported = isAgy
+    ? commandArgv.includes("AGY_CLI_OSC7501=off")
+    : commandArgv.includes("CLAUDE_CODE_DISABLE_TERMINAL_TITLE=1");
+  const settingsRaw = getFlagValue(commandArgv, "--settings") ?? "";
+  const agyPreTrusted = isAgy && settingsRaw.includes(JSON.stringify(cwd));
+  const initialStatus = isUnreported
+    ? null
+    : agyPreTrusted
+      ? { app, state: "idle" as const }
+      : { app, state: "blocked" as const, kind: "permission", msg: "Trust this folder?" };
+
   return {
-    address: `t${String(pid)}`,
-    name,
-    state: "live",
-    pid,
+    commandArgv,
     cwd,
-    reported: !isUnreported,
-    turn: 0,
-    status: isUnreported
-      ? null
-      : { app, state: "blocked", kind: "permission", msg: "Trust this folder?" },
+    provider,
+    terminal: {
+      address: `t${String(pid)}`,
+      name,
+      state: "live",
+      pid,
+      cwd,
+      reported: !isUnreported,
+      turn: 0,
+      status: initialStatus,
+    },
   };
 }
 
-function transitionOnPrompt(
-  cur: HerdrObservedTerminal,
-  spec: PracticeScenarioSpec,
-  app: string,
+function handlePromptByBehavior(
+  proc: SimulatedProcess,
   text: string,
+  activeAuthStubUrl: string | null,
 ): HerdrObservedTerminal {
+  const cur = proc.terminal;
+  const app = proc.provider === "agy" ? "antigravity" : "claude-code";
   if (text === "/exit") {
     return { ...cur, state: "finished", exit_code: 0, signal: null, status: null };
   }
-  switch (spec.scenarioKind) {
-    case "working":
-      return { ...cur, status: { app, state: "working", msg: "sleep" } };
-    case "waiting_approval":
-      return {
-        ...cur,
-        turn: 1,
-        status: { app, state: "blocked", kind: "permission", msg: "approve Bash" },
-      };
-    case "waiting_answer":
-      return {
-        ...cur,
-        turn: 1,
-        status: { app, state: "blocked", kind: "question", msg: "Option A or B" },
-      };
-    case "waiting_login":
-      return {
-        ...cur,
-        turn: 1,
-        status: { app, state: "blocked", kind: "auth", msg: "Please run /login" },
-      };
-    case "new_reply":
-      return { ...cur, turn: 1, status: { app, state: "done", msg: "READY" } };
-    case "error":
-      return { ...cur, turn: 1, status: { app, state: "error", msg: "model error" } };
-    case "idle":
-    case "unreported":
-    case "normal_exit":
-    case "crash_exit":
-      return cur;
+  const authBase = proc.commandArgv.find((a) => a.startsWith("ANTHROPIC_BASE_URL="));
+  if (authBase !== undefined && activeAuthStubUrl !== null && authBase === `ANTHROPIC_BASE_URL=${activeAuthStubUrl}`) {
+    return { ...cur, turn: 1, status: { app, state: "blocked", kind: "auth", msg: "401" } };
+  }
+  const modelFlag = getFlagValue(proc.commandArgv, "--model");
+  if ((modelFlag !== null && modelFlag.includes("nonexistent")) || proc.commandArgv.includes("HTTPS_PROXY=http://127.0.0.1:1")) {
+    return { ...cur, turn: 1, status: { app, state: "error", msg: "model/proxy error" } };
+  }
+  if (getFlagValue(proc.commandArgv, "--mode") === "plan") {
+    return { ...cur, turn: 1, status: { app, state: "blocked", kind: "permission", msg: "Approve plan" } };
+  }
+  if (getFlagValue(proc.commandArgv, "--permission-mode") === "default" && text.includes("touch ")) {
+    return { ...cur, turn: 1, status: { app, state: "blocked", kind: "permission", msg: "approve Bash" } };
+  }
+  if ((proc.commandArgv.includes("Bash(sleep *)") || proc.commandArgv.includes("--dangerously-skip-permissions")) && text.includes("sleep ")) {
+    return { ...cur, status: { app, state: "working", msg: "sleep" } };
+  }
+  if (text.includes("AskUserQuestion") || text.includes("ask_question")) {
+    return { ...cur, turn: 1, status: { app, state: "blocked", kind: "question", msg: "Option A or B" } };
+  }
+  if (text.includes("READY")) {
+    return { ...cur, turn: 1, status: { app, state: "done", msg: "READY" } };
+  }
+  return cur;
+}
+
+function applyTrustKeys(
+  procs: Map<string, SimulatedProcess>,
+  name: string,
+  keys: readonly string[],
+): void {
+  const proc = procs.get(name);
+  const validKeys =
+    proc?.provider === "claude_code"
+      ? keys.join(",") === "down,enter"
+      : keys.join(",") === "enter";
+  if (proc !== undefined && validKeys) {
+    const app = proc.provider === "agy" ? "antigravity" : "claude-code";
+    proc.terminal = { ...proc.terminal, reported: true, status: { app, state: "idle" } };
   }
 }
 
-function applySignalToMap(
-  terminals: Map<string, HerdrObservedTerminal>,
+function applyProcessKill(
+  procs: Map<string, SimulatedProcess>,
   pid: number,
   signal: NodeJS.Signals,
 ): boolean {
-  for (const [key, term] of terminals.entries()) {
-    if (term.pid === pid) {
-      terminals.set(key, {
-        ...term,
+  for (const proc of procs.values()) {
+    if (proc.terminal.pid === pid) {
+      proc.terminal = {
+        ...proc.terminal,
         state: "finished",
         signal: signal === "SIGKILL" ? 9 : 15,
         exit_code: null,
         status: null,
-      });
+      };
       return true;
     }
   }
   return false;
 }
 
-function createInMemoryDriver(): {
+function createBehaviorDriver(): {
   readonly driver: PracticeHcDriver;
   readonly stoppedSessions: string[];
+  readonly purgedDirs: string[];
   readonly authStubClosed: () => boolean;
 } {
-  const terminals = new Map<string, HerdrObservedTerminal>();
+  const procs = new Map<string, SimulatedProcess>();
   const stoppedSessions: string[] = [];
+  const purgedDirs: string[] = [];
   let nextPid = 40000;
   let nowMs = 1_760_000_000_000;
+  let activeStubUrl: string | null = null;
   let stubClosed = false;
 
   const driver: PracticeHcDriver = {
@@ -131,49 +166,42 @@ function createInMemoryDriver(): {
       stoppedSessions.push(isolation.hcSession);
       return Promise.resolve({ stopped: true, detail: "stopped" });
     },
-    runTerminal({ name, cwd }) {
+    runTerminal({ name, cwd, commandArgv }) {
       const pid = nextPid;
       nextPid += 1;
-      terminals.set(name, createFakeLaunchTerminal(name, cwd, pid));
+      procs.set(name, createBehaviorProcess(name, cwd, commandArgv, pid));
       return Promise.resolve();
     },
-    getTerminal(isolation, name) {
-      return Promise.resolve(isolation.hcSession.length > 0 ? (terminals.get(name) ?? null) : null);
+    getTerminal: (iso, name) =>
+      Promise.resolve(iso.hcSession.length > 0 ? (procs.get(name)?.terminal ?? null) : null),
+    sendKeys(iso, name, keys) {
+      if (iso.hcSession.length > 0) applyTrustKeys(procs, name, keys);
+      return Promise.resolve({ ok: true, stdout: "", stderr: "", exitCode: 0 });
     },
-    sendKeys(isolation, name) {
-      const cur = isolation.hcSession.length > 0 ? terminals.get(name) : undefined;
-      if (cur !== undefined) {
-        const app = cur.status?.app ?? "claude-code";
-        terminals.set(name, { ...cur, reported: true, status: { app, state: "idle" } });
+    sendText(iso, name, text) {
+      const proc = iso.hcSession.length > 0 ? procs.get(name) : undefined;
+      if (proc !== undefined) {
+        proc.terminal = handlePromptByBehavior(proc, text, activeStubUrl);
       }
       return Promise.resolve({ ok: true, stdout: "", stderr: "", exitCode: 0 });
     },
-    sendText(isolation, name, text) {
-      const cur = isolation.hcSession.length > 0 ? terminals.get(name) : undefined;
-      const spec = ALL_PRACTICE_SCENARIOS.find((s) => s.terminalName === name);
-      if (cur !== undefined && spec !== undefined) {
-        const app = spec.provider === "agy" ? "antigravity" : "claude-code";
-        terminals.set(name, transitionOnPrompt(cur, spec, app, text));
-      }
-      return Promise.resolve({ ok: true, stdout: "", stderr: "", exitCode: 0 });
+    killPid: (pid, signal) => applyProcessKill(procs, pid, signal),
+    purgeClaudeProject(workspaceDir) {
+      purgedDirs.push(workspaceDir);
+      return Promise.resolve({ ok: true, detail: "purged" });
     },
-    killPid: (pid, signal) => applySignalToMap(terminals, pid, signal),
-    startLoopbackAuthStub: () =>
-      Promise.resolve({
-        baseUrl: "http://127.0.0.1:49999",
-        close: () => {
-          stubClosed = true;
-          return Promise.resolve();
-        },
-      }),
-    sleep(ms) {
-      nowMs += ms;
-      return Promise.resolve();
+    startLoopbackAuthStub: () => {
+      activeStubUrl = "http://127.0.0.1:49999";
+      return Promise.resolve({
+        baseUrl: activeStubUrl,
+        close: () => { activeStubUrl = null; stubClosed = true; return Promise.resolve(); },
+      });
     },
+    sleep: (ms) => { nowMs += ms; return Promise.resolve(); },
     now: () => nowMs,
   };
 
-  return { driver, stoppedSessions, authStubClosed: () => stubClosed };
+  return { driver, stoppedSessions, purgedDirs, authStubClosed: () => stubClosed };
 }
 
 function makeFakeWorkspaces(dir: string): Promise<PracticeWorkspaces> {
@@ -189,9 +217,10 @@ function makeFakeWorkspaces(dir: string): Promise<PracticeWorkspaces> {
 }
 
 describe("practice orchestrator lifecycle and CLI dispatch", () => {
-  it("runs up, status, and down across all 19 scenarios with in-memory driver", async () => {
+  it("drives all 19 scenarios purely from launch argv/keys/prompts and purges claude projects on down", async () => {
     const rootDir = join(makeTempDir("orca-practice-unit-"), "ws");
-    const { driver, stoppedSessions, authStubClosed } = createInMemoryDriver();
+    const { driver, stoppedSessions, purgedDirs, authStubClosed } =
+      createBehaviorDriver();
 
     const manifest = await runPracticeUp({
       rootDir,
@@ -209,20 +238,23 @@ describe("practice orchestrator lifecycle and CLI dispatch", () => {
 
     const checklist = formatPracticeChecklist(manifest);
     expect(checklist).toContain("Checklist (19/19 matched):");
-    expect(checklist).toContain("claude-waiting-login");
-    expect(checklist).toContain("agy-unreported");
-    expect(buildPracticeEnvScript(manifest.isolation)).toContain("unset HC_TERMINAL_ID");
+    expect(buildPracticeEnvScript(manifest.isolation)).toContain("ORCA_DATA_DIR");
 
     const refreshed = await runPracticeStatus({ rootDir, driver });
     expect(refreshed.terminals.every((t) => t.observed.matchedExpectation)).toBe(true);
 
-    const down = await runPracticeDown({ rootDir, driver, pathExists: () => false });
+    const down = await runPracticeDown({ rootDir, driver });
     expect(down.removedDir).toBe(true);
     expect(stoppedSessions).toContain(manifest.isolation.hcSession);
+    expect(purgedDirs).toEqual([
+      manifest.workspaces.repoDir,
+      manifest.workspaces.worktreeDir,
+      manifest.workspaces.outsideDir,
+    ]);
   });
 
   it("prints help cleanly via runPracticeCli", async () => {
-    const { driver } = createInMemoryDriver();
+    const { driver } = createBehaviorDriver();
     let helpOut = "";
     const code = await runPracticeCli(["help"], {
       env: {},

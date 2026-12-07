@@ -210,7 +210,7 @@ export function createDefaultPracticeCliDeps(
 async function executeParsedPracticeCommand(
   parsed: Exclude<ParsedPracticeArgs, { readonly ok: false } | { readonly command: "help" }>,
   deps: PracticeCliDeps,
-): Promise<void> {
+): Promise<CliExitCode> {
   if (parsed.command === "up") {
     const manifest = await runPracticeUp({
       rootDir: parsed.rootDir,
@@ -229,7 +229,8 @@ async function executeParsedPracticeCommand(
         ? `${JSON.stringify(manifest, null, 2)}\n`
         : formatPracticeChecklist(manifest),
     );
-    return;
+    const allMatched = manifest.terminals.every((t) => t.observed.matchedExpectation);
+    return parsed.launch && !allMatched ? CLI_EXIT_CODES.ERROR : CLI_EXIT_CODES.OK;
   }
   if (parsed.command === "down") {
     const result = await runPracticeDown({
@@ -240,7 +241,7 @@ async function executeParsedPracticeCommand(
       ? `${JSON.stringify(result, null, 2)}\n`
       : `Cleaned practice workspace "${result.rootDir}" (isolated session "${result.hcSession}").\n`;
     deps.writeStdout(text);
-    return;
+    return CLI_EXIT_CODES.OK;
   }
   const statusManifest = await runPracticeStatus({
     rootDir: parsed.rootDir,
@@ -251,6 +252,7 @@ async function executeParsedPracticeCommand(
       ? `${JSON.stringify(statusManifest, null, 2)}\n`
       : formatPracticeChecklist(statusManifest),
   );
+  return CLI_EXIT_CODES.OK;
 }
 
 export async function runPracticeCli(
@@ -267,8 +269,7 @@ export async function runPracticeCli(
     return CLI_EXIT_CODES.OK;
   }
   try {
-    await executeParsedPracticeCommand(parsed, deps);
-    return CLI_EXIT_CODES.OK;
+    return await executeParsedPracticeCommand(parsed, deps);
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : String(err);
     deps.writeStderr(`orca-practice error: ${message}\n`);

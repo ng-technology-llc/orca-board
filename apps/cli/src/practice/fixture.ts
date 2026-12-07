@@ -14,6 +14,7 @@ const PRACTICE_WORKTREE_BRANCH = "feature/discount";
 
 const SYNTHETIC_GIT_NAME = "Practice Bot";
 const SYNTHETIC_GIT_EMAIL = "practice@example.invalid";
+const SYNTHETIC_GIT_DATE = "2026-01-01T00:00:00Z";
 
 interface PracticeFixtureFile {
   readonly relativePath: string;
@@ -126,6 +127,8 @@ async function runGit(cwd: string, args: readonly string[]): Promise<void> {
       PATH: process.env["PATH"] ?? "",
       GIT_CONFIG_NOSYSTEM: "1",
       GIT_CONFIG_GLOBAL: "/dev/null",
+      GIT_AUTHOR_DATE: SYNTHETIC_GIT_DATE,
+      GIT_COMMITTER_DATE: SYNTHETIC_GIT_DATE,
     },
   });
 }

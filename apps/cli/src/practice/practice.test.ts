@@ -98,11 +98,7 @@ describe("practice scenario catalog, fixture content, and launch args", () => {
 
 describe("practice launch args and CLI arg parsing", () => {
   it("builds accurate provider launch args and evaluates terminal expectations", () => {
-    const xdg = {
-      configHome: "/u/.config",
-      dataHome: "/u/.local/share",
-      stateHome: "/u/.local/state",
-    };
+    const iso = buildPracticeIsolationEnv("/tmp/orca-unit-args");
     const claudeLogin = selectPracticeScenarios({
       providers: ["claude_code"],
       scenarioKinds: ["waiting_login"],
@@ -113,11 +109,13 @@ describe("practice launch args and CLI arg parsing", () => {
 
     const argv = buildScenarioLaunchArgv({
       spec: claudeLogin,
-      originalXdg: xdg,
-      orcaHome: "/tmp/p/orca-home",
+      isolation: iso,
+      cwd: "/tmp/orca-unit-args/runs/r1/snack-calc",
+      originalXdgDataHome: "/u/.local/share",
       authStubBaseUrl: "http://127.0.0.1:45678",
     });
     expect(argv).toContain("ANTHROPIC_BASE_URL=http://127.0.0.1:45678");
+    expect(argv).toContain("--safe-mode");
     expect(argv).toContain("claude");
 
     expect(
