@@ -4,6 +4,7 @@ import {
   AnswerRoleQuestionInputSchema,
   AskRoleQuestionInputSchema,
   DeliveryEvidenceSchema,
+  ListRoleReportsOutputSchema,
   MAX_LIAISON_NOTES_PER_PROJECT,
   ProjectDossierSchema,
   SubmitRoleReportInputSchema,
@@ -24,8 +25,7 @@ const VALID_REPORTS = [
     kind: "plan_submitted",
     workGroupId: "m1:wg-109",
     issueNumber: 109,
-    plainSummary: "Add Segment 7 contract.",
-    scenarios: [{ title: "Approve", description: "Freeze scope." }],
+    planSummary: "Add Segment 7 contract.",
     plannedScope: ["packages/contract/src/**"],
     subTasks: [
       {
@@ -44,6 +44,14 @@ const VALID_REPORTS = [
     planRevision: 1,
     verdict: "passed",
     findings: "Plan is complete.",
+  },
+  {
+    kind: "plan_briefing_submitted",
+    workGroupId: "m1:wg-109",
+    issueNumber: 109,
+    planRevision: 1,
+    plainSummary: "Adds Segment 7 work-group, role, and panel review APIs.",
+    scenarios: [{ title: "Approve", description: "Freeze scope and dispatch workers." }],
   },
   {
     kind: "acceptance_tests_staged",
@@ -98,8 +106,6 @@ const VALID_REPORTS = [
     workGroupId: "m1:wg-109",
     issueNumber: 109,
     panelReviewId: "pnl:0194b8c2a1f0",
-    provider: "claude_code",
-    model: "claude-opus-5-5",
     recommendedIssueChanges: ["Clarify scope lock state."],
     findings: "Scope lock state needs explicit queueing.",
   },
@@ -135,19 +141,19 @@ const VALID_REPORTS = [
 ] as const;
 
 describe("Segment 7 role questions and reports positive cases", () => {
-  it("accepts role questions and all 10 structured role report variants", () => {
+  it("accepts role questions and all 11 structured role report variants", () => {
     expect(
       AskRoleQuestionInputSchema.safeParse({
         projectId: PROJECT_ID,
         workGroupId: "m1:wg-109",
         issueNumber: 109,
         summary: "Keep quota slots opaque?",
-        details: "Should quota API omit raw email addresses?",
+        details: "Should quota API omit raw account addresses?",
         options: [
           {
             optionId: "opaque",
             label: "Opaque accountSlot",
-            rationale: "Avoids leaking account emails.",
+            rationale: "Avoids leaking account addresses.",
             recommended: true,
           },
         ],
@@ -169,8 +175,8 @@ describe("Segment 7 role questions and reports positive cases", () => {
   });
 });
 
-describe("Segment 7 report and liaison dossier negative cases", () => {
-  it("rejects inconsistent audit rootCauseScope, tampered test mode, unsafe URLs, and >10 liaison notes", () => {
+describe("Segment 7 report negative cases", () => {
+  it("rejects inconsistent audit rootCauseScope, tampered test mode, unsafe URLs, and duplicate synthesis", () => {
     const baseAudit = {
       kind: "audit_completed",
       workGroupId: "m1:wg-109",
@@ -200,6 +206,21 @@ describe("Segment 7 report and liaison dossier negative cases", () => {
         note: null,
       }).success,
     ).toBe(false);
+    const synPayload = VALID_REPORTS[9];
+    expect(
+      ListRoleReportsOutputSchema.safeParse({
+        workGroupId: "m1:wg-109",
+        reports: [
+          { reportId: "rpt:0194b8c2a1f0", submittedByRole: "panel_synthesizer", submittedByRoleInstanceId: "rol:0194b8c2a1f0", recordedAt: TS, payload: synPayload },
+          { reportId: "rpt:0194b8c2a1f1", submittedByRole: "panel_synthesizer", submittedByRoleInstanceId: "rol:0194b8c2a1f1", recordedAt: TS, payload: synPayload },
+        ],
+      }).success,
+    ).toBe(false);
+  });
+});
+
+describe("Segment 7 liaison dossier negative cases", () => {
+  it("rejects >10 liaison notes and conflicting noteId/replaceNoteId", () => {
     const elevenNotes = [...Array(MAX_LIAISON_NOTES_PER_PROJECT + 1).keys()].map((i) => ({
       noteId: `nte:0194b8c2a1f${String(i)}`,
       projectId: PROJECT_ID,

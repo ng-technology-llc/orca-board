@@ -3,6 +3,7 @@ import {
   AgentIdSchema,
   MachineCodeSchema,
   ProjectIdSchema,
+  RoleInstanceIdSchema,
   WorkGroupIdSchema,
   extractLocalProjectMachineCode,
   isProjectCompatibleWithMachine,
@@ -42,6 +43,7 @@ export const LiaisonRoleIdentitySchema = z
     projectId: ProjectIdSchema,
     workGroupId: z.null(),
     issueNumber: z.null(),
+    roleInstanceId: RoleInstanceIdSchema.optional(),
   })
   .superRefine(checkRoleProjectMachine);
 export type LiaisonRoleIdentity = z.infer<typeof LiaisonRoleIdentitySchema>;
@@ -59,6 +61,7 @@ export const WorkGroupRoleIdentitySchema = z
     projectId: ProjectIdSchema,
     workGroupId: WorkGroupIdSchema,
     issueNumber: z.number().int().min(1),
+    roleInstanceId: RoleInstanceIdSchema.optional(),
   })
   .superRefine((identity, ctx) => {
     checkRoleProjectMachine(identity, ctx);

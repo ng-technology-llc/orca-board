@@ -4,22 +4,117 @@ import {
   ProjectIdSchema,
   WorkGroupIdSchema,
 } from "./identifiers.ts";
+import { HubAlertSchema } from "./segment7-alerts.ts";
 import {
   PositiveRevisionSchema,
   SafeSummaryTextSchema,
   ScopeChangeRequestIdSchema,
   ScopePatternSchema,
 } from "./segment7-identifiers.ts";
+import { RoleInstanceSchema } from "./segment7-roles.ts";
 import {
   FrozenScopeSchema,
-  HubAlertSchema,
   PlanDecisionSchema,
   ScopeChangeDecisionSchema,
   ScopeChangeRequestSchema,
+  SubTaskSummarySchema,
+  WorkGroupPlanSchema,
   WorkGroupStateSchema,
   WorkGroupSummarySchema,
   checkNonEmptyScopeDelta,
+  type FrozenScope,
+  type WorkGroupPlan,
+  type WorkGroupState,
+  type WorkGroupSummary,
 } from "./segment7-workgroups.ts";
+
+const PRE_APPROVAL_STATES: ReadonlySet<WorkGroupState> = new Set([
+  "awaiting_plan",
+  "awaiting_blind_review",
+  "awaiting_plan_briefing",
+  "awaiting_owner_approval",
+]);
+
+const POST_APPROVAL_STATES: ReadonlySet<WorkGroupState> = new Set([
+  "awaiting_scope_lock",
+  "executing",
+  "awaiting_audit",
+  "awaiting_panel_review",
+  "awaiting_divergence_decision",
+  "awaiting_final_report",
+  "completed",
+  "disbanded",
+]);
+
+function checkWorkGroupDetailInvariants(
+  detail: {
+    readonly summary: WorkGroupSummary;
+    readonly plan: WorkGroupPlan | null;
+    readonly frozenScope: FrozenScope | null;
+  },
+  ctx: z.RefinementCtx,
+): void {
+  const { summary, plan, frozenScope } = detail;
+  if (plan !== null && summary.planRevision !== plan.planRevision) {
+    ctx.addIssue({
+      code: "custom",
+      path: ["summary", "planRevision"],
+      message: "summary.planRevision must match plan.planRevision",
+    });
+  }
+  if (frozenScope !== null && summary.scopeRevision !== frozenScope.scopeRevision) {
+    ctx.addIssue({
+      code: "custom",
+      path: ["summary", "scopeRevision"],
+      message: "summary.scopeRevision must match frozenScope.scopeRevision",
+    });
+  }
+  if (summary.track !== "full") {
+    return;
+  }
+  if (PRE_APPROVAL_STATES.has(summary.state) && frozenScope !== null) {
+    ctx.addIssue({
+      code: "custom",
+      path: ["frozenScope"],
+      message: "frozenScope must be null before owner approves the plan",
+    });
+  }
+  if (
+    summary.state === "awaiting_owner_approval" &&
+    (plan === null || plan.ownerBriefing === null)
+  ) {
+    ctx.addIssue({
+      code: "custom",
+      path: ["plan", "ownerBriefing"],
+      message: "awaiting_owner_approval requires liaison ownerBriefing after blind review",
+    });
+  }
+  if (POST_APPROVAL_STATES.has(summary.state) && frozenScope === null) {
+    ctx.addIssue({
+      code: "custom",
+      path: ["frozenScope"],
+      message: "frozenScope is required once a full-track work group passes owner approval",
+    });
+  }
+}
+
+export const WorkGroupDetailSchema = z
+  .strictObject({
+    summary: WorkGroupSummarySchema,
+    plan: WorkGroupPlanSchema.nullable(),
+    frozenScope: FrozenScopeSchema.nullable(),
+    pendingScopeChange: ScopeChangeRequestSchema.nullable(),
+    subTasks: z.array(SubTaskSummarySchema).max(100),
+    roles: z.array(RoleInstanceSchema).max(50),
+    activeAlerts: z.array(HubAlertSchema).max(100),
+    alarmDeadlineAt: IsoTimestampSchema.nullable(),
+    wakeCount: z.number().int().nonnegative(),
+    maxWakeCount: z.number().int().min(1),
+    bypassTurnCount: z.number().int().nonnegative(),
+    maxBypassTurnCount: z.number().int().min(1),
+  })
+  .superRefine(checkWorkGroupDetailInvariants);
+export type WorkGroupDetail = z.infer<typeof WorkGroupDetailSchema>;
 
 export const ListWorkGroupsInputSchema = z.strictObject({
   projectId: ProjectIdSchema.optional(),
@@ -110,11 +205,42 @@ export type DecideScopeChangeInput = z.infer<
   typeof DecideScopeChangeInputSchema
 >;
 
-export const DecideScopeChangeOutputSchema = z.strictObject({
-  workGroupId: WorkGroupIdSchema,
-  request: ScopeChangeRequestSchema,
-  frozenScope: FrozenScopeSchema,
-});
+export const DecideScopeChangeOutputSchema = z
+  .strictObject({
+    workGroupId: WorkGroupIdSchema,
+    request: ScopeChangeRequestSchema,
+    frozenScope: FrozenScopeSchema,
+  })
+  .superRefine((output, ctx) => {
+    if (output.request.status === "pending" || output.request.decidedAt === null) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["request", "status"],
+        message: "decided scope change output must resolve status to approved or rejected with decidedAt",
+      });
+      return;
+    }
+    if (
+      output.request.status === "approved" &&
+      output.frozenScope.scopeRevision <= output.request.baseScopeRevision
+    ) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["frozenScope", "scopeRevision"],
+        message: "approved scope change must increment frozenScope.scopeRevision above baseScopeRevision",
+      });
+    }
+    if (
+      output.request.status === "rejected" &&
+      output.frozenScope.scopeRevision !== output.request.baseScopeRevision
+    ) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["frozenScope", "scopeRevision"],
+        message: "rejected scope change must keep frozenScope.scopeRevision unchanged",
+      });
+    }
+  });
 export type DecideScopeChangeOutput = z.infer<
   typeof DecideScopeChangeOutputSchema
 >;

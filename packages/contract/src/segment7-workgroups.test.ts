@@ -4,6 +4,7 @@ import {
   DecidePlanInputSchema,
   DecidePlanOutputSchema,
   DecideScopeChangeInputSchema,
+  DecideScopeChangeOutputSchema,
   FrozenScopeSchema,
   HubAlertSchema,
   RequestScopeChangeInputSchema,
@@ -33,13 +34,7 @@ const VALID_FROZEN_SCOPE = {
 
 const VALID_PLAN = {
   planRevision: 2,
-  plainSummary: "Add Segment 7 work-group, role, and panel review contract schemas.",
-  scenarios: [
-    {
-      title: "Owner approves plan and freezes scope",
-      description: "Approving revision 2 locks allowedPaths and starts execution.",
-    },
-  ],
+  planSummary: "Add Segment 7 work-group, role, and panel review contract schemas.",
   plannedScope: ["packages/contract/src/**"],
   subTasks: [
     {
@@ -52,6 +47,16 @@ const VALID_PLAN = {
   ],
   blindReviewStatus: "passed" as const,
   blindReviewSummary: "No structural gaps found.",
+  ownerBriefing: {
+    plainSummary: "Adds Segment 7 contracts so hub, roles, and board share one spec.",
+    scenarios: [
+      {
+        title: "Owner approves plan and freezes scope",
+        description: "Approving revision 2 locks allowedPaths and starts execution.",
+      },
+    ],
+    submittedAt: TS,
+  },
   submittedAt: TS,
 };
 
@@ -80,7 +85,9 @@ const VALID_WORK_GROUP_DETAIL = {
     scopeRevision: 1,
     subTaskCounts: { total: 1, merged: 0, active: 1, halted: 0 },
     auditRound: 0,
+    maxAuditRounds: 2,
     reworkCount: 0,
+    maxReworkCount: 2,
     tokenBudget: {
       limitTokens: 2_000_000,
       usedTokens: 120_000,
@@ -104,6 +111,7 @@ const VALID_WORK_GROUP_DETAIL = {
       isBugFix: false,
       prNumber: 120,
       reworkCount: 0,
+      maxReworkCount: 2,
       workerAgentId: "m1:t-worker-1",
       verifierAgentId: null,
       autoMergeFacts: VALID_AUTO_MERGE_FACTS,
@@ -120,14 +128,16 @@ const VALID_WORK_GROUP_DETAIL = {
       workGroupId: "m1:wg-109",
       issueNumber: 109,
       agentId: null,
-      params: { provider: "claude_code" },
+      params: { provider: "claude_code" as const, role: "verifier" as const },
       createdAt: TS,
       resolvedAt: null,
     },
   ],
   alarmDeadlineAt: "2026-12-07T10:00:00Z",
   wakeCount: 3,
+  maxWakeCount: 30,
   bypassTurnCount: 0,
+  maxBypassTurnCount: 5,
 };
 
 describe("Segment 7 work-group positive cases", () => {
@@ -165,6 +175,23 @@ describe("Segment 7 work-group positive cases", () => {
       }).success,
     ).toBe(true);
     expect(
+      DecideScopeChangeOutputSchema.safeParse({
+        workGroupId: "m1:wg-109",
+        request: {
+          requestId: "scr:0194b8c2a1f0",
+          baseScopeRevision: 1,
+          requestedBy: "planner",
+          addedPaths: ["packages/i18n/**"],
+          removedPaths: [],
+          rationale: "Add error i18n keys.",
+          status: "approved",
+          requestedAt: TS,
+          decidedAt: TS,
+        },
+        frozenScope: { ...VALID_FROZEN_SCOPE, scopeRevision: 2 },
+      }).success,
+    ).toBe(true);
+    expect(
       SanitizedRepoRelativePathSchema.safeParse("packages/contract/src/index.ts").success,
     ).toBe(true);
   });
@@ -192,7 +219,7 @@ describe("Segment 7 work-group negative path cases", () => {
 });
 
 describe("Segment 7 work-group negative freeze and scope-delta cases", () => {
-  it("rejects inconsistent plan-freeze outputs and empty scope deltas", () => {
+  it("rejects inconsistent plan-freeze outputs, empty scope deltas, and invalid detail states", () => {
     const invalidDecideApprove = {
       workGroupId: "m1:wg-109",
       state: "executing",
@@ -224,22 +251,36 @@ describe("Segment 7 work-group negative freeze and scope-delta cases", () => {
       ScopeChangeRequestSchema.safeParse({
         ...badScopeDelta,
         requestId: "scr:0194b8c2a1f0",
-        requestedByRole: "planner",
+        requestedBy: "planner",
         status: "pending",
         requestedAt: TS,
         decidedAt: null,
       }).success,
     ).toBe(false);
     expect(FrozenScopeSchema.safeParse({ ...VALID_FROZEN_SCOPE, approvedByOwner: false }).success).toBe(false);
+    expect(
+      WorkGroupDetailSchema.safeParse({
+        ...VALID_WORK_GROUP_DETAIL,
+        summary: { ...VALID_WORK_GROUP_DETAIL.summary, state: "awaiting_owner_approval", scopeRevision: null },
+        plan: { ...VALID_PLAN, ownerBriefing: null },
+        frozenScope: null,
+      }).success,
+    ).toBe(false);
+    expect(
+      WorkGroupDetailSchema.safeParse({
+        ...VALID_WORK_GROUP_DETAIL,
+        frozenScope: null,
+      }).success,
+    ).toBe(false);
   });
 });
 
 describe("Segment 7 work-group negative plan text, SHA, and alert cases", () => {
-  it("rejects unscrubbed home paths in plan summary, malformed SHAs, and invalid alert IDs", () => {
+  it("rejects unscrubbed home paths in plan summary, malformed SHAs, and invalid alerts", () => {
     expect(
       WorkGroupPlanSchema.safeParse({
         ...VALID_PLAN,
-        plainSummary: "Read /home/alice/.config/orca-board/config.toml",
+        planSummary: "Read /home/alice/.config/orca-board/config.toml",
       }).success,
     ).toBe(false);
     expect(
@@ -254,7 +295,12 @@ describe("Segment 7 work-group negative plan text, SHA, and alert cases", () => 
         workGroupId: "m1:wg-109",
         issueNumber: 109,
         agentId: null,
-        params: {},
+        params: {
+          provider: "agy",
+          expectedModel: "gemini-4-neon",
+          actualModel: "gemini-lite",
+          blacklistedAccountSlot: 13,
+        },
         createdAt: TS,
         resolvedAt: null,
       }).success,

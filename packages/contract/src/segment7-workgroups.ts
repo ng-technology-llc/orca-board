@@ -5,10 +5,8 @@ import {
   ProjectIdSchema,
   WorkGroupIdSchema,
 } from "./identifiers.ts";
-import { ErrorParamsSchema } from "./errors.ts";
 import {
   GitCommitShaSchema,
-  HubAlertIdSchema,
   IssueNumberSchema,
   PositiveRevisionSchema,
   SafeBodyTextSchema,
@@ -18,8 +16,6 @@ import {
   ScopePatternSchema,
 } from "./segment7-identifiers.ts";
 import { PanelReviewSummarySchema } from "./segment7-panel.ts";
-import { RoleInstanceSchema } from "./segment7-roles.ts";
-import { RoleKindSchema } from "./vocabulary.ts";
 
 export const WORK_GROUP_TRACKS = ["full", "fast_track"] as const;
 export const WorkGroupTrackSchema = z.enum(WORK_GROUP_TRACKS);
@@ -28,6 +24,7 @@ export type WorkGroupTrack = z.infer<typeof WorkGroupTrackSchema>;
 export const WORK_GROUP_STATES = [
   "awaiting_plan",
   "awaiting_blind_review",
+  "awaiting_plan_briefing",
   "awaiting_owner_approval",
   "awaiting_scope_lock",
   "executing",
@@ -66,6 +63,10 @@ export const SCOPE_CHANGE_DECISIONS = ["approve", "reject"] as const;
 export const ScopeChangeDecisionSchema = z.enum(SCOPE_CHANGE_DECISIONS);
 export type ScopeChangeDecision = z.infer<typeof ScopeChangeDecisionSchema>;
 
+export const SCOPE_CHANGE_REQUESTERS = ["owner", "planner"] as const;
+export const ScopeChangeRequesterSchema = z.enum(SCOPE_CHANGE_REQUESTERS);
+export type ScopeChangeRequester = z.infer<typeof ScopeChangeRequesterSchema>;
+
 export const BLIND_REVIEW_STATUSES = [
   "pending",
   "passed",
@@ -74,38 +75,6 @@ export const BLIND_REVIEW_STATUSES = [
 ] as const;
 export const BlindReviewStatusSchema = z.enum(BLIND_REVIEW_STATUSES);
 export type BlindReviewStatus = z.infer<typeof BlindReviewStatusSchema>;
-
-export const HUB_ALERT_KINDS = [
-  "circuit_breaker_tripped",
-  "model_verification_mismatch",
-  "single_provider_fallback",
-  "ai_account_unisolated",
-  "capability_missing",
-  "quota_exhausted",
-  "panel_divergence_pending",
-  "bypass_turns_detected",
-  "audit_deviation",
-] as const;
-export const HubAlertKindSchema = z.enum(HUB_ALERT_KINDS);
-export type HubAlertKind = z.infer<typeof HubAlertKindSchema>;
-
-export const HUB_ALERT_SEVERITIES = ["warning", "critical"] as const;
-export const HubAlertSeveritySchema = z.enum(HUB_ALERT_SEVERITIES);
-export type HubAlertSeverity = z.infer<typeof HubAlertSeveritySchema>;
-
-export const HubAlertSchema = z.strictObject({
-  alertId: HubAlertIdSchema,
-  kind: HubAlertKindSchema,
-  severity: HubAlertSeveritySchema,
-  projectId: ProjectIdSchema,
-  workGroupId: WorkGroupIdSchema.nullable(),
-  issueNumber: IssueNumberSchema.nullable(),
-  agentId: AgentIdSchema.nullable(),
-  params: ErrorParamsSchema,
-  createdAt: IsoTimestampSchema,
-  resolvedAt: IsoTimestampSchema.nullable(),
-});
-export type HubAlert = z.infer<typeof HubAlertSchema>;
 
 export const PlanScenarioSchema = z.strictObject({
   title: SafeShortTextSchema,
@@ -122,14 +91,25 @@ export const PlanSubTaskSpecSchema = z.strictObject({
 });
 export type PlanSubTaskSpec = z.infer<typeof PlanSubTaskSpecSchema>;
 
-export const WorkGroupPlanSchema = z.strictObject({
-  planRevision: PositiveRevisionSchema,
+/**
+ * Plain-language summary and concrete scenarios authored by the project's
+ * liaison after blind review passes so the owner can approve (ADR 0009 Step 3).
+ */
+export const PlanOwnerBriefingSchema = z.strictObject({
   plainSummary: SafeBodyTextSchema,
   scenarios: z.array(PlanScenarioSchema).min(1).max(20),
+  submittedAt: IsoTimestampSchema,
+});
+export type PlanOwnerBriefing = z.infer<typeof PlanOwnerBriefingSchema>;
+
+export const WorkGroupPlanSchema = z.strictObject({
+  planRevision: PositiveRevisionSchema,
+  planSummary: SafeBodyTextSchema,
   plannedScope: z.array(ScopePatternSchema).min(1).max(200),
   subTasks: z.array(PlanSubTaskSpecSchema).min(1).max(100),
   blindReviewStatus: BlindReviewStatusSchema,
   blindReviewSummary: SafeBodyTextSchema.nullable(),
+  ownerBriefing: PlanOwnerBriefingSchema.nullable(),
   submittedAt: IsoTimestampSchema,
 });
 export type WorkGroupPlan = z.infer<typeof WorkGroupPlanSchema>;
@@ -165,7 +145,7 @@ export const ScopeChangeRequestSchema = z
   .strictObject({
     requestId: ScopeChangeRequestIdSchema,
     baseScopeRevision: PositiveRevisionSchema,
-    requestedByRole: RoleKindSchema,
+    requestedBy: ScopeChangeRequesterSchema,
     addedPaths: z.array(ScopePatternSchema).max(100),
     removedPaths: z.array(ScopePatternSchema).max(100),
     rationale: SafeSummaryTextSchema,
@@ -173,7 +153,23 @@ export const ScopeChangeRequestSchema = z
     requestedAt: IsoTimestampSchema,
     decidedAt: IsoTimestampSchema.nullable(),
   })
-  .superRefine(checkNonEmptyScopeDelta);
+  .superRefine((req, ctx) => {
+    checkNonEmptyScopeDelta(req, ctx);
+    if (req.status === "pending" && req.decidedAt !== null) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["decidedAt"],
+        message: "pending scope change request must have decidedAt=null",
+      });
+    }
+    if (req.status !== "pending" && req.decidedAt === null) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["decidedAt"],
+        message: "decided scope change request must record decidedAt",
+      });
+    }
+  });
 export type ScopeChangeRequest = z.infer<typeof ScopeChangeRequestSchema>;
 
 export const AutoMergeFactsSchema = z.strictObject({
@@ -197,6 +193,7 @@ export const SubTaskSummarySchema = z.strictObject({
   isBugFix: z.boolean(),
   prNumber: z.number().int().min(1).nullable(),
   reworkCount: z.number().int().nonnegative(),
+  maxReworkCount: z.number().int().min(1),
   workerAgentId: AgentIdSchema.nullable(),
   verifierAgentId: AgentIdSchema.nullable(),
   autoMergeFacts: AutoMergeFactsSchema,
@@ -213,41 +210,46 @@ export const TokenBudgetSummarySchema = z.strictObject({
 });
 export type TokenBudgetSummary = z.infer<typeof TokenBudgetSummarySchema>;
 
-export const WorkGroupSummarySchema = z.strictObject({
-  workGroupId: WorkGroupIdSchema,
-  projectId: ProjectIdSchema,
-  issueNumber: IssueNumberSchema,
-  title: SafeShortTextSchema,
-  track: WorkGroupTrackSchema,
-  escalatedFromFastTrack: z.boolean(),
-  state: WorkGroupStateSchema,
-  planRevision: PositiveRevisionSchema.nullable(),
-  scopeRevision: PositiveRevisionSchema.nullable(),
-  subTaskCounts: z.strictObject({
-    total: z.number().int().nonnegative(),
-    merged: z.number().int().nonnegative(),
-    active: z.number().int().nonnegative(),
-    halted: z.number().int().nonnegative(),
-  }),
-  auditRound: z.number().int().nonnegative(),
-  reworkCount: z.number().int().nonnegative(),
-  tokenBudget: TokenBudgetSummarySchema,
-  panelReview: PanelReviewSummarySchema.nullable(),
-  hasPendingOwnerAction: z.boolean(),
-  updatedAt: IsoTimestampSchema,
-});
+export const WorkGroupSummarySchema = z
+  .strictObject({
+    workGroupId: WorkGroupIdSchema,
+    projectId: ProjectIdSchema,
+    issueNumber: IssueNumberSchema,
+    title: SafeShortTextSchema,
+    track: WorkGroupTrackSchema,
+    escalatedFromFastTrack: z.boolean(),
+    state: WorkGroupStateSchema,
+    planRevision: PositiveRevisionSchema.nullable(),
+    scopeRevision: PositiveRevisionSchema.nullable(),
+    subTaskCounts: z.strictObject({
+      total: z.number().int().nonnegative(),
+      merged: z.number().int().nonnegative(),
+      active: z.number().int().nonnegative(),
+      halted: z.number().int().nonnegative(),
+    }),
+    auditRound: z.number().int().nonnegative(),
+    maxAuditRounds: z.number().int().min(1),
+    reworkCount: z.number().int().nonnegative(),
+    maxReworkCount: z.number().int().min(1),
+    tokenBudget: TokenBudgetSummarySchema,
+    panelReview: PanelReviewSummarySchema.nullable(),
+    hasPendingOwnerAction: z.boolean(),
+    updatedAt: IsoTimestampSchema,
+  })
+  .superRefine((summary, ctx) => {
+    if (summary.panelReview !== null && summary.track === "fast_track") {
+      ctx.addIssue({
+        code: "custom",
+        path: ["panelReview"],
+        message: "fast_track work groups do not run audit or panel review",
+      });
+    }
+    if (summary.panelReview !== null && summary.auditRound < 2) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["panelReview"],
+        message: "panelReview may only exist after auditRound >= 2",
+      });
+    }
+  });
 export type WorkGroupSummary = z.infer<typeof WorkGroupSummarySchema>;
-
-export const WorkGroupDetailSchema = z.strictObject({
-  summary: WorkGroupSummarySchema,
-  plan: WorkGroupPlanSchema.nullable(),
-  frozenScope: FrozenScopeSchema.nullable(),
-  pendingScopeChange: ScopeChangeRequestSchema.nullable(),
-  subTasks: z.array(SubTaskSummarySchema).max(100),
-  roles: z.array(RoleInstanceSchema).max(50),
-  activeAlerts: z.array(HubAlertSchema).max(100),
-  alarmDeadlineAt: IsoTimestampSchema.nullable(),
-  wakeCount: z.number().int().nonnegative(),
-  bypassTurnCount: z.number().int().nonnegative(),
-});
-export type WorkGroupDetail = z.infer<typeof WorkGroupDetailSchema>;

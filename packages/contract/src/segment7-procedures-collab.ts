@@ -1,10 +1,13 @@
 import { z } from "zod";
 import { defineProcedure } from "./procedure.ts";
 import {
+  PANEL_REVIEW_GET_ALLOWED_ROLES,
   QUESTION_ASK_ALLOWED_ROLES,
-  SEGMENT7_BOUND_PROJECT_READ_ACCESS,
+  ROLE_REPORTS_LIST_ALLOWED_ROLES,
   SEGMENT7_BOUND_PROJECT_READ_SCOPE,
   SEGMENT7_OWNER_ONLY_ACCESS,
+  SEGMENT7_WORK_GROUP_READ_ACCESS,
+  SEGMENT7_WORK_GROUP_READ_SCOPE,
 } from "./segment7-access.ts";
 import {
   AnswerRoleQuestionInputSchema,
@@ -23,10 +26,13 @@ import {
   LIAISON_NOTES_LIMIT_REACHED_ERROR,
   LIAISON_NOTE_NOT_FOUND_ERROR,
   PANEL_DIVERGENCE_NOT_FOUND_ERROR,
+  PANEL_REVIEW_ALREADY_TRIGGERED_ERROR,
   PANEL_REVIEW_NOT_FOUND_ERROR,
+  REPORT_ALREADY_SEALED_ERROR,
   ROLE_QUESTION_ALREADY_ANSWERED_ERROR,
   ROLE_QUESTION_NOT_FOUND_ERROR,
   ROLE_REPORT_FORBIDDEN_FOR_ROLE_ERROR,
+  SCOPE_FROZEN_ERROR,
   WORK_GROUP_NOT_FOUND_ERROR,
 } from "./segment7-errors.ts";
 import {
@@ -53,10 +59,33 @@ const LIAISON_OR_OWNER_ACCESS = {
   allowedRoles: ["liaison"],
 } as const;
 
-export const DecidePanelDivergencesOutputSchema = z.strictObject({
-  panelReview: PanelReviewSchema,
-  resultingWorkGroupState: WorkGroupStateSchema,
-});
+export const DecidePanelDivergencesOutputSchema = z
+  .strictObject({
+    panelReview: PanelReviewSchema,
+    resultingWorkGroupState: WorkGroupStateSchema,
+  })
+  .superRefine((output, ctx) => {
+    if (
+      output.panelReview.status !== "resolved" ||
+      output.panelReview.resolvedAt === null
+    ) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["panelReview", "status"],
+        message: "decided panel review output must have status=resolved and non-null resolvedAt",
+      });
+    }
+    for (let i = 0; i < output.panelReview.divergences.length; i += 1) {
+      const div = output.panelReview.divergences[i];
+      if (div !== undefined && div.resolution === null) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["panelReview", "divergences", i, "resolution"],
+          message: "every panel divergence must carry a resolution after owner decision",
+        });
+      }
+    }
+  });
 export type DecidePanelDivergencesOutput = z.infer<
   typeof DecidePanelDivergencesOutputSchema
 >;
@@ -66,10 +95,10 @@ export const listRoleQuestionsProcedure = defineProcedure({
   path: "/role-questions",
   summary: "List questions raised by roles for the owner",
   description:
-    "Returns pending and answered role questions bound to (projectId, workGroupId, issueNumber, askedByRole) rather than transient AI processes so restarted roles still receive answers (ADR 0010 & ADR 0020). Access scope: owner sees all; role sees only its bound projectId.",
+    "Returns pending and answered role questions bound to (projectId, workGroupId, issueNumber, askedByRole) rather than transient AI processes so restarted roles still receive answers (ADR 0010 & ADR 0020). Access scope: owner sees all; liaison sees its bound project; work-group roles see ONLY their bound workGroupId.",
   tags: ["role-questions"],
-  access: SEGMENT7_BOUND_PROJECT_READ_ACCESS,
-  scope: SEGMENT7_BOUND_PROJECT_READ_SCOPE,
+  access: SEGMENT7_WORK_GROUP_READ_ACCESS,
+  scope: SEGMENT7_WORK_GROUP_READ_SCOPE,
   cli: { exposeToAiCli: true },
 })
   .input(ListRoleQuestionsInputSchema)
@@ -80,14 +109,14 @@ export const askRoleQuestionProcedure = defineProcedure({
   path: "/role-questions",
   summary: "Raise a structured question for the owner via orca CLI",
   description:
-    "Role-only CLI endpoint used instead of provider-specific ask tools so Claude Code and agy behave identically (ADR 0020). Restricted to liaison, planner, auditor, and diagnostician roles within their bound project/work group; workers must ask planner or liaison through issue comments.",
+    "Role-only CLI endpoint used instead of provider-specific ask tools so Claude Code and agy behave identically (ADR 0020). Restricted to liaison (bound project) and planner, auditor, diagnostician strictly within their bound workGroupId and issueNumber (preventing cross-group question injection).",
   tags: ["role-questions"],
   access: {
     auth: "bearer",
     allowedIdentities: ["role"],
     allowedRoles: [...QUESTION_ASK_ALLOWED_ROLES],
   },
-  scope: { role: "bound_project" },
+  scope: { role: "bound_work_group" },
   cli: { exposeToAiCli: true },
 })
   .errors(WORK_GROUP_NOT_FOUND_ERROR)
@@ -116,10 +145,14 @@ export const listRoleReportsProcedure = defineProcedure({
   path: "/work-groups/{workGroupId}/reports",
   summary: "List structured reports submitted for a work group",
   description:
-    "Returns structured reports submitted by roles for a work group (plan submissions, blind reviews, staged acceptance test manifests, worker completions, verification verdicts, audit findings, diagnoses, panel opinions, syntheses, and final deliveries). Access scope: owner sees all; role sees only its bound projectId.",
+    "Returns structured reports submitted by roles for a work group. Strictly excludes verifier (ADR 0009: judge from issue and evidence without prior debate bias), panel_reviewer (ADR 0020: independent panel opinions hidden from peers), and worker. Scoped to bound_work_group (liaison sees its bound project).",
   tags: ["role-reports"],
-  access: SEGMENT7_BOUND_PROJECT_READ_ACCESS,
-  scope: SEGMENT7_BOUND_PROJECT_READ_SCOPE,
+  access: {
+    auth: "bearer",
+    allowedIdentities: ["owner", "role"],
+    allowedRoles: [...ROLE_REPORTS_LIST_ALLOWED_ROLES],
+  },
+  scope: SEGMENT7_WORK_GROUP_READ_SCOPE,
   cli: { exposeToAiCli: true },
 })
   .errors(WORK_GROUP_NOT_FOUND_ERROR)
@@ -131,20 +164,23 @@ export const submitRoleReportProcedure = defineProcedure({
   path: "/role-reports",
   summary: "Submit a structured role report via orca CLI",
   description:
-    "Role-only CLI endpoint for submitting structured milestone reports (plan, blind review, verifier pre-written test manifest, worker completion, verification, audit with rootCauseScope, diagnosis, panel review, panel synthesis, and final delivery). Backend enforces REPORT_KIND_ALLOWED_ROLES and work-group/project binding; mismatched roles receive 403 ROLE_REPORT_FORBIDDEN_FOR_ROLE.",
+    "Role-only CLI endpoint for 11 structured milestone reports bound strictly by bound_issue (work-group roles must match projectId, workGroupId, and issueNumber; liaison matches projectId). Enforces REPORT_KIND_ALLOWED_ROLES (403 ROLE_REPORT_FORBIDDEN_FOR_ROLE), blocks plan_submitted after scope freeze (409 SCOPE_FROZEN), blocks overwriting sealed manifests/panel opinions (409 REPORT_ALREADY_SEALED), enforces max-once panel review (409 PANEL_REVIEW_ALREADY_TRIGGERED), and derives panel member provider/model solely from the authenticated roleInstanceId.",
   tags: ["role-reports"],
   access: {
     auth: "bearer",
     allowedIdentities: ["role"],
     allowedRoles: [...ROLE_KINDS],
   },
-  scope: { role: "bound_work_group" },
+  scope: { role: "bound_issue" },
   cli: { exposeToAiCli: true },
 })
   .errors({
     ...WORK_GROUP_NOT_FOUND_ERROR,
     ...INVALID_WORK_GROUP_STATE_ERROR,
     ...ROLE_REPORT_FORBIDDEN_FOR_ROLE_ERROR,
+    ...SCOPE_FROZEN_ERROR,
+    ...REPORT_ALREADY_SEALED_ERROR,
+    ...PANEL_REVIEW_ALREADY_TRIGGERED_ERROR,
   })
   .input(SubmitRoleReportInputSchema)
   .output(SubmitRoleReportOutputSchema);
@@ -201,7 +237,7 @@ export const listQuotaProcedure = defineProcedure({
   path: "/quota",
   summary: "Query normalized account-pool quota status across AI providers",
   description:
-    "Owner-only endpoint returning normalized quota pool windows, active slot, limit notices, and fallback-blacklisted slots gathered via configured external quota commands (cswap / agy-swap) without exposing raw account emails or local paths (ADR 0020 & decisions #54). Role credentials are strictly forbidden.",
+    "Owner-only endpoint returning normalized quota pool windows, active slot, enumerated limit reason codes, enumerated probe error codes, and fallback-blacklisted slots without exposing raw CLI stderr, account emails, tokens, or local paths (ADR 0012, ADR 0018, ADR 0020). Role credentials are strictly forbidden.",
   tags: ["quota"],
   access: SEGMENT7_OWNER_ONLY_ACCESS,
   cli: { exposeToAiCli: false },
@@ -214,10 +250,14 @@ export const getPanelReviewProcedure = defineProcedure({
   path: "/work-groups/{workGroupId}/panel-review",
   summary: "Read multi-model panel review consensus and divergences",
   description:
-    "Returns the multi-model panel review triggered at most once when a 2nd audit fails with root cause on the plan or issue, including independent flagship opinions, consensus issue updates, and unresolved divergences for the owner (ADR 0020 & decisions #54). Access scope: owner sees all; role sees only its bound projectId.",
+    "Returns the multi-model panel review triggered at most once when a 2nd audit fails with root cause on the plan or issue. Strictly excludes panel_reviewer (independent reviews must remain mutually hidden), worker, verifier, and plan_reviewer; scoped to bound_work_group (liaison sees its bound project).",
   tags: ["panel-reviews"],
-  access: SEGMENT7_BOUND_PROJECT_READ_ACCESS,
-  scope: SEGMENT7_BOUND_PROJECT_READ_SCOPE,
+  access: {
+    auth: "bearer",
+    allowedIdentities: ["owner", "role"],
+    allowedRoles: [...PANEL_REVIEW_GET_ALLOWED_ROLES],
+  },
+  scope: SEGMENT7_WORK_GROUP_READ_SCOPE,
   cli: { exposeToAiCli: true },
 })
   .errors(WORK_GROUP_NOT_FOUND_ERROR)
@@ -229,7 +269,7 @@ export const decidePanelDivergencesProcedure = defineProcedure({
   path: "/work-groups/{workGroupId}/panel-review/{panelReviewId}/decisions",
   summary: "Record owner decisions on multi-model panel review divergences",
   description:
-    "Owner-only endpoint to decide each unresolved divergence surfaced by the multi-model panel synthesizer so the work group can update the issue and resume (ADR 0020 & decisions #54). Role credentials are strictly forbidden.",
+    "Owner-only endpoint to decide every unresolved divergence surfaced by the multi-model panel synthesizer so the work group resolves the panel review, updates the issue, and resumes (ADR 0020 & decisions #54). Role credentials are strictly forbidden.",
   tags: ["panel-reviews"],
   access: SEGMENT7_OWNER_ONLY_ACCESS,
   cli: { exposeToAiCli: false },

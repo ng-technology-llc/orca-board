@@ -9,14 +9,18 @@ import {
   ALL_SEGMENT7_EVENT_KINDS,
   AUDIT_ROOT_CAUSE_SCOPES,
   BLIND_REVIEW_STATUSES,
+  CIRCUIT_BREAKER_REASONS,
   HUB_ALERT_KINDS,
   HUB_ALERT_SEVERITIES,
+  HUB_TRIGGER_EVENTS,
   MACHINE_ACCOUNT_KINDS,
   MODEL_VERIFICATION_STATUSES,
   PANEL_MEMBER_STATUSES,
   PANEL_REVIEW_STATUSES,
   PLAN_DECISIONS,
+  POOL_LIMIT_REASONS,
   QUOTA_POOL_KINDS,
+  QUOTA_PROBE_ERROR_CODES,
   QUOTA_PROVIDERS,
   QUOTA_WINDOW_KINDS,
   REPORT_KIND_ALLOWED_ROLES,
@@ -29,14 +33,19 @@ import {
   ROLE_REPORT_KINDS,
   ROLE_STOP_REASONS,
   SCOPE_CHANGE_DECISIONS,
+  SCOPE_CHANGE_REQUESTERS,
   SEGMENT7_COMMON_SCHEMAS,
   SEGMENT7_CONTRACT_VERSION,
   SUB_TASK_STATES,
+  WAKE_RULE_COALESCE_KEYS,
   WORK_GROUP_STATES,
   WORK_GROUP_TRACKS,
   canIdentityAccessWorkGroupResource,
   canIdentityCallProcedureAccess,
   canIdentityTouchMachineAccount,
+  canRoleIdentityAskQuestion,
+  canRoleIdentitySubmitReport,
+  canRoleReadReportKind,
   canRoleSubmitReportKind,
   computeContractVersion,
   contract,
@@ -178,64 +187,38 @@ describe("Segment 7 owner-only and machine isolation guards", () => {
   });
 });
 
-describe("Segment 7 role-specific endpoints and work-group scoping", () => {
-  it("enforces role-specific endpoints, report-kind whitelist, and project/work-group scoping", () => {
+describe("Segment 7 role-specific endpoints, report scoping, and isolation", () => {
+  it("enforces bound_issue report submission, question scoping, and report-read isolation", () => {
     const worker = makeRoleIdentity("worker");
     const planner = makeRoleIdentity("planner");
     const liaison = makeRoleIdentity("liaison");
+    const verifier = makeRoleIdentity("verifier");
+    const panelReviewer = makeRoleIdentity("panel_reviewer");
     const otherProjectWorker = makeRoleIdentity("worker", PROJECT_B);
+    const sameIssue = { projectId: PROJECT_A, workGroupId: "m1:wg-109", issueNumber: 109 };
+    const otherIssue = { projectId: PROJECT_A, workGroupId: "m1:wg-109", issueNumber: 110 };
 
-    const askAccess = segment7Contract.roleQuestions.ask["~orpc"].meta.access;
-    expect(askAccess !== undefined && canIdentityCallProcedureAccess(liaison, askAccess)).toBe(true);
-    expect(askAccess !== undefined && canIdentityCallProcedureAccess(planner, askAccess)).toBe(true);
-    expect(askAccess !== undefined && canIdentityCallProcedureAccess(worker, askAccess)).toBe(false);
-
-    const noteAccess = segment7Contract.liaison.upsertNote["~orpc"].meta.access;
-    expect(noteAccess !== undefined && canIdentityCallProcedureAccess(liaison, noteAccess)).toBe(true);
-    expect(noteAccess !== undefined && canIdentityCallProcedureAccess(worker, noteAccess)).toBe(false);
-    expect(noteAccess !== undefined && canIdentityCallProcedureAccess(planner, noteAccess)).toBe(false);
-
-    const scopeReqAccess = segment7Contract.workGroups.requestScopeChange["~orpc"].meta.access;
-    expect(scopeReqAccess !== undefined && canIdentityCallProcedureAccess(planner, scopeReqAccess)).toBe(true);
-    expect(scopeReqAccess !== undefined && canIdentityCallProcedureAccess(worker, scopeReqAccess)).toBe(false);
-
+    expect(canRoleReadReportKind("panel_reviewer", "panel_review_submitted")).toBe(false);
+    expect(canRoleReadReportKind("verifier", "worker_completed")).toBe(false);
+    expect(canRoleReadReportKind("panel_synthesizer", "panel_review_submitted")).toBe(true);
+    expect(canRoleIdentitySubmitReport(worker, "worker_completed", sameIssue)).toBe(true);
+    expect(canRoleIdentitySubmitReport(worker, "worker_completed", otherIssue)).toBe(false);
+    expect(canRoleIdentitySubmitReport(verifier, "acceptance_tests_staged", otherIssue)).toBe(false);
+    expect(
+      canRoleIdentityAskQuestion(planner, { projectId: PROJECT_A, workGroupId: "m1:wg-999", issueNumber: 109 }),
+    ).toBe(false);
+    expect(
+      canRoleIdentityAskQuestion(liaison, { projectId: PROJECT_A, workGroupId: null, issueNumber: null }),
+    ).toBe(true);
+    expect(canIdentityAccessWorkGroupResource(otherProjectWorker, sameIssue, "bound_project")).toBe(false);
     for (const kind of ROLE_REPORT_KINDS) {
       const allowed: readonly RoleKind[] = REPORT_KIND_ALLOWED_ROLES[kind];
       for (const role of ROLE_KINDS) {
         expect(canRoleSubmitReportKind(role, kind)).toBe(allowed.includes(role));
       }
     }
-    expect(canRoleSubmitReportKind("worker", "verification_completed")).toBe(false);
-    expect(canRoleSubmitReportKind("worker", "audit_completed")).toBe(false);
-
-    expect(
-      canIdentityAccessWorkGroupResource(
-        worker,
-        { projectId: PROJECT_A, workGroupId: "m1:wg-109", issueNumber: 109 },
-        "bound_issue",
-      ),
-    ).toBe(true);
-    expect(
-      canIdentityAccessWorkGroupResource(
-        worker,
-        { projectId: PROJECT_A, workGroupId: "m1:wg-999", issueNumber: 109 },
-        "bound_work_group",
-      ),
-    ).toBe(false);
-    expect(
-      canIdentityAccessWorkGroupResource(
-        otherProjectWorker,
-        { projectId: PROJECT_A, workGroupId: "m1:wg-109", issueNumber: 109 },
-        "bound_project",
-      ),
-    ).toBe(false);
-    expect(
-      canIdentityAccessWorkGroupResource(
-        liaison,
-        { projectId: PROJECT_A, workGroupId: "m1:wg-999", issueNumber: 999 },
-        "bound_work_group",
-      ),
-    ).toBe(true);
+    const panelAccess = segment7Contract.panelReviews.get["~orpc"].meta.access;
+    expect(panelAccess !== undefined && canIdentityCallProcedureAccess(panelReviewer, panelAccess)).toBe(false);
   });
 });
 
@@ -261,6 +244,12 @@ describe("Segment 7 GLOSSARY.md alignment", () => {
       ...BLIND_REVIEW_STATUSES,
       ...HUB_ALERT_KINDS,
       ...HUB_ALERT_SEVERITIES,
+      ...CIRCUIT_BREAKER_REASONS,
+      ...HUB_TRIGGER_EVENTS,
+      ...WAKE_RULE_COALESCE_KEYS,
+      ...SCOPE_CHANGE_REQUESTERS,
+      ...POOL_LIMIT_REASONS,
+      ...QUOTA_PROBE_ERROR_CODES,
       ...ROLE_ISOLATION_MODES,
       ...MACHINE_ACCOUNT_KINDS,
       ...MODEL_VERIFICATION_STATUSES,

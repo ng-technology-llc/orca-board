@@ -37,6 +37,7 @@ const BASE_ROLE_INSTANCE = {
   wakeCount: 1,
   maxWakeCount: 20,
   bypassTurnCount: 0,
+  maxBypassTurnCount: 5,
   startedAt: TS,
   stoppedAt: null,
 };

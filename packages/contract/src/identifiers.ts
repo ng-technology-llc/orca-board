@@ -18,6 +18,7 @@ const LOCAL_PROJECT_ID_PATTERN =
 const ONE_TIME_CODE_PATTERN = /^[A-Za-z0-9_-]+$/u;
 const BEARER_TOKEN_PATTERN = /^[A-Za-z0-9._~+/-]+$/u;
 const DEVICE_ID_PATTERN = /^dev:[A-Za-z0-9][A-Za-z0-9_-]{7,63}$/u;
+const ROLE_INSTANCE_ID_PATTERN = /^rol:[A-Za-z0-9][A-Za-z0-9_-]{7,63}$/u;
 const DEVICE_NAME_PATTERN =
   /^[^\s\p{Cc}\p{Cf}\p{Zl}\p{Zp}](?:[^\r\n\t\p{Cc}\p{Cf}\p{Zl}\p{Zp}]*[^\s\p{Cc}\p{Cf}\p{Zl}\p{Zp}])?$/u;
 const PAIRING_SHORT_CODE_PATTERN = /^[0-9A-HJKMNP-TV-Z]{8}$/u;
@@ -174,6 +175,20 @@ export const DeviceIdSchema = z
     "deviceId must be an opaque dev:<id> identifier (8..64 URL-safe characters after dev:)",
   );
 export type DeviceId = z.infer<typeof DeviceIdSchema>;
+
+/**
+ * Opaque identifier for a single spawned role instance (e.g. `rol:0194b8c2a1f0`).
+ * Used to bind credentials uniquely across concurrent instances of the same role.
+ */
+export const RoleInstanceIdSchema = z
+  .string()
+  .min(12)
+  .max(68)
+  .regex(
+    ROLE_INSTANCE_ID_PATTERN,
+    "roleInstanceId must be an opaque rol:<id> identifier without host paths or control characters",
+  );
+export type RoleInstanceId = z.infer<typeof RoleInstanceIdSchema>;
 
 export const DeviceNameSchema = z
   .string()

@@ -13,11 +13,14 @@ export const SEGMENT7_ERROR_CODES = [
   "ROLE_QUESTION_NOT_FOUND",
   "ROLE_QUESTION_ALREADY_ANSWERED",
   "ROLE_REPORT_FORBIDDEN_FOR_ROLE",
+  "REPORT_ALREADY_SEALED",
   "LIAISON_NOTES_LIMIT_REACHED",
   "LIAISON_NOTE_NOT_FOUND",
   "PANEL_REVIEW_NOT_FOUND",
+  "PANEL_REVIEW_ALREADY_TRIGGERED",
   "PANEL_DIVERGENCE_NOT_FOUND",
   "OWNER_MACHINE_FORBIDDEN_FOR_ROLE",
+  "OWNER_ACCOUNT_DEGRADED_REQUIRED",
 ] as const;
 
 export type Segment7ErrorCode = (typeof SEGMENT7_ERROR_CODES)[number];
@@ -61,12 +64,17 @@ export const SEGMENT7_ERROR_MESSAGE_I18N_KEYS = {
     "errors.message.role_question_already_answered",
   ROLE_REPORT_FORBIDDEN_FOR_ROLE:
     "errors.message.role_report_forbidden_for_role",
+  REPORT_ALREADY_SEALED: "errors.message.report_already_sealed",
   LIAISON_NOTES_LIMIT_REACHED: "errors.message.liaison_notes_limit_reached",
   LIAISON_NOTE_NOT_FOUND: "errors.message.liaison_note_not_found",
   PANEL_REVIEW_NOT_FOUND: "errors.message.panel_review_not_found",
+  PANEL_REVIEW_ALREADY_TRIGGERED:
+    "errors.message.panel_review_already_triggered",
   PANEL_DIVERGENCE_NOT_FOUND: "errors.message.panel_divergence_not_found",
   OWNER_MACHINE_FORBIDDEN_FOR_ROLE:
     "errors.message.owner_machine_forbidden_for_role",
+  OWNER_ACCOUNT_DEGRADED_REQUIRED:
+    "errors.message.owner_account_degraded_required",
 } as const satisfies Readonly<
   Record<Segment7ErrorCode, `errors.message.${string}`>
 >;
@@ -106,9 +114,12 @@ export const SEGMENT7_ERROR_EXIT_CATEGORIES = {
   ROLE_QUESTION_NOT_FOUND: "error",
   ROLE_QUESTION_ALREADY_ANSWERED: "error",
   ROLE_REPORT_FORBIDDEN_FOR_ROLE: "auth",
+  REPORT_ALREADY_SEALED: "error",
   LIAISON_NOTES_LIMIT_REACHED: "error",
   LIAISON_NOTE_NOT_FOUND: "error",
   PANEL_REVIEW_NOT_FOUND: "error",
+  PANEL_REVIEW_ALREADY_TRIGGERED: "error",
   PANEL_DIVERGENCE_NOT_FOUND: "error",
   OWNER_MACHINE_FORBIDDEN_FOR_ROLE: "auth",
+  OWNER_ACCOUNT_DEGRADED_REQUIRED: "auth",
 } as const;
