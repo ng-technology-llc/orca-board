@@ -14,6 +14,10 @@ ruleTester.run("no-hub-timer-dispatch", noHubTimerDispatchRule, {
       code: "export function later(cb: () => void): void { setTimeout(cb, 10); }",
     },
     {
+      filename: "apps/server/src/service/hub/hub-types.ts",
+      code: 'import { setTimeout as delay } from "node:timers/promises"; export const d = delay;',
+    },
+    {
       filename: "apps/server/src/service/owner-send-service.ts",
       code: 'import type { HerdrDispatchPort } from "../adapters/herdr-dispatch.ts"; export function ok(d: HerdrDispatchPort): unknown { return d; }',
     },
@@ -79,6 +83,22 @@ ruleTester.run("no-hub-timer-dispatch", noHubTimerDispatchRule, {
       filename: "apps/server/src/service/hub/hub-service.ts",
       code: "const { setInterval: tick } = globalThis; tick(() => {}, 100);",
       errors: [{ messageId: "noSetIntervalInHub" }],
+    },
+    {
+      filename: "apps/server/src/service/hub/hub-service.ts",
+      code: 'import * as timers from "node:timers"; const every = timers.setInterval; every(() => {}, 1000);',
+      errors: [
+        { messageId: "noSetIntervalInHub" },
+        { messageId: "noSetIntervalInHub" },
+      ],
+    },
+    {
+      filename: "apps/server/src/service/hub/hub-service.ts",
+      code: 'import timers from "node:timers"; const { setInterval: every } = timers; every(() => {}, 1000);',
+      errors: [
+        { messageId: "noSetIntervalInHub" },
+        { messageId: "noSetIntervalInHub" },
+      ],
     },
   ],
 });

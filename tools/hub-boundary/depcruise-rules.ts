@@ -1,203 +1,16 @@
 import type { IForbiddenRuleType } from "dependency-cruiser";
+import {
+  APP_OR_PKG,
+  OWNER_ROLE_SPAWN_SERVICE_PATTERN,
+  PRIMITIVE_AND_EXIT_RULES,
+  SERVER_ASSEMBLY_PATTERN,
+  SERVER_TESTS,
+  anchoredAllowlist,
+  anchoredExactFiles,
+} from "./depcruise-primitive-rules.ts";
 import { HUB_BOUNDARY_FILES as F } from "./manifest.ts";
 
-function escapeRegExp(text: string): string {
-  return text.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
-}
-
-function anchoredExactFiles(paths: readonly string[]): string {
-  return `^(?:${paths.map(escapeRegExp).join("|")})$`;
-}
-
-function anchoredAllowlist(
-  exactFiles: readonly string[],
-  extraAnchoredPatterns: readonly string[] = [],
-): string {
-  const parts = [
-    ...exactFiles.map((p) => `${escapeRegExp(p)}$`),
-    ...extraAnchoredPatterns,
-  ];
-  return `^(?:${parts.join("|")})`;
-}
-
-const APP_OR_PKG = "^(?:apps|packages)/";
-const SERVER_TESTS = "apps/server/src/.+\\.test\\.ts$";
-const INTEGRATION_OR_E2E_TESTS = "(?:apps|packages)/.+\\.(?:integration|e2e)\\.test\\.tsx?$";
-
-export const HUB_BOUNDARY_DEPCRUISE_RULES: readonly IForbiddenRuleType[] = [
-  {
-    name: "hub-boundary-child-process-allowlist",
-    severity: "error",
-    comment:
-      "能力边界违规（ADR 0022）：node:child_process 只许白名单内的底层适配文件引用。请通过受控适配器或中枢能力口调用，不要在业务层或路由层直接起子进程；确需新增底层适配文件时走 check-adjustment 单。",
-    from: {
-      path: APP_OR_PKG,
-      pathNot: anchoredAllowlist(
-        [
-          F.herdrConnection,
-          F.processTree,
-          F.projectResolver,
-          F.cliOpenCommand,
-          F.cliServeCommand,
-          F.cliServicePlatform,
-          F.cliTailscaleSchemas,
-          F.cliPracticeFixture,
-          F.cliPracticeHcDriver,
-        ],
-        [INTEGRATION_OR_E2E_TESTS],
-      ),
-    },
-    to: { path: "^(?:node:)?child_process$" },
-  },
-  {
-    name: "hub-boundary-sqlite-allowlist",
-    severity: "error",
-    comment:
-      "能力边界违规（ADR 0022）：node:sqlite 只许白名单内的存储适配文件与中枢模拟环境引用。业务代码请经公共 StoragePort/HubStoragePort 读取或建行，不要直接打开数据库连接。",
-    from: {
-      path: APP_OR_PKG,
-      pathNot: anchoredAllowlist([
-        F.sqliteAuthEvents,
-        F.sqliteConversationSessions,
-        F.sqliteHubEventsRepo,
-        F.sqliteHubStateWriter,
-        F.sqliteHubStore,
-        F.sqliteHubTx,
-        F.sqliteMigrations,
-        F.sqliteStorageCore,
-        F.hubSimEnv,
-        F.hubSimDriver,
-        F.sqliteHubStateWriterTest,
-        F.sqliteStoreTest,
-      ]),
-    },
-    to: { path: "^(?:node:)?sqlite$" },
-  },
-  {
-    name: "hub-boundary-sqlite-storage-core-allowlist",
-    severity: "error",
-    comment:
-      "能力边界违规（ADR 0022）：sqlite-storage-core.ts 暴露底层数据库连接，只许 sqlite-store.ts 与 sqlite-store-bundle.ts 引用。其余模块请引用公共 sqlite-store.ts（仅返回 StoragePort）。",
-    from: {
-      path: APP_OR_PKG,
-      pathNot: anchoredExactFiles([F.sqliteStore, F.sqliteStoreBundle]),
-    },
-    to: { path: anchoredExactFiles([F.sqliteStorageCore]) },
-  },
-  {
-    name: "hub-boundary-sqlite-hub-schema-allowlist",
-    severity: "error",
-    comment:
-      "能力边界违规（ADR 0022）：sqlite-hub-schema.ts 仅存放建表 DDL，只许 sqlite-migrations.ts 引用。",
-    from: {
-      path: APP_OR_PKG,
-      pathNot: anchoredExactFiles([F.sqliteMigrations]),
-    },
-    to: { path: anchoredExactFiles([F.sqliteHubSchema]) },
-  },
-  {
-    name: "hub-boundary-herdr-connection-allowlist",
-    severity: "error",
-    comment:
-      "能力边界违规（ADR 0022）：herdr-connection.ts 只许 herdr-actions.ts、herdr-client.ts 与 herdr-dispatch.ts 引用。其余代码只准通过公共 HerdrClientPort 或受控派发口访问 herdr-core。",
-    from: {
-      path: APP_OR_PKG,
-      pathNot: anchoredAllowlist(
-        [F.herdrActions, F.herdrClient, F.herdrDispatch],
-        [SERVER_TESTS],
-      ),
-    },
-    to: { path: anchoredExactFiles([F.herdrConnection]) },
-  },
-  {
-    name: "hub-boundary-herdr-dispatch-allowlist",
-    severity: "error",
-    comment:
-      "能力边界违规（ADR 0022）：派发口（herdr-dispatch.ts）只许组合根 index.ts、中枢 runtime/ 与交办人合法出口（owner-send-service.ts、agent-launch-service.ts）引用。严禁其他服务或路由绕过中枢直接拿派发口发话或起终端。",
-    from: {
-      path: APP_OR_PKG,
-      pathNot: anchoredAllowlist(
-        [F.serverIndex, F.ownerSendService, F.agentLaunchService],
-        ["apps/server/src/service/hub/runtime/", SERVER_TESTS],
-      ),
-    },
-    to: { path: anchoredExactFiles([F.herdrDispatch]) },
-  },
-  {
-    name: "hub-boundary-owner-send-exit-allowlist",
-    severity: "error",
-    comment:
-      "能力边界违规（ADR 0022）：交办人发话出口（owner-send-service.ts）只许组合根 index.ts 与专属发话路由 owner-send-route.ts 引用，禁止其他业务模块或公共路由引用。",
-    from: {
-      path: APP_OR_PKG,
-      pathNot: anchoredAllowlist([F.serverIndex, F.ownerSendRoute], [SERVER_TESTS]),
-    },
-    to: { path: anchoredExactFiles([F.ownerSendService]) },
-  },
-  {
-    name: "hub-boundary-owner-launch-exit-allowlist",
-    severity: "error",
-    comment:
-      "能力边界违规（ADR 0022）：交办人起 AI 出口（agent-launch-service.ts）只许组合根 index.ts 与专属路由 owner-launch-route.ts 引用，禁止其他业务模块或公共路由引用。",
-    from: {
-      path: APP_OR_PKG,
-      pathNot: anchoredAllowlist([F.serverIndex, F.ownerLaunchRoute], [SERVER_TESTS]),
-    },
-    to: { path: anchoredExactFiles([F.agentLaunchService]) },
-  },
-  {
-    name: "hub-boundary-owner-routes-allowlist",
-    severity: "error",
-    comment:
-      "能力边界违规（ADR 0022）：交办人专属路由（owner-send-route.ts、owner-launch-route.ts）只许组合根 index.ts 挂载，禁止并回公共 orpc-router.ts 或 http-app.ts。",
-    from: {
-      path: APP_OR_PKG,
-      pathNot: anchoredAllowlist([F.serverIndex], [SERVER_TESTS]),
-    },
-    to: { path: anchoredExactFiles([F.ownerSendRoute, F.ownerLaunchRoute]) },
-  },
-  {
-    name: "hub-boundary-state-writer-allowlist",
-    severity: "error",
-    comment:
-      "能力边界违规（ADR 0022）：工作组状态写入口（sqlite-hub-state-writer.ts）只许存储组装处 sqlite-hub-store.ts、崩溃模拟包装 hub-sim-crash-store.ts 与中枢 processor/ 引用。严禁别处绕过处理循环直接改工作组状态。",
-    from: {
-      path: APP_OR_PKG,
-      pathNot: anchoredAllowlist(
-        [F.sqliteHubStore, F.hubSimCrashStore, F.sqliteHubStateWriterTest],
-        ["apps/server/src/service/hub/processor/"],
-      ),
-    },
-    to: { path: anchoredExactFiles([F.sqliteHubStateWriter]) },
-  },
-  {
-    name: "hub-boundary-store-bundle-allowlist",
-    severity: "error",
-    comment:
-      "能力边界违规（ADR 0022）：sqlite-store-bundle.ts 同时返回 store 与 stateWriter，只许组合根 apps/server/src/index.ts 引用。其余模块请引用公共 sqlite-store.ts。",
-    from: {
-      path: APP_OR_PKG,
-      pathNot: anchoredExactFiles([F.serverIndex, F.sqliteStoreBundleTest]),
-    },
-    to: { path: anchoredExactFiles([F.sqliteStoreBundle]) },
-  },
-  {
-    name: "hub-boundary-hub-store-factory-allowlist",
-    severity: "error",
-    comment:
-      "能力边界违规（ADR 0022）：sqlite-hub-store.ts 导出 createSqliteHubBundle，只许存储组装处（sqlite-store.ts、sqlite-store-bundle.ts）与中枢模拟驱动（hub-sim-driver.ts）引用。",
-    from: {
-      path: APP_OR_PKG,
-      pathNot: anchoredExactFiles([
-        F.sqliteStore,
-        F.sqliteStoreBundle,
-        F.hubSimDriver,
-        F.sqliteHubStateWriterTest,
-        F.hubSimCrashStoreTest,
-      ]),
-    },
-    to: { path: anchoredExactFiles([F.sqliteHubStore]) },
-  },
+const HUB_AND_SURFACE_RULES: readonly IForbiddenRuleType[] = [
   {
     name: "hub-boundary-hub-internal-no-external-import",
     severity: "error",
@@ -241,10 +54,17 @@ export const HUB_BOUNDARY_DEPCRUISE_RULES: readonly IForbiddenRuleType[] = [
     name: "hub-boundary-hub-runtime-entry-allowlist",
     severity: "error",
     comment:
-      "能力边界违规（ADR 0022）：中枢 runtime/index.ts 不进中枢公共导出，只许组合根 apps/server/src/index.ts（及后续经 check-adjustment 登记的交办人起角色专属出口）引用。",
+      "能力边界违规（ADR 0022）：中枢 runtime/index.ts 不进中枢公共导出，只许组合根（index.ts / *-assembly.ts）与交办人起角色专属出口（owner-role-spawn-service.ts）引用。",
     from: {
       path: APP_OR_PKG,
-      pathNot: anchoredAllowlist([F.serverIndex], ["apps/server/src/service/hub/runtime/"]),
+      pathNot: anchoredAllowlist(
+        [F.serverIndex],
+        [
+          SERVER_ASSEMBLY_PATTERN,
+          OWNER_ROLE_SPAWN_SERVICE_PATTERN,
+          "apps/server/src/service/hub/runtime/",
+        ],
+      ),
     },
     to: { path: anchoredExactFiles([F.hubRuntimeIndex]) },
   },
@@ -269,7 +89,8 @@ export const HUB_BOUNDARY_DEPCRUISE_RULES: readonly IForbiddenRuleType[] = [
       "能力边界违规（ADR 0022）：中枢模拟辅助文件（hub-sim-*.ts）仅用于模拟测试与 nightly 回归，禁止任何正式代码引用。",
     from: {
       path: APP_OR_PKG,
-      pathNot: "^(?:apps/server/src/service/hub/hub-sim-.+\\.ts$|apps/server/src/service/hub/.+\\.test\\.ts$)",
+      pathNot:
+        "^(?:apps/server/src/service/hub/hub-sim-.+\\.ts$|apps/server/src/service/hub/.+\\.test\\.ts$)",
     },
     to: { path: "^apps/server/src/service/hub/hub-sim-.+\\.ts$" },
   },
@@ -288,11 +109,117 @@ export const HUB_BOUNDARY_DEPCRUISE_RULES: readonly IForbiddenRuleType[] = [
     to: { path: "^apps/cli/src/(?:practice/|practice-bin\\.ts$)" },
   },
   {
-    name: "hub-boundary-board-api-no-owner-send-client",
+    name: "hub-boundary-cli-run-exit-allowlist",
     severity: "error",
     comment:
-      "能力边界违规（ADR 0022）：看板公共客户端 api-client.ts 禁止引用独立发话客户端 owner-send-client.ts，避免将发话能力重新挂回通用客户端。",
-    from: { path: anchoredExactFiles([F.boardApiClient]) },
+      "能力边界违规（ADR 0022）：命令行起 AI 出口（apps/cli/src/run-command.ts）只许命令分发入口 runner.ts、包入口 index.ts 与测试引用，禁止其他子命令模块直接引入。",
+    from: {
+      path: APP_OR_PKG,
+      pathNot: anchoredAllowlist(
+        [F.cliRunner, F.cliIndex],
+        ["apps/cli/src/.+\\.test\\.ts$"],
+      ),
+    },
+    to: { path: anchoredExactFiles([F.cliRunCommand]) },
+  },
+  {
+    name: "hub-boundary-cli-no-internal-index-import",
+    severity: "error",
+    comment:
+      "能力边界违规（ADR 0022）：apps/cli/src/ 内部正式代码禁止反向引用桶文件 apps/cli/src/index.ts（防止绕过 run-command.ts 出口白名单）。",
+    from: {
+      path: "^apps/cli/src/",
+      pathNot: "^apps/cli/src/.+\\.test\\.ts$",
+    },
+    to: { path: anchoredExactFiles([F.cliIndex]) },
+  },
+  {
+    name: "hub-boundary-board-owner-send-allowlist",
+    severity: "error",
+    comment:
+      "能力边界违规（ADR 0022）：看板发话出口（apps/board/src/owner-send-client.ts）只许包入口 index.ts、会话组装与发话输入框链路（use-board-session / BoardMainView / ConversationView / MessageComposer / use-composer）及测试引用，禁止通用客户端或其他看板模块引用。",
+    from: {
+      path: APP_OR_PKG,
+      pathNot: anchoredAllowlist(
+        [
+          F.boardIndex,
+          F.boardUseSession,
+          F.boardMainView,
+          F.boardConversationView,
+          F.boardMessageComposer,
+          F.boardUseComposer,
+        ],
+        ["apps/board/src/.+\\.test\\.tsx?$"],
+      ),
+    },
     to: { path: anchoredExactFiles([F.boardOwnerSendClient]) },
   },
+  {
+    name: "hub-boundary-board-no-internal-index-import",
+    severity: "error",
+    comment:
+      "能力边界违规（ADR 0022）：apps/board/src/ 内部正式代码禁止反向引用桶文件 apps/board/src/index.ts（防止绕过 owner-send-client.ts 出口白名单）。",
+    from: {
+      path: "^apps/board/src/",
+      pathNot: "^apps/board/src/.+\\.test\\.tsx?$",
+    },
+    to: { path: anchoredExactFiles([F.boardIndex]) },
+  },
+  {
+    name: "hub-boundary-front-gate-adapters-allowlist",
+    severity: "error",
+    comment:
+      "能力边界违规（ADR 0018 / 0022）：前台外发适配模块（apps/server/src/adapters/front-gate/*，除纯类型 outbound-types.ts 与存储适配 sqlite-*.ts）只许组合根（index.ts / *-assembly.ts）、前台适配目录内部与测试引用，禁止其他业务或路由绕过前台直连外发适配器。",
+    from: {
+      path: APP_OR_PKG,
+      pathNot: anchoredAllowlist(
+        [F.serverIndex],
+        [
+          SERVER_ASSEMBLY_PATTERN,
+          "apps/server/src/adapters/front-gate/",
+          SERVER_TESTS,
+        ],
+      ),
+    },
+    to: {
+      path: "^apps/server/src/adapters/front-gate/.+",
+      pathNot:
+        "^apps/server/src/adapters/front-gate/(?:outbound-types\\.ts$|sqlite-[^/]+\\.ts$)",
+    },
+  },
+  {
+    name: "hub-boundary-front-gate-store-allowlist",
+    severity: "error",
+    comment:
+      "能力边界违规（ADR 0018 / 0022）：前台写库适配（apps/server/src/adapters/front-gate/sqlite-*.ts）只许存储组装与迁移处（sqlite-migrations.ts / sqlite-storage-core.ts / sqlite-store-bundle.ts）、前台适配内部与测试引用，禁止业务层或路由层直接获取前台写库能力。",
+    from: {
+      path: APP_OR_PKG,
+      pathNot: anchoredAllowlist(
+        [F.sqliteMigrations, F.sqliteStorageCore, F.sqliteStoreBundle],
+        ["apps/server/src/adapters/front-gate/", SERVER_TESTS],
+      ),
+    },
+    to: {
+      path: "^apps/server/src/adapters/front-gate/sqlite-[^/]+\\.ts$",
+    },
+  },
+  {
+    name: "hub-boundary-front-gate-route-allowlist",
+    severity: "error",
+    comment:
+      "能力边界违规（ADR 0018 / 0022）：前台专属路由（apps/server/src/api/front-gate-route.ts）只许组合根（index.ts / *-assembly.ts）挂载，禁止并回公共 orpc-router.ts 或 http-app.ts。",
+    from: {
+      path: APP_OR_PKG,
+      pathNot: anchoredAllowlist(
+        [F.serverIndex],
+        [SERVER_ASSEMBLY_PATTERN, SERVER_TESTS],
+      ),
+    },
+    to: { path: "^apps/server/src/api/front-gate-route\\.ts$" },
+  },
+];
+
+export const HUB_BOUNDARY_DEPCRUISE_RULES: readonly IForbiddenRuleType[] = [
+  ...PRIMITIVE_AND_EXIT_RULES,
+  ...HUB_AND_SURFACE_RULES,
 ];

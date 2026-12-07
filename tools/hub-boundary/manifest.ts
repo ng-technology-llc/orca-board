@@ -8,10 +8,12 @@
  */
 
 export const HUB_BOUNDARY_FILES = {
-  // Composition root
+  // Composition root & HTTP lifecycle
   serverIndex: "apps/server/src/index.ts",
+  serverLifecycle: "apps/server/src/server-lifecycle.ts",
+  boardSeg5SseProxy: "apps/server/src/board-seg5-sse-proxy.ts",
 
-  // child_process allowlist
+  // child_process allowlist (existing concrete files)
   herdrConnection: "apps/server/src/adapters/herdr-connection.ts",
   processTree: "apps/server/src/adapters/process-tree.ts",
   projectResolver: "apps/server/src/adapters/project-resolver.ts",
@@ -23,7 +25,12 @@ export const HUB_BOUNDARY_FILES = {
   cliPracticeHcDriver: "apps/cli/src/practice/hc-driver.ts",
   cliPracticeBin: "apps/cli/src/practice-bin.ts",
 
-  // node:sqlite allowlist & storage assembly
+  // CLI owner launch exit & entry
+  cliIndex: "apps/cli/src/index.ts",
+  cliRunner: "apps/cli/src/runner.ts",
+  cliRunCommand: "apps/cli/src/run-command.ts",
+
+  // node:sqlite & storage assembly (existing concrete files)
   sqliteAuthEvents: "apps/server/src/adapters/sqlite-auth-events.ts",
   sqliteConversationSessions: "apps/server/src/adapters/sqlite-conversation-sessions.ts",
   sqliteHubEventsRepo: "apps/server/src/adapters/sqlite-hub-events-repo.ts",
@@ -61,9 +68,15 @@ export const HUB_BOUNDARY_FILES = {
   hubSimDriver: "apps/server/src/service/hub/hub-sim-driver.ts",
   hubSimEnv: "apps/server/src/service/hub/hub-sim-env.ts",
 
-  // Board clients
+  // Board clients & owner-send pass-through chain
+  boardIndex: "apps/board/src/index.ts",
   boardApiClient: "apps/board/src/api-client.ts",
   boardOwnerSendClient: "apps/board/src/owner-send-client.ts",
+  boardUseSession: "apps/board/src/use-board-session.ts",
+  boardMainView: "apps/board/src/components/BoardMainView.tsx",
+  boardConversationView: "apps/board/src/components/ConversationView.tsx",
+  boardMessageComposer: "apps/board/src/components/MessageComposer.tsx",
+  boardUseComposer: "apps/board/src/use-composer.ts",
 
   // Named test files in allowlists
   sqliteHubStateWriterTest: "apps/server/src/adapters/sqlite-hub-state-writer.test.ts",
@@ -117,7 +130,12 @@ export const HUB_BOUNDARY_REQUIRED_EXPORTS: readonly RequiredFileExports[] = [
   {
     file: HUB_BOUNDARY_FILES.sqliteStore,
     exports: ["createSqliteStore"],
-    forbiddenExports: ["createSqliteStoreBundle", "openMigratedSqliteDb", "HubStateWritePort"],
+    forbiddenExports: [
+      "createSqliteStoreBundle",
+      "openMigratedSqliteDb",
+      "SqliteStorage",
+      "HubStateWritePort",
+    ],
   },
   {
     file: HUB_BOUNDARY_FILES.sqliteStorageCore,
@@ -150,6 +168,11 @@ export const HUB_BOUNDARY_REQUIRED_EXPORTS: readonly RequiredFileExports[] = [
   {
     file: HUB_BOUNDARY_FILES.ownerLaunchRoute,
     exports: ["createOwnerLaunchRouteHandler"],
+  },
+  {
+    file: HUB_BOUNDARY_FILES.orpcRouter,
+    exports: ["createOrpcRouter", "ServerOrpcRouter"],
+    forbiddenExports: ["createOwnerSendRouteHandler", "createOwnerLaunchRouteHandler"],
   },
   {
     file: HUB_BOUNDARY_FILES.hubIndex,
@@ -188,6 +211,10 @@ export const HUB_BOUNDARY_REQUIRED_EXPORTS: readonly RequiredFileExports[] = [
   {
     file: HUB_BOUNDARY_FILES.boardOwnerSendClient,
     exports: ["createOwnerSendClient", "OwnerSendClient"],
+  },
+  {
+    file: HUB_BOUNDARY_FILES.cliRunCommand,
+    exports: ["executeRunCommand"],
   },
 ];
 

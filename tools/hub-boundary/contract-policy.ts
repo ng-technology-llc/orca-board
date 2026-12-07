@@ -2,12 +2,7 @@ import * as contractPackage from "@orca-board/contract";
 import {
   ProcedureAccessSchema,
   ProcedureCliSchema,
-  contract,
   listContractProcedures,
-  segment2Contract,
-  segment3Contract,
-  segment5Contract,
-  segment7Contract,
   type AnyContractRouter,
   type ContractProcedureEntry,
 } from "@orca-board/contract";
@@ -23,17 +18,17 @@ export interface ContractPolicyViolation {
   readonly message: string;
 }
 
-const AUDITED_CONTRACT_ROUTERS: readonly NamedContractRouter[] = [
-  { name: "contract", router: contract },
-  { name: "segment2Contract", router: segment2Contract },
-  { name: "segment3Contract", router: segment3Contract },
-  { name: "segment5Contract", router: segment5Contract },
-  { name: "segment7Contract", router: segment7Contract },
+const REQUIRED_CORE_CONTRACT_NAMES: readonly string[] = [
+  "contract",
+  "segment2Contract",
+  "segment3Contract",
+  "segment5Contract",
+  "segment7Contract",
 ];
 
 /**
- * Exhaustive allowlist of procedures callable by roles or standalone agents
- * (or exposed in the AI CLI), per ADR 0022 item 4.
+ * Exhaustive allowlist of currently active procedures callable by roles or
+ * standalone agents (or exposed in the AI CLI), per ADR 0022 item 4.
  * Adding a new AI-callable procedure requires a dedicated check-adjustment PR.
  */
 export const REGISTERED_AI_CALLABLE_PROCEDURES: readonly string[] = [
@@ -59,11 +54,16 @@ export const REGISTERED_AI_CALLABLE_PROCEDURES: readonly string[] = [
 ];
 
 /**
- * Sole ADR 0014 unauthenticated one-time-code exchange procedures:
- * - `pairing.exchange` (Segment 2)
- * - `auth.exchangeCode` (Segment 1 legacy, retired when #68 merges segment2Contract into contract)
- * Each router may contain at most one of these.
+ * Pre-approved ADR 0018 front-gate AI-callable procedures (#96 / PR #153).
+ * Not required to exist before #96 merges; once present, validated under the
+ * exact same AI-callable & exposeToAiCli invariant as active allowlist entries.
  */
+export const RESERVED_AI_CALLABLE_PROCEDURES: readonly string[] = [
+  "frontGate.githubProxy",
+  "frontGate.pushCode",
+  "frontGate.researchProxy",
+];
+
 const REGISTERED_ONE_TIME_CODE_PROCEDURES: ReadonlySet<string> = new Set([
   "auth.exchangeCode",
   "pairing.exchange",
@@ -90,6 +90,35 @@ function isOrpcProcedureValue(value: unknown): boolean {
 
 function isContractRouterExportName(name: string): boolean {
   return name === "contract" || /^segment\d+Contract$/u.test(name);
+}
+
+function isContractRouterObject(value: unknown): value is AnyContractRouter {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function discoverContractRouters(
+  exportedNamespace: Readonly<Record<string, unknown>>,
+  violations: ContractPolicyViolation[],
+): readonly NamedContractRouter[] {
+  const discovered: NamedContractRouter[] = [];
+  const names = Object.keys(exportedNamespace).sort(compareCodeUnitOrder);
+  for (const name of names) {
+    if (!isContractRouterExportName(name)) continue;
+    const val = exportedNamespace[name];
+    if (isContractRouterObject(val)) {
+      discovered.push({ name, router: val });
+    }
+  }
+  const discoveredSet = new Set(discovered.map((r) => r.name));
+  for (const coreName of REQUIRED_CORE_CONTRACT_NAMES) {
+    if (!discoveredSet.has(coreName)) {
+      violations.push({
+        path: `@orca-board/contract:${coreName}`,
+        message: `缺少核心接口清单 "${coreName}"；如属有意合并下线，请走 check-adjustment 同步更新 REQUIRED_CORE_CONTRACT_NAMES（ADR 0022）。`,
+      });
+    }
+  }
+  return discovered;
 }
 
 function validateOneTimeCodeProcedure(params: {
@@ -175,13 +204,7 @@ function validateProcedurePolicy(params: {
   }
   const exposeToAiCli = parsedCli.data.exposeToAiCli;
   if (parsedAccess.data.auth === "one_time_code") {
-    validateOneTimeCodeProcedure({
-      loc,
-      keyPath: entry.keyPath,
-      exposeToAiCli,
-      oneTimeCodeInRouter,
-      violations,
-    });
+    validateOneTimeCodeProcedure({ loc, keyPath: entry.keyPath, exposeToAiCli, oneTimeCodeInRouter, violations });
     return;
   }
   validateBearerProcedure({
@@ -197,7 +220,6 @@ function validateProcedurePolicy(params: {
 
 function auditContractPackageExports(params: {
   readonly exportedNamespace: Readonly<Record<string, unknown>>;
-  readonly auditedRouterNames: ReadonlySet<string>;
   readonly auditedProcedureObjects: ReadonlySet<unknown>;
   readonly violations: ContractPolicyViolation[];
 }): void {
@@ -205,12 +227,6 @@ function auditContractPackageExports(params: {
     compareCodeUnitOrder(a, b),
   );
   for (const [exportName, exportVal] of entries) {
-    if (isContractRouterExportName(exportName) && !params.auditedRouterNames.has(exportName)) {
-      params.violations.push({
-        path: `@orca-board/contract:${exportName}`,
-        message: `发现未纳入权限断言的接口清单 "${exportName}"；请将其加入 AUDITED_CONTRACT_ROUTERS（ADR 0022）。`,
-      });
-    }
     if (isOrpcProcedureValue(exportVal) && !params.auditedProcedureObjects.has(exportVal)) {
       params.violations.push({
         path: `@orca-board/contract:${exportName}`,
@@ -221,11 +237,11 @@ function auditContractPackageExports(params: {
 }
 
 function auditMissingAllowlistEntries(
-  allowlist: readonly string[],
+  requiredAllowlist: readonly string[],
   seenAiCallable: ReadonlySet<string>,
   violations: ContractPolicyViolation[],
 ): void {
-  for (const registered of [...allowlist].sort(compareCodeUnitOrder)) {
+  for (const registered of [...requiredAllowlist].sort(compareCodeUnitOrder)) {
     if (!seenAiCallable.has(registered)) {
       violations.push({
         path: `allowlist:${registered}`,
@@ -238,6 +254,7 @@ function auditMissingAllowlistEntries(
 export function checkContractAccessPolicy(options?: {
   readonly routers?: readonly NamedContractRouter[];
   readonly allowlist?: readonly string[];
+  readonly reservedAllowlist?: readonly string[];
   readonly exportedNamespace?: Readonly<Record<string, unknown>>;
 }): {
   readonly ok: boolean;
@@ -245,10 +262,12 @@ export function checkContractAccessPolicy(options?: {
   readonly aiCallableCount: number;
   readonly violations: readonly ContractPolicyViolation[];
 } {
-  const routers = options?.routers ?? AUDITED_CONTRACT_ROUTERS;
-  const allowlist = options?.allowlist ?? REGISTERED_AI_CALLABLE_PROCEDURES;
-  const allowSet = new Set(allowlist);
   const violations: ContractPolicyViolation[] = [];
+  const ns = options?.exportedNamespace ?? contractPackage;
+  const routers = options?.routers ?? discoverContractRouters(ns, violations);
+  const requiredAllowlist = options?.allowlist ?? REGISTERED_AI_CALLABLE_PROCEDURES;
+  const reservedAllowlist = options?.reservedAllowlist ?? RESERVED_AI_CALLABLE_PROCEDURES;
+  const allowSet = new Set([...requiredAllowlist, ...reservedAllowlist]);
   const seenAiCallable = new Set<string>();
   const auditedProcedureObjects = new Set<unknown>();
   let totalProcedures = 0;
@@ -258,14 +277,7 @@ export function checkContractAccessPolicy(options?: {
     for (const entry of listContractProcedures(router)) {
       totalProcedures += 1;
       auditedProcedureObjects.add(entry.procedure);
-      validateProcedurePolicy({
-        routerName: name,
-        entry,
-        allowSet,
-        seenAiCallable,
-        oneTimeCodeInRouter,
-        violations,
-      });
+      validateProcedurePolicy({ routerName: name, entry, allowSet, seenAiCallable, oneTimeCodeInRouter, violations });
     }
     if (oneTimeCodeInRouter.length > 1) {
       violations.push({
@@ -275,20 +287,9 @@ export function checkContractAccessPolicy(options?: {
     }
   }
 
-  auditMissingAllowlistEntries(allowlist, seenAiCallable, violations);
+  auditMissingAllowlistEntries(requiredAllowlist, seenAiCallable, violations);
   if (options?.exportedNamespace !== undefined || options?.routers === undefined) {
-    auditContractPackageExports({
-      exportedNamespace: options?.exportedNamespace ?? contractPackage,
-      auditedRouterNames: new Set(routers.map((r) => r.name)),
-      auditedProcedureObjects,
-      violations,
-    });
+    auditContractPackageExports({ exportedNamespace: ns, auditedProcedureObjects, violations });
   }
-
-  return {
-    ok: violations.length === 0,
-    totalProcedures,
-    aiCallableCount: seenAiCallable.size,
-    violations,
-  };
+  return { ok: violations.length === 0, totalProcedures, aiCallableCount: seenAiCallable.size, violations };
 }

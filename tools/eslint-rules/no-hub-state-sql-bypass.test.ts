@@ -23,7 +23,7 @@ ruleTester.run("no-hub-state-sql-bypass", noHubStateSqlBypassRule, {
     },
     {
       filename: "apps/server/src/adapters/sqlite-migrations.ts",
-      code: 'import { MIGRATION_V4_HUB_SQL } from "./sqlite-hub-schema.ts"; db.exec(MIGRATION_V4_HUB_SQL); db.exec(`PRAGMA user_version = ${v}`); db.exec(`VACUUM INTO \'${p}\'`);',
+      code: 'import { MIGRATION_V4_HUB_SQL } from "./sqlite-hub-schema.ts"; import { MIGRATION_V5_FRONT_GATE_SQL } from "./front-gate/sqlite-front-gate-store.ts"; db.exec(MIGRATION_V4_HUB_SQL); db.exec(MIGRATION_V5_FRONT_GATE_SQL); db.exec(`PRAGMA user_version = ${v}`); db.exec(`VACUUM INTO \'${p}\'`);',
     },
     {
       filename: "apps/server/src/adapters/agy-full-output.ts",
@@ -35,6 +35,24 @@ ruleTester.run("no-hub-state-sql-bypass", noHubStateSqlBypassRule, {
       filename: "apps/server/src/adapters/sqlite-hub-store.ts",
       code: 'db.prepare("UPDATE hub_work_groups SET state = ? WHERE work_group_id = ?");',
       errors: [{ messageId: "noStateTableName" }],
+    },
+    {
+      filename: "apps/server/src/adapters/front-gate/sqlite-front-gate-store.ts",
+      code: 'db.prepare("SELECT * FROM hub_work_groups");',
+      errors: [{ messageId: "noStateTableName" }],
+    },
+    {
+      filename: "apps/server/src/adapters/hub-query-helper.ts",
+      code: 'export function leak(db: { prepare: (s: string) => void }, tbl: string): void { db.prepare("UPDATE hub_work_groups SET state = ?"); db.prepare("UPDATE " + tbl + " SET state = ?"); }',
+      errors: [
+        { messageId: "noStateTableName" },
+        { messageId: "dynamicSqlNotAllowed" },
+      ],
+    },
+    {
+      filename: "apps/server/src/adapters/front-gate/helper.ts",
+      code: "export function leak(db: { prepare: (s: string) => void }, sql: string): void { db.prepare(sql); }",
+      errors: [{ messageId: "dynamicSqlNotAllowed" }],
     },
     {
       filename: "apps/server/src/adapters/sqlite-hub-events-repo.ts",
@@ -54,11 +72,6 @@ ruleTester.run("no-hub-state-sql-bypass", noHubStateSqlBypassRule, {
     {
       filename: "apps/server/src/adapters/sqlite-hub-store.ts",
       code: 'let q = "SELECT 1"; db.prepare(q);',
-      errors: [{ messageId: "dynamicSqlNotAllowed" }],
-    },
-    {
-      filename: "apps/server/src/adapters/sqlite-hub-store.ts",
-      code: 'db.prepare("UPDATE " + tbl + " SET state = ?");',
       errors: [{ messageId: "dynamicSqlNotAllowed" }],
     },
     {
