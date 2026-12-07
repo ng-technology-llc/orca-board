@@ -12,6 +12,7 @@ import {
   type HubSimModel,
 } from "./hub-sim-commands.ts";
 import { HubSimWorld } from "./hub-sim-driver.ts";
+import { extractCommandsReplayPath } from "./hub-sim-config.ts";
 import { SIM_IDS } from "./hub-sim-env.ts";
 
 function buildHubCommandArbs() {
@@ -54,15 +55,90 @@ function buildHubCommandArbs() {
   ];
 }
 
-export async function runPropertySimulation(options: {
+export interface HubSimRunOptions {
   readonly numRuns: number;
   readonly seed: number;
+  readonly path?: string;
+  readonly commandsReplayPath?: string;
   readonly testSabotage?: HubTestSabotage;
   readonly endOnFailure?: boolean;
-}): Promise<number> {
+}
+
+export type HubSimCheckResult =
+  | {
+      readonly ok: true;
+      readonly seed: number;
+      readonly requestedRuns: number;
+      readonly executedRuns: number;
+      readonly totalMidTxKills: number;
+      readonly durationMs: number;
+    }
+  | {
+      readonly ok: false;
+      readonly seed: number;
+      readonly requestedRuns: number;
+      readonly executedRuns: number;
+      readonly numShrinks: number;
+      readonly totalMidTxKills: number;
+      readonly durationMs: number;
+      readonly counterexamplePath: string | null;
+      readonly commandsReplayPath: string | null;
+      readonly counterexample: string;
+      readonly errorMessage: string;
+      readonly reportMessage: string;
+      readonly errorInstance: unknown;
+    };
+
+function extractErrorMessage(err: unknown): string {
+  if (err instanceof Error) return err.message;
+  if (typeof err === "string") return err;
+  return String(err);
+}
+
+function formatCounterexample(counterexample: unknown): string {
+  if (counterexample === null || counterexample === undefined) return "";
+  return fc.stringify(counterexample);
+}
+
+function buildFailedCheckResult<T>(params: {
+  readonly details: fc.RunDetails<T>;
+  readonly requestedRuns: number;
+  readonly totalMidTxKills: number;
+  readonly durationMs: number;
+}): Extract<HubSimCheckResult, { readonly ok: false }> {
+  const counterexample = formatCounterexample(params.details.counterexample);
+  const errorMessage = extractErrorMessage(params.details.errorInstance);
+  const reportMessage = fc.defaultReportMessage(params.details) ?? errorMessage;
+  return {
+    ok: false,
+    seed: params.details.seed,
+    requestedRuns: params.requestedRuns,
+    executedRuns: params.details.numRuns,
+    numShrinks: params.details.numShrinks,
+    totalMidTxKills: params.totalMidTxKills,
+    durationMs: params.durationMs,
+    counterexamplePath: params.details.counterexamplePath,
+    commandsReplayPath: extractCommandsReplayPath(counterexample),
+    counterexample,
+    errorMessage,
+    reportMessage,
+    errorInstance: params.details.errorInstance,
+  };
+}
+
+export async function checkPropertySimulation(
+  options: HubSimRunOptions,
+): Promise<HubSimCheckResult> {
   let totalMidTxKills = 0;
-  await fc.assert(
-    fc.asyncProperty(fc.commands(buildHubCommandArbs(), { maxCommands: 20 }), async (cmds) => {
+  const startedAtMs = performance.now();
+  const cmdOptions = {
+    maxCommands: 20,
+    ...(options.commandsReplayPath !== undefined
+      ? { replayPath: options.commandsReplayPath }
+      : {}),
+  };
+  const details = await fc.check(
+    fc.asyncProperty(fc.commands(buildHubCommandArbs(), cmdOptions), async (cmds) => {
       const world = new HubSimWorld(
         options.testSabotage !== undefined ? { testSabotage: options.testSabotage } : {},
       );
@@ -79,10 +155,38 @@ export async function runPropertySimulation(options: {
     {
       numRuns: options.numRuns,
       seed: options.seed,
+      ...(options.path !== undefined ? { path: options.path } : {}),
       ...(options.endOnFailure === true ? { endOnFailure: true } : {}),
     },
   );
-  return totalMidTxKills;
+  const durationMs = Math.max(0, Math.round(performance.now() - startedAtMs));
+
+  if (!details.failed) {
+    return {
+      ok: true,
+      seed: details.seed,
+      requestedRuns: options.numRuns,
+      executedRuns: details.numRuns,
+      totalMidTxKills,
+      durationMs,
+    };
+  }
+  return buildFailedCheckResult({
+    details,
+    requestedRuns: options.numRuns,
+    totalMidTxKills,
+    durationMs,
+  });
+}
+
+export async function runPropertySimulation(
+  options: HubSimRunOptions,
+): Promise<number> {
+  const result = await checkPropertySimulation(options);
+  if (!result.ok) {
+    throw new Error(result.reportMessage, { cause: result.errorInstance });
+  }
+  return result.totalMidTxKills;
 }
 
 export async function runSabotageExpectingFailure(options: {
