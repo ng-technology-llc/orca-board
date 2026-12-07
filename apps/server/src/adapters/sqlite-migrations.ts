@@ -2,15 +2,11 @@ import { chmodSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
-<<<<<<< HEAD
+import { MIGRATION_V5_FRONT_GATE_SQL } from "./front-gate/sqlite-front-gate-store.ts";
 import {
   MIGRATION_V4_HUB_SQL,
   MIGRATION_V5_HUB_INBOX_DROP_AUDIT_SQL,
 } from "./sqlite-hub-schema.ts";
-=======
-import { MIGRATION_V4_HUB_SQL } from "./sqlite-hub-schema.ts";
-import { MIGRATION_V5_FRONT_GATE_SQL } from "./front-gate/sqlite-front-gate-store.ts";
->>>>>>> cbbf01e (feat(server): add front-gate leak scanners, SQLite v5 store, core service, and boundary guard (#96))
 
 export interface SqliteMigration {
   readonly version: number;

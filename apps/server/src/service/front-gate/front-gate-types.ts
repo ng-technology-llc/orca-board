@@ -61,6 +61,9 @@ export interface FrontGateServiceOptions {
   readonly protectedBranches?: readonly string[];
   readonly allowedGitAuthorEmail?: string;
   readonly maxBinaryFileBytes?: number;
+  readonly maxSingleFileBytes?: number;
+  readonly maxTotalDiffBytes?: number;
+  readonly maxPushCommits?: number;
   readonly extraPrivateHosts?: readonly string[];
   readonly resolveMachineHcName?: (machineCode: MachineCode) => string | null;
   readonly now?: () => Date;
@@ -78,12 +81,20 @@ export interface FrontGateService {
 }
 
 export interface FrontGateInternalHooks {
-  readonly checkProjectAccess: (
+  readonly checkOutboundAccess: (
     caller: AuthenticatedCredential,
-    projectId: ProjectId,
+    projectId: ProjectId | null,
     procedure: string,
   ) => FrontGateServiceError | null;
   readonly resolveHcMachineName: (machineCode: MachineCode) => string | null;
+  readonly tryConsumeApproval: (params: {
+    readonly caller: AuthenticatedCredential;
+    readonly channel: FrontGateChannel;
+    readonly action: string;
+    readonly projectId: ProjectId | null;
+    readonly contentFingerprint: FrontGateFingerprint;
+    readonly currentFindings: readonly FrontGateFinding[];
+  }) => FrontGateBlockId | null;
   readonly recordBlockAndNotify: (params: {
     readonly caller: AuthenticatedCredential;
     readonly channel: FrontGateChannel;

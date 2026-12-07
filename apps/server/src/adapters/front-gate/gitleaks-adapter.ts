@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
 import { chmod, mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
 import { join, resolve } from "node:path";
-import { parseJson } from "@orca-board/contract";
+import { parseJson, sha256Hex } from "@orca-board/contract";
 import { z } from "zod";
 import type {
   GitleaksLeakHit,
@@ -95,8 +95,10 @@ function parseGitleaksJsonReport(
   try {
     return { ok: true, findings: parseJson(stdoutText, GitleaksReportSchema) };
   } catch (err: unknown) {
-    const msg = err instanceof Error ? err.message : String(err);
-    return { ok: false, reason: `${errorPrefix}:${msg.slice(0, 80)}` };
+    return {
+      ok: false,
+      reason: err instanceof SyntaxError ? `${errorPrefix}_syntax` : errorPrefix,
+    };
   }
 }
 
@@ -203,7 +205,7 @@ function formatBareRepoHitLocation(finding: z.infer<typeof GitleaksFindingSchema
     ? finding.Commit.slice(0, 7)
     : "unknown";
   const file = finding.File !== undefined && finding.File.length > 0
-    ? finding.File
+    ? `path#${sha256Hex(finding.File).slice(0, 12)}`
     : "unknown";
   const line = finding.StartLine !== undefined && finding.StartLine > 0
     ? `:${String(finding.StartLine)}`

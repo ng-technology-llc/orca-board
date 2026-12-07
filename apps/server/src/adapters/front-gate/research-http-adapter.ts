@@ -87,8 +87,13 @@ export function createResearchHttpAdapter(
         }
         return { ok: true, data: parseJson(text, UnknownJsonSchema) };
       } catch (err: unknown) {
-        const msg = err instanceof Error ? err.message : String(err);
-        return { ok: false, reason: `research_fetch_failed:${msg.slice(0, 120)}` };
+        if (err instanceof Error && err.name === "AbortError") {
+          return { ok: false, reason: "research_timeout" };
+        }
+        if (err instanceof SyntaxError) {
+          return { ok: false, reason: "research_invalid_json" };
+        }
+        return { ok: false, reason: "research_network_error" };
       } finally {
         clearTimeout(timer);
       }

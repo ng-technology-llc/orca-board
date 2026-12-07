@@ -72,13 +72,20 @@ describe("segment6Contract metadata and access policy", () => {
     ]);
   });
 
-  it("forbids roles from calling owner-only blocked-list and approve procedures", () => {
+  it("forbids roles from owner-only procedures and forbids standalone_agent from all front-gate procedures", () => {
     const listAccess = getProcedureAccess("frontGate.listBlocked");
     const approveAccess = getProcedureAccess("frontGate.approveBlocked");
+    const pushAccess = getProcedureAccess("frontGate.pushCode");
+    const ghAccess = getProcedureAccess("frontGate.githubProxy");
+    const researchAccess = getProcedureAccess("frontGate.researchProxy");
+    const standalone = { kind: "standalone_agent", machineCode: "m2", agentId: "m2:t1" } as const;
     expect(canIdentityCallProcedureAccess(SAMPLE_ROLE, listAccess)).toBe(false);
     expect(canIdentityCallProcedureAccess(SAMPLE_ROLE, approveAccess)).toBe(false);
     expect(canIdentityCallProcedureAccess({ kind: "owner" }, listAccess)).toBe(true);
     expect(canIdentityCallProcedureAccess({ kind: "owner" }, approveAccess)).toBe(true);
+    expect(canIdentityCallProcedureAccess(standalone, pushAccess)).toBe(false);
+    expect(canIdentityCallProcedureAccess(standalone, ghAccess)).toBe(false);
+    expect(canIdentityCallProcedureAccess(standalone, researchAccess)).toBe(false);
   });
 
   it("registers all Segment 6 error codes and AI hints", () => {
@@ -116,8 +123,10 @@ describe("segment6 findings and blocked item invariants", () => {
       }).success,
     ).toBe(true);
   });
+});
 
-  it("enforces blocked item approvability consistency", () => {
+describe("segment6 blocked item invariants", () => {
+  it("enforces blocked item approvability and consumed consistency", () => {
     const baseItem = {
       id: "fgb:abc12345",
       createdAt: "2026-12-07T12:00:00.000Z",
@@ -138,6 +147,7 @@ describe("segment6 findings and blocked item invariants", () => {
         status: "pending",
         approvedAt: null,
         approvedBy: null,
+        consumedAt: null,
       }).success,
     ).toBe(true);
 
@@ -147,8 +157,21 @@ describe("segment6 findings and blocked item invariants", () => {
         status: "approved",
         approvedAt: "2026-12-07T12:01:00.000Z",
         approvedBy: "owner",
+        consumedAt: null,
       }).success,
     ).toBe(false);
+
+    expect(
+      FrontGateBlockedItemSchema.safeParse({
+        ...baseItem,
+        allowable: true,
+        findings: [{ category: "private_word", location: "body", allowable: true }],
+        status: "consumed",
+        approvedAt: "2026-12-07T12:01:00.000Z",
+        approvedBy: "owner",
+        consumedAt: "2026-12-07T12:02:00.000Z",
+      }).success,
+    ).toBe(true);
   });
 });
 
@@ -173,11 +196,36 @@ describe("segment6 proxy inputs and SSE events", () => {
       }).success,
     ).toBe(false);
   });
+});
 
-  it("validates git branch names, pushCode, researchProxy, and SSE events", () => {
+describe("segment6 branch, label, and SSE schemas", () => {
+  it("validates git branch names, labels, pushCode, researchProxy, and SSE events", () => {
     expect(GitBranchNameSchema.safeParse("feat/96-front-gate").success).toBe(true);
     expect(GitBranchNameSchema.safeParse("refs/tags/v1").success).toBe(false);
     expect(GitBranchNameSchema.safeParse("-leading-dash").success).toBe(false);
+    expect(GitBranchNameSchema.safeParse("HEAD").success).toBe(false);
+    expect(GitBranchNameSchema.safeParse("@").success).toBe(false);
+    expect(GitBranchNameSchema.safeParse(".hidden").success).toBe(false);
+    expect(GitBranchNameSchema.safeParse("feat/.hidden").success).toBe(false);
+    expect(GitBranchNameSchema.safeParse("a.lock/b").success).toBe(false);
+    expect(
+      GithubProxyInputSchema.safeParse({
+        projectId: SAMPLE_PROJECT_ID,
+        operation: { action: "issue_edit", issueNumber: 96, removeLabels: [".."] },
+      }).success,
+    ).toBe(false);
+    expect(
+      GithubProxyInputSchema.safeParse({
+        projectId: SAMPLE_PROJECT_ID,
+        operation: { action: "issue_edit", issueNumber: 96, removeLabels: ["."] },
+      }).success,
+    ).toBe(false);
+    expect(
+      GithubProxyInputSchema.safeParse({
+        projectId: SAMPLE_PROJECT_ID,
+        operation: { action: "issue_edit", issueNumber: 96, removeLabels: ["a/b"] },
+      }).success,
+    ).toBe(false);
     expect(GitBranchNameSchema.safeParse("a..b").success).toBe(false);
 
     expect(

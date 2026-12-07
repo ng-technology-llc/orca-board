@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
 import {
   FrontGateBlockIdSchema,
+  LOCAL_MACHINE_CODE,
   type ApproveFrontGateBlockedInput,
   type FrontGateBlockId,
   type FrontGateBlockedItem,
@@ -16,7 +17,11 @@ import {
   type ResearchProxyInput,
 } from "@orca-board/contract";
 import type { AuthenticatedCredential } from "../auth-service.ts";
-import { formatActorLabel } from "./front-gate-helpers.ts";
+import {
+  formatActorLabel,
+  formatActorScope,
+  isFindingsSubset,
+} from "./front-gate-helpers.ts";
 import { executeFrontGateGithubProxy, executeFrontGateResearchProxy } from "./front-gate-proxy.ts";
 import { executeFrontGatePushCode } from "./front-gate-push.ts";
 import type {
@@ -52,12 +57,11 @@ class FrontGateServiceImpl implements FrontGateService {
     this.now = options.now ?? (() => new Date());
     this.protectedBranches = options.protectedBranches ?? ["main", "master"];
     this.hooks = {
-      checkProjectAccess: (caller, projectId, proc) => this.checkProjectAccess(caller, projectId, proc),
+      checkOutboundAccess: (caller, projectId, proc) => this.checkOutboundAccess(caller, projectId, proc),
       resolveHcMachineName: (machineCode) => this.resolveHcMachineName(machineCode),
+      tryConsumeApproval: (params) => this.tryConsumeApproval(params),
       recordBlockAndNotify: (params) => this.recordBlockAndNotify(params),
-      recordAllowedAudit: (params) => {
-        this.recordAllowedAudit(params);
-      },
+      recordAllowedAudit: (params) => { this.recordAllowedAudit(params); },
     };
   }
 
@@ -73,17 +77,35 @@ class FrontGateServiceImpl implements FrontGateService {
     return this.options.leakScanner.scanSections(sections);
   }
 
-  private checkProjectAccess(
+  /**
+   * Default-deny access policy:
+   * - Owner credentials are allowed.
+   * - Only project-bound `role` credentials are allowed (never `standalone_agent`).
+   * - Non-owner callers can never run on the owner machine (`m1`).
+   * - When `boardService` is present, a role caller MUST resolve to a live
+   *   runtime bound to the exact same project (`runtime === null` fails closed).
+   */
+  private checkOutboundAccess(
     caller: AuthenticatedCredential,
-    projectId: ProjectId,
+    projectId: ProjectId | null,
     procedure: string,
   ): FrontGateServiceError | null {
-    if (caller.identity.kind === "role" && caller.identity.projectId !== projectId) {
+    if (caller.identity.kind === "owner") return null;
+    if (caller.identity.kind !== "role") {
       return { ok: false, code: "FORBIDDEN", identity: caller.identity.kind, procedure };
     }
-    if (caller.identity.kind === "standalone_agent" && this.options.boardService !== undefined) {
-      const runtime = this.options.boardService.getAgentRuntime(caller.identity.agentId);
-      if (runtime !== null && runtime.summary.projectId !== projectId) {
+    if (caller.identity.machineCode === LOCAL_MACHINE_CODE) {
+      return { ok: false, code: "OWNER_MACHINE_FORBIDDEN_FOR_ROLE", machineCode: LOCAL_MACHINE_CODE };
+    }
+    if (projectId !== null && caller.identity.projectId !== projectId) {
+      return { ok: false, code: "FORBIDDEN", identity: caller.identity.kind, procedure };
+    }
+    if (this.options.boardService !== undefined) {
+      if (caller.boundAgentId === null) {
+        return { ok: false, code: "FORBIDDEN", identity: caller.identity.kind, procedure };
+      }
+      const runtime = this.options.boardService.getAgentRuntime(caller.boundAgentId);
+      if (runtime === null || runtime.summary.projectId !== caller.identity.projectId) {
         return { ok: false, code: "FORBIDDEN", identity: caller.identity.kind, procedure };
       }
     }
@@ -103,6 +125,42 @@ class FrontGateServiceImpl implements FrontGateService {
     return null;
   }
 
+  private tryConsumeApproval(params: {
+    readonly caller: AuthenticatedCredential;
+    readonly channel: FrontGateChannel;
+    readonly action: string;
+    readonly projectId: ProjectId | null;
+    readonly contentFingerprint: FrontGateFingerprint;
+    readonly currentFindings: readonly FrontGateFinding[];
+  }): FrontGateBlockId | null {
+    const allAllowable = params.currentFindings.every((f) => f.allowable && f.category !== "secret");
+    if (!allAllowable) return null;
+
+    const candidates = this.options.store.findApprovedCandidates({
+      channel: params.channel,
+      action: params.action,
+      projectId: params.projectId,
+      actorScope: formatActorScope(params.caller.identity),
+      contentFingerprint: params.contentFingerprint,
+    });
+    for (const candidate of candidates) {
+      if (!isFindingsSubset(params.currentFindings, candidate.findings)) continue;
+      const consumed = this.options.store.consumeApprovedItem({
+        blockId: candidate.id,
+        consumedAt: this.now().toISOString(),
+      });
+      if (consumed !== null) {
+        this.options.boardService?.notifyFrontGateChanged?.(
+          "consumed",
+          consumed.id,
+          this.options.store.countPendingBlockedItems(),
+        );
+        return consumed.id;
+      }
+    }
+    return null;
+  }
+
   private recordBlockAndNotify(params: {
     readonly caller: AuthenticatedCredential;
     readonly channel: FrontGateChannel;
@@ -118,6 +176,7 @@ class FrontGateServiceImpl implements FrontGateService {
     const saved = this.options.store.saveBlockedItem({
       id: createBlockId(), createdAt: nowIso, channel: params.channel, action: params.action,
       projectId: params.projectId, actorKind: params.caller.identity.kind, actorLabel,
+      actorScope: formatActorScope(params.caller.identity),
       targetSummary: params.targetSummary, contentFingerprint: params.contentFingerprint,
       allowable, findings: params.findings,
     });
@@ -204,7 +263,7 @@ class FrontGateServiceImpl implements FrontGateService {
     if (!existing.allowable || existing.findings.some((f) => !f.allowable || f.category === "secret")) {
       return { ok: false, code: "FRONT_GATE_APPROVAL_FORBIDDEN", blockId: input.blockId, reason: "contains_non_approvable_finding" };
     }
-    if (existing.status === "approved") {
+    if (existing.status !== "pending") {
       return { ok: false, code: "FRONT_GATE_BLOCK_ALREADY_APPROVED", blockId: input.blockId };
     }
     const approvedAt = this.now().toISOString();

@@ -35,6 +35,19 @@ function enforceSafePermissionDestination(
   return { ...suggestion, destination: "localSettings" };
 }
 
+export function extractOwnerAnswerTexts(resolved: ResolvedQuestionAnswer): readonly string[] {
+  if (resolved.kind === "approval") {
+    return resolved.message !== null && resolved.message.trim().length > 0 ? [resolved.message] : [];
+  }
+  const out: string[] = [];
+  for (const entry of resolved.answers) {
+    if (entry.freeText !== undefined && entry.freeText.trim().length > 0) {
+      out.push(entry.freeText);
+    }
+  }
+  return out;
+}
+
 export function normalizeApprovalDetailForRole(
   detail: ApprovalQuestionDetail,
   isWorkerRole: boolean,
