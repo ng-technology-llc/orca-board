@@ -3,9 +3,9 @@ import type {
   HubStoragePort,
   StoredHubRole,
   StoredTerminalWatermark,
-} from "../../adapters/sqlite-hub-types.ts";
+} from "../../../adapters/sqlite-hub-types.ts";
+import { appendManagedRoleLostEventInTx, transitionRolePhaseInTx } from "../hub-role-state.ts";
 import { createHubAlertId, tripRoleSlotInTx, type SyncStepContext } from "./hub-processor-rules.ts";
-import { appendManagedRoleLostEventInTx, transitionRolePhaseInTx } from "./hub-role-state.ts";
 
 function resetSlotAlarmsInTx(
   ctx: SyncStepContext,

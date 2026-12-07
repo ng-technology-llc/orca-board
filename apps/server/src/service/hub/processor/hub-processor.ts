@@ -1,8 +1,12 @@
 import type { AgentId, HubAlert } from "@orca-board/contract";
 import { z } from "zod";
-import type { HubStateWritePort } from "../../adapters/sqlite-hub-state-writer.ts";
-import type { HubStoragePort, StoredHubAlarm, StoredHubEvent } from "../../adapters/sqlite-hub-types.ts";
-import { evaluateStuckFacts } from "./hub-alarm-eval.ts";
+import type { HubStateWritePort } from "../../../adapters/sqlite-hub-state-writer.ts";
+import type { HubStoragePort, StoredHubAlarm, StoredHubEvent } from "../../../adapters/sqlite-hub-types.ts";
+import { evaluateStuckFacts } from "../hub-alarm-eval.ts";
+import { appendManagedRoleLostEventInTx, defaultResetScopesForRole, transitionRolePhaseInTx } from "../hub-role-state.ts";
+import type { HubTestSabotage } from "../hub-service-types.ts";
+import type { HubLimitsConfig, HubTransitionRule } from "../hub-types.ts";
+import { isRegisteredHubTriggerEvent } from "../hub-wake-rules.ts";
 import {
   applyBusinessTriggerInTx,
   createHubAlertId,
@@ -14,10 +18,6 @@ import {
   runSabotagedEventTxIfMatched,
 } from "./hub-processor-sabotage.ts";
 import { restoreHaltedEntitiesAfterResetInTx } from "./hub-processor-state.ts";
-import { appendManagedRoleLostEventInTx, defaultResetScopesForRole, transitionRolePhaseInTx } from "./hub-role-state.ts";
-import type { HubTestSabotage } from "./hub-service-types.ts";
-import type { HubLimitsConfig, HubTransitionRule } from "./hub-types.ts";
-import { isRegisteredHubTriggerEvent } from "./hub-wake-rules.ts";
 import { processUnprocessedWatermarksSync } from "./hub-watermark-processor.ts";
 
 const RoleLostPayloadSchema = z.object({ roleSlotKey: z.string().min(1) });

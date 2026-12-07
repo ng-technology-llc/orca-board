@@ -1,44 +1,50 @@
-import { randomBytes } from "node:crypto";
 import type { AgentId, HubAlert, HubAlertId, ProjectId, WorkGroupId } from "@orca-board/contract";
+import type { ServerLogger } from "../../adapters/logger.ts";
 import type {
-  HubInboxMessage,
-  ListHubAlertsFilter,
-  StoredHubAlarm,
-  StoredHubEvent,
-  StoredHubRole,
-  StoredLiaison,
-  StoredSubTask,
-  StoredWorkGroup,
+  HubInboxMessage, HubStoragePort, ListHubAlertsFilter, StoredHubAlarm,
+  StoredHubEvent, StoredHubRole, StoredLiaison, StoredSubTask, StoredWorkGroup,
 } from "../../adapters/sqlite-hub-types.ts";
 import { HubExecutor } from "./hub-executor.ts";
-import { runHubProcessingLoopSync } from "./hub-processor.ts";
 import {
-  commitReconcileBaselineInTx,
-  fetchGitHubSnapshotSafely,
-  fetchHerdrSnapshotWithTimeout,
-  settleDispatchingWakesViaConversation,
+  fetchGitHubSnapshotSafely, fetchHerdrSnapshotWithTimeout, settleDispatchingWakesViaConversation,
 } from "./hub-reconciler.ts";
-import { applyHerdrSignalToWatermark, upsertRegisteredRole } from "./hub-service-helpers.ts";
-import type { CreateHubServiceOptions, HubLiveUnsubscribe, HubService } from "./hub-service-types.ts";
 import {
-  createNodeTimerScheduler,
-  type HubArmAlarmInput,
-  type HubEventInput,
-  type HubHerdrLiveSignal,
-  type HubReconcileReport,
-  type HubRoleRegistrationInput,
-  type HubSubTaskInitInput,
-  type HubTransitionRule,
-  type HubWorkGroupInitInput,
+  appendDisbandWorkGroupEvent, appendIncomingHubEvent, appendResetRoleBreakerEvent,
+  applyHerdrSignalToWatermark, upsertArmedTaskAlarm, upsertRegisteredRole,
+} from "./hub-service-helpers.ts";
+import type { HubLiveUnsubscribe, HubService, HubTestSabotage } from "./hub-service-types.ts";
+import {
+  createNodeTimerScheduler, type HubArmAlarmInput, type HubBoardPushPort, type HubEventInput,
+  type HubExternalSnapshotPort, type HubFactProbePort, type HubHerdrLiveSignal,
+  type HubLimitsConfig, type HubReconcileReport, type HubRoleRegistrationInput,
+  type HubRoleRuntimePort, type HubSubTaskInitInput, type HubTimerScheduler,
+  type HubTransitionRule, type HubWorkGroupInitInput,
 } from "./hub-types.ts";
+import { DEFAULT_HUB_RULES, assertValidHubRules, type HubRuleSccGraph } from "./hub-wake-rules.ts";
 import {
-  DEFAULT_HUB_RULES,
-  assertValidHubRules,
-  isRegisteredHubTriggerEvent,
-  type HubRuleSccGraph,
-} from "./hub-wake-rules.ts";
+  commitReconcileBaselineInTx, runHubProcessingLoopSync, tripRoleSlotInTx, type HubStateWritePort,
+} from "./processor/index.ts";
 
-export type { CreateHubServiceOptions, HubLiveUnsubscribe, HubService };
+export interface CreateHubServiceOptions {
+  readonly hubStore: HubStoragePort;
+  readonly stateWriter: HubStateWritePort;
+  readonly runtime: HubRoleRuntimePort;
+  readonly factProbe: HubFactProbePort;
+  readonly externalSnapshot: HubExternalSnapshotPort;
+  readonly limits: HubLimitsConfig;
+  readonly logger: ServerLogger;
+  readonly rules?: readonly HubTransitionRule[];
+  readonly now?: () => Date;
+  readonly scheduler?: HubTimerScheduler;
+  readonly boardPush?: HubBoardPushPort;
+  readonly testSabotage?: HubTestSabotage;
+  readonly subscribeLiveSources?: (handlers: {
+    readonly onEvent: (event: HubEventInput) => Promise<void>;
+    readonly onHerdrSignal: (signal: HubHerdrLiveSignal) => Promise<void>;
+  }) => Promise<HubLiveUnsubscribe | undefined> | HubLiveUnsubscribe | undefined;
+}
+
+export type { HubLiveUnsubscribe, HubService };
 
 class HubServiceImpl implements HubService {
   readonly ruleGraph: HubRuleSccGraph;
@@ -63,13 +69,22 @@ class HubServiceImpl implements HubService {
     this.completedRound = meta.completedRound;
 
     this.executor = new HubExecutor({
-      hubStore: options.hubStore, stateWriter: options.stateWriter, runtime: options.runtime, factProbe: options.factProbe,
-      limits: options.limits, rules: this.rules, logger: options.logger, now: this.now,
+      hubStore: options.hubStore, runtime: options.runtime, factProbe: options.factProbe,
+      limits: options.limits, logger: options.logger, now: this.now,
       scheduler: options.scheduler ?? createNodeTimerScheduler(),
       ...(options.boardPush !== undefined ? { boardPush: options.boardPush } : {}),
       ...(options.testSabotage !== undefined ? { testSabotage: options.testSabotage } : {}),
       isGateOpen: () => this.isGateOpen(),
       getDesiredReconcileRound: () => this.desiredRound,
+      tripRoleSlotInTx: (params) => {
+        tripRoleSlotInTx(
+          {
+            hubStore: options.hubStore, stateWriter: options.stateWriter,
+            rules: this.rules, limits: options.limits, nowIso: params.nowIso, emittedAlerts: params.emittedAlerts,
+          },
+          params,
+        );
+      },
       onEventsAppended: async () => { await this.runProcessingAndPush(); },
     });
   }
@@ -230,15 +245,8 @@ class HubServiceImpl implements HubService {
   getLiaison(projectId: ProjectId): StoredLiaison | null { return this.options.hubStore.getLiaison(projectId); }
 
   async disbandWorkGroup(workGroupId: WorkGroupId): Promise<void> {
-    const wg = this.options.hubStore.getWorkGroup(workGroupId);
-    if (wg === null) return;
-    this.options.hubStore.appendEvent({
-      eventId: `disband:${workGroupId}:${randomBytes(6).toString("hex")}`, sourceKey: null,
-      queueKey: `wg:${workGroupId}`, layer: "work_group", triggerEvent: "work_group_disbanded",
-      projectId: wg.projectId, workGroupId, issueNumber: wg.issueNumber,
-      subjectKey: workGroupId, payload: {}, createdAt: this.now().toISOString(),
-    });
-    if (this.isGateOpen()) await this.drain();
+    const appended = appendDisbandWorkGroupEvent(this.options.hubStore, workGroupId, this.now().toISOString());
+    if (appended && this.isGateOpen()) await this.drain();
   }
 
   registerRole(input: HubRoleRegistrationInput): StoredHubRole {
@@ -253,40 +261,18 @@ class HubServiceImpl implements HubService {
     readonly extendTimeoutMs?: number;
     readonly resetRuleScopeKeys?: readonly string[];
   }): Promise<void> {
-    const role = this.options.hubStore.getRole(params.roleSlotKey);
-    if (role === null) return;
-    this.options.hubStore.appendEvent({
-      eventId: `reset:${params.roleSlotKey}:${randomBytes(6).toString("hex")}`, sourceKey: null,
-      queueKey: role.workGroupId !== null ? `wg:${role.workGroupId}` : `proj:${role.projectId}`,
-      layer: role.workGroupId !== null ? "work_group" : "liaison", triggerEvent: "owner_breaker_reset",
-      projectId: role.projectId, workGroupId: role.workGroupId, issueNumber: role.issueNumber,
-      subjectKey: params.roleSlotKey,
-      payload: {
-        roleSlotKey: params.roleSlotKey,
-        ...(params.extendTimeoutMs !== undefined ? { extendTimeoutMs: params.extendTimeoutMs } : {}),
-        ...(params.resetRuleScopeKeys !== undefined ? { resetRuleScopeKeys: [...params.resetRuleScopeKeys] } : {}),
-      },
-      createdAt: this.now().toISOString(),
+    const appended = appendResetRoleBreakerEvent({
+      hubStore: this.options.hubStore, nowIso: this.now().toISOString(), ...params,
     });
-    if (this.isGateOpen()) await this.drain();
+    if (appended && this.isGateOpen()) await this.drain();
   }
 
   resetRuleCounters(scopeKey: string): void { this.options.hubStore.resetRuleTriggerCounts(scopeKey); }
 
   async handleEvent(event: HubEventInput): Promise<StoredHubEvent | null> {
-    if (!isRegisteredHubTriggerEvent(event.triggerEvent)) {
-      throw new Error(`Unregistered hub trigger event "${String(event.triggerEvent)}"`);
-    }
-    const layer = event.layer ?? (event.workGroupId === null ? "liaison" : "work_group");
-    const queueKey = event.workGroupId !== null ? `wg:${event.workGroupId}` : `proj:${event.projectId}`;
-    const appended = this.options.hubStore.appendEvent({
-      eventId: event.eventId, sourceKey: event.sourceKey ?? null, queueKey, layer,
-      triggerEvent: event.triggerEvent, projectId: event.projectId, workGroupId: event.workGroupId,
-      issueNumber: event.issueNumber, subjectKey: event.subjectKey ?? event.eventId,
-      payload: event.payload ?? {}, createdAt: this.now().toISOString(),
-    });
+    const appended = appendIncomingHubEvent(this.options.hubStore, event, this.now().toISOString());
     if (this.isGateOpen()) await this.drain();
-    return appended.event;
+    return appended;
   }
 
   async handleHerdrSignal(signal: HubHerdrLiveSignal): Promise<void> {
@@ -298,18 +284,8 @@ class HubServiceImpl implements HubService {
   discardInboxForSlot(params: { readonly roleSlotKey: string; readonly releaseWakeLocks: boolean }): number { return this.options.hubStore.discardInboxForSlot(params); }
 
   armTaskAlarm(input: HubArmAlarmInput): StoredHubAlarm {
-    const nowDate = this.now();
-    const nowIso = nowDate.toISOString();
-    const durationMs = input.durationMs ?? this.options.limits.stuckAlarmMs;
-    const layer = input.layer ?? (input.workGroupId === null ? "liaison" : "work_group");
-    const saved = this.options.hubStore.upsertArmedAlarm({
-      alarmKey: input.alarmKey, layer, projectId: input.projectId, workGroupId: input.workGroupId,
-      issueNumber: input.issueNumber, roleSlotKey: input.roleSlotKey, armedAt: nowIso,
-      dueAt: new Date(nowDate.getTime() + durationMs).toISOString(), durationMs,
-      baselineStatusChangedMs: input.baseline?.statusChangedAtMs ?? nowDate.getTime(),
-      baselineScreenDigest: input.baseline?.screenDigest ?? null,
-      baselineConversationWriteMs: input.baseline?.conversationLastWriteMs ?? null,
-      updatedAt: nowIso,
+    const saved = upsertArmedTaskAlarm({
+      hubStore: this.options.hubStore, limits: this.options.limits, input, nowDate: this.now(),
     });
     this.executor.syncSingleTimer();
     return saved;
