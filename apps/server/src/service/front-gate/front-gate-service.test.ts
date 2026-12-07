@@ -10,6 +10,7 @@ import type {
   BareCommitInspection,
   GitBareRepoPort,
   GithubExecuteResult,
+  GitleaksLeakHit,
   GitleaksScannerPort,
   ResearchExecuteResult,
 } from "../../adapters/front-gate/outbound-types.ts";
@@ -59,7 +60,6 @@ function makeCommit(overrides?: Partial<BareCommitInspection>): BareCommitInspec
     sha: "1".repeat(40), authorName: "octocat", authorEmail: VALID_NOREPLY,
     committerName: "octocat", committerEmail: VALID_NOREPLY, message: "feat: clean commit", isMerge: false,
     changedFiles: [{ mode: "100644", path: "src/app.ts", status: "M", sizeBytes: 120, isBinary: false, isLfsPointer: false }],
-    addedLines: [{ location: "commit:1111111:path#1234567890ab:1", text: "export const ok = true;" }],
     ...overrides,
   };
 }
@@ -75,9 +75,16 @@ function createFakeGitPort(
       Promise.resolve({
         ok: true,
         prepared: {
-          bareRepoDir: "/virtual/quarantine.git", stagingRef: "refs/orca-staging/1",
           remoteDefaultBranch, bundleHeads: [`refs/heads/${branch}`], headSha: commits[0]?.sha ?? "1".repeat(40),
-          commits, cleanup: () => Promise.resolve(),
+          commits,
+          virtualFiles: [
+            {
+              locationPrefix: "commit #1 (11111111) metadata",
+              lines: commits.map((c, idx) => ({ location: `commit #${String(idx + 1)} message`, text: c.message })),
+            },
+          ],
+          trustedGitleaksConfigPath: null,
+          cleanup: () => Promise.resolve(),
           pushStagingRef: ({ branch: target }: { readonly branch: GitBranchName }) => {
             pushedBranches.push(target);
             return Promise.resolve({ ok: true });
@@ -106,12 +113,16 @@ function createHarness(
   });
   const pushedBranches: string[] = [];
   const gitleaksScanner: GitleaksScannerPort = {
-    scanLabeledLines({ lines, mode }) {
-      const needle = mode === "secret" ? FAKE_SECRET : FAKE_PRIVATE;
-      const hits = lines.filter((l) => l.text.includes(needle)).map((l) => ({ location: l.location }));
+    scanVirtualFiles({ files }) {
+      const hits: GitleaksLeakHit[] = [];
+      for (const vf of files) {
+        for (const line of vf.lines) {
+          if (line.text.includes(FAKE_SECRET)) hits.push({ category: "secret", location: line.location });
+          if (line.text.includes(FAKE_PRIVATE)) hits.push({ category: "private_word", location: line.location });
+        }
+      }
       return Promise.resolve(hits.length > 0 ? { kind: "leaks", hits } : { kind: "clean" });
     },
-    scanBareRepoCommits: () => Promise.resolve({ kind: "clean" }),
   };
   const ownerQuoteMatcher = createOwnerQuoteMatcher();
   const leakScanner = createFiveCategoryLeakScanner({

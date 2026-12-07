@@ -1,4 +1,5 @@
-import { join } from "node:path";
+import { existsSync } from "node:fs";
+import { resolve } from "node:path";
 import type { ServerConfig } from "../config.ts";
 import type { HerdrClientPort } from "../herdr-types.ts";
 import { createGitBareRepoAdapter } from "./git-bare-repo-adapter.ts";
@@ -26,6 +27,13 @@ export interface CreateDefaultFrontGatePortsOptions {
   readonly overrides?: Partial<FrontGateOutboundPorts>;
 }
 
+const WORKSPACE_GITLEAKS_CONFIG = resolve(import.meta.dirname, "../../../../../.gitleaks.toml");
+
+function resolveDefaultGitleaksConfigPath(configured: string | undefined): string | undefined {
+  if (configured !== undefined && configured.trim().length > 0) return resolve(configured.trim());
+  return existsSync(WORKSPACE_GITLEAKS_CONFIG) ? WORKSPACE_GITLEAKS_CONFIG : undefined;
+}
+
 function resolveAdapterEnv(
   raw: Readonly<Record<string, string | undefined>> | undefined,
 ): Readonly<Record<string, string | undefined>> | undefined {
@@ -41,12 +49,15 @@ export function createDefaultFrontGatePorts(
 ): FrontGateOutboundPorts {
   const effectiveEnv = resolveAdapterEnv(options.env);
   const envOpt = effectiveEnv !== undefined ? { env: effectiveEnv } : {};
+  const defaultConfigPath = resolveDefaultGitleaksConfigPath(
+    options.config.frontGate.default_gitleaks_config,
+  );
   const gitleaksScanner =
     options.overrides?.gitleaksScanner ??
     createGitleaksAdapter({
       gitleaksBin: options.config.frontGate.gitleaks_bin,
       privateConfigPath: options.config.frontGate.privateGitleaksConfigPath,
-      privateTempRoot: join(options.config.paths.stateDir, "front-gate", "tmp"),
+      ...(defaultConfigPath !== undefined ? { defaultConfigPath } : {}),
       ...envOpt,
     });
   const gitBareRepo =

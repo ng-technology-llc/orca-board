@@ -3,11 +3,10 @@ import {
   DEFAULT_MAX_PUSH_COMMITS,
   DEFAULT_MAX_SINGLE_FILE_BYTES,
   DEFAULT_MAX_TOTAL_DIFF_BYTES,
-  RELEASE_PUBLIC_KEY_REPO_PATH,
-  sha256Hex,
   type FrontGateFinding,
   type GitBranchName,
 } from "@orca-board/contract";
+import { formatPathToken, isProtectedPath } from "@orca-board/leak-scan";
 import type { BareCommitInspection } from "../../adapters/front-gate/outbound-types.ts";
 
 export interface GitPolicyOptions {
@@ -23,52 +22,6 @@ export interface GitPolicyOptions {
 // Must include numeric GitHub user id prefix (<id>+<login>@users.noreply.github.com).
 const GITHUB_NOREPLY_EMAIL_RE =
   /^[1-9]\d*\+[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?@users\.noreply\.github\.com$/iu;
-
-const PROTECTED_CONFIG_BASENAMES: ReadonlySet<string> = new Set([
-  ".gitleaks.toml",
-  ".gitleaksignore",
-  ".npmrc",
-  ".gitignore",
-  ".gitattributes",
-  ".eslintignore",
-  ".prettierignore",
-  "package.json",
-  "pnpm-workspace.yaml",
-]);
-
-function getPathBasename(relPath: string): string {
-  const idx = relPath.lastIndexOf("/");
-  return idx === -1 ? relPath : relPath.slice(idx + 1);
-}
-
-export function hashLocationPath(relPath: string): string {
-  return `path#${sha256Hex(relPath).slice(0, 12)}`;
-}
-
-/**
- * Checks whether a repository relative path touches CI workflows, check
- * configurations, release public key, or acceptance tests (ADR 0012 & ADR 0018).
- */
-function isProtectedWorkflowOrCheckPath(relPath: string): boolean {
-  const norm = relPath.replace(/^\/+/u, "");
-  if (
-    norm === RELEASE_PUBLIC_KEY_REPO_PATH ||
-    norm.startsWith(".github/") ||
-    norm.startsWith(".githooks/") ||
-    norm.startsWith("tools/")
-  ) {
-    return true;
-  }
-  const base = getPathBasename(norm);
-  if (PROTECTED_CONFIG_BASENAMES.has(base)) return true;
-  if (/^eslint\.config\.[^/]+$/u.test(base) || /^\.eslintrc(?:\.[^/]+)?$/u.test(base)) return true;
-  if (/^tsconfig[^/]*\.json$/u.test(base)) return true;
-  if (/^vitest\.config\.[^/]+$/u.test(base)) return true;
-  if (/^\.dependency-cruiser\.[^/]+$/u.test(base)) return true;
-  if (/\.acceptance\.test\.[^/]+$/u.test(base)) return true;
-  if (/(?:^|\/)acceptance\/.+\.test\.[^/]+$/u.test(norm)) return true;
-  return false;
-}
 
 /**
  * Enforces owner's exact GitHub noreply email (requiring `<id>+` prefix).
@@ -96,7 +49,7 @@ function evaluateCommitFiles(
   let commitBytes = 0;
   for (const file of commit.changedFiles) {
     commitBytes += Math.max(0, file.sizeBytes);
-    const loc = `commit:${shortSha}:${hashLocationPath(file.path)}`;
+    const loc = `commit:${shortSha}:${formatPathToken(file.path)}`;
     if (file.mode === "160000" || file.path === ".gitmodules" || file.path.endsWith("/.gitmodules")) {
       out.push({ category: "git_disallowed_submodule", location: loc, allowable: false });
     }
@@ -109,9 +62,11 @@ function evaluateCommitFiles(
     if (file.sizeBytes > limits.maxSingleFileBytes) {
       out.push({ category: "git_invalid_bundle", location: `${loc}:file_size_limit`, allowable: false });
     }
+    const normPath = file.path.replace(/^\/+/u, "");
+    const normOldPath = file.oldPath?.replace(/^\/+/u, "");
     const touchesProtected =
-      isProtectedWorkflowOrCheckPath(file.path) ||
-      (file.oldPath !== undefined && isProtectedWorkflowOrCheckPath(file.oldPath));
+      isProtectedPath(normPath) ||
+      (normOldPath !== undefined && isProtectedPath(normOldPath));
     if (touchesProtected) {
       out.push({ category: "protected_workflow_or_check_config", location: loc, allowable: true });
     }

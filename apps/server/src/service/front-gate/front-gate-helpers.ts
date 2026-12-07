@@ -12,7 +12,6 @@ import {
   type ResearchProxyInput,
 } from "@orca-board/contract";
 import type { BareCommitInspection } from "../../adapters/front-gate/outbound-types.ts";
-import { hashLocationPath } from "./git-policy-checker.ts";
 import type { LeakScanSection } from "./leak-scanner.ts";
 
 const GITHUB_READ_SET: ReadonlySet<string> = new Set(GITHUB_READ_ACTIONS);
@@ -90,52 +89,6 @@ export function computeGitPushFingerprint(params: {
       files: c.changedFiles.map((f) => `${f.status}:${f.mode}:${f.oldPath ?? ""}->${f.path}:${String(f.sizeBytes)}`),
     })),
   });
-}
-
-function stripLineNumberSuffix(location: string): string {
-  const idx = location.lastIndexOf(":");
-  if (idx <= 0) return location;
-  const tail = location.slice(idx + 1);
-  return /^\d+$/u.test(tail) ? location.slice(0, idx) : location;
-}
-
-function collectSingleCommitSections(
-  commit: BareCommitInspection,
-  out: LeakScanSection[],
-): void {
-  const shortSha = commit.sha.slice(0, 7);
-  if (commit.message.length > 0) out.push({ location: `commit:${shortSha}:message`, text: commit.message });
-  if (commit.authorName.length > 0) out.push({ location: `commit:${shortSha}:author_name`, text: commit.authorName });
-  if (commit.committerName.length > 0) out.push({ location: `commit:${shortSha}:committer_name`, text: commit.committerName });
-  for (const file of commit.changedFiles) {
-    out.push({ location: `commit:${shortSha}:${hashLocationPath(file.path)}:name`, text: file.path });
-    if (file.oldPath !== undefined && file.oldPath.length > 0) {
-      out.push({ location: `commit:${shortSha}:${hashLocationPath(file.oldPath)}:old_name`, text: file.oldPath });
-    }
-  }
-  const groupedByFile = new Map<string, string[]>();
-  for (const added of commit.addedLines) {
-    const fileLoc = stripLineNumberSuffix(added.location);
-    const bucket = groupedByFile.get(fileLoc);
-    if (bucket === undefined) groupedByFile.set(fileLoc, [added.text]);
-    else bucket.push(added.text);
-  }
-  for (const [fileLoc, lines] of groupedByFile.entries()) {
-    out.push({ location: fileLoc, text: lines.join("\n") });
-  }
-}
-
-/**
- * Collects all outbound text sections for a git push:
- * branch name, commit metadata, changed/renamed paths, and per-file aggregated added lines.
- */
-export function collectCommitTextSections(
-  branch: GitBranchName,
-  commits: readonly BareCommitInspection[],
-): readonly LeakScanSection[] {
-  const sections: LeakScanSection[] = [{ location: "branch", text: branch }];
-  for (const commit of commits) collectSingleCommitSections(commit, sections);
-  return sections;
 }
 
 function appendEditSections(

@@ -39,6 +39,7 @@ function escapeRegExp(value: string): string {
 
 function decodeEscapedPaths(text: string): string {
   return text
+    .replaceAll("\0", " ")
     .replaceAll("\\/", "/")
     .replaceAll("\\\\", "\\")
     .replace(/%2f/giu, "/")
@@ -47,6 +48,7 @@ function decodeEscapedPaths(text: string): string {
 
 function decodeEncodedAtSigns(text: string): string {
   return text
+    .replaceAll("\0", " ")
     .replace(/%40/giu, "@")
     .replace(/&#(?:64|x40);/giu, "@");
 }

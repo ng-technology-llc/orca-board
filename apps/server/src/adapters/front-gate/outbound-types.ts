@@ -17,9 +17,22 @@ import type {
 export interface ScanLabeledLine {
   readonly location: string;
   readonly text: string;
+  readonly isPath?: boolean;
+}
+
+/**
+ * Pure structural mirror of `@orca-board/leak-scan`'s `ScanVirtualFile`
+ * so `outbound-types.ts` stays a pure type-only boundary module (ADR 0022).
+ */
+export interface OutboundVirtualFile {
+  readonly relPath?: string;
+  readonly locationPrefix: string;
+  readonly safeLocationPrefix?: string;
+  readonly lines: readonly ScanLabeledLine[];
 }
 
 export interface GitleaksLeakHit {
+  readonly category: "secret" | "private_word";
   readonly location: string;
 }
 
@@ -29,18 +42,13 @@ export type GitleaksTextScanOutcome =
   | { readonly kind: "unavailable"; readonly reason: string };
 
 export interface GitleaksScannerPort {
-  scanLabeledLines(params: {
-    readonly lines: readonly ScanLabeledLine[];
-    readonly mode: "secret" | "private_word";
-  }): Promise<GitleaksTextScanOutcome>;
-  scanBareRepoCommits(params: {
-    readonly bareRepoDir: string;
-    readonly stagingRef: string;
-    readonly mode: "secret" | "private_word";
+  scanVirtualFiles(params: {
+    readonly files: readonly OutboundVirtualFile[];
+    readonly defaultConfigPath?: string;
   }): Promise<GitleaksTextScanOutcome>;
 }
 
-export interface BareCommitFileChange {
+interface BareCommitFileChange {
   readonly mode: string;
   readonly path: string;
   readonly oldPath?: string;
@@ -59,16 +67,15 @@ export interface BareCommitInspection {
   readonly message: string;
   readonly isMerge: boolean;
   readonly changedFiles: readonly BareCommitFileChange[];
-  readonly addedLines: readonly ScanLabeledLine[];
 }
 
 export interface PreparedBundleInspection {
-  readonly bareRepoDir: string;
-  readonly stagingRef: string;
   readonly remoteDefaultBranch: string | null;
   readonly bundleHeads: readonly string[];
   readonly headSha: string | null;
   readonly commits: readonly BareCommitInspection[];
+  readonly virtualFiles: readonly OutboundVirtualFile[];
+  readonly trustedGitleaksConfigPath: string | null;
   readonly cleanup: () => Promise<void>;
   readonly pushStagingRef: (params: {
     readonly branch: GitBranchName;
