@@ -192,3 +192,72 @@ it("Review #2.1 & #1.3: applies trusted origin .gitleaks.toml custom rules and b
     source: { kind: "bundle", bundleBase64: env.createBundleBase64(["origin/main..refs/heads/feat/text-bomb"]) },
   })).toMatchObject({ ok: true, output: { outcome: "blocked", allowable: false } });
 });
+
+it("Re-review #1: catches root-level relative home paths (without hostname) in files, renames, and pr_create head/base", async () => {
+  const env = setupAdversarialEnv();
+  const relOwnerHome = INT_HOME_DIR.replace(/^\/+/u, "");
+
+  // (a) Root-level relative owner home path in git tree (no leading /, no hostname)
+  gitIn(env.aiRepo, ["checkout", "-b", "feat/root-owner-home"]);
+  const ownerHomeDir = join(env.aiRepo, relOwnerHome);
+  mkdirSync(ownerHomeDir, { recursive: true });
+  writeFileSync(join(ownerHomeDir, "cfg.txt"), "ok\n");
+  gitIn(env.aiRepo, ["add", "."]);
+  gitIn(env.aiRepo, ["commit", "-m", "chore: root owner home path"]);
+  const r1 = await env.service.pushCode(INT_ROLE_CALLER, {
+    projectId: INT_PROJECT_ID, branch: "feat/root-owner-home",
+    source: { kind: "bundle", bundleBase64: env.createBundleBase64(["origin/main..refs/heads/feat/root-owner-home"]) },
+  });
+  if (!r1.ok || r1.output.outcome !== "blocked") throw new Error("expected root owner home path block");
+  expect(r1.output.findings.map((f) => f.category)).toContain("home_path_or_hostname");
+
+  // (b) Root-level generic Users/<name>/cfg.txt path (no leading /, no hostname)
+  gitIn(env.aiRepo, ["checkout", "main"]);
+  gitIn(env.aiRepo, ["checkout", "-b", "feat/root-users-home"]);
+  const usersDir = join(env.aiRepo, "Users", "alice");
+  mkdirSync(usersDir, { recursive: true });
+  writeFileSync(join(usersDir, "cfg.txt"), "ok\n");
+  gitIn(env.aiRepo, ["add", "."]);
+  gitIn(env.aiRepo, ["commit", "-m", "chore: root users path"]);
+  const r2 = await env.service.pushCode(INT_ROLE_CALLER, {
+    projectId: INT_PROJECT_ID, branch: "feat/root-users-home",
+    source: { kind: "bundle", bundleBase64: env.createBundleBase64(["origin/main..refs/heads/feat/root-users-home"]) },
+  });
+  if (!r2.ok || r2.output.outcome !== "blocked") throw new Error("expected root Users home path block");
+  expect(r2.output.findings.map((f) => f.category)).toContain("home_path_or_hostname");
+
+  // (c) pr_create head & base branches carrying root-level home paths (no leading /)
+  const prHead = await env.service.githubProxy(INT_ROLE_CALLER, {
+    projectId: INT_PROJECT_ID,
+    operation: { action: "pr_create", title: "clean title", body: "clean body", head: `${relOwnerHome}/fix-1`, base: "main" },
+  });
+  if (!prHead.ok || prHead.output.outcome !== "blocked") throw new Error("expected pr_create head home path block");
+  expect(prHead.output.findings.map((f) => f.category)).toContain("home_path_or_hostname");
+
+  const prBase = await env.service.githubProxy(INT_ROLE_CALLER, {
+    projectId: INT_PROJECT_ID,
+    operation: { action: "pr_create", title: "clean title", body: "clean body", head: "feat/clean", base: "Users/alice/main" },
+  });
+  if (!prBase.ok || prBase.output.outcome !== "blocked") throw new Error("expected pr_create base home path block");
+  expect(prBase.output.findings.map((f) => f.category)).toContain("home_path_or_hostname");
+});
+
+it("Re-review #1b: catches root-level home path in git rename oldPath (without hostname)", async () => {
+  const env = setupAdversarialEnv();
+  const legacyDir = join(env.aiRepo, "Users", "bob");
+  mkdirSync(legacyDir, { recursive: true });
+  writeFileSync(join(legacyDir, "old.txt"), "clean content\n");
+  gitIn(env.aiRepo, ["add", "."]);
+  gitIn(env.aiRepo, ["commit", "-m", "chore: seed legacy path on origin"]);
+  gitIn(env.aiRepo, ["push", "origin", "main"]);
+
+  gitIn(env.aiRepo, ["checkout", "-b", "feat/rename-old-home"]);
+  gitIn(env.aiRepo, ["mv", "Users/bob/old.txt", "clean-renamed.txt"]);
+  gitIn(env.aiRepo, ["commit", "-m", "chore: rename away from legacy path"]);
+  const res = await env.service.pushCode(INT_ROLE_CALLER, {
+    projectId: INT_PROJECT_ID, branch: "feat/rename-old-home",
+    source: { kind: "bundle", bundleBase64: env.createBundleBase64(["origin/main..refs/heads/feat/rename-old-home"]) },
+  });
+  if (!res.ok || res.output.outcome !== "blocked") throw new Error("expected rename oldPath home path block");
+  expect(res.output.findings.map((f) => f.category)).toContain("home_path_or_hostname");
+});

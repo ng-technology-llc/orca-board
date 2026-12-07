@@ -92,14 +92,28 @@ function singleViewMatchesHomeOrHost(
   return hostPatterns.some((pattern) => pattern.test(view));
 }
 
-function rawOrDecodedMatchesHomeOrHost(
-  text: string,
+function viewMatchesHomeOrHost(
+  view: string,
+  isPath: boolean,
   homePrefixes: readonly string[],
   hostPatterns: readonly RegExp[],
 ): boolean {
-  if (singleViewMatchesHomeOrHost(text, homePrefixes, hostPatterns)) return true;
+  if (singleViewMatchesHomeOrHost(view, homePrefixes, hostPatterns)) return true;
+  if (isPath && !view.startsWith("/")) {
+    return singleViewMatchesHomeOrHost(`/${view}`, homePrefixes, hostPatterns);
+  }
+  return false;
+}
+
+function rawOrDecodedMatchesHomeOrHost(
+  text: string,
+  isPath: boolean,
+  homePrefixes: readonly string[],
+  hostPatterns: readonly RegExp[],
+): boolean {
+  if (viewMatchesHomeOrHost(text, isPath, homePrefixes, hostPatterns)) return true;
   const decoded = decodeEscapedPaths(text);
-  return decoded !== text && singleViewMatchesHomeOrHost(decoded, homePrefixes, hostPatterns);
+  return decoded !== text && viewMatchesHomeOrHost(decoded, isPath, homePrefixes, hostPatterns);
 }
 
 export function scanHomePathsAndHostnames(
@@ -113,7 +127,7 @@ export function scanHomePathsAndHostnames(
 
   for (const line of lines) {
     if (line.text.length === 0) continue;
-    if (rawOrDecodedMatchesHomeOrHost(line.text, homePrefixes, hostPatterns) && !seen.has(line.location)) {
+    if (rawOrDecodedMatchesHomeOrHost(line.text, line.isPath === true, homePrefixes, hostPatterns) && !seen.has(line.location)) {
       seen.add(line.location);
       findings.push({ category: "home_path_or_hostname", location: line.location, allowable: true });
     }
