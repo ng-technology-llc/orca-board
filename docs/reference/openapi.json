@@ -1,8 +1,8 @@
 {
   "info": {
     "title": "orca-board API",
-    "version": "v1-e9d97671251c13b8",
-    "description": "Generated from packages/contract. Every request must send x-orca-contract-version: v1-e9d97671251c13b8. Do not edit manually; run pnpm run generate:openapi."
+    "version": "v1-013bc1a08449e034",
+    "description": "Generated from packages/contract. Every request must send x-orca-contract-version: v1-013bc1a08449e034. Do not edit manually; run pnpm run generate:openapi."
   },
   "components": {
     "securitySchemes": {
@@ -12,79 +12,133 @@
       }
     },
     "schemas": {
+      "OwnerIdentity": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "const": "owner"
+          }
+        },
+        "required": [
+          "kind"
+        ],
+        "additionalProperties": false
+      },
       "Identity": {
         "anyOf": [
           {
-            "type": "object",
-            "properties": {
-              "kind": {
-                "const": "owner"
-              }
-            },
-            "required": [
-              "kind"
-            ],
-            "additionalProperties": false
+            "$ref": "#/components/schemas/OwnerIdentity"
           },
           {
-            "type": "object",
-            "properties": {
-              "kind": {
-                "const": "role"
-              },
-              "role": {
-                "enum": [
-                  "liaison",
-                  "planner",
-                  "worker",
-                  "verifier",
-                  "auditor"
-                ],
-                "type": "string"
-              },
-              "machineCode": {
-                "type": "string",
-                "minLength": 1,
-                "maxLength": 32,
-                "pattern": "^[a-z][a-z0-9_-]{0,31}$"
-              },
-              "projectId": {
-                "anyOf": [
-                  {
-                    "type": "string",
-                    "minLength": 6,
-                    "maxLength": 143,
-                    "pattern": "^gh:[a-z0-9](?:[a-z0-9-]{0,38})\\/[a-z0-9][a-z0-9._-]{0,99}$"
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "const": "role"
                   },
-                  {
+                  "role": {
+                    "const": "liaison"
+                  },
+                  "machineCode": {
                     "type": "string",
-                    "minLength": 9,
-                    "maxLength": 103,
-                    "pattern": "^local:[a-z][a-z0-9_-]{0,31}:[a-z0-9][a-z0-9_-]{0,63}$"
+                    "minLength": 2,
+                    "maxLength": 7,
+                    "pattern": "^m[1-9][0-9]{0,5}$"
+                  },
+                  "projectId": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "minLength": 21,
+                        "maxLength": 69,
+                        "pattern": "^repo:[0-9a-f]{16,64}$"
+                      },
+                      {
+                        "type": "string",
+                        "minLength": 25,
+                        "maxLength": 78,
+                        "pattern": "^local:m[1-9][0-9]{0,5}:[0-9a-f]{16,64}$"
+                      }
+                    ]
+                  },
+                  "workGroupId": {
+                    "type": "null"
+                  },
+                  "issueNumber": {
+                    "type": "null"
                   }
-                ]
+                },
+                "required": [
+                  "kind",
+                  "role",
+                  "machineCode",
+                  "projectId",
+                  "workGroupId",
+                  "issueNumber"
+                ],
+                "additionalProperties": false
               },
-              "workGroupId": {
-                "type": "string",
-                "minLength": 3,
-                "maxLength": 161,
-                "pattern": "^[a-z][a-z0-9_-]{0,31}:[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
-              },
-              "issueNumber": {
-                "type": "integer",
-                "minimum": 1,
-                "maximum": 9007199254740991
+              {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "const": "role"
+                  },
+                  "role": {
+                    "enum": [
+                      "planner",
+                      "worker",
+                      "verifier",
+                      "auditor"
+                    ],
+                    "type": "string"
+                  },
+                  "machineCode": {
+                    "type": "string",
+                    "minLength": 2,
+                    "maxLength": 7,
+                    "pattern": "^m[1-9][0-9]{0,5}$"
+                  },
+                  "projectId": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "minLength": 21,
+                        "maxLength": 69,
+                        "pattern": "^repo:[0-9a-f]{16,64}$"
+                      },
+                      {
+                        "type": "string",
+                        "minLength": 25,
+                        "maxLength": 78,
+                        "pattern": "^local:m[1-9][0-9]{0,5}:[0-9a-f]{16,64}$"
+                      }
+                    ]
+                  },
+                  "workGroupId": {
+                    "type": "string",
+                    "minLength": 4,
+                    "maxLength": 136,
+                    "pattern": "^m[1-9][0-9]{0,5}:[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+                  },
+                  "issueNumber": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 9007199254740991
+                  }
+                },
+                "required": [
+                  "kind",
+                  "role",
+                  "machineCode",
+                  "projectId",
+                  "workGroupId",
+                  "issueNumber"
+                ],
+                "additionalProperties": false
               }
-            },
-            "required": [
-              "kind",
-              "role",
-              "machineCode",
-              "projectId",
-              "workGroupId",
-              "issueNumber"
-            ],
-            "additionalProperties": false
+            ]
           },
           {
             "type": "object",
@@ -94,15 +148,15 @@
               },
               "machineCode": {
                 "type": "string",
-                "minLength": 1,
-                "maxLength": 32,
-                "pattern": "^[a-z][a-z0-9_-]{0,31}$"
+                "minLength": 2,
+                "maxLength": 7,
+                "pattern": "^m[1-9][0-9]{0,5}$"
               },
               "agentId": {
                 "type": "string",
-                "minLength": 3,
-                "maxLength": 161,
-                "pattern": "^[a-z][a-z0-9_-]{0,31}:[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+                "minLength": 4,
+                "maxLength": 136,
+                "pattern": "^m[1-9][0-9]{0,5}:[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
               }
             },
             "required": [
@@ -121,35 +175,47 @@
             "properties": {
               "id": {
                 "type": "string",
-                "minLength": 3,
-                "maxLength": 161,
-                "pattern": "^[a-z][a-z0-9_-]{0,31}:[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+                "minLength": 4,
+                "maxLength": 136,
+                "pattern": "^m[1-9][0-9]{0,5}:[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
               },
               "terminalId": {
                 "type": "string",
-                "minLength": 3,
-                "maxLength": 161,
-                "pattern": "^[a-z][a-z0-9_-]{0,31}:[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+                "minLength": 4,
+                "maxLength": 136,
+                "pattern": "^m[1-9][0-9]{0,5}:[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
               },
               "machineCode": {
                 "type": "string",
-                "minLength": 1,
-                "maxLength": 32,
-                "pattern": "^[a-z][a-z0-9_-]{0,31}$"
+                "minLength": 2,
+                "maxLength": 7,
+                "pattern": "^m[1-9][0-9]{0,5}$"
+              },
+              "machineLabel": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 120
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               },
               "projectId": {
                 "anyOf": [
                   {
                     "type": "string",
-                    "minLength": 6,
-                    "maxLength": 143,
-                    "pattern": "^gh:[a-z0-9](?:[a-z0-9-]{0,38})\\/[a-z0-9][a-z0-9._-]{0,99}$"
+                    "minLength": 21,
+                    "maxLength": 69,
+                    "pattern": "^repo:[0-9a-f]{16,64}$"
                   },
                   {
                     "type": "string",
-                    "minLength": 9,
-                    "maxLength": 103,
-                    "pattern": "^local:[a-z][a-z0-9_-]{0,31}:[a-z0-9][a-z0-9_-]{0,63}$"
+                    "minLength": 25,
+                    "maxLength": 78,
+                    "pattern": "^local:m[1-9][0-9]{0,5}:[0-9a-f]{16,64}$"
                   }
                 ]
               },
@@ -204,6 +270,7 @@
               "id",
               "terminalId",
               "machineCode",
+              "machineLabel",
               "projectId",
               "name",
               "provider",
@@ -220,35 +287,47 @@
             "properties": {
               "id": {
                 "type": "string",
-                "minLength": 3,
-                "maxLength": 161,
-                "pattern": "^[a-z][a-z0-9_-]{0,31}:[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+                "minLength": 4,
+                "maxLength": 136,
+                "pattern": "^m[1-9][0-9]{0,5}:[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
               },
               "terminalId": {
                 "type": "string",
-                "minLength": 3,
-                "maxLength": 161,
-                "pattern": "^[a-z][a-z0-9_-]{0,31}:[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+                "minLength": 4,
+                "maxLength": 136,
+                "pattern": "^m[1-9][0-9]{0,5}:[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
               },
               "machineCode": {
                 "type": "string",
-                "minLength": 1,
-                "maxLength": 32,
-                "pattern": "^[a-z][a-z0-9_-]{0,31}$"
+                "minLength": 2,
+                "maxLength": 7,
+                "pattern": "^m[1-9][0-9]{0,5}$"
+              },
+              "machineLabel": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 120
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               },
               "projectId": {
                 "anyOf": [
                   {
                     "type": "string",
-                    "minLength": 6,
-                    "maxLength": 143,
-                    "pattern": "^gh:[a-z0-9](?:[a-z0-9-]{0,38})\\/[a-z0-9][a-z0-9._-]{0,99}$"
+                    "minLength": 21,
+                    "maxLength": 69,
+                    "pattern": "^repo:[0-9a-f]{16,64}$"
                   },
                   {
                     "type": "string",
-                    "minLength": 9,
-                    "maxLength": 103,
-                    "pattern": "^local:[a-z][a-z0-9_-]{0,31}:[a-z0-9][a-z0-9_-]{0,63}$"
+                    "minLength": 25,
+                    "maxLength": 78,
+                    "pattern": "^local:m[1-9][0-9]{0,5}:[0-9a-f]{16,64}$"
                   }
                 ]
               },
@@ -305,6 +384,7 @@
               "id",
               "terminalId",
               "machineCode",
+              "machineLabel",
               "projectId",
               "name",
               "provider",
@@ -324,13 +404,13 @@
             "type": "object",
             "properties": {
               "kind": {
-                "const": "github_repo"
+                "const": "remote_repo"
               },
               "id": {
                 "type": "string",
-                "minLength": 6,
-                "maxLength": 143,
-                "pattern": "^gh:[a-z0-9](?:[a-z0-9-]{0,38})\\/[a-z0-9][a-z0-9._-]{0,99}$"
+                "minLength": 21,
+                "maxLength": 69,
+                "pattern": "^repo:[0-9a-f]{16,64}$"
               },
               "machineCode": {
                 "type": "null"
@@ -357,15 +437,15 @@
               },
               "id": {
                 "type": "string",
-                "minLength": 9,
-                "maxLength": 103,
-                "pattern": "^local:[a-z][a-z0-9_-]{0,31}:[a-z0-9][a-z0-9_-]{0,63}$"
+                "minLength": 25,
+                "maxLength": 78,
+                "pattern": "^local:m[1-9][0-9]{0,5}:[0-9a-f]{16,64}$"
               },
               "machineCode": {
                 "type": "string",
-                "minLength": 1,
-                "maxLength": 32,
-                "pattern": "^[a-z][a-z0-9_-]{0,31}$"
+                "minLength": 2,
+                "maxLength": 7,
+                "pattern": "^m[1-9][0-9]{0,5}$"
               },
               "name": {
                 "type": "string",
@@ -389,13 +469,13 @@
             "type": "object",
             "properties": {
               "kind": {
-                "const": "github_repo"
+                "const": "remote_repo"
               },
               "id": {
                 "type": "string",
-                "minLength": 6,
-                "maxLength": 143,
-                "pattern": "^gh:[a-z0-9](?:[a-z0-9-]{0,38})\\/[a-z0-9][a-z0-9._-]{0,99}$"
+                "minLength": 21,
+                "maxLength": 69,
+                "pattern": "^repo:[0-9a-f]{16,64}$"
               },
               "machineCode": {
                 "type": "null"
@@ -407,6 +487,7 @@
               },
               "agents": {
                 "type": "array",
+                "minItems": 1,
                 "items": {
                   "$ref": "#/components/schemas/AgentSummary"
                 }
@@ -429,15 +510,15 @@
               },
               "id": {
                 "type": "string",
-                "minLength": 9,
-                "maxLength": 103,
-                "pattern": "^local:[a-z][a-z0-9_-]{0,31}:[a-z0-9][a-z0-9_-]{0,63}$"
+                "minLength": 25,
+                "maxLength": 78,
+                "pattern": "^local:m[1-9][0-9]{0,5}:[0-9a-f]{16,64}$"
               },
               "machineCode": {
                 "type": "string",
-                "minLength": 1,
-                "maxLength": 32,
-                "pattern": "^[a-z][a-z0-9_-]{0,31}$"
+                "minLength": 2,
+                "maxLength": 7,
+                "pattern": "^m[1-9][0-9]{0,5}$"
               },
               "name": {
                 "type": "string",
@@ -446,6 +527,7 @@
               },
               "agents": {
                 "type": "array",
+                "minItems": 1,
                 "items": {
                   "$ref": "#/components/schemas/AgentSummary"
                 }
@@ -585,23 +667,23 @@
           },
           "agentId": {
             "type": "string",
-            "minLength": 3,
-            "maxLength": 161,
-            "pattern": "^[a-z][a-z0-9_-]{0,31}:[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+            "minLength": 4,
+            "maxLength": 136,
+            "pattern": "^m[1-9][0-9]{0,5}:[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
           },
           "projectId": {
             "anyOf": [
               {
                 "type": "string",
-                "minLength": 6,
-                "maxLength": 143,
-                "pattern": "^gh:[a-z0-9](?:[a-z0-9-]{0,38})\\/[a-z0-9][a-z0-9._-]{0,99}$"
+                "minLength": 21,
+                "maxLength": 69,
+                "pattern": "^repo:[0-9a-f]{16,64}$"
               },
               {
                 "type": "string",
-                "minLength": 9,
-                "maxLength": 103,
-                "pattern": "^local:[a-z][a-z0-9_-]{0,31}:[a-z0-9][a-z0-9_-]{0,63}$"
+                "minLength": 25,
+                "maxLength": 78,
+                "pattern": "^local:m[1-9][0-9]{0,5}:[0-9a-f]{16,64}$"
               }
             ]
           }
@@ -632,9 +714,9 @@
           },
           "agentId": {
             "type": "string",
-            "minLength": 3,
-            "maxLength": 161,
-            "pattern": "^[a-z][a-z0-9_-]{0,31}:[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+            "minLength": 4,
+            "maxLength": 136,
+            "pattern": "^m[1-9][0-9]{0,5}:[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
           },
           "activity": {
             "anyOf": [
@@ -679,9 +761,9 @@
         "properties": {
           "agentId": {
             "type": "string",
-            "minLength": 3,
-            "maxLength": 161,
-            "pattern": "^[a-z][a-z0-9_-]{0,31}:[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+            "minLength": 4,
+            "maxLength": 136,
+            "pattern": "^m[1-9][0-9]{0,5}:[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
           },
           "upToTurn": {
             "type": "integer",
@@ -699,9 +781,9 @@
         "properties": {
           "agentId": {
             "type": "string",
-            "minLength": 3,
-            "maxLength": 161,
-            "pattern": "^[a-z][a-z0-9_-]{0,31}:[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+            "minLength": 4,
+            "maxLength": 136,
+            "pattern": "^m[1-9][0-9]{0,5}:[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
           },
           "readUpToTurn": {
             "type": "integer",
@@ -728,6 +810,32 @@
           "readUpToTurn",
           "status",
           "changed"
+        ],
+        "additionalProperties": false
+      },
+      "CreateOneTimeCodeOutput": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string",
+            "minLength": 16,
+            "maxLength": 256,
+            "pattern": "^[A-Za-z0-9_-]+$"
+          },
+          "expiresAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "ttlSeconds": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 300
+          }
+        },
+        "required": [
+          "code",
+          "expiresAt",
+          "ttlSeconds"
         ],
         "additionalProperties": false
       },
@@ -759,7 +867,7 @@
             "const": "Bearer"
           },
           "identity": {
-            "$ref": "#/components/schemas/Identity"
+            "$ref": "#/components/schemas/OwnerIdentity"
           },
           "expiresAt": {
             "anyOf": [
@@ -813,7 +921,7 @@
       "get": {
         "operationId": "agents.list",
         "summary": "List all agents grouped by project",
-        "description": "Returns all active or recently errored agents managed by herdr-core, grouped by project, together with serverTime and latestSeq.",
+        "description": "Returns active or recently errored agents managed by herdr-core grouped by non-empty projects (remote_repo projects merge same normalized origin across machines; local projects are separated by machine and hashed path). Results are scoped by caller identity: owner sees all projects, machineLabel, and activity; role sees only its bound projectId with machineLabel=null; standalone_agent sees only its own agentId with machineLabel=null.",
         "tags": [
           "agents"
         ],
@@ -1246,6 +1354,9 @@
             "role",
             "standalone_agent"
           ]
+        },
+        "x-orca-cli": {
+          "exposeToAiCli": true
         }
       }
     },
@@ -1264,9 +1375,9 @@
             "required": true,
             "schema": {
               "type": "string",
-              "minLength": 3,
-              "maxLength": 161,
-              "pattern": "^[a-z][a-z0-9_-]{0,31}:[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+              "minLength": 4,
+              "maxLength": 136,
+              "pattern": "^m[1-9][0-9]{0,5}:[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
             }
           }
         ],
@@ -1533,9 +1644,9 @@
                               "properties": {
                                 "agentId": {
                                   "type": "string",
-                                  "minLength": 3,
-                                  "maxLength": 161,
-                                  "pattern": "^[a-z][a-z0-9_-]{0,31}:[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+                                  "minLength": 4,
+                                  "maxLength": 136,
+                                  "pattern": "^m[1-9][0-9]{0,5}:[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
                                 }
                               },
                               "required": [
@@ -1786,6 +1897,9 @@
           "allowedIdentities": [
             "owner"
           ]
+        },
+        "x-orca-cli": {
+          "exposeToAiCli": false
         }
       }
     },
@@ -1793,7 +1907,7 @@
       "get": {
         "operationId": "events.subscribe",
         "summary": "Subscribe to board events over SSE",
-        "description": "Streams sequenced board events via Server-Sent Events. Pass afterSeq to resume from a sequence cursor within the server retention window; otherwise receives a snapshot first.",
+        "description": "Streams sequenced board events via Server-Sent Events. Without afterSeq, emits snapshot(reason=initial) first. When afterSeq is before the retention window, greater than server latestSeq, or sent while latestSeq=0, emits snapshot(reason=resync) first instead of failing. Otherwise replays durable events (seq > afterSeq) and emits current in-memory agent_activity frames so in-window reconnects sync live activity. agent_activity does not advance durable seq; clients must apply it when event.seq === lastAppliedDurableSeq and only drop it when event.seq < lastAppliedDurableSeq.",
         "tags": [
           "events"
         ],
@@ -2295,14 +2409,458 @@
           "allowedIdentities": [
             "owner"
           ]
+        },
+        "x-orca-cli": {
+          "exposeToAiCli": false
+        }
+      }
+    },
+    "/auth/one-time-code": {
+      "post": {
+        "operationId": "auth.createOneTimeCode",
+        "summary": "Issue a short-lived one-time code for opening the board",
+        "description": "Owner-only endpoint called by orca open to mint a short-lived one-time code (e.g. 60s TTL) that the browser exchanges for an owner bearer credential via POST /auth/exchange.",
+        "tags": [
+          "auth"
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreateOneTimeCodeOutput"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "defined": {
+                          "const": true
+                        },
+                        "code": {
+                          "const": "INVALID_INPUT"
+                        },
+                        "status": {
+                          "const": 400
+                        },
+                        "message": {
+                          "type": "string",
+                          "default": "INVALID_INPUT"
+                        },
+                        "data": {
+                          "type": "object",
+                          "properties": {
+                            "params": {
+                              "type": "object",
+                              "properties": {
+                                "field": {
+                                  "type": "string",
+                                  "minLength": 1
+                                }
+                              },
+                              "additionalProperties": false
+                            },
+                            "retryable": {
+                              "const": false
+                            },
+                            "aiHint": {
+                              "const": "fix_input"
+                            }
+                          },
+                          "required": [
+                            "params",
+                            "retryable",
+                            "aiHint"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": [
+                        "defined",
+                        "code",
+                        "status",
+                        "message",
+                        "data"
+                      ]
+                    },
+                    {
+                      "$ref": "#/components/schemas/UndefinedError"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "401",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "defined": {
+                          "const": true
+                        },
+                        "code": {
+                          "const": "UNAUTHORIZED"
+                        },
+                        "status": {
+                          "const": 401
+                        },
+                        "message": {
+                          "type": "string",
+                          "default": "UNAUTHORIZED"
+                        },
+                        "data": {
+                          "type": "object",
+                          "properties": {
+                            "params": {
+                              "type": "object",
+                              "additionalProperties": false
+                            },
+                            "retryable": {
+                              "const": false
+                            },
+                            "aiHint": {
+                              "const": "check_credentials"
+                            }
+                          },
+                          "required": [
+                            "params",
+                            "retryable",
+                            "aiHint"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": [
+                        "defined",
+                        "code",
+                        "status",
+                        "message",
+                        "data"
+                      ]
+                    },
+                    {
+                      "$ref": "#/components/schemas/UndefinedError"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "403",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "defined": {
+                          "const": true
+                        },
+                        "code": {
+                          "const": "FORBIDDEN"
+                        },
+                        "status": {
+                          "const": 403
+                        },
+                        "message": {
+                          "type": "string",
+                          "default": "FORBIDDEN"
+                        },
+                        "data": {
+                          "type": "object",
+                          "properties": {
+                            "params": {
+                              "type": "object",
+                              "properties": {
+                                "identity": {
+                                  "enum": [
+                                    "owner",
+                                    "role",
+                                    "standalone_agent"
+                                  ],
+                                  "type": "string"
+                                },
+                                "procedure": {
+                                  "type": "string",
+                                  "minLength": 1
+                                }
+                              },
+                              "required": [
+                                "identity",
+                                "procedure"
+                              ],
+                              "additionalProperties": false
+                            },
+                            "retryable": {
+                              "const": false
+                            },
+                            "aiHint": {
+                              "const": "request_owner_action"
+                            }
+                          },
+                          "required": [
+                            "params",
+                            "retryable",
+                            "aiHint"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": [
+                        "defined",
+                        "code",
+                        "status",
+                        "message",
+                        "data"
+                      ]
+                    },
+                    {
+                      "$ref": "#/components/schemas/UndefinedError"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "426": {
+            "description": "426",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "defined": {
+                          "const": true
+                        },
+                        "code": {
+                          "const": "CONTRACT_VERSION_MISMATCH"
+                        },
+                        "status": {
+                          "const": 426
+                        },
+                        "message": {
+                          "type": "string",
+                          "default": "CONTRACT_VERSION_MISMATCH"
+                        },
+                        "data": {
+                          "type": "object",
+                          "properties": {
+                            "params": {
+                              "type": "object",
+                              "properties": {
+                                "clientVersion": {
+                                  "type": "string",
+                                  "minLength": 1
+                                },
+                                "serverVersion": {
+                                  "type": "string",
+                                  "minLength": 1
+                                }
+                              },
+                              "required": [
+                                "clientVersion",
+                                "serverVersion"
+                              ],
+                              "additionalProperties": false
+                            },
+                            "retryable": {
+                              "const": false
+                            },
+                            "aiHint": {
+                              "const": "restart_cli"
+                            }
+                          },
+                          "required": [
+                            "params",
+                            "retryable",
+                            "aiHint"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": [
+                        "defined",
+                        "code",
+                        "status",
+                        "message",
+                        "data"
+                      ]
+                    },
+                    {
+                      "$ref": "#/components/schemas/UndefinedError"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "500",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "defined": {
+                          "const": true
+                        },
+                        "code": {
+                          "const": "INTERNAL_ERROR"
+                        },
+                        "status": {
+                          "const": 500
+                        },
+                        "message": {
+                          "type": "string",
+                          "default": "INTERNAL_ERROR"
+                        },
+                        "data": {
+                          "type": "object",
+                          "properties": {
+                            "params": {
+                              "type": "object",
+                              "additionalProperties": false
+                            },
+                            "retryable": {
+                              "const": false
+                            },
+                            "aiHint": {
+                              "const": "report_internal_error"
+                            }
+                          },
+                          "required": [
+                            "params",
+                            "retryable",
+                            "aiHint"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": [
+                        "defined",
+                        "code",
+                        "status",
+                        "message",
+                        "data"
+                      ]
+                    },
+                    {
+                      "$ref": "#/components/schemas/UndefinedError"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "503",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "defined": {
+                          "const": true
+                        },
+                        "code": {
+                          "const": "BACKEND_UNAVAILABLE"
+                        },
+                        "status": {
+                          "const": 503
+                        },
+                        "message": {
+                          "type": "string",
+                          "default": "BACKEND_UNAVAILABLE"
+                        },
+                        "data": {
+                          "type": "object",
+                          "properties": {
+                            "params": {
+                              "type": "object",
+                              "properties": {
+                                "retryAfterMs": {
+                                  "type": "integer",
+                                  "minimum": 1,
+                                  "maximum": 9007199254740991
+                                }
+                              },
+                              "additionalProperties": false
+                            },
+                            "retryable": {
+                              "const": true
+                            },
+                            "aiHint": {
+                              "const": "retry_with_backoff"
+                            }
+                          },
+                          "required": [
+                            "params",
+                            "retryable",
+                            "aiHint"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": [
+                        "defined",
+                        "code",
+                        "status",
+                        "message",
+                        "data"
+                      ]
+                    },
+                    {
+                      "$ref": "#/components/schemas/UndefinedError"
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-orca-access": {
+          "auth": "bearer",
+          "allowedIdentities": [
+            "owner"
+          ]
+        },
+        "x-orca-cli": {
+          "exposeToAiCli": false
         }
       }
     },
     "/auth/exchange": {
       "post": {
         "operationId": "auth.exchangeCode",
-        "summary": "Exchange a one-time code for a bearer credential",
-        "description": "Consumes a short-lived one-time code produced by orca open and returns a bearer token bound to the corresponding identity.",
+        "summary": "Exchange a one-time code for an owner bearer credential",
+        "description": "Consumes a short-lived one-time code issued by POST /auth/one-time-code and returns a bearer token bound strictly to the owner identity.",
         "tags": [
           "auth"
         ],
@@ -2782,6 +3340,9 @@
         "security": [],
         "x-orca-access": {
           "auth": "one_time_code"
+        },
+        "x-orca-cli": {
+          "exposeToAiCli": false
         }
       }
     }

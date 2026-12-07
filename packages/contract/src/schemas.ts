@@ -3,83 +3,34 @@ import {
   AgentIdSchema,
   BearerTokenSchema,
   EventSeqSchema,
-  GitHubProjectIdSchema,
   IsoTimestampSchema,
   LocalProjectIdSchema,
   MachineCodeSchema,
   OneTimeCodeSchema,
   ProjectIdSchema,
+  RemoteRepoProjectIdSchema,
   TerminalIdSchema,
-  WorkGroupIdSchema,
   extractLocalProjectMachineCode,
   isProjectCompatibleWithMachine,
   isScopedToMachine,
 } from "./identifiers.ts";
+import { OwnerIdentitySchema } from "./identity.ts";
 import {
   AgentProviderSchema,
   AgentStatusSchema,
   NonWaitingAgentStatusSchema,
-  RoleKindSchema,
   WaitingKindSchema,
 } from "./vocabulary.ts";
-
-const OwnerIdentitySchema = z.strictObject({
-  kind: z.literal("owner"),
-});
-
-const RoleIdentitySchema = z
-  .strictObject({
-    kind: z.literal("role"),
-    role: RoleKindSchema,
-    machineCode: MachineCodeSchema,
-    projectId: ProjectIdSchema,
-    workGroupId: WorkGroupIdSchema,
-    issueNumber: z.number().int().min(1),
-  })
-  .superRefine((identity, ctx) => {
-    if (!isProjectCompatibleWithMachine(identity.projectId, identity.machineCode)) {
-      ctx.addIssue({
-        code: "custom",
-        path: ["projectId"],
-        message: "local projectId must match machineCode prefix",
-      });
-    }
-    if (!isScopedToMachine(identity.workGroupId, identity.machineCode)) {
-      ctx.addIssue({
-        code: "custom",
-        path: ["workGroupId"],
-        message: "workGroupId must match machineCode prefix",
-      });
-    }
-  });
-
-const StandaloneAgentIdentitySchema = z
-  .strictObject({
-    kind: z.literal("standalone_agent"),
-    machineCode: MachineCodeSchema,
-    agentId: AgentIdSchema,
-  })
-  .superRefine((identity, ctx) => {
-    if (!isScopedToMachine(identity.agentId, identity.machineCode)) {
-      ctx.addIssue({
-        code: "custom",
-        path: ["agentId"],
-        message: "agentId must match machineCode prefix",
-      });
-    }
-  });
-
-export const IdentitySchema = z.discriminatedUnion("kind", [
-  OwnerIdentitySchema,
-  RoleIdentitySchema,
-  StandaloneAgentIdentitySchema,
-]);
-export type Identity = z.infer<typeof IdentitySchema>;
 
 const AgentBaseFields = {
   id: AgentIdSchema,
   terminalId: TerminalIdSchema,
   machineCode: MachineCodeSchema,
+  /**
+   * Owner-only display label for the machine (e.g. hc machine name on the board).
+   * Never embedded in IDs and always null for restricted non-owner callers.
+   */
+  machineLabel: z.string().min(1).max(120).nullable(),
   projectId: ProjectIdSchema,
   name: z.string().min(1).max(120),
   provider: AgentProviderSchema,
@@ -140,9 +91,9 @@ export const AgentSummarySchema = z
   .superRefine(checkAgentMachineConsistency);
 export type AgentSummary = z.infer<typeof AgentSummarySchema>;
 
-const GitHubProjectSummarySchema = z.strictObject({
-  kind: z.literal("github_repo"),
-  id: GitHubProjectIdSchema,
+const RemoteRepoProjectSummarySchema = z.strictObject({
+  kind: z.literal("remote_repo"),
+  id: RemoteRepoProjectIdSchema,
   machineCode: z.null(),
   name: z.string().min(1).max(200),
 });
@@ -165,17 +116,17 @@ const LocalProjectSummarySchema = z
   });
 
 export const ProjectSummarySchema = z.discriminatedUnion("kind", [
-  GitHubProjectSummarySchema,
+  RemoteRepoProjectSummarySchema,
   LocalProjectSummarySchema,
 ]);
 export type ProjectSummary = z.infer<typeof ProjectSummarySchema>;
 
-const GitHubProjectGroupSchema = z.strictObject({
-  kind: z.literal("github_repo"),
-  id: GitHubProjectIdSchema,
+const RemoteRepoProjectGroupSchema = z.strictObject({
+  kind: z.literal("remote_repo"),
+  id: RemoteRepoProjectIdSchema,
   machineCode: z.null(),
   name: z.string().min(1).max(200),
-  agents: z.array(AgentSummarySchema),
+  agents: z.array(AgentSummarySchema).min(1),
 });
 
 const LocalProjectGroupSchema = z.strictObject({
@@ -183,7 +134,7 @@ const LocalProjectGroupSchema = z.strictObject({
   id: LocalProjectIdSchema,
   machineCode: MachineCodeSchema,
   name: z.string().min(1).max(200),
-  agents: z.array(AgentSummarySchema),
+  agents: z.array(AgentSummarySchema).min(1),
 });
 
 function checkProjectGroupAgents(
@@ -228,7 +179,7 @@ function checkProjectGroupAgents(
 
 export const ProjectGroupSchema = z
   .discriminatedUnion("kind", [
-    GitHubProjectGroupSchema,
+    RemoteRepoProjectGroupSchema,
     LocalProjectGroupSchema,
   ])
   .superRefine((group, ctx) => {
@@ -297,6 +248,15 @@ export const MarkAgentReadOutputSchema = z.strictObject({
 });
 export type MarkAgentReadOutput = z.infer<typeof MarkAgentReadOutputSchema>;
 
+export const CreateOneTimeCodeOutputSchema = z.strictObject({
+  code: OneTimeCodeSchema,
+  expiresAt: IsoTimestampSchema,
+  ttlSeconds: z.number().int().min(1).max(300),
+});
+export type CreateOneTimeCodeOutput = z.infer<
+  typeof CreateOneTimeCodeOutputSchema
+>;
+
 export const ExchangeCodeInputSchema = z.strictObject({
   code: OneTimeCodeSchema,
 });
@@ -305,7 +265,7 @@ export type ExchangeCodeInput = z.infer<typeof ExchangeCodeInputSchema>;
 export const ExchangeCodeOutputSchema = z.strictObject({
   token: BearerTokenSchema,
   tokenType: z.literal("Bearer"),
-  identity: IdentitySchema,
+  identity: OwnerIdentitySchema,
   expiresAt: IsoTimestampSchema.nullable(),
 });
 export type ExchangeCodeOutput = z.infer<typeof ExchangeCodeOutputSchema>;

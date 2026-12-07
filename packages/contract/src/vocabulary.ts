@@ -74,13 +74,16 @@ export const IDENTITY_KINDS = [
 export const IdentityKindSchema = z.enum(IDENTITY_KINDS);
 export type IdentityKind = z.infer<typeof IdentityKindSchema>;
 
-export const ROLE_KINDS = [
-  "liaison",
+export const WORK_GROUP_ROLE_KINDS = [
   "planner",
   "worker",
   "verifier",
   "auditor",
 ] as const;
+export const WorkGroupRoleKindSchema = z.enum(WORK_GROUP_ROLE_KINDS);
+export type WorkGroupRoleKind = z.infer<typeof WorkGroupRoleKindSchema>;
+
+export const ROLE_KINDS = ["liaison", ...WORK_GROUP_ROLE_KINDS] as const;
 export const RoleKindSchema = z.enum(ROLE_KINDS);
 export type RoleKind = z.infer<typeof RoleKindSchema>;
 
@@ -97,6 +100,6 @@ export const SNAPSHOT_REASONS = ["initial", "resync"] as const;
 export const SnapshotReasonSchema = z.enum(SNAPSHOT_REASONS);
 export type SnapshotReason = z.infer<typeof SnapshotReasonSchema>;
 
-export const PROJECT_KINDS = ["github_repo", "local"] as const;
+export const PROJECT_KINDS = ["remote_repo", "local"] as const;
 export const ProjectKindSchema = z.enum(PROJECT_KINDS);
 export type ProjectKind = z.infer<typeof ProjectKindSchema>;

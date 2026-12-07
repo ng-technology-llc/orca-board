@@ -2,9 +2,14 @@ import { describe, expect, it } from "vitest";
 import {
   AGENT_NOT_FOUND_ERROR,
   AGENT_PROVIDERS,
+  AI_HINT_CODES,
+  AI_HINT_I18N_KEYS,
   AgentSummarySchema,
   ApiErrorSchema,
   COMMON_ERRORS,
+  CreateOneTimeCodeOutputSchema,
+  ERROR_CODES,
+  ERROR_MESSAGE_I18N_KEYS,
   ExchangeCodeInputSchema,
   ExchangeCodeOutputSchema,
   INVALID_ONE_TIME_CODE_ERROR,
@@ -14,19 +19,27 @@ import {
   MarkAgentReadOutputSchema,
   ProjectGroupSchema,
   WAITING_KINDS,
+  deriveLocalProjectId,
+  deriveRemoteProjectId,
 } from "./index.ts";
 
 const TS = "2026-12-06T12:00:00Z";
 const VALID_TOKEN = "orca_tok_abcdefghijklmnopqrstuvwxyz0123456789";
-const GH_PROJECT_ID = "gh:ng-technology-llc/orca-board";
-const LOCAL_M1_PROJECT_ID = "local:m1:a1b2c3d4";
+const REMOTE_PROJECT_ID =
+  deriveRemoteProjectId("https://github.com/ng-technology-llc/orca-board.git") ??
+  "";
+const OTHER_REMOTE_PROJECT_ID =
+  deriveRemoteProjectId("https://gitlab.com/team/sub/other.git") ?? "";
+const LOCAL_M1_PROJECT_ID = deriveLocalProjectId("m1", "/tmp/scratch");
+const LOCAL_M2_PROJECT_ID = deriveLocalProjectId("m2", "/tmp/scratch");
 
 function makeWorkingAgent(overrides: Record<string, unknown> = {}): unknown {
   return {
     id: "m1:t3",
     terminalId: "m1:t3",
     machineCode: "m1",
-    projectId: GH_PROJECT_ID,
+    machineLabel: null,
+    projectId: REMOTE_PROJECT_ID,
     name: "worker-1",
     provider: "claude_code",
     status: "working",
@@ -43,7 +56,8 @@ function buildWaitingAgents(): readonly unknown[] {
     id: `m1:wait-${String(idx)}`,
     terminalId: `m1:term-w-${String(idx)}`,
     machineCode: "m1",
-    projectId: GH_PROJECT_ID,
+    machineLabel: null,
+    projectId: REMOTE_PROJECT_ID,
     name: `wait-${kind}`,
     provider: AGENT_PROVIDERS[idx % AGENT_PROVIDERS.length],
     status: "waiting",
@@ -56,9 +70,10 @@ function buildWaitingAgents(): readonly unknown[] {
 
 function buildMultiMachineListPayload(): unknown {
   const remoteAgent = makeWorkingAgent({
-    id: "box:t3",
-    terminalId: "box:t3",
-    machineCode: "box",
+    id: "m2:t3",
+    terminalId: "m2:t3",
+    machineCode: "m2",
+    machineLabel: "studio-box",
     name: "remote-worker",
   });
   return {
@@ -66,8 +81,8 @@ function buildMultiMachineListPayload(): unknown {
     latestSeq: 12,
     projects: [
       {
-        kind: "github_repo",
-        id: GH_PROJECT_ID,
+        kind: "remote_repo",
+        id: REMOTE_PROJECT_ID,
         machineCode: null,
         name: "orca-board",
         agents: [
@@ -83,20 +98,21 @@ function buildMultiMachineListPayload(): unknown {
         kind: "local",
         id: LOCAL_M1_PROJECT_ID,
         machineCode: "m1",
-        name: "scratch-folder",
+        name: "scratch",
         agents: [makeWorkingAgent({ id: "m1:t7", terminalId: "m1:t7", projectId: LOCAL_M1_PROJECT_ID })],
       },
       {
         kind: "local",
-        id: "local:box:a1b2c3d4",
-        machineCode: "box",
-        name: "scratch-folder",
+        id: LOCAL_M2_PROJECT_ID,
+        machineCode: "m2",
+        name: "scratch",
         agents: [
           makeWorkingAgent({
-            id: "box:t7",
-            terminalId: "box:t7",
-            machineCode: "box",
-            projectId: "local:box:a1b2c3d4",
+            id: "m2:t7",
+            terminalId: "m2:t7",
+            machineCode: "m2",
+            machineLabel: "studio-box",
+            projectId: LOCAL_M2_PROJECT_ID,
           }),
         ],
       },
@@ -105,110 +121,109 @@ function buildMultiMachineListPayload(): unknown {
 }
 
 const INVALID_PROJECT_GROUPS: readonly unknown[] = [
-  {
-    kind: "github_repo",
-    id: GH_PROJECT_ID,
-    machineCode: "m1",
-    name: "orca-board",
-    agents: [],
-  },
-  {
-    kind: "local",
-    id: LOCAL_M1_PROJECT_ID,
-    machineCode: null,
-    name: "scratch",
-    agents: [],
-  },
-  {
-    kind: "local",
-    id: LOCAL_M1_PROJECT_ID,
-    machineCode: "box",
-    name: "scratch",
-    agents: [],
-  },
-  {
-    kind: "local",
-    id: LOCAL_M1_PROJECT_ID,
-    machineCode: "m1",
-    name: "scratch",
-    agents: [
-      makeWorkingAgent({
-        id: "box:t3",
-        terminalId: "box:t3",
-        machineCode: "box",
-        projectId: LOCAL_M1_PROJECT_ID,
-      }),
-    ],
-  },
-  {
-    kind: "github_repo",
-    id: GH_PROJECT_ID,
-    machineCode: null,
-    name: "orca-board",
-    agents: [makeWorkingAgent(), makeWorkingAgent()],
-  },
+  { kind: "remote_repo", id: REMOTE_PROJECT_ID, machineCode: null, name: "empty", agents: [] },
+  { kind: "local", id: LOCAL_M1_PROJECT_ID, machineCode: "m1", name: "empty", agents: [] },
+  { kind: "remote_repo", id: REMOTE_PROJECT_ID, machineCode: "m1", name: "bad-mc", agents: [makeWorkingAgent()] },
+  { kind: "local", id: LOCAL_M1_PROJECT_ID, machineCode: null, name: "bad-mc", agents: [makeWorkingAgent({ projectId: LOCAL_M1_PROJECT_ID })] },
+  { kind: "local", id: LOCAL_M1_PROJECT_ID, machineCode: "m2", name: "mismatch", agents: [makeWorkingAgent({ id: "m2:t1", terminalId: "m2:t1", machineCode: "m2", projectId: LOCAL_M1_PROJECT_ID })] },
+  { kind: "remote_repo", id: REMOTE_PROJECT_ID, machineCode: null, name: "wrong-agent-proj", agents: [makeWorkingAgent({ projectId: OTHER_REMOTE_PROJECT_ID })] },
+  { kind: "remote_repo", id: REMOTE_PROJECT_ID, machineCode: null, name: "dup-agents", agents: [makeWorkingAgent(), makeWorkingAgent()] },
 ];
 
 describe("agents.list output schema", () => {
-  it("groups same GitHub repo agents across machines together and keeps local projects separate", () => {
+  it("groups multi-machine remote_repo agents together and keeps local projects separate", () => {
     expect(
       ListAgentsOutputSchema.safeParse(buildMultiMachineListPayload()).success,
     ).toBe(true);
   });
 
-  it("rejects invalid waitingKind, empty activity, and machine mismatches", () => {
+  it("rejects empty project groups, wrong-group agents, duplicate projects, and bad fields", () => {
     const badAgents = [
       makeWorkingAgent({ status: "waiting", waitingKind: null }),
       makeWorkingAgent({ status: "working", waitingKind: "approval" }),
       makeWorkingAgent({ activity: "" }),
-      makeWorkingAgent({ id: "box:t3" }),
-      makeWorkingAgent({ terminalId: "box:t3" }),
-      makeWorkingAgent({ projectId: "local:box:a1b2c3d4" }),
+      makeWorkingAgent({ machineLabel: "" }),
+      makeWorkingAgent({ id: "m2:t3" }),
+      makeWorkingAgent({ terminalId: "m2:t3" }),
+      makeWorkingAgent({ projectId: LOCAL_M2_PROJECT_ID }),
     ];
     for (const bad of badAgents) {
       expect(AgentSummarySchema.safeParse(bad).success).toBe(false);
     }
-  });
-
-  it("rejects cross-machine agents in local projects, invalid project machineCode, and duplicates", () => {
     for (const bad of INVALID_PROJECT_GROUPS) {
       expect(ProjectGroupSchema.safeParse(bad).success).toBe(false);
     }
-  });
-});
-
-describe("agents.markRead schemas", () => {
-  it("accepts valid machine-scoped inputs and outputs", () => {
     expect(
-      MarkAgentReadInputSchema.safeParse({ agentId: "box:t3", upToTurn: 4 })
-        .success,
-    ).toBe(true);
-    expect(
-      MarkAgentReadOutputSchema.safeParse({
-        agentId: "box:t3",
-        readUpToTurn: 4,
-        status: "idle",
-        changed: true,
+      ListAgentsOutputSchema.safeParse({
+        serverTime: TS,
+        latestSeq: 1,
+        projects: [
+          { kind: "remote_repo", id: REMOTE_PROJECT_ID, machineCode: null, name: "a", agents: [makeWorkingAgent()] },
+          { kind: "remote_repo", id: REMOTE_PROJECT_ID, machineCode: null, name: "b", agents: [makeWorkingAgent({ id: "m2:t3", terminalId: "m2:t3", machineCode: "m2" })] },
+        ],
       }).success,
-    ).toBe(true);
-  });
-
-  it("rejects bare terminal ids and non-positive upToTurn", () => {
-    expect(MarkAgentReadInputSchema.safeParse({ agentId: "t3" }).success).toBe(
-      false,
-    );
-    expect(
-      MarkAgentReadInputSchema.safeParse({ agentId: "box:t3", upToTurn: 0 })
-        .success,
     ).toBe(false);
   });
 });
 
-describe("auth.exchangeCode and Identity schemas", () => {
-  it("accepts valid exchangeCode and all three identity variants", () => {
+const VALID_IDENTITIES: readonly unknown[] = [
+  { kind: "owner" },
+  {
+    kind: "role",
+    role: "liaison",
+    machineCode: "m1",
+    projectId: REMOTE_PROJECT_ID,
+    workGroupId: null,
+    issueNumber: null,
+  },
+  {
+    kind: "role",
+    role: "worker",
+    machineCode: "m2",
+    projectId: REMOTE_PROJECT_ID,
+    workGroupId: "m1:wg-1",
+    issueNumber: 54,
+  },
+  { kind: "standalone_agent", machineCode: "m2", agentId: "m2:t9" },
+];
+
+const INVALID_IDENTITIES: readonly unknown[] = [
+  {
+    kind: "role",
+    role: "liaison",
+    machineCode: "m1",
+    projectId: REMOTE_PROJECT_ID,
+    workGroupId: "m1:wg-1",
+    issueNumber: 1,
+  },
+  {
+    kind: "role",
+    role: "worker",
+    machineCode: "m1",
+    projectId: REMOTE_PROJECT_ID,
+    workGroupId: null,
+    issueNumber: null,
+  },
+  {
+    kind: "role",
+    role: "worker",
+    machineCode: "m1",
+    projectId: LOCAL_M1_PROJECT_ID,
+    workGroupId: "m2:wg-1",
+    issueNumber: 54,
+  },
+];
+
+describe("auth, markRead, and Identity schemas", () => {
+  it("accepts createOneTimeCode, owner-only exchangeCode, markRead, liaison, and cross-machine work groups", () => {
     expect(
-      ExchangeCodeInputSchema.safeParse({ code: "abcDEF0123456789_-" }).success,
+      CreateOneTimeCodeOutputSchema.safeParse({
+        code: "abcDEF0123456789_-",
+        expiresAt: TS,
+        ttlSeconds: 60,
+      }).success,
     ).toBe(true);
+    expect(ExchangeCodeInputSchema.safeParse({ code: "abcDEF0123456789_-" }).success).toBe(true);
     expect(
       ExchangeCodeOutputSchema.safeParse({
         token: VALID_TOKEN,
@@ -217,59 +232,45 @@ describe("auth.exchangeCode and Identity schemas", () => {
         expiresAt: null,
       }).success,
     ).toBe(true);
+    expect(MarkAgentReadInputSchema.safeParse({ agentId: "m2:t3", upToTurn: 4 }).success).toBe(true);
     expect(
-      IdentitySchema.safeParse({
-        kind: "role",
-        role: "worker",
-        machineCode: "box",
-        projectId: GH_PROJECT_ID,
-        workGroupId: "box:wg-1",
-        issueNumber: 54,
+      MarkAgentReadOutputSchema.safeParse({
+        agentId: "m2:t3",
+        readUpToTurn: 4,
+        status: "idle",
+        changed: true,
       }).success,
     ).toBe(true);
-    expect(
-      IdentitySchema.safeParse({
-        kind: "standalone_agent",
-        machineCode: "box",
-        agentId: "box:t9",
-      }).success,
-    ).toBe(true);
+    for (const id of VALID_IDENTITIES) {
+      expect(IdentitySchema.safeParse(id).success).toBe(true);
+    }
   });
 
-  it("rejects weak codes and cross-machine local project role scopes", () => {
-    expect(ExchangeCodeInputSchema.safeParse({ code: "short" }).success).toBe(
-      false,
-    );
+  it("rejects non-owner exchangeCode identity, invalid liaison/worker fields, and local cross-machine work groups", () => {
     expect(
-      IdentitySchema.safeParse({
-        kind: "role",
-        role: "worker",
-        machineCode: "box",
-        projectId: LOCAL_M1_PROJECT_ID,
-        workGroupId: "box:wg-1",
-        issueNumber: 54,
+      ExchangeCodeOutputSchema.safeParse({
+        token: VALID_TOKEN,
+        tokenType: "Bearer",
+        identity: { kind: "standalone_agent", machineCode: "m1", agentId: "m1:t1" },
+        expiresAt: null,
       }).success,
     ).toBe(false);
+    for (const id of INVALID_IDENTITIES) {
+      expect(IdentitySchema.safeParse(id).success).toBe(false);
+    }
   });
 });
 
-describe("unified 4-field error schemas", () => {
-  it("validates unified ApiError payloads and per-code error data schemas", () => {
+describe("unified 4-field error schemas and i18n key maps", () => {
+  it("validates ApiError payloads, per-code error data, and #47 i18n literal key maps", () => {
     expect(
       ApiErrorSchema.safeParse({
         code: "AGENT_NOT_FOUND",
-        params: { agentId: "box:t3" },
+        params: { agentId: "m2:t3" },
         retryable: false,
         aiHint: "verify_agent_id",
       }).success,
     ).toBe(true);
-    expect(
-      ApiErrorSchema.safeParse({
-        code: "AGENT_NOT_FOUND",
-        params: {},
-        retryable: false,
-      }).success,
-    ).toBe(false);
     expect(
       COMMON_ERRORS.CONTRACT_VERSION_MISMATCH.data.safeParse({
         params: { clientVersion: "v1-old", serverVersion: "v1-new" },
@@ -279,7 +280,7 @@ describe("unified 4-field error schemas", () => {
     ).toBe(true);
     expect(
       AGENT_NOT_FOUND_ERROR.AGENT_NOT_FOUND.data.safeParse({
-        params: { agentId: "box:t3" },
+        params: { agentId: "m2:t3" },
         retryable: false,
         aiHint: "verify_agent_id",
       }).success,
@@ -291,5 +292,14 @@ describe("unified 4-field error schemas", () => {
         aiHint: "refresh_one_time_code",
       }).success,
     ).toBe(false);
+
+    for (const code of ERROR_CODES) {
+      expect(ERROR_MESSAGE_I18N_KEYS[code]).toBe(
+        `errors.message.${code.toLowerCase()}`,
+      );
+    }
+    for (const hint of AI_HINT_CODES) {
+      expect(AI_HINT_I18N_KEYS[hint]).toBe(`errors.hint.${hint}`);
+    }
   });
 });

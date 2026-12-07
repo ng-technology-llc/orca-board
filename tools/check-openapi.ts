@@ -12,6 +12,7 @@ import {
 import { OpenAPIGenerator } from "@orpc/openapi";
 import { ZodToJsonSchemaConverter } from "@orpc/zod/zod4";
 import {
+  listGitTrackedFiles,
   readRepoTrackedFileText,
   runCliIfMain,
 } from "./check-shared.ts";
@@ -28,6 +29,7 @@ export interface OpenApiCheckSource {
   readonly specPath?: string;
   readonly router?: AnyContractRouter;
   readonly useCommonSchemas?: boolean;
+  readonly isSpecTracked?: () => Promise<boolean>;
   readonly readSpecText: () => Promise<string | null>;
 }
 
@@ -93,6 +95,21 @@ function findFirstDiffLine(expected: string, actual: string): number {
   return 1;
 }
 
+function buildFailureResult(
+  specPath: string,
+  contractVersion: string,
+  procedureCount: number,
+  violations: readonly OpenApiViolation[],
+): OpenApiCheckResult {
+  return {
+    ok: false,
+    specPath,
+    contractVersion,
+    procedureCount,
+    violations,
+  };
+}
+
 export async function checkOpenApi(
   source: OpenApiCheckSource,
 ): Promise<OpenApiCheckResult> {
@@ -104,49 +121,48 @@ export async function checkOpenApi(
 
   const metadataViolations = validateContractMetadata(router);
   if (metadataViolations.length > 0) {
-    return {
-      ok: false,
+    return buildFailureResult(
       specPath,
       contractVersion,
       procedureCount,
-      violations: metadataViolations.map((v) => ({
+      metadataViolations.map((v) => ({
         path: `packages/contract (${v.procedure})`,
-        message: `${v.message}。请在 packages/contract 中通过 defineProcedure 声明 access 与 route 后再运行 pnpm run generate:openapi。`,
+        message: `${v.message}。请在 packages/contract 中通过 defineProcedure 声明完整元数据后再运行 pnpm run generate:openapi。`,
       })),
-    };
+    );
+  }
+
+  if (source.isSpecTracked !== undefined) {
+    const tracked = await source.isSpecTracked();
+    if (!tracked) {
+      return buildFailureResult(specPath, contractVersion, procedureCount, [
+        {
+          path: specPath,
+          message: `OpenAPI 文档 ${specPath} 尚未纳入 git 跟踪；请运行 pnpm run generate:openapi 并执行 git add ${specPath} 后再提交。`,
+        },
+      ]);
+    }
   }
 
   const expected = await renderOpenApiJson(router, useCommonSchemas);
   const actual = await source.readSpecText();
   if (actual === null) {
-    return {
-      ok: false,
-      specPath,
-      contractVersion,
-      procedureCount,
-      violations: [
-        {
-          path: specPath,
-          message: `缺少从接口清单生成的 OpenAPI 文档 ${specPath}；请运行 pnpm run generate:openapi 重新生成并提交。`,
-        },
-      ],
-    };
+    return buildFailureResult(specPath, contractVersion, procedureCount, [
+      {
+        path: specPath,
+        message: `缺少从接口清单生成的 OpenAPI 文档 ${specPath}；请运行 pnpm run generate:openapi 重新生成并提交。`,
+      },
+    ]);
   }
 
   if (actual !== expected) {
     const diffLine = findFirstDiffLine(expected, actual);
-    return {
-      ok: false,
-      specPath,
-      contractVersion,
-      procedureCount,
-      violations: [
-        {
-          path: specPath,
-          message: `${specPath} 与 packages/contract 生成结果不一致（首个差异在第 ${String(diffLine)} 行）；请勿手改生成物，运行 pnpm run generate:openapi 重新生成后提交。`,
-        },
-      ],
-    };
+    return buildFailureResult(specPath, contractVersion, procedureCount, [
+      {
+        path: specPath,
+        message: `${specPath} 与 packages/contract 生成结果不一致（首个差异在第 ${String(diffLine)} 行）；请勿手改生成物，运行 pnpm run generate:openapi 重新生成后提交。`,
+      },
+    ]);
   }
 
   return {
@@ -166,6 +182,10 @@ export function createDefaultSource(
     specPath,
     router: contract,
     useCommonSchemas: true,
+    isSpecTracked: async () => {
+      const trackedFiles = await listGitTrackedFiles(cwd);
+      return trackedFiles.includes(specPath);
+    },
     readSpecText: () =>
       readRepoTrackedFileText(cwd, specPath, { fatalUtf8: true }),
   };
@@ -200,8 +220,7 @@ export function formatViolationReport(
 }
 
 async function runCli(): Promise<void> {
-  const shouldWrite = process.argv.includes("--write");
-  if (shouldWrite) {
+  if (process.argv.includes("--write")) {
     const written = await writeOpenApiSpec(process.cwd());
     process.stdout.write(
       `已从 packages/contract 生成 ${written.specPath}（版本 ${written.contractVersion}）。\n`,

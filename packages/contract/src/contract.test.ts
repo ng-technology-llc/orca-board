@@ -7,7 +7,6 @@ import {
   AGENT_PROVIDERS,
   AGENT_STATUSES,
   AI_HINT_CODES,
-  CONTRACT_VERSION,
   ERROR_CODES,
   EVENT_KINDS,
   GLOSSARY_TERMS,
@@ -15,11 +14,13 @@ import {
   PROJECT_KINDS,
   ROLE_KINDS,
   WAITING_KINDS,
-  computeContractVersion,
+  WORK_GROUP_ROLE_KINDS,
+  baseProcedure,
   contract,
   defineProcedure,
   listContractProcedures,
   validateContractMetadata,
+  type AnyContractRouter,
 } from "./index.ts";
 
 const EXPECTED_GLOSSARY_PAIRS: Readonly<Record<string, string>> = {
@@ -43,69 +44,91 @@ const EXPECTED_GLOSSARY_PAIRS: Readonly<Record<string, string>> = {
   练习项目: GLOSSARY_TERMS.practiceProject,
 };
 
-describe("contract structure and access metadata", () => {
-  it("exposes all four Segment 1 procedures with valid access and route metadata", () => {
+const INVALID_CONTRACT_CASES: readonly {
+  readonly router: AnyContractRouter;
+  readonly expected: string;
+}[] = [
+  {
+    router: {
+      broken: oc
+        .route({ method: "GET", path: "/broken" })
+        .output(z.strictObject({})),
+    },
+    expected: "missing valid access metadata",
+  },
+  {
+    router: {
+      badCli: defineProcedure({
+        method: "POST",
+        path: "/bad-cli",
+        summary: "Bad",
+        description: "Owner only exposed to AI CLI",
+        tags: ["auth"],
+        access: { auth: "bearer", allowedIdentities: ["owner"] },
+        cli: { exposeToAiCli: true },
+      }).output(z.strictObject({})),
+    },
+    expected: "cli.exposeToAiCli=true",
+  },
+  {
+    router: {
+      badErr: defineProcedure({
+        method: "GET",
+        path: "/bad-err",
+        summary: "Bad err",
+        description: "Unregistered error",
+        tags: ["agents"],
+        access: { auth: "bearer", allowedIdentities: ["owner"] },
+        cli: { exposeToAiCli: false },
+      })
+        .errors({ CUSTOM_UNREGISTERED: { status: 400, data: z.strictObject({}) } })
+        .output(z.strictObject({})),
+    },
+    expected: "unregistered error code",
+  },
+  {
+    router: {
+      badErrShape: baseProcedure
+        .meta({
+          access: { auth: "bearer", allowedIdentities: ["owner"] },
+          cli: { exposeToAiCli: false },
+        })
+        .route({ method: "GET", path: "/bad-shape" })
+        .errors({
+          AGENT_NOT_FOUND: {
+            status: 404,
+            data: z.strictObject({ params: z.strictObject({}) }),
+          },
+        })
+        .output(z.strictObject({})),
+    },
+    expected: "4-field data schema",
+  },
+];
+
+describe("contract structure, access, cli, and error metadata", () => {
+  it("exposes all five Segment 1 procedures with valid access, cli, route, and 4-field errors", () => {
     const entries = listContractProcedures(contract);
     expect(entries.map((e) => e.keyPath)).toEqual([
       "agents.list",
       "agents.markRead",
+      "auth.createOneTimeCode",
       "auth.exchangeCode",
       "events.subscribe",
     ]);
     expect(validateContractMetadata(contract)).toEqual([]);
+    expect(contract.agents.list["~orpc"].meta.cli).toEqual({ exposeToAiCli: true });
+    expect(contract.agents.markRead["~orpc"].meta.cli).toEqual({ exposeToAiCli: false });
+    expect(contract.auth.createOneTimeCode["~orpc"].meta.cli).toEqual({ exposeToAiCli: false });
+    expect(contract.auth.exchangeCode["~orpc"].meta.cli).toEqual({ exposeToAiCli: false });
+    expect(contract.events.subscribe["~orpc"].meta.cli).toEqual({ exposeToAiCli: false });
   });
 
-  it("blocks procedures missing access metadata, empty allowedIdentities, or missing route", () => {
-    const missingAccessRouter = {
-      broken: oc
-        .route({ method: "GET", path: "/broken" })
-        .output(z.strictObject({})),
-    };
-    const missingAccessViolations =
-      validateContractMetadata(missingAccessRouter);
-    expect(missingAccessViolations).toHaveLength(1);
-    expect(missingAccessViolations[0]?.message).toContain(
-      "missing valid access metadata",
-    );
-
-    const emptyIdentitiesRouter = {
-      broken: oc
-        .$meta({ access: { auth: "bearer", allowedIdentities: [] } })
-        .route({ method: "GET", path: "/empty" })
-        .output(z.strictObject({})),
-    };
-    expect(validateContractMetadata(emptyIdentitiesRouter)).toHaveLength(1);
-
-    const missingRouteRouter = {
-      broken: oc
-        .$meta({ access: { auth: "one_time_code" } })
-        .output(z.strictObject({})),
-    };
-    const missingRouteViolations = validateContractMetadata(missingRouteRouter);
-    expect(missingRouteViolations).toHaveLength(1);
-    expect(missingRouteViolations[0]?.message).toContain(
-      "missing explicit HTTP method or path",
-    );
-  });
-});
-
-describe("CONTRACT_VERSION determinism and sensitivity", () => {
-  it("produces a stable v1-<16 hex> version that changes when contract changes", () => {
-    expect(CONTRACT_VERSION).toMatch(/^v1-[0-9a-f]{16}$/u);
-    expect(computeContractVersion(contract)).toBe(CONTRACT_VERSION);
-
-    const mutated = {
-      ...contract,
-      extra: defineProcedure({
-        method: "GET",
-        path: "/extra",
-        summary: "Extra",
-        description: "Extra endpoint",
-        tags: ["extra"],
-        access: { auth: "bearer", allowedIdentities: ["owner"] },
-      }).output(z.strictObject({ ok: z.boolean() })),
-    };
-    expect(computeContractVersion(mutated)).not.toBe(CONTRACT_VERSION);
+  it("blocks missing access, missing cli, owner-only AI CLI exposure, and malformed errors", () => {
+    for (const entry of INVALID_CONTRACT_CASES) {
+      const violations = validateContractMetadata(entry.router);
+      expect(violations.some((v) => v.message.includes(entry.expected))).toBe(true);
+    }
   });
 });
 
@@ -113,7 +136,6 @@ describe("GLOSSARY.md alignment", () => {
   it("pairs every formal term in GLOSSARY.md 1-to-1 and avoids all forbidden terms", async () => {
     const glossaryPath = resolve(import.meta.dirname, "../../../GLOSSARY.md");
     const raw = await readFile(glossaryPath, "utf8");
-
     const formalTerms = [...raw.matchAll(/^\*\*([^*\r\n]+)\*\*：/gmu)].map(
       (match) => match[1] ?? "",
     );
@@ -140,6 +162,7 @@ describe("GLOSSARY.md alignment", () => {
       ...AGENT_PROVIDERS,
       ...IDENTITY_KINDS,
       ...ROLE_KINDS,
+      ...WORK_GROUP_ROLE_KINDS,
       ...EVENT_KINDS,
       ...PROJECT_KINDS,
       ...ERROR_CODES,

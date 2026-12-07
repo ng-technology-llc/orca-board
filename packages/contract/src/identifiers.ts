@@ -3,31 +3,39 @@ import { z } from "zod";
 export const CONTRACT_VERSION_HEADER = "x-orca-contract-version";
 export const AUTHORIZATION_HEADER = "authorization";
 
-const MACHINE_CODE_PATTERN = /^[a-z][a-z0-9_-]{0,31}$/u;
+/**
+ * Fixed machine code for the local herdr-core host; remote machines are
+ * permanently assigned m2, m3, ... in order of (MachineView.id, session).
+ */
+export const LOCAL_MACHINE_CODE = "m1";
+
+const MACHINE_CODE_PATTERN = /^m[1-9][0-9]{0,5}$/u;
 const SCOPED_ID_PATTERN =
-  /^[a-z][a-z0-9_-]{0,31}:[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/u;
-const GITHUB_PROJECT_ID_PATTERN =
-  /^gh:[a-z0-9](?:[a-z0-9-]{0,38})\/[a-z0-9][a-z0-9._-]{0,99}$/u;
+  /^m[1-9][0-9]{0,5}:[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/u;
+const REMOTE_REPO_PROJECT_ID_PATTERN = /^repo:[0-9a-f]{16,64}$/u;
 const LOCAL_PROJECT_ID_PATTERN =
-  /^local:[a-z][a-z0-9_-]{0,31}:[a-z0-9][a-z0-9_-]{0,63}$/u;
+  /^local:m[1-9][0-9]{0,5}:[0-9a-f]{16,64}$/u;
 const ONE_TIME_CODE_PATTERN = /^[A-Za-z0-9_-]+$/u;
 const BEARER_TOKEN_PATTERN = /^[A-Za-z0-9._~+/-]+$/u;
 
 export const MachineCodeSchema = z
   .string()
-  .min(1)
-  .max(32)
-  .regex(MACHINE_CODE_PATTERN, "machineCode must be a lowercase code like m1");
+  .min(2)
+  .max(7)
+  .regex(
+    MACHINE_CODE_PATTERN,
+    "machineCode must be an immutable code like m1, m2 (never a hostname or hc machine name)",
+  );
 export type MachineCode = z.infer<typeof MachineCodeSchema>;
 
 function createScopedIdSchema(kind: string): z.ZodString {
   return z
     .string()
-    .min(3)
-    .max(161)
+    .min(4)
+    .max(136)
     .regex(
       SCOPED_ID_PATTERN,
-      `${kind} must be machine-scoped like m1:<localId>`,
+      `${kind} must be prefixed by an immutable machine code like m1:<localId>`,
     );
 }
 
@@ -37,32 +45,36 @@ export type AgentId = z.infer<typeof AgentIdSchema>;
 export const TerminalIdSchema = createScopedIdSchema("terminalId");
 export type TerminalId = z.infer<typeof TerminalIdSchema>;
 
-export const GitHubProjectIdSchema = z
+/**
+ * Opaque project identifier derived from a normalized git `origin` remote URL
+ * (any git host: GitHub, GitLab, Gitea, self-hosted, etc.).
+ */
+export const RemoteRepoProjectIdSchema = z
   .string()
-  .min(6)
-  .max(143)
+  .min(21)
+  .max(69)
   .regex(
-    GITHUB_PROJECT_ID_PATTERN,
-    "github_repo projectId must be canonical lowercase gh:<owner>/<repo>",
-  )
-  .refine(
-    (id) => !id.endsWith(".git") && !id.includes(".."),
-    "github_repo projectId must not end with .git or contain '..'",
+    REMOTE_REPO_PROJECT_ID_PATTERN,
+    "remote_repo projectId must be an opaque repo:<hex> identifier",
   );
-export type GitHubProjectId = z.infer<typeof GitHubProjectIdSchema>;
+export type RemoteRepoProjectId = z.infer<typeof RemoteRepoProjectIdSchema>;
 
+/**
+ * Opaque machine-local project identifier for repositories without an `origin`
+ * remote or non-repository folders, scoped by machineCode + hashed path.
+ */
 export const LocalProjectIdSchema = z
   .string()
-  .min(9)
-  .max(103)
+  .min(25)
+  .max(78)
   .regex(
     LOCAL_PROJECT_ID_PATTERN,
-    "local projectId must be opaque local:<machineCode>:<key> (never a local filesystem path)",
+    "local projectId must be an opaque local:m<N>:<hex> identifier (never a filesystem path)",
   );
 export type LocalProjectId = z.infer<typeof LocalProjectIdSchema>;
 
 export const ProjectIdSchema = z.union([
-  GitHubProjectIdSchema,
+  RemoteRepoProjectIdSchema,
   LocalProjectIdSchema,
 ]);
 export type ProjectId = z.infer<typeof ProjectIdSchema>;
