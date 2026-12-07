@@ -1,8 +1,6 @@
-import {
-  compareCodeUnitOrder,
-  findBacktickCodeSpans,
-} from "../check-shared.ts";
+import { compareCodeUnitOrder } from "../check-shared.ts";
 import type { RepoSlug } from "../stopgap-github.ts";
+import { stripMarkdownCodeAndComments } from "./markdown-strip.ts";
 import { checkPnpmWorkspaceYamlChange } from "./pnpm-workspace-policy.ts";
 import {
   CHECK_ADJUSTMENT_LABEL,
@@ -13,7 +11,6 @@ import {
 
 export {
   CHECK_ADJUSTMENT_LABEL,
-  checkPackageJsonScriptsChange,
   classifyProtectedPath,
   type PackageJsonDiffInput,
 };
@@ -67,65 +64,8 @@ export interface PrPolicyEvaluation {
   readonly violations: readonly PrPolicyViolation[];
 }
 
-const FENCED_CODE_OPEN_RE = /^\s{0,3}(`{3,}|~{3,})/u;
-const HTML_COMMENT_RE = /<!--[\s\S]*?-->/gu;
 const CLOSING_KEYWORD_PREFIX =
   "(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?):?\\s+";
-
-function stripInlineCodeFromLine(line: string): string {
-  const spans = findBacktickCodeSpans(line);
-  if (spans.length === 0) {
-    return line;
-  }
-  let output = "";
-  let cursor = 0;
-  for (const span of spans) {
-    output += line.slice(cursor, span.start);
-    output += " ";
-    cursor = span.end;
-  }
-  output += line.slice(cursor);
-  return output;
-}
-
-function isClosingFenceLine(
-  line: string,
-  fenceToken: string | undefined,
-  activeChar: "`" | "~",
-  activeLen: number,
-): boolean {
-  return (
-    fenceToken !== undefined &&
-    fenceToken[0] === activeChar &&
-    fenceToken.length >= activeLen &&
-    line.trim().length === fenceToken.length
-  );
-}
-
-function stripMarkdownCodeAndComments(rawBody: string): string {
-  const lines = rawBody.replace(HTML_COMMENT_RE, " ").split(/\r?\n/u);
-  const kept: string[] = [];
-  let activeChar: "`" | "~" | null = null;
-  let activeLen = 0;
-
-  for (const line of lines) {
-    const fenceToken = FENCED_CODE_OPEN_RE.exec(line)?.[1];
-    if (activeChar !== null) {
-      if (isClosingFenceLine(line, fenceToken, activeChar, activeLen)) {
-        activeChar = null;
-        activeLen = 0;
-      }
-      continue;
-    }
-    if (fenceToken !== undefined) {
-      activeChar = fenceToken[0] === "~" ? "~" : "`";
-      activeLen = fenceToken.length;
-      continue;
-    }
-    kept.push(stripInlineCodeFromLine(line));
-  }
-  return kept.join("\n");
-}
 
 function escapeRegExp(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");

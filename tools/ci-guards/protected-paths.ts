@@ -29,7 +29,23 @@ const DEPENDENCY_SECTIONS = [
   "peerDependencies",
   "optionalDependencies",
 ] as const;
-const FORBIDDEN_LOCAL_DEP_RE = /^(?:file|link):/iu;
+const ALLOWED_WORKSPACE_DEP_SPECS: ReadonlySet<string> = new Set([
+  "catalog:",
+  "workspace:*",
+]);
+const PROTECTED_WORKSPACE_EXTRA_FIELDS = [
+  "pnpm",
+  "overrides",
+  "resolutions",
+  "bundledDependencies",
+  "bundleDependencies",
+] as const;
+const PROTECTED_IGNORE_FILES: ReadonlySet<string> = new Set([
+  ".gitignore",
+  ".gitattributes",
+  ".eslintignore",
+  ".prettierignore",
+]);
 
 const PackageJsonObjectSchema = z.record(z.string(), z.unknown());
 const StringRecordSchema = z.record(z.string(), z.string());
@@ -62,6 +78,9 @@ export function classifyProtectedPath(
   const baseName = getBasename(filePath);
   if (baseName === "package.json") {
     return { kind: "full", category: "非受管路径的 package.json" };
+  }
+  if (PROTECTED_IGNORE_FILES.has(baseName)) {
+    return { kind: "full", category: "Git 与检查忽略/属性配置（.gitignore / .gitattributes）" };
   }
   if (filePath.startsWith(".github/")) {
     return { kind: "full", category: "CI 工作流与 GitHub 配置（.github/）" };
@@ -142,7 +161,7 @@ function diffScriptKeys(
   return allKeys.filter((key) => baseScripts[key] !== headScripts[key]);
 }
 
-function findForbiddenLocalDependencies(
+function findDisallowedWorkspaceDependencies(
   obj: Record<string, unknown> | null,
 ): readonly string[] {
   if (obj === null) return [];
@@ -156,7 +175,7 @@ function findForbiddenLocalDependencies(
       continue;
     }
     for (const [depName, spec] of Object.entries(parsed.data)) {
-      if (FORBIDDEN_LOCAL_DEP_RE.test(spec.trim())) {
+      if (!ALLOWED_WORKSPACE_DEP_SPECS.has(spec)) {
         bad.push(`${section}.${depName}="${spec}"`);
       }
     }
@@ -164,18 +183,21 @@ function findForbiddenLocalDependencies(
   return bad;
 }
 
-function hasPnpmFieldChanged(
+function findChangedExtraProtectedFields(
   baseObj: Record<string, unknown> | null,
   headObj: Record<string, unknown> | null,
-): boolean {
-  const baseJson = JSON.stringify(baseObj?.["pnpm"] ?? null);
-  const headJson = JSON.stringify(headObj?.["pnpm"] ?? null);
-  return baseJson !== headJson;
+): readonly string[] {
+  return PROTECTED_WORKSPACE_EXTRA_FIELDS.filter(
+    (field) =>
+      JSON.stringify(baseObj?.[field] ?? null) !==
+      JSON.stringify(headObj?.[field] ?? null),
+  );
 }
 
 /**
- * 校验子包 package.json：禁止修改 scripts、pnpm 字段，禁止依赖中使用 file:/link: 本地路径逃逸；
- * 正常修改 dependencies / devDependencies（如 "catalog:"、"workspace:*"）、bin、exports 放行。
+ * 校验子包 package.json：
+ * 禁止修改 scripts、pnpm/overrides/resolutions/bundledDependencies 字段；
+ * 依赖字段严格白名单，仅允许 "catalog:"（先在 pnpm-workspace.yaml 登记精确版本）或 "workspace:*"。
  */
 export function checkPackageJsonScriptsChange(
   diff: PackageJsonDiffInput,
@@ -215,9 +237,9 @@ export function checkPackageJsonScriptsChange(
   }
 
   const changedKeys = diffScriptKeys(baseScripts.scripts, headScripts.scripts);
-  const localDeps = findForbiddenLocalDependencies(headObjRes.obj);
-  const pnpmChanged = hasPnpmFieldChanged(baseObjRes.obj, headObjRes.obj);
-  if (changedKeys.length === 0 && localDeps.length === 0 && !pnpmChanged) {
+  const badDeps = findDisallowedWorkspaceDependencies(headObjRes.obj);
+  const changedExtra = findChangedExtraProtectedFields(baseObjRes.obj, headObjRes.obj);
+  if (changedKeys.length === 0 && badDeps.length === 0 && changedExtra.length === 0) {
     return null;
   }
 
@@ -225,15 +247,17 @@ export function checkPackageJsonScriptsChange(
   if (changedKeys.length > 0) {
     reasons.push(`改动受保护的 scripts（${changedKeys.join("、")}）`);
   }
-  if (localDeps.length > 0) {
-    reasons.push(`依赖禁止使用 file:/link: 本地路径（${localDeps.join("、")}）`);
+  if (badDeps.length > 0) {
+    reasons.push(
+      `子包依赖只允许写 "catalog:" 或 "workspace:*"，禁止直接写版本号、相对路径、本地协议或外部地址（违规项：${badDeps.join("、")}）`,
+    );
   }
-  if (pnpmChanged) {
-    reasons.push("禁止改动 pnpm 字段（overrides / onlyBuiltDependencies 等）");
+  if (changedExtra.length > 0) {
+    reasons.push(`禁止改动受保护字段（${changedExtra.join("、")}）`);
   }
   return {
     code: "protected_package_scripts_modified",
     path: diff.path,
-    message: `普通 PR 对 ${diff.path} 的改动违规：${reasons.join("；")}。正常修改 dependencies / devDependencies（使用 "catalog:" 或 "workspace:*"）不受影响；若确需调整受保护字段，请另开带 "${CHECK_ADJUSTMENT_LABEL}"（「检查调整」）标签的单独工单（见 ADR 0012）。`,
+    message: `普通 PR 对 ${diff.path} 的改动违规：${reasons.join("；")}。请先在 pnpm-workspace.yaml 的 catalog 登记精确 SemVer 版本，再在子包中写 "catalog:"（仓内子包写 "workspace:*"）；若确需调整受保护字段，请另开带 "${CHECK_ADJUSTMENT_LABEL}"（「检查调整」）标签的单独工单（见 ADR 0012）。`,
   };
 }

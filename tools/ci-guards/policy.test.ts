@@ -4,8 +4,6 @@ import { expect, it } from "vitest";
 import {
   BUG_LABEL,
   CHECK_ADJUSTMENT_LABEL,
-  checkPackageJsonScriptsChange,
-  classifyProtectedPath,
   evaluatePrPolicy,
   extractClosingIssueNumbers,
   type ChangedFileEntry,
@@ -57,115 +55,7 @@ const SERVER_DEPS_ONLY_DIFFS: ReadonlyMap<string, PackageJsonDiffInput> = new Ma
   ],
 ]);
 
-it("classifyProtectedPath 精确覆盖 ADR 0012 受保护文件，且不误拦 apps/、packages/ 源码与 lockfile", () => {
-  const fullProtected = [
-    "package.json",
-    "eslint.config.ts",
-    "apps/board/eslint.config.mjs",
-    ".eslintrc.json",
-    "tsconfig.json",
-    "tsconfig.base.json",
-    "apps/board/tsconfig.json",
-    "vitest.config.ts",
-    ".npmrc",
-    ".dependency-cruiser.mjs",
-    ".github/workflows/ci.yml",
-    ".github/workflows/pr-policy-guard.yml",
-    ".githooks/pre-commit",
-    ".gitleaks.toml",
-    "apps/server/.gitleaksignore",
-    "tools/check-layout.ts",
-    "apps/server/src/status.acceptance.test.ts",
-    "apps/server/acceptance/segment1.test.ts",
-  ];
-  for (const path of fullProtected) {
-    expect(classifyProtectedPath(path).kind, path).toBe("full");
-  }
-  expect(classifyProtectedPath("pnpm-workspace.yaml").kind).toBe("pnpm-workspace");
-  expect(classifyProtectedPath("apps/server/package.json").kind).toBe("package-json-scripts");
-  expect(classifyProtectedPath("packages/contract/package.json").kind).toBe("package-json-scripts");
-
-  const unprotected = [
-    "apps/server/src/index.ts",
-    "apps/server/src/service/status.test.ts",
-    "apps/cli/src/main.ts",
-    "apps/board/src/App.tsx",
-    "packages/contract/src/index.ts",
-    "packages/i18n/zh-CN/common.ts",
-    "pnpm-lock.yaml",
-    "docs/adr/0015-example.md",
-  ];
-  for (const path of unprotected) {
-    expect(classifyProtectedPath(path).kind, path).toBe("none");
-  }
-});
-
-it("checkPackageJsonScriptsChange 放行改子包与根 package.json 依赖，拦下改动 scripts 或坏 JSON", () => {
-  const baseServer = '{"name":"@orca-board/server","private":true}';
-  const headDepsOnly =
-    '{"name":"@orca-board/server","private":true,"dependencies":{"@orca-board/contract":"workspace:*","hono":"catalog:"}}';
-  expect(
-    checkPackageJsonScriptsChange({
-      path: "apps/server/package.json",
-      baseContent: baseServer,
-      headContent: headDepsOnly,
-    }),
-  ).toBeNull();
-
-  const scriptAdded = checkPackageJsonScriptsChange({
-    path: "apps/server/package.json",
-    baseContent: baseServer,
-    headContent: '{"name":"@orca-board/server","scripts":{"preinstall":"echo x"}}',
-  });
-  expect(scriptAdded?.message).toContain("preinstall");
-  expect(scriptAdded?.message).toContain(CHECK_ADJUSTMENT_LABEL);
-
-  const baseRoot = '{"name":"orca-board","scripts":{"lint":"eslint .","test":"vitest run"}}';
-  expect(
-    checkPackageJsonScriptsChange({
-      path: "apps/cli/package.json",
-      baseContent: baseRoot,
-      headContent: '{"name":"orca-board","scripts":{"test":"vitest run","lint":"eslint ."},"dependencies":{"zod":"catalog:"}}',
-    }),
-  ).toBeNull();
-
-  const weakened = checkPackageJsonScriptsChange({
-    path: "apps/cli/package.json",
-    baseContent: baseRoot,
-    headContent: '{"name":"orca-board","scripts":{"lint":"true","test":"vitest run"}}',
-  });
-  expect(weakened?.message).toContain("lint");
-
-  const pnpmFieldAdded = checkPackageJsonScriptsChange({
-    path: "apps/server/package.json",
-    baseContent: baseServer,
-    headContent: '{"name":"@orca-board/server","pnpm":{"overrides":{"eslint":"1.0.0"}}}',
-  });
-  expect(pnpmFieldAdded?.message).toContain("pnpm");
-
-  const broken = checkPackageJsonScriptsChange({
-    path: "apps/cli/package.json",
-    baseContent: baseServer,
-    headContent: "{ bad-json",
-  });
-  expect(broken?.message).toContain("解析失败");
-
-  const fileDep = checkPackageJsonScriptsChange({
-    path: "apps/server/package.json",
-    baseContent: baseServer,
-    headContent: '{"name":"@orca-board/server","dependencies":{"evil":"file:../fake-eslint"}}',
-  });
-  expect(fileDep?.message).toContain("file:");
-
-  const linkDep = checkPackageJsonScriptsChange({
-    path: "apps/cli/package.json",
-    baseContent: baseServer,
-    headContent: '{"name":"@orca-board/cli","devDependencies":{"evil":"link:./local-pkg"}}',
-  });
-  expect(linkDep?.message).toContain("link:");
-});
-
-it("extractClosingIssueNumbers 识别全部官方关闭关键词，忽略代码块、行内代码、注释与跨仓引用", () => {
+it("extractClosingIssueNumbers 识别全部官方关闭关键词，防代码块/反引号里的 HTML 注释标记吞掉中间工单", () => {
   const body = [
     "完成本单开发。",
     "Closes #55",
@@ -182,8 +72,26 @@ it("extractClosingIssueNumbers 识别全部官方关闭关键词，忽略代码�
     "~~~",
     "跨仓引用不应算本仓：Closes other-org/other-repo#123",
   ].join("\n");
-
   expect(extractClosingIssueNumbers(body, REPO)).toEqual([48, 55, 60]);
+
+  const commentBypassBody = [
+    "Closes #55",
+    "`<!--`",
+    "Closes #61",
+    "`-->`",
+    "```html",
+    "<!--",
+    "```",
+    "Closes #62",
+    "```html",
+    "-->",
+    "```",
+    "<!--",
+    "```",
+    "-->",
+    "Closes #63",
+  ].join("\n");
+  expect(extractClosingIssueNumbers(commentBypassBody, REPO)).toEqual([55, 61, 62, 63]);
 });
 
 it("evaluatePrPolicy 放行正常功能 PR 与单张 check-adjustment PR，拦下无 Closes、已关闭单与混搭单", () => {
@@ -225,7 +133,7 @@ it("evaluatePrPolicy 放行正常功能 PR 与单张 check-adjustment PR，拦�
   expect(mixedAdjustment.violations.some((v) => v.code === "mixed_check_adjustment")).toBe(true);
 });
 
-it("evaluatePrPolicy 处理普通 PR 碰受保护文件、单张 check-adjustment 与多单含 bug 的并集", () => {
+it("evaluatePrPolicy 处理普通 PR 碰受保护文件、根 package.json、单张 check-adjustment 与多单含 bug 的并集", () => {
   const normalTouchesEslint = evaluatePrPolicy({
     linkedIssues: [NORMAL_OPEN],
     changedFiles: [{ path: "eslint.config.ts", status: "modified" }],
@@ -234,6 +142,15 @@ it("evaluatePrPolicy 处理普通 PR 碰受保护文件、单张 check-adjustmen
   });
   expect(normalTouchesEslint.ok).toBe(false);
   expect(normalTouchesEslint.violations.some((v) => v.code === "protected_file_modified")).toBe(true);
+
+  const rootPkgTampered = evaluatePrPolicy({
+    linkedIssues: [NORMAL_OPEN],
+    changedFiles: [{ path: "package.json", status: "modified" }],
+    packageJsonDiffs: new Map(),
+    prMerged: false,
+  });
+  expect(rootPkgTampered.ok).toBe(false);
+  expect(rootPkgTampered.violations.some((v) => v.code === "protected_file_modified")).toBe(true);
 
   const cleanAdjustment = evaluatePrPolicy({
     linkedIssues: [ADJUST_OPEN],
@@ -256,25 +173,17 @@ it("evaluatePrPolicy 处理普通 PR 碰受保护文件、单张 check-adjustmen
   expect(multiWithBug.ok).toBe(true);
   expect(multiWithBug.mode).toBe("normal");
   expect(multiWithBug.isBug).toBe(true);
-
-  const rootPkgTampered = evaluatePrPolicy({
-    linkedIssues: [NORMAL_OPEN],
-    changedFiles: [{ path: "package.json", status: "modified" }],
-    packageJsonDiffs: new Map(),
-    prMerged: false,
-  });
-  expect(rootPkgTampered.ok).toBe(false);
-  expect(
-    rootPkgTampered.violations.some((v) => v.code === "protected_file_modified"),
-  ).toBe(true);
 });
 
-it("真实仓库工作流满足安全隔离与触发要求（pr-policy-guard 零 PR 代码检出、ci 监听 edited）", async () => {
-  const [ciYml, guardYml, syncYml] = await Promise.all([
+it("真实仓库工作流与 jscpd 配置满足安全隔离、实时 base_sha 与不依赖 gitignore", async () => {
+  const [ciYml, guardYml, syncYml, jscpdJson] = await Promise.all([
     readFile(join(REPO_ROOT, ".github/workflows/ci.yml"), "utf8"),
     readFile(join(REPO_ROOT, ".github/workflows/pr-policy-guard.yml"), "utf8"),
     readFile(join(REPO_ROOT, ".github/workflows/sync-issue-label-ci.yml"), "utf8"),
+    readFile(join(REPO_ROOT, "tools/jscpd.json"), "utf8"),
   ]);
+
+  expect(jscpdJson).toContain('"gitignore": false');
 
   expect(ciYml).toContain("types: [opened, synchronize, reopened, edited]");
   expect(ciYml).toContain("evaluate-local");

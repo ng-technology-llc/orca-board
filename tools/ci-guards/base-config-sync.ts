@@ -197,17 +197,23 @@ async function syncSinglePackageJsonScripts(params: {
   const baseObj = baseRaw === null ? null : parseJson(baseRaw, PackageJsonObjectSchema);
 
   const nextObj: Record<string, unknown> = { ...workingObj };
-  const baseScripts = baseObj?.["scripts"];
-  if (baseScripts === undefined) {
-    delete nextObj["scripts"];
-  } else {
-    nextObj["scripts"] = baseScripts;
-  }
-  const basePnpm = baseObj?.["pnpm"];
-  if (basePnpm === undefined) {
-    delete nextObj["pnpm"];
-  } else {
-    nextObj["pnpm"] = basePnpm;
+  const restoreField = (key: string): void => {
+    const baseVal = baseObj?.[key];
+    if (baseVal === undefined) {
+      Reflect.deleteProperty(nextObj, key);
+    } else {
+      nextObj[key] = baseVal;
+    }
+  };
+  for (const key of [
+    "scripts",
+    "pnpm",
+    "overrides",
+    "resolutions",
+    "bundledDependencies",
+    "bundleDependencies",
+  ]) {
+    restoreField(key);
   }
 
   const nextRaw = `${JSON.stringify(nextObj, null, 2)}\n`;
