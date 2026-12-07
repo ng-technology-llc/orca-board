@@ -146,6 +146,7 @@ class ConversationServiceImpl implements ConversationService {
       getFileReader: (runtime) => this.getFileReader(runtime),
       getProviderReader: (provider) => this.readers.get(provider) ?? null,
       persistSession: (session, title) => { this.persistLocatedSession(agentId, session, title); },
+      hasKnownSession: (sessionId) => this.options.store.getConversationSession(agentId, sessionId) !== null,
       onConversationSeqAdvanced: (id, seq) => { this.options.boardService.notifyConversationUpdated(id, seq); },
       onEmpty: (id) => { const cur = this.activeTails.get(id); if (cur !== undefined && cur.isIdle()) { cur.dispose(); this.activeTails.delete(id); } },
     });

@@ -206,6 +206,12 @@ it("Review #4: DeliveryMatcher does not false-positive read on plain text for im
     },
   });
 
+  const sOldId = ConversationSessionIdSchema.parse("s-old");
+  h.store.upsertConversationSession({
+    agentId: AGENT_1, sessionId: sOldId, provider: "claude_code",
+    filePath: fOld, nowIso: "2026-12-06T09:00:00.000Z", markCurrent: false,
+  });
+
   failStat = true;
   const wmFail = await h.conversationService.capturePreSendWatermark(AGENT_1);
   failStat = false;

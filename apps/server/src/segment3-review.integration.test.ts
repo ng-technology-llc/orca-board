@@ -187,6 +187,44 @@ it("Review #1/#7: REMOTE_LOCATE_PY locates real Claude & agy child processes and
   });
 });
 
+it("Review2 #2: REMOTE_LOCATE_PY allows bash/sh wrapper scripts and blocks bare interactive shells", async () => {
+  const dir = makeTempDir("orca-rem-wrap-");
+  const scriptPath = join(dir, "wrap.sh");
+  writeFileSync(scriptPath, "#!/usr/bin/env bash\necho READY\nsleep 60\n", { encoding: "utf8", mode: 0o755 });
+  chmodSync(scriptPath, 0o755);
+
+  const scriptChild = spawn("bash", [scriptPath]);
+  const dashCChild = spawn("sh", ["-c", "echo READY; sleep 60"]);
+  const bareShell = spawn("bash", ["--noprofile", "--norc", "-s"], { stdio: ["pipe", "pipe", "pipe"] });
+  bareShell.stdin.write("echo READY\n");
+  await Promise.all([
+    new Promise<void>((resolve) => { scriptChild.stdout.once("data", () => { resolve(); }); }),
+    new Promise<void>((resolve) => { dashCChild.stdout.once("data", () => { resolve(); }); }),
+    new Promise<void>((resolve) => { bareShell.stdout.once("data", () => { resolve(); }); }),
+  ]);
+  try {
+    const checkAlive = (pid: number): boolean => {
+      const out = execFileSync("python3", ["-c", REMOTE_LOCATE_PY, "claude_code", String(pid), String(pid), dir], {
+        env: { ...process.env, HOME: dir },
+        encoding: "utf8",
+      });
+      return parseJson(out.trim(), z.object({ foregroundAlive: z.boolean() })).foregroundAlive;
+    };
+    expect(checkAlive(scriptChild.pid ?? 0)).toBe(true);
+    expect(checkAlive(dashCChild.pid ?? 0)).toBe(true);
+    expect(checkAlive(bareShell.pid ?? 0)).toBe(false);
+  } finally {
+    scriptChild.kill("SIGKILL");
+    dashCChild.kill("SIGKILL");
+    bareShell.kill("SIGKILL");
+    await Promise.all([
+      new Promise<void>((resolve) => { scriptChild.once("exit", () => { resolve(); }); }),
+      new Promise<void>((resolve) => { dashCChild.once("exit", () => { resolve(); }); }),
+      new Promise<void>((resolve) => { bareShell.once("exit", () => { resolve(); }); }),
+    ]);
+  }
+});
+
 it("Review #1/#6/#7: enforces HTTP auth matrix, default HOME scrubbing, and blocks done-state dead PID", async () => {
   const dir = makeTempDir("orca-matrix-");
   const workDir = join(dir, "work");
