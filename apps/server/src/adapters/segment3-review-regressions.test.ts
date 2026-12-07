@@ -9,6 +9,7 @@ import type { ParseLineContext } from "./conversation-types.ts";
 import { readBackwardJsonlChunk, readIncrementalJsonl } from "./jsonl-cursor-reader.ts";
 import { createLocalFileSliceReader, type FileSliceReaderPort } from "./local-file-slice-reader.ts";
 import { scrubHomePaths } from "./path-scrubber.ts";
+import { parsePosixPsOutput, parseRemoteProcessCheckBuffer } from "./remote-process-check.ts";
 
 const createdDirs: string[] = [];
 const SESSION_ID = ConversationSessionIdSchema.parse("sess-reg-1");
@@ -152,5 +153,23 @@ it("Review #6: scrubs colon-separated home paths and handles Claude wrappers & s
     kind: "append",
     rawOwnerText: "Fix the bug",
     block: { kind: "owner_message", text: "Fix the bug" },
+  });
+});
+
+it("Review3 #3: parsePosixPsOutput preserves full args for macOS/POSIX shell wrappers vs bare shell", () => {
+  expect(parsePosixPsOutput("S+ bash\n", "bash /tmp/run-ai.sh\n")).toEqual({
+    alive: true, comm: "bash", argv: ["bash", "/tmp/run-ai.sh"],
+  });
+  expect(parsePosixPsOutput("S+ sh\n", 'sh -c "claude --print"\n')).toEqual({
+    alive: true, comm: "sh", argv: ["sh", "-c", "claude --print"],
+  });
+  expect(parsePosixPsOutput("Z+ bash\n", "bash\n")).toEqual({
+    alive: false, comm: "bash", argv: [],
+  });
+  expect(parseRemoteProcessCheckBuffer(Buffer.from("DEAD\n", "utf8"))).toEqual({
+    kind: "ok", status: { alive: false, comm: null, argv: [] },
+  });
+  expect(parseRemoteProcessCheckBuffer(Buffer.from("ALIVE_NUL\nbash\nbash\0/tmp/w.sh\0", "utf8"))).toEqual({
+    kind: "ok", status: { alive: true, comm: "bash", argv: ["bash", "/tmp/w.sh"] },
   });
 });

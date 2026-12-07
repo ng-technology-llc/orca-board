@@ -12,6 +12,7 @@ import {
   type WaitingKind,
 } from "@orca-board/contract";
 import type { LocalProcessStatus } from "../adapters/process-tree.ts";
+import type { RemoteProcessInspector } from "../adapters/remote-process-check.ts";
 import { extractHerdrRpcErrorKind } from "../adapters/herdr-actions.ts";
 import { isInteractiveBareShell } from "./agent-recognition.ts";
 import type { AgentRuntimeTarget } from "./board-service.ts";
@@ -87,38 +88,57 @@ export function checkSendableRuntime(
   return null;
 }
 
+function isProcessStatusNotSendable(
+  info: LocalProcessStatus,
+  checkBareShell: boolean,
+): boolean {
+  if (!info.alive) return true;
+  return checkBareShell && info.comm !== null && isInteractiveBareShell(info.comm, info.argv);
+}
+
 export async function verifyLiveAgentProcessBeforeSend(params: {
   readonly runtime: AgentRuntimeTarget;
   readonly watermark: PreSendWatermark;
   readonly expectedStatus: SendableAgentStatus;
   readonly inspectLocal: (pid: number) => Promise<LocalProcessStatus>;
+  readonly inspectRemote: RemoteProcessInspector;
 }): Promise<AgentActionError | null> {
   const { runtime, watermark, expectedStatus } = params;
   if (watermark.liveSessionVanished || watermark.remoteForegroundDead) {
     return buildNotSendableError(runtime, expectedStatus);
   }
-  if (runtime.summary.machineCode !== LOCAL_MACHINE_CODE) {
-    return null;
-  }
   const fgPid = runtime.terminal?.foreground?.pid;
-  if (fgPid !== undefined && fgPid > 0) {
-    const info = await params.inspectLocal(fgPid);
-    if (!info.alive) {
-      return buildNotSendableError(runtime, expectedStatus);
-    }
-    if (info.comm !== null && isInteractiveBareShell(info.comm, info.argv)) {
-      return buildNotSendableError(runtime, expectedStatus);
-    }
-    return null;
-  }
   const rootPid = runtime.terminal?.pid;
-  if (rootPid !== undefined && rootPid !== null && rootPid > 0) {
-    const info = await params.inspectLocal(rootPid);
-    if (!info.alive) {
-      return buildNotSendableError(runtime, expectedStatus);
-    }
+  const targetPid = fgPid !== undefined && fgPid > 0 ? fgPid : rootPid ?? null;
+  const checkBareShell = fgPid !== undefined && fgPid > 0;
+
+  if (runtime.summary.machineCode === LOCAL_MACHINE_CODE) {
+    if (targetPid === null || targetPid <= 0) return null;
+    const info = await params.inspectLocal(targetPid);
+    return isProcessStatusNotSendable(info, checkBareShell)
+      ? buildNotSendableError(runtime, expectedStatus)
+      : null;
   }
-  return null;
+
+  if (runtime.machineInfo.hcMachineName === null) {
+    return { ok: false, code: "MACHINE_UNREACHABLE", machineCode: runtime.summary.machineCode };
+  }
+  if (targetPid === null || targetPid <= 0) {
+    return runtime.terminal?.status?.state === "done"
+      ? buildNotSendableError(runtime, expectedStatus)
+      : null;
+  }
+  const remoteRes = await params.inspectRemote({
+    machineName: runtime.machineInfo.hcMachineName,
+    machineCode: runtime.summary.machineCode,
+    pid: targetPid,
+  });
+  if (remoteRes.kind === "unreachable") {
+    return { ok: false, code: "MACHINE_UNREACHABLE", machineCode: runtime.summary.machineCode };
+  }
+  return isProcessStatusNotSendable(remoteRes.status, checkBareShell)
+    ? buildNotSendableError(runtime, expectedStatus)
+    : null;
 }
 
 export function parseAllowedImageMime(mime: string): AllowedImageMimeType | null {

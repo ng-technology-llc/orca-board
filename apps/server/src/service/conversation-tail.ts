@@ -26,7 +26,7 @@ export interface ConversationTailDeps {
   readonly getFileReader: (runtime: AgentRuntimeTarget) => FileSliceReaderPort | null;
   readonly getProviderReader: (provider: AgentRuntimeTarget["summary"]["provider"]) => ProviderConversationReader | null;
   readonly persistSession: (session: LocatedSession, title: string | null) => void;
-  readonly hasKnownSession: (sessionId: ConversationSessionId) => boolean;
+  readonly snapshotKnownSessionIds: () => readonly ConversationSessionId[];
   readonly onConversationSeqAdvanced: (agentId: AgentId, seq: number) => void;
   readonly onEmpty: (agentId: AgentId) => void;
 }
@@ -54,6 +54,7 @@ function buildInitialReplayFrames(params: {
 
 export class ActiveConversationTail {
   private readonly deps: ConversationTailDeps;
+  private readonly knownSessionIds: Set<ConversationSessionId>;
   private readonly subscribers = new Set<TailSubscriber>();
   private readonly recentEvents: ConversationEvent[] = [];
   private seq = 0;
@@ -72,7 +73,7 @@ export class ActiveConversationTail {
   private pendingForceRelocate = false;
   private disposed = false;
 
-  constructor(deps: ConversationTailDeps) { this.deps = deps; }
+  constructor(deps: ConversationTailDeps) { this.deps = deps; this.knownSessionIds = new Set(deps.snapshotKnownSessionIds()); }
   getSeq(): number { return this.seq; }
   getCurrentSessionId(): ConversationSessionId | null { return this.currentSession?.sessionId ?? null; }
   getCurrentByteOffset(): number | null { return this.cursor !== null ? this.cursor.byteOffset : null; }
@@ -142,7 +143,8 @@ export class ActiveConversationTail {
     }
     if (located.kind !== "located") return null;
     const prev = this.currentSession;
-    const wasKnown = this.deps.hasKnownSession(located.session.sessionId);
+    const wasKnown = this.knownSessionIds.has(located.session.sessionId);
+    this.knownSessionIds.add(located.session.sessionId);
     this.deps.persistSession(located.session, null);
     this.currentSession = located.session;
     if (prev === null && this.initialPollCompleted && !wasKnown) {
@@ -193,7 +195,7 @@ export class ActiveConversationTail {
       });
     }
     this.deps.deliveryMatcher.anchorSessionWatermark(this.deps.agentId, session.sessionId, init.eofCompleteOffset);
-    const earliestPending = isSwitch ? null : this.deps.deliveryMatcher.getEarliestPendingOffset(this.deps.agentId, session.sessionId, this.deps.now().getTime());
+    const earliestPending = this.deps.deliveryMatcher.getEarliestPendingOffset(this.deps.agentId, session.sessionId, this.deps.now().getTime(), isSwitch);
     if (earliestPending !== null && earliestPending < init.eofCompleteOffset) {
       this.cursor = await createTailCursorAtOffset(fileReader, session.filePath, earliestPending);
       this.cursorInitialized = true;

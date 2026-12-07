@@ -44,16 +44,21 @@ export interface PreSendWatermark {
   readonly remoteForegroundDead: boolean;
 }
 
+interface OutboundMessageTrackParams {
+  readonly agentId: AgentId; readonly messageId: OutboundMessageId; readonly text: string;
+  readonly stagedImagePaths: readonly string[]; readonly preSendSessionId: ConversationSessionId | null; readonly preSendByteOffset: number | null;
+}
+
 export interface ConversationService {
   getConversation(identity: Identity, input: GetConversationInput): Promise<GetConversationResult>;
   listSessions(identity: Identity, agentId: AgentId): Promise<ListSessionsResult>;
   getOutput(identity: Identity, input: GetConversationOutputInput): Promise<GetOutputResult>;
   subscribeConversation(agentId: AgentId, afterSeq: number | undefined, signal?: AbortSignal): SubscribeConversationResult;
   capturePreSendWatermark(agentId: AgentId): Promise<PreSendWatermark>;
-  trackOutboundMessage(params: {
-    readonly agentId: AgentId; readonly messageId: OutboundMessageId; readonly text: string;
-    readonly stagedImagePaths: readonly string[]; readonly preSendSessionId: ConversationSessionId | null; readonly preSendByteOffset: number | null;
-  }): void;
+  registerPendingOutboundMessage(params: OutboundMessageTrackParams): void;
+  untrackOutboundMessage(agentId: AgentId, messageId: OutboundMessageId): void;
+  nudgeAfterSend(agentId: AgentId, preSendSessionId: ConversationSessionId | null): void;
+  trackOutboundMessage(params: OutboundMessageTrackParams): void;
   close(): void;
 }
 
@@ -146,7 +151,7 @@ class ConversationServiceImpl implements ConversationService {
       getFileReader: (runtime) => this.getFileReader(runtime),
       getProviderReader: (provider) => this.readers.get(provider) ?? null,
       persistSession: (session, title) => { this.persistLocatedSession(agentId, session, title); },
-      hasKnownSession: (sessionId) => this.options.store.getConversationSession(agentId, sessionId) !== null,
+      snapshotKnownSessionIds: () => this.options.store.listConversationSessions(agentId).map((s) => s.sessionId),
       onConversationSeqAdvanced: (id, seq) => { this.options.boardService.notifyConversationUpdated(id, seq); },
       onEmpty: (id) => { const cur = this.activeTails.get(id); if (cur !== undefined && cur.isIdle()) { cur.dispose(); this.activeTails.delete(id); } },
     });
@@ -293,12 +298,15 @@ class ConversationServiceImpl implements ConversationService {
     }
   }
 
-  trackOutboundMessage(params: {
-    readonly agentId: AgentId; readonly messageId: OutboundMessageId; readonly text: string;
-    readonly stagedImagePaths: readonly string[]; readonly preSendSessionId: ConversationSessionId | null; readonly preSendByteOffset: number | null;
-  }): void {
-    this.deliveryMatcher.track({ ...params, createdAtMs: this.now().getTime() });
-    this.activeTails.get(params.agentId)?.nudge(false);
+  registerPendingOutboundMessage(params: OutboundMessageTrackParams): void { this.deliveryMatcher.track({ ...params, createdAtMs: this.now().getTime() }); }
+  untrackOutboundMessage(agentId: AgentId, messageId: OutboundMessageId): void { this.deliveryMatcher.untrack(agentId, messageId); }
+  nudgeAfterSend(agentId: AgentId, preSendSessionId: ConversationSessionId | null): void {
+    const tail = this.activeTails.get(agentId);
+    if (tail !== undefined) tail.nudge(preSendSessionId === null || preSendSessionId !== tail.getCurrentSessionId());
+  }
+  trackOutboundMessage(params: OutboundMessageTrackParams): void {
+    this.registerPendingOutboundMessage(params);
+    this.nudgeAfterSend(params.agentId, params.preSendSessionId);
   }
 
   close(): void {
