@@ -1,0 +1,81 @@
+# 中枢确定性模拟测试定时长跑工作流（ADR 0021「测试」一节 / Issue #136）：
+# 1. 每日定时（03:17 UTC）与 workflow_dispatch 手动触发，默认执行 5000 轮随机种子模拟，不拖慢 PR 上的 pnpm run check。
+# 2. 所有外部动作钉死到 40 位提交哈希；最小权限（顶层仅 contents: read，任务按需补 issues: write），且 GITHUB_TOKEN 仅传给汇总建单步骤。
+# 3. 失败时将种子、收缩路径、最短命令序列与本地一键重放命令写入 Actions 摘要，并自动创建带 bug 标签的工单（同一开放种子不重复建单）。
+name: hub-simulation-nightly
+
+on:
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+    inputs:
+      runs:
+        description: "Number of random simulation runs (1-1000000)"
+        type: string
+        required: false
+        default: "5000"
+      seed:
+        description: "Optional 32-bit signed integer seed; leave empty for a fresh random seed"
+        type: string
+        required: false
+        default: ""
+      create_issue:
+        description: "Automatically open a deduplicated bug issue on failure"
+        type: boolean
+        required: false
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: hub-simulation-nightly-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  simulate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+      - name: Install dependencies without lifecycle scripts
+        run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Run deterministic hub simulation
+        id: run_sim
+        continue-on-error: true
+        env:
+          INPUT_RUNS: ${{ inputs.runs }}
+          INPUT_SEED: ${{ inputs.seed }}
+        run: |
+          set -euo pipefail
+          runs="${INPUT_RUNS:-5000}"
+          args=(--runs "$runs" --report-file "$RUNNER_TEMP/hub-sim-report.json")
+          if [ -n "${INPUT_SEED:-}" ]; then
+            args+=(--seed "$INPUT_SEED")
+          fi
+          node apps/server/src/service/hub/hub-sim-nightly.ts "${args[@]}"
+      - name: Publish summary and deduplicated bug issue
+        if: always()
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_CREATE_ISSUE: ${{ inputs.create_issue }}
+          SIM_OUTCOME: ${{ steps.run_sim.outcome }}
+        run: |
+          set -euo pipefail
+          create_issue="true"
+          if [ "$EVENT_NAME" = "workflow_dispatch" ] && [ "${INPUT_CREATE_ISSUE:-true}" != "true" ]; then
+            create_issue="false"
+          fi
+          node tools/hub-sim-nightly-report.ts \
+            --report-file "$RUNNER_TEMP/hub-sim-report.json" \
+            --create-issue "$create_issue" \
+            --sim-outcome "$SIM_OUTCOME"

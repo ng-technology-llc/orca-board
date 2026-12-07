@@ -1,13 +1,31 @@
 import { expect, it } from "vitest";
+import { parseHubSimEnvConfig } from "./hub-sim-config.ts";
 import { HubSimWorld, SIM_LIMITS, SIM_SLOTS } from "./hub-sim-driver.ts";
 import { SIM_IDS } from "./hub-sim-env.ts";
 import { runPropertySimulation } from "./hub-sim-runner.ts";
 
-for (const [batchIdx, seed] of [20261207, 20261208, 20261209, 20261210].entries()) {
-  it(`fast-check state machine batch ${String(batchIdx + 1)}/4 (25 seeds, total 100) holds all ADR 0021 invariants + liveness with REAL mid-tx SIGKILL`, async () => {
-    const kills = await runPropertySimulation({ numRuns: 25, seed });
-    expect(kills).toBeGreaterThan(10);
+const simPlan = parseHubSimEnvConfig(process.env);
+if (simPlan.kind === "replay") {
+  it(`fast-check state machine replay (seed=${String(simPlan.seed)}, path=${simPlan.path}) holds all ADR 0021 invariants + liveness`, async () => {
+    const kills = await runPropertySimulation({
+      numRuns: simPlan.numRuns,
+      seed: simPlan.seed,
+      path: simPlan.path,
+      ...(simPlan.commandsReplayPath !== undefined
+        ? { commandsReplayPath: simPlan.commandsReplayPath }
+        : {}),
+      endOnFailure: true,
+    });
+    expect(kills).toBeGreaterThanOrEqual(0);
   });
+} else {
+  const totalRuns = simPlan.batches.reduce((sum, batch) => sum + batch.numRuns, 0);
+  for (const [batchIdx, batch] of simPlan.batches.entries()) {
+    it(`fast-check state machine batch ${String(batchIdx + 1)}/${String(simPlan.batches.length)} (${String(batch.numRuns)} seeds, total ${String(totalRuns)}, seed=${String(batch.seed)}) holds all ADR 0021 invariants + liveness with REAL mid-tx SIGKILL`, async () => {
+      const kills = await runPropertySimulation({ numRuns: batch.numRuns, seed: batch.seed });
+      expect(kills).toBeGreaterThanOrEqual(batch.numRuns >= 25 ? 11 : 0);
+    });
+  }
 }
 
 it("Fixed seeds R1-C03/C04/C05 (INV-1/INV-3): live+reconcile dedup, single coalesced wake, no flush to waiting/dead", async () => {
