@@ -1,0 +1,293 @@
+import {
+  ProcedureAccessSchema,
+  ProcedureCliSchema,
+  listContractProcedures,
+  type AnyContractRouter,
+  type IdentityKind,
+} from "@orca-board/contract";
+import { z } from "zod";
+import {
+  CLI_DETAIL_I18N_KEYS,
+  defaultCliTranslator,
+  type CliTranslator,
+} from "./messages.ts";
+
+export type CliOptionKind =
+  | "string"
+  | "number"
+  | "integer"
+  | "boolean"
+  | "array"
+  | "json";
+
+export interface CliOptionSpec {
+  readonly propName: string;
+  readonly flagName: string;
+  readonly kind: CliOptionKind;
+  readonly required: boolean;
+  readonly description?: string;
+  readonly enumValues?: readonly string[];
+}
+
+export interface GeneratedCommandSpec {
+  readonly keyPath: string;
+  readonly pathSegments: readonly string[];
+  readonly commandPath: readonly string[];
+  readonly aliases: readonly (readonly string[])[];
+  readonly summary: string;
+  readonly description: string;
+  readonly method: string;
+  readonly httpPath: string;
+  readonly allowedIdentities: readonly IdentityKind[];
+  readonly inputSchema: z.ZodType | null;
+  readonly options: readonly CliOptionSpec[];
+}
+
+export interface GenerateCliOptions {
+  readonly aliases?: Readonly<Record<string, readonly (readonly string[])[]>>;
+}
+
+export const DEFAULT_CLI_ALIASES: Readonly<
+  Record<string, readonly (readonly string[])[]>
+> = {
+  "agents.list": [["ls"]],
+};
+
+export function camelToKebab(value: string): string {
+  return value
+    .replace(/([a-z0-9])([A-Z])/gu, "$1-$2")
+    .replace(/_/gu, "-")
+    .toLowerCase();
+}
+
+function readRecordField(value: unknown, key: string): unknown {
+  if (typeof value !== "object" || value === null) {
+    return undefined;
+  }
+  for (const [entryKey, entryVal] of Object.entries(value)) {
+    if (entryKey === key) {
+      return entryVal;
+    }
+  }
+  return undefined;
+}
+
+function readStringArray(value: unknown): readonly string[] | undefined {
+  if (!Array.isArray(value)) {
+    return undefined;
+  }
+  const items: string[] = [];
+  for (const entry of value) {
+    if (typeof entry !== "string") {
+      return undefined;
+    }
+    items.push(entry);
+  }
+  return items;
+}
+
+function unwrapNullableSchema(schema: unknown): unknown {
+  const anyOf = readRecordField(schema, "anyOf");
+  if (!Array.isArray(anyOf)) {
+    return schema;
+  }
+  const nonNull = anyOf.filter(
+    (branch) => readRecordField(branch, "type") !== "null",
+  );
+  return nonNull.length === 1 ? nonNull[0] : schema;
+}
+
+function inferOptionKind(propSchema: unknown): {
+  readonly kind: CliOptionKind;
+  readonly enumValues?: readonly string[];
+} {
+  const unwrapped = unwrapNullableSchema(propSchema);
+  const enumVals = readStringArray(readRecordField(unwrapped, "enum"));
+  if (enumVals !== undefined && enumVals.length > 0) {
+    return { kind: "string", enumValues: enumVals };
+  }
+  const typeVal = readRecordField(unwrapped, "type");
+  if (typeVal === "boolean") {
+    return { kind: "boolean" };
+  }
+  if (typeVal === "integer") {
+    return { kind: "integer" };
+  }
+  if (typeVal === "number") {
+    return { kind: "number" };
+  }
+  if (typeVal === "string") {
+    return { kind: "string" };
+  }
+  if (typeVal === "array") {
+    return { kind: "array" };
+  }
+  return { kind: "json" };
+}
+
+export function extractOptionsFromInputSchema(
+  schema: unknown,
+): readonly CliOptionSpec[] {
+  if (!(schema instanceof z.ZodType)) {
+    return [];
+  }
+  const jsonSchema = z.toJSONSchema(schema, { unrepresentable: "any" });
+  const properties = readRecordField(jsonSchema, "properties");
+  if (typeof properties !== "object" || properties === null) {
+    return [];
+  }
+  const requiredList = readStringArray(readRecordField(jsonSchema, "required"));
+  const requiredSet = new Set(requiredList ?? []);
+  const options: CliOptionSpec[] = [];
+  const entries = Object.entries(properties).sort(([a], [b]) =>
+    a < b ? -1 : a > b ? 1 : 0,
+  );
+  for (const [propName, propSchema] of entries) {
+    const inferred = inferOptionKind(propSchema);
+    const descriptionRaw = readRecordField(propSchema, "description");
+    const description =
+      typeof descriptionRaw === "string" && descriptionRaw.length > 0
+        ? descriptionRaw
+        : undefined;
+    options.push({
+      propName,
+      flagName: camelToKebab(propName),
+      kind: inferred.kind,
+      required: requiredSet.has(propName),
+      ...(description !== undefined ? { description } : {}),
+      ...(inferred.enumValues !== undefined
+        ? { enumValues: inferred.enumValues }
+        : {}),
+    });
+  }
+  return options;
+}
+
+function registerPathOrThrow(
+  seenPaths: Set<string>,
+  tokens: readonly string[],
+  source: string,
+): void {
+  const joined = tokens.join(" ");
+  if (seenPaths.has(joined)) {
+    throw new Error(`Duplicate CLI command path "${joined}" for ${source}`);
+  }
+  seenPaths.add(joined);
+}
+
+export function generateCliCommands(
+  router: AnyContractRouter,
+  options?: GenerateCliOptions,
+): readonly GeneratedCommandSpec[] {
+  const aliasMap = options?.aliases ?? {};
+  const commands: GeneratedCommandSpec[] = [];
+  const seenPaths = new Set<string>(["open", "serve", "help"]);
+
+  for (const entry of listContractProcedures(router)) {
+    const def = entry.procedure["~orpc"];
+    const meta: unknown = def.meta;
+    const parsedCli = ProcedureCliSchema.safeParse(readRecordField(meta, "cli"));
+    if (!parsedCli.success || !parsedCli.data.exposeToAiCli) {
+      continue;
+    }
+    const parsedAccess = ProcedureAccessSchema.safeParse(
+      readRecordField(meta, "access"),
+    );
+    if (!parsedAccess.success || parsedAccess.data.auth !== "bearer") {
+      continue;
+    }
+    const pathSegments = entry.keyPath.split(".");
+    const commandPath = pathSegments.map(camelToKebab);
+    registerPathOrThrow(seenPaths, commandPath, entry.keyPath);
+
+    const aliases = aliasMap[entry.keyPath] ?? [];
+    for (const alias of aliases) {
+      registerPathOrThrow(seenPaths, alias, `${entry.keyPath} alias`);
+    }
+
+    const inputSchema =
+      def.inputSchema instanceof z.ZodType ? def.inputSchema : null;
+    commands.push({
+      keyPath: entry.keyPath,
+      pathSegments,
+      commandPath,
+      aliases,
+      summary: def.route.summary ?? entry.keyPath,
+      description: def.route.description ?? "",
+      method: def.route.method ?? "POST",
+      httpPath: def.route.path ?? "/",
+      allowedIdentities: parsedAccess.data.allowedIdentities,
+      inputSchema,
+      options: extractOptionsFromInputSchema(inputSchema),
+    });
+  }
+
+  return commands;
+}
+
+export function formatRootHelp(
+  commands: readonly GeneratedCommandSpec[],
+  contractVersion: string,
+  translator: CliTranslator = defaultCliTranslator,
+): string {
+  const lines: string[] = [
+    `orca (${contractVersion})`,
+    `${translator(CLI_DETAIL_I18N_KEYS.USAGE_HEADER)}: orca <command> [options]`,
+    "",
+    `${translator(CLI_DETAIL_I18N_KEYS.COMMANDS_HEADING)}:`,
+  ];
+  for (const cmd of commands) {
+    const aliasText =
+      cmd.aliases.length > 0
+        ? ` (aliases: ${cmd.aliases.map((a) => a.join(" ")).join(", ")})`
+        : "";
+    lines.push(`  ${cmd.commandPath.join(" ")}${aliasText}  ${cmd.summary}`);
+  }
+  lines.push(
+    "",
+    `${translator(CLI_DETAIL_I18N_KEYS.BUILTIN_COMMANDS_HEADING)}:`,
+    `  open   ${translator(CLI_DETAIL_I18N_KEYS.COMMAND_OPEN_SUMMARY)}`,
+    `  serve  ${translator(CLI_DETAIL_I18N_KEYS.COMMAND_SERVE_SUMMARY)}`,
+    "",
+    `${translator(CLI_DETAIL_I18N_KEYS.GLOBAL_OPTIONS_HEADING)}:`,
+    "  --url <url>          Override backend base URL (env: ORCA_URL)",
+    "  --orca-home <dir>    Isolate paths and port (env: ORCA_HOME)",
+    "  -h, --help           Show help",
+    "  -v, --version        Show contract version as JSON",
+  );
+  return `${lines.join("\n")}\n`;
+}
+
+export function formatCommandHelp(
+  command: GeneratedCommandSpec,
+  contractVersion: string,
+  translator: CliTranslator = defaultCliTranslator,
+): string {
+  const lines: string[] = [
+    `orca ${command.commandPath.join(" ")} (${contractVersion})`,
+    command.summary,
+    `Endpoint: ${command.method} ${command.httpPath}`,
+    `Allowed identities: ${command.allowedIdentities.join(", ")}`,
+  ];
+  if (command.aliases.length > 0) {
+    lines.push(`Aliases: ${command.aliases.map((a) => `orca ${a.join(" ")}`).join(", ")}`);
+  }
+  if (command.description.length > 0) {
+    lines.push("", command.description);
+  }
+  lines.push("", `${translator(CLI_DETAIL_I18N_KEYS.OPTIONS_HEADING)}:`);
+  if (command.options.length === 0) {
+    lines.push("  (no procedure input options)");
+  } else {
+    for (const opt of command.options) {
+      const req = opt.required ? "required" : "optional";
+      const choices =
+        opt.enumValues !== undefined ? ` [${opt.enumValues.join("|")}]` : "";
+      const desc = opt.description !== undefined ? `  ${opt.description}` : "";
+      lines.push(`  --${opt.flagName} <${opt.kind}> (${req})${choices}${desc}`);
+    }
+    lines.push("  --input-json <json> (optional)  Provide full input object as JSON");
+  }
+  lines.push("  -h, --help  Show help for this command");
+  return `${lines.join("\n")}\n`;
+}

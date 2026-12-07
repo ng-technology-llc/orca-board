@@ -182,6 +182,9 @@ catalogs:
     '@hono/node-server':
       specifier: 2.1.11
       version: 2.1.11
+    '@orpc/client':
+      specifier: 1.16.4
+      version: 1.16.4
     '@orpc/contract':
       specifier: 1.16.4
       version: 1.16.4
@@ -189,6 +192,9 @@ catalogs:
       specifier: 1.16.4
       version: 1.16.4
     '@orpc/openapi':
+      specifier: 1.16.4
+      version: 1.16.4
+    '@orpc/openapi-client':
       specifier: 1.16.4
       version: 1.16.4
     '@orpc/server':
@@ -323,7 +329,27 @@ importers:
 
   apps/board: {}
 
-  apps/cli: {}
+  apps/cli:
+    dependencies:
+      '@orca-board/contract':
+        specifier: workspace:*
+        version: link:../../packages/contract
+      '@orpc/client':
+        specifier: 'catalog:'
+        version: 1.16.4
+      '@orpc/openapi-client':
+        specifier: 'catalog:'
+        version: 1.16.4
+      zod:
+        specifier: 'catalog:'
+        version: 4.6.7
+    devDependencies:
+      '@orpc/openapi':
+        specifier: 'catalog:'
+        version: 1.16.4
+      '@orpc/server':
+        specifier: 'catalog:'
+        version: 1.16.4
 
   apps/server:
     dependencies:
