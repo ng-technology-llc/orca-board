@@ -35,17 +35,13 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
-          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           node tools/run-with-ci-env.ts node tools/check-pr-guard.ts evaluate-local \
-            --pr-number "$PR_NUMBER" \
-            --base "$PR_BASE_SHA" \
-            --head "$PR_HEAD_SHA"
+            --pr-number "$PR_NUMBER"
       - name: Apply base branch check configs and tools for normal PR
         if: github.event_name == 'pull_request' && steps.pr_guard.outputs.mode == 'normal'
         env:
-          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_BASE_SHA: ${{ steps.pr_guard.outputs.base_sha }}
         run: |
           node tools/run-with-ci-env.ts node tools/check-pr-guard.ts sync-base-config \
             --base "$PR_BASE_SHA"

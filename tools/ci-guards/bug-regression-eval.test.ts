@@ -2,6 +2,7 @@ import { expect, it } from "vitest";
 import {
   evaluateOldCodeTestRun,
   findChangedTestFiles,
+  findChangedTestHelperFiles,
   formatBugRegressionReport,
   parseVitestJsonReport,
 } from "./bug-regression-eval.ts";
@@ -15,6 +16,20 @@ it("findChangedTestFiles 只收集新增和修改的 *.test.{ts,tsx}，排除已
       { path: "apps/server/src/obsolete.test.ts", status: "deleted" },
     ]),
   ).toEqual(["apps/board/src/App.test.tsx", "apps/server/src/handler.test.ts"]);
+
+  expect(
+    findChangedTestHelperFiles([
+      { path: "apps/server/src/handler.ts", status: "modified" },
+      { path: "apps/server/src/db.integration-helper.ts", status: "added" },
+      { path: "apps/board/src/ui.e2e-helper.tsx", status: "modified" },
+      { path: "packages/contract/src/demo-test-fixture.ts", status: "added" },
+      { path: "packages/contract/src/old-test-fixture.ts", status: "deleted" },
+    ]),
+  ).toEqual([
+    "apps/board/src/ui.e2e-helper.tsx",
+    "apps/server/src/db.integration-helper.ts",
+    "packages/contract/src/demo-test-fixture.ts",
+  ]);
 });
 
 it("evaluateOldCodeTestRun 拦下缺测试、旧代码全过与未执行任何测试套件（No test files found）", () => {
@@ -125,4 +140,15 @@ it("evaluateOldCodeTestRun 识别旧代码上的套件加载/导入失败并提�
   expect(loadEval.ok).toBe(true);
   expect(loadEval.failureKind).toBe("load_or_compile_failure");
   expect(loadEval.reason).toContain("供验收重点核对");
+});
+
+it("evaluateOldCodeTestRun 在未产出 Vitest JSON 报告（report === null）时必须判失败", () => {
+  const missingReport = evaluateOldCodeTestRun({
+    testedFiles: ["packages/contract/src/demo.test.ts"],
+    exitCode: 1,
+    stdout: "",
+    stderr: "Failed to load vitest config",
+    report: null,
+  });
+  expect(missingReport.ok).toBe(false);
 });

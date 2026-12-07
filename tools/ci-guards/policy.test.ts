@@ -59,6 +59,7 @@ const SERVER_DEPS_ONLY_DIFFS: ReadonlyMap<string, PackageJsonDiffInput> = new Ma
 
 it("classifyProtectedPath 精确覆盖 ADR 0012 受保护文件，且不误拦 apps/、packages/ 源码与 lockfile", () => {
   const fullProtected = [
+    "package.json",
     "eslint.config.ts",
     "apps/board/eslint.config.mjs",
     ".eslintrc.json",
@@ -66,7 +67,6 @@ it("classifyProtectedPath 精确覆盖 ADR 0012 受保护文件，且不误拦 a
     "tsconfig.base.json",
     "apps/board/tsconfig.json",
     "vitest.config.ts",
-    "pnpm-workspace.yaml",
     ".npmrc",
     ".dependency-cruiser.mjs",
     ".github/workflows/ci.yml",
@@ -81,8 +81,9 @@ it("classifyProtectedPath 精确覆盖 ADR 0012 受保护文件，且不误拦 a
   for (const path of fullProtected) {
     expect(classifyProtectedPath(path).kind, path).toBe("full");
   }
-  expect(classifyProtectedPath("package.json").kind).toBe("package-json-scripts");
+  expect(classifyProtectedPath("pnpm-workspace.yaml").kind).toBe("pnpm-workspace");
   expect(classifyProtectedPath("apps/server/package.json").kind).toBe("package-json-scripts");
+  expect(classifyProtectedPath("packages/contract/package.json").kind).toBe("package-json-scripts");
 
   const unprotected = [
     "apps/server/src/index.ts",
@@ -122,18 +123,25 @@ it("checkPackageJsonScriptsChange 放行改子包与根 package.json 依赖，�
   const baseRoot = '{"name":"orca-board","scripts":{"lint":"eslint .","test":"vitest run"}}';
   expect(
     checkPackageJsonScriptsChange({
-      path: "package.json",
+      path: "apps/cli/package.json",
       baseContent: baseRoot,
       headContent: '{"name":"orca-board","scripts":{"test":"vitest run","lint":"eslint ."},"dependencies":{"zod":"catalog:"}}',
     }),
   ).toBeNull();
 
   const weakened = checkPackageJsonScriptsChange({
-    path: "package.json",
+    path: "apps/cli/package.json",
     baseContent: baseRoot,
     headContent: '{"name":"orca-board","scripts":{"lint":"true","test":"vitest run"}}',
   });
   expect(weakened?.message).toContain("lint");
+
+  const pnpmFieldAdded = checkPackageJsonScriptsChange({
+    path: "apps/server/package.json",
+    baseContent: baseServer,
+    headContent: '{"name":"@orca-board/server","pnpm":{"overrides":{"eslint":"1.0.0"}}}',
+  });
+  expect(pnpmFieldAdded?.message).toContain("pnpm");
 
   const broken = checkPackageJsonScriptsChange({
     path: "apps/cli/package.json",
@@ -141,6 +149,20 @@ it("checkPackageJsonScriptsChange 放行改子包与根 package.json 依赖，�
     headContent: "{ bad-json",
   });
   expect(broken?.message).toContain("解析失败");
+
+  const fileDep = checkPackageJsonScriptsChange({
+    path: "apps/server/package.json",
+    baseContent: baseServer,
+    headContent: '{"name":"@orca-board/server","dependencies":{"evil":"file:../fake-eslint"}}',
+  });
+  expect(fileDep?.message).toContain("file:");
+
+  const linkDep = checkPackageJsonScriptsChange({
+    path: "apps/cli/package.json",
+    baseContent: baseServer,
+    headContent: '{"name":"@orca-board/cli","devDependencies":{"evil":"link:./local-pkg"}}',
+  });
+  expect(linkDep?.message).toContain("link:");
 });
 
 it("extractClosingIssueNumbers 识别全部官方关闭关键词，忽略代码块、行内代码、注释与跨仓引用", () => {
@@ -234,6 +256,17 @@ it("evaluatePrPolicy 处理普通 PR 碰受保护文件、单张 check-adjustmen
   expect(multiWithBug.ok).toBe(true);
   expect(multiWithBug.mode).toBe("normal");
   expect(multiWithBug.isBug).toBe(true);
+
+  const rootPkgTampered = evaluatePrPolicy({
+    linkedIssues: [NORMAL_OPEN],
+    changedFiles: [{ path: "package.json", status: "modified" }],
+    packageJsonDiffs: new Map(),
+    prMerged: false,
+  });
+  expect(rootPkgTampered.ok).toBe(false);
+  expect(
+    rootPkgTampered.violations.some((v) => v.code === "protected_file_modified"),
+  ).toBe(true);
 });
 
 it("真实仓库工作流满足安全隔离与触发要求（pr-policy-guard 零 PR 代码检出、ci 监听 edited）", async () => {
@@ -248,6 +281,8 @@ it("真实仓库工作流满足安全隔离与触发要求（pr-policy-guard 零
   expect(ciYml).toContain("sync-base-config");
   expect(ciYml).toContain("check-bug-regression.ts");
   expect(ciYml).toContain("pnpm install --frozen-lockfile --force");
+  expect(ciYml).toContain("steps.pr_guard.outputs.base_sha");
+  expect(ciYml).not.toContain("github.event.pull_request.base.sha");
 
   expect(guardYml).toContain("pull_request_target:");
   expect(guardYml).toContain("evaluate-api");

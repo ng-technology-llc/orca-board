@@ -65,6 +65,10 @@ export interface PullRequestFilesResult {
     string,
     { readonly basePath: string | null; readonly headPath: string | null }
   >;
+  readonly pnpmWorkspaceRefs: {
+    readonly basePath: string | null;
+    readonly headPath: string | null;
+  } | null;
 }
 
 export interface GitHubApiClientOptions {
@@ -169,26 +173,43 @@ export async function fetchIssueDetails(
   }
 }
 
-function recordPrApiFile(
-  file: z.infer<typeof GitHubPullFileSchema>,
-  changedFiles: ChangedFileEntry[],
-  packageJsonRefMap: Map<
+interface PrFileTrackingAcc {
+  readonly changedFiles: ChangedFileEntry[];
+  readonly packageJsonRefMap: Map<
     string,
     { readonly basePath: string | null; readonly headPath: string | null }
-  >,
-): void {
-  const isPackageJson = (p: string): boolean =>
-    p === "package.json" || p.endsWith("/package.json");
+  >;
+  pnpmWorkspaceRefs: {
+    readonly basePath: string | null;
+    readonly headPath: string | null;
+  } | null;
+}
 
+const WORKSPACE_PKG_RE = /^(?:apps|packages)\/[^/]+\/package\.json$/u;
+
+function recordPathRefs(
+  filePath: string,
+  basePath: string | null,
+  headPath: string | null,
+  acc: PrFileTrackingAcc,
+): void {
+  if (WORKSPACE_PKG_RE.test(filePath)) {
+    acc.packageJsonRefMap.set(filePath, { basePath, headPath });
+  }
+  if (filePath === "pnpm-workspace.yaml") {
+    acc.pnpmWorkspaceRefs = { basePath, headPath };
+  }
+}
+
+function recordPrApiFile(
+  file: z.infer<typeof GitHubPullFileSchema>,
+  acc: PrFileTrackingAcc,
+): void {
   if (file.status === "renamed" && file.previous_filename !== undefined) {
-    changedFiles.push({ path: file.previous_filename, status: "deleted" });
-    changedFiles.push({ path: file.filename, status: "added" });
-    if (isPackageJson(file.previous_filename)) {
-      packageJsonRefMap.set(file.previous_filename, { basePath: file.previous_filename, headPath: null });
-    }
-    if (isPackageJson(file.filename)) {
-      packageJsonRefMap.set(file.filename, { basePath: null, headPath: file.filename });
-    }
+    acc.changedFiles.push({ path: file.previous_filename, status: "deleted" });
+    acc.changedFiles.push({ path: file.filename, status: "added" });
+    recordPathRefs(file.previous_filename, file.previous_filename, null, acc);
+    recordPathRefs(file.filename, null, file.filename, acc);
     return;
   }
 
@@ -198,14 +219,13 @@ function recordPrApiFile(
       : file.status === "removed"
         ? "deleted"
         : "modified";
-  changedFiles.push({ path: file.filename, status });
-
-  if (isPackageJson(file.filename)) {
-    packageJsonRefMap.set(file.filename, {
-      basePath: status === "added" ? null : file.filename,
-      headPath: status === "deleted" ? null : file.filename,
-    });
-  }
+  acc.changedFiles.push({ path: file.filename, status });
+  recordPathRefs(
+    file.filename,
+    status === "added" ? null : file.filename,
+    status === "deleted" ? null : file.filename,
+    acc,
+  );
 }
 
 export async function fetchPullRequestFiles(
@@ -213,11 +233,11 @@ export async function fetchPullRequestFiles(
   prNumber: number,
   expectedCount: number | null,
 ): Promise<PullRequestFilesResult> {
-  const changedFiles: ChangedFileEntry[] = [];
-  const packageJsonRefMap = new Map<
-    string,
-    { readonly basePath: string | null; readonly headPath: string | null }
-  >();
+  const acc: PrFileTrackingAcc = {
+    changedFiles: [],
+    packageJsonRefMap: new Map(),
+    pnpmWorkspaceRefs: null,
+  };
   let totalRawItems = 0;
 
   for (let page = 1; page <= 30; page += 1) {
@@ -231,7 +251,7 @@ export async function fetchPullRequestFiles(
     const items = parseJson(res.body, z.array(GitHubPullFileSchema));
     totalRawItems += items.length;
     for (const item of items) {
-      recordPrApiFile(item, changedFiles, packageJsonRefMap);
+      recordPrApiFile(item, acc);
     }
     if (items.length < 100) {
       break;
@@ -243,7 +263,11 @@ export async function fetchPullRequestFiles(
       `PR #${String(prNumber)} 共变更 ${String(expectedCount)} 个文件，但 API 仅返回 ${String(totalRawItems)} 个（超过分页上限），无法完整核对受保护文件。`,
     );
   }
-  return { changedFiles, packageJsonRefMap };
+  return {
+    changedFiles: acc.changedFiles,
+    packageJsonRefMap: acc.packageJsonRefMap,
+    pnpmWorkspaceRefs: acc.pnpmWorkspaceRefs,
+  };
 }
 
 export async function fetchCompareMergeBase(

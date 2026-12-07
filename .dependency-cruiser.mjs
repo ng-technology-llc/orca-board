@@ -148,12 +148,12 @@ export default {
       name: "no-prod-import-test",
       severity: "error",
       comment:
-        "生产代码不准引用测试文件（*.test.ts / *.test.tsx）。如需复用辅助逻辑，请提取到正式模块。",
+        "生产代码不准引用测试文件（*.test.ts / *.test.tsx）或受控测试辅助文件（*.integration-helper.* / *.e2e-helper.* / *-test-fixture.*）。如需复用辅助逻辑，请提取到正式模块。",
       from: {
-        pathNot: "\\.test\\.tsx?$",
+        pathNot: "(?:\\.test|\\.(?:integration|e2e)-helper|-test-fixture)\\.tsx?$",
       },
       to: {
-        path: "\\.test\\.tsx?$",
+        path: "(?:\\.test|\\.(?:integration|e2e)-helper|-test-fixture)\\.tsx?$",
       },
     },
     {

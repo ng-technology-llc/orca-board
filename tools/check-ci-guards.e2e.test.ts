@@ -177,6 +177,19 @@ async function setupBugDemoBranches(repoDir: string): Promise<void> {
     'import { expect, it } from "vitest";\nimport { clampPort } from "./demo-bug-repro.ts";\nit("复现 #999：非正端口必须钳位到 1", () => {\n  expect(clampPort(0)).toBe(1);\n});\n',
   );
   await commitAll(repoDir, "add real regression test");
+
+  await runGit(repoDir, ["checkout", "-b", "fix/helper-bypass", "fix/no-test"]);
+  await writeRepoFile(
+    repoDir,
+    "packages/contract/src/trivial.integration-helper.ts",
+    "export const HELPER_VAL = 2;\n",
+  );
+  await writeRepoFile(
+    repoDir,
+    "packages/contract/src/trivial-bypass.test.ts",
+    'import { expect, it } from "vitest";\nimport { HELPER_VAL } from "./trivial.integration-helper.ts";\nit("恒过断言配新建辅助模块", () => {\n  expect(1 + 1).toBe(HELPER_VAL);\n});\n',
+  );
+  await commitAll(repoDir, "add trivial helper and always-pass test");
 }
 
 afterEach(async () => {
@@ -277,4 +290,15 @@ it("端到端演示：修 bug 的测试缺测试或在旧代码上没失败时�
   expect(realRes.code, realRes.stderr).toBe(0);
   expect(realRes.stdout).toContain("复现 #999：非正端口必须钳位到 1");
   expect(realRes.stdout).toContain("AssertionError");
+
+  const helperBypassRes = await runNodeScript(BUG_REGRESSION_SCRIPT, [
+    "--cwd",
+    repoDir,
+    "--base",
+    "demo-main",
+    "--head",
+    "fix/helper-bypass",
+  ]);
+  expect(helperBypassRes.code).toBe(1);
+  expect(helperBypassRes.stderr).toContain("在合并基准的旧代码上全部通过，未能复现 bug");
 });

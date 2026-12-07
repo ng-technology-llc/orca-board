@@ -1,6 +1,8 @@
 import { formatUnknownError, runCliIfMain } from "./check-shared.ts";
 import { parseFlagArgs, requirePositiveIntFlag } from "./ci-guards/cli-args.ts";
 import {
+  cancelWorkflowRun,
+  getWorkflowRun,
   listOpenPullRequests,
   listWorkflowRunsForHeadSha,
   rerunWorkflowRun,
@@ -18,12 +20,30 @@ const TARGET_WORKFLOW_PATHS: ReadonlySet<string> = new Set([
   ".github/workflows/pr-policy-guard.yml",
 ]);
 
+const DEFAULT_POLL_INTERVAL_MS = 5_000;
+const DEFAULT_WAIT_TIMEOUT_MS = 180_000;
+
+export interface WaitRunCompletionOptions {
+  readonly pollIntervalMs?: number;
+  readonly timeoutMs?: number;
+  readonly sleep?: (ms: number) => Promise<void>;
+  readonly now?: () => number;
+}
+
 export interface LabelSyncOutcome {
+  readonly ok: boolean;
   readonly issueNumber: number;
   readonly labelName: string;
   readonly matchedPrNumbers: readonly number[];
   readonly triggeredRunIds: readonly number[];
   readonly skippedMessages: readonly string[];
+  readonly errors: readonly string[];
+}
+
+function defaultSleep(ms: number): Promise<void> {
+  return new Promise((resolvePromise) => {
+    setTimeout(resolvePromise, ms);
+  });
 }
 
 function selectLatestRunsPerWorkflow(
@@ -31,12 +51,8 @@ function selectLatestRunsPerWorkflow(
 ): readonly WorkflowRunSummary[] {
   const byPath = new Map<string, WorkflowRunSummary>();
   for (const run of runs) {
-    if (!TARGET_WORKFLOW_PATHS.has(run.path)) {
-      continue;
-    }
-    if (run.event !== "pull_request" && run.event !== "pull_request_target") {
-      continue;
-    }
+    if (!TARGET_WORKFLOW_PATHS.has(run.path)) continue;
+    if (run.event !== "pull_request" && run.event !== "pull_request_target") continue;
     const existing = byPath.get(run.path);
     if (existing === undefined || run.id > existing.id) {
       byPath.set(run.path, run);
@@ -45,30 +61,94 @@ function selectLatestRunsPerWorkflow(
   return [...byPath.values()];
 }
 
+async function waitForRunToComplete(params: {
+  readonly client: GitHubApiClientOptions;
+  readonly prNumber: number;
+  readonly run: WorkflowRunSummary;
+  readonly waitOptions: WaitRunCompletionOptions;
+}): Promise<{ readonly ok: true } | { readonly ok: false; readonly error: string }> {
+  const pollIntervalMs = params.waitOptions.pollIntervalMs ?? DEFAULT_POLL_INTERVAL_MS;
+  const timeoutMs = params.waitOptions.timeoutMs ?? DEFAULT_WAIT_TIMEOUT_MS;
+  const sleep = params.waitOptions.sleep ?? defaultSleep;
+  const now = params.waitOptions.now ?? Date.now;
+
+  const cancelRes = await cancelWorkflowRun(params.client, params.run.id);
+  const cancelNote = cancelRes.ok ? "" : `（取消请求返回 ${cancelRes.message}）`;
+  const deadline = now() + timeoutMs;
+
+  while (now() <= deadline) {
+    const latest = await getWorkflowRun(params.client, params.run.id);
+    if (latest.status === "completed") {
+      return { ok: true };
+    }
+    if (now() >= deadline) {
+      break;
+    }
+    await sleep(pollIntervalMs);
+  }
+
+  return {
+    ok: false,
+    error: `等待 PR #${String(params.prNumber)} 的在途工作流 ${params.run.path}（run ${String(params.run.id)}，原状态 ${params.run.status}）结束超时${cancelNote}`,
+  };
+}
+
+async function handleSingleWorkflowRun(params: {
+  readonly client: GitHubApiClientOptions;
+  readonly prNumber: number;
+  readonly run: WorkflowRunSummary;
+  readonly waitOptions: WaitRunCompletionOptions;
+  readonly triggeredRunIds: number[];
+  readonly errors: string[];
+}): Promise<void> {
+  if (params.run.status !== "completed") {
+    const waited = await waitForRunToComplete({
+      client: params.client,
+      prNumber: params.prNumber,
+      run: params.run,
+      waitOptions: params.waitOptions,
+    });
+    if (!waited.ok) {
+      params.errors.push(waited.error);
+      return;
+    }
+  }
+  const rerunRes = await rerunWorkflowRun(params.client, params.run.id);
+  if (rerunRes.ok) {
+    params.triggeredRunIds.push(params.run.id);
+  } else {
+    params.errors.push(
+      `重跑 PR #${String(params.prNumber)} 的 ${params.run.path}（run ${String(params.run.id)}）失败：${rerunRes.message}`,
+    );
+  }
+}
+
 export async function syncIssueLabelChangeToOpenPrs(params: {
   readonly client: GitHubApiClientOptions;
   readonly issueNumber: number;
   readonly labelName: string;
+  readonly waitOptions?: WaitRunCompletionOptions;
 }): Promise<LabelSyncOutcome> {
   if (!WATCHED_ISSUE_LABELS.has(params.labelName)) {
     return {
+      ok: true,
       issueNumber: params.issueNumber,
       labelName: params.labelName,
       matchedPrNumbers: [],
       triggeredRunIds: [],
       skippedMessages: [`标签 "${params.labelName}" 不影响 CI 守卫策略，无需重跑。`],
+      errors: [],
     };
   }
 
   const openPrs = await listOpenPullRequests(params.client);
   const matchedPrs = openPrs.filter((pr) =>
-    extractClosingIssueNumbers(pr.body, params.client.repo).includes(
-      params.issueNumber,
-    ),
+    extractClosingIssueNumbers(pr.body, params.client.repo).includes(params.issueNumber),
   );
-
   const triggeredRunIds: number[] = [];
   const skippedMessages: string[] = [];
+  const errors: string[] = [];
+  const waitOptions = params.waitOptions ?? {};
 
   for (const pr of matchedPrs) {
     const runs = await listWorkflowRunsForHeadSha(params.client, pr.headSha);
@@ -80,29 +160,25 @@ export async function syncIssueLabelChangeToOpenPrs(params: {
       continue;
     }
     for (const run of latestRuns) {
-      if (run.status !== "completed") {
-        skippedMessages.push(
-          `PR #${String(pr.number)} 的工作流 ${run.path}（run ${String(run.id)}）当前状态为 ${run.status}，暂不重复触发。`,
-        );
-        continue;
-      }
-      const res = await rerunWorkflowRun(params.client, run.id);
-      if (res.ok) {
-        triggeredRunIds.push(run.id);
-      } else {
-        skippedMessages.push(
-          `重跑 PR #${String(pr.number)} 的 ${run.path}（run ${String(run.id)}）失败：${res.message}`,
-        );
-      }
+      await handleSingleWorkflowRun({
+        client: params.client,
+        prNumber: pr.number,
+        run,
+        waitOptions,
+        triggeredRunIds,
+        errors,
+      });
     }
   }
 
   return {
+    ok: errors.length === 0,
     issueNumber: params.issueNumber,
     labelName: params.labelName,
     matchedPrNumbers: matchedPrs.map((pr) => pr.number),
     triggeredRunIds,
     skippedMessages,
+    errors,
   };
 }
 
@@ -128,6 +204,12 @@ async function runCli(): Promise<void> {
   );
   for (const msg of outcome.skippedMessages) {
     process.stdout.write(`- ${msg}\n`);
+  }
+  if (!outcome.ok) {
+    for (const err of outcome.errors) {
+      process.stderr.write(`错误：${err}\n`);
+    }
+    process.exitCode = 1;
   }
 }
 

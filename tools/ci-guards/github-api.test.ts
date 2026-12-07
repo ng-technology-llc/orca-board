@@ -106,7 +106,13 @@ it("fetchIssueDetails 准确区分正常工单、不存在工单与 Pull Request
   expect((await fetchIssueDetails(client, 88)).kind).toBe("pull_request");
 });
 
-function createLabelSyncMockClient(rerunCalls: string[]): GitHubApiClientOptions {
+function createLabelSyncMockClient(params: {
+  readonly cancelCalls: string[];
+  readonly rerunCalls: string[];
+  readonly run1006Statuses: readonly string[];
+  readonly rerun1005Status?: number;
+}): GitHubApiClientOptions {
+  let pollIdx = 0;
   return {
     repo: REPO,
     token: "test-token",
@@ -130,8 +136,23 @@ function createLabelSyncMockClient(rerunCalls: string[]): GitHubApiClientOptions
           }),
         );
       }
+      if (init?.method === "POST" && url.endsWith("/actions/runs/1006/cancel")) {
+        params.cancelCalls.push(url);
+        return Promise.resolve(new Response("", { status: 202 }));
+      }
+      if (url.endsWith("/actions/runs/1006")) {
+        const status = params.run1006Statuses[Math.min(pollIdx, params.run1006Statuses.length - 1)] ?? "in_progress";
+        pollIdx += 1;
+        return Promise.resolve(
+          jsonResponse({ id: 1006, name: "pr-policy-guard", path: ".github/workflows/pr-policy-guard.yml", event: "pull_request_target", status, head_sha: "aaaaaaa" }),
+        );
+      }
       if (init?.method === "POST" && url.endsWith("/actions/runs/1005/rerun")) {
-        rerunCalls.push(url);
+        params.rerunCalls.push(url);
+        return Promise.resolve(new Response("", { status: params.rerun1005Status ?? 201 }));
+      }
+      if (init?.method === "POST" && url.endsWith("/actions/runs/1006/rerun")) {
+        params.rerunCalls.push(url);
         return Promise.resolve(new Response("", { status: 201 }));
       }
       return Promise.resolve(jsonResponse({ message: "Unexpected" }, 500));
@@ -139,25 +160,72 @@ function createLabelSyncMockClient(rerunCalls: string[]): GitHubApiClientOptions
   };
 }
 
-it("syncIssueLabelChangeToOpenPrs 仅在 bug/check-adjustment 变更时重跑关联 open PR 的最新已完成守卫与 CI", async () => {
+it("syncIssueLabelChangeToOpenPrs 取消并等待在途工作流完成后重跑，忽略无关标签", async () => {
+  const cancelCalls: string[] = [];
   const rerunCalls: string[] = [];
-  const client = createLabelSyncMockClient(rerunCalls);
+  let clock = 0;
+  const waitOptions = {
+    pollIntervalMs: 1_000,
+    timeoutMs: 10_000,
+    now: (): number => clock,
+    sleep: (ms: number): Promise<void> => {
+      clock += ms;
+      return Promise.resolve();
+    },
+  };
+  const client = createLabelSyncMockClient({
+    cancelCalls,
+    rerunCalls,
+    run1006Statuses: ["in_progress", "completed"],
+  });
 
   const ignored = await syncIssueLabelChangeToOpenPrs({
     client,
     issueNumber: 48,
     labelName: "documentation",
+    waitOptions,
   });
+  expect(ignored.ok).toBe(true);
   expect(ignored.matchedPrNumbers).toEqual([]);
-  expect(ignored.triggeredRunIds).toEqual([]);
 
   const synced = await syncIssueLabelChangeToOpenPrs({
     client,
     issueNumber: 48,
     labelName: "bug",
+    waitOptions,
   });
+  expect(synced.ok).toBe(true);
   expect(synced.matchedPrNumbers).toEqual([91]);
-  expect(synced.triggeredRunIds).toEqual([1005]);
-  expect(rerunCalls).toHaveLength(1);
-  expect(synced.skippedMessages.some((m) => m.includes("in_progress"))).toBe(true);
+  expect(synced.triggeredRunIds).toEqual([1005, 1006]);
+  expect(cancelCalls).toHaveLength(1);
+  expect(rerunCalls).toHaveLength(2);
+});
+
+it("syncIssueLabelChangeToOpenPrs 在重跑失败或在途等待超时时返回 ok: false", async () => {
+  let clock = 0;
+  const waitOptions = {
+    pollIntervalMs: 5_000,
+    timeoutMs: 5_000,
+    now: (): number => clock,
+    sleep: (ms: number): Promise<void> => {
+      clock += ms;
+      return Promise.resolve();
+    },
+  };
+  const client = createLabelSyncMockClient({
+    cancelCalls: [],
+    rerunCalls: [],
+    run1006Statuses: ["in_progress", "in_progress", "in_progress"],
+    rerun1005Status: 500,
+  });
+
+  const failed = await syncIssueLabelChangeToOpenPrs({
+    client,
+    issueNumber: 48,
+    labelName: "check-adjustment",
+    waitOptions,
+  });
+  expect(failed.ok).toBe(false);
+  expect(failed.errors.some((e) => e.includes("HTTP 500"))).toBe(true);
+  expect(failed.errors.some((e) => e.includes("超时"))).toBe(true);
 });

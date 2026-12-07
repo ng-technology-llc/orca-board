@@ -2,10 +2,17 @@ import { parseJson } from "@orca-board/contract";
 import { z } from "zod";
 import {
   extractApiErrorSuffix,
+  fetchCompareMergeBase,
+  fetchFileContentAtRef,
   githubRequestText,
   repoApiBase,
   type GitHubApiClientOptions,
+  type PullRequestFilesResult,
 } from "./github-api.ts";
+import type {
+  PackageJsonDiffInput,
+  PnpmWorkspaceDiffInput,
+} from "./policy.ts";
 
 const GitHubOpenPrListItemSchema = z.object({
   number: z.number().int().positive(),
@@ -39,6 +46,19 @@ export interface WorkflowRunSummary {
   readonly event: string;
   readonly status: string;
   readonly headSha: string;
+}
+
+function toWorkflowRunSummary(
+  run: z.infer<typeof GitHubWorkflowRunSchema>,
+): WorkflowRunSummary {
+  return {
+    id: run.id,
+    name: run.name ?? "",
+    path: run.path ?? "",
+    event: run.event,
+    status: run.status ?? "",
+    headSha: run.head_sha,
+  };
 }
 
 export async function listOpenPullRequests(
@@ -76,14 +96,37 @@ export async function listWorkflowRunsForHeadSha(
     );
   }
   const parsed = parseJson(res.body, GitHubWorkflowRunsResponseSchema);
-  return parsed.workflow_runs.map((run) => ({
-    id: run.id,
-    name: run.name ?? "",
-    path: run.path ?? "",
-    event: run.event,
-    status: run.status ?? "",
-    headSha: run.head_sha,
-  }));
+  return parsed.workflow_runs.map(toWorkflowRunSummary);
+}
+
+export async function getWorkflowRun(
+  options: GitHubApiClientOptions,
+  runId: number,
+): Promise<WorkflowRunSummary> {
+  const url = `${repoApiBase(options.repo)}/actions/runs/${String(runId)}`;
+  const res = await githubRequestText(options, url);
+  if (!res.ok) {
+    throw new Error(
+      `查询工作流 run ${String(runId)} 状态失败：HTTP ${String(res.status)}${extractApiErrorSuffix(res.body)}`,
+    );
+  }
+  return toWorkflowRunSummary(parseJson(res.body, GitHubWorkflowRunSchema));
+}
+
+export async function cancelWorkflowRun(
+  options: GitHubApiClientOptions,
+  runId: number,
+): Promise<{ readonly ok: boolean; readonly status: number; readonly message: string }> {
+  const url = `${repoApiBase(options.repo)}/actions/runs/${String(runId)}/cancel`;
+  const res = await githubRequestText(options, url, "POST");
+  if (res.ok || res.status === 409) {
+    return { ok: true, status: res.status, message: "已请求取消或已完成" };
+  }
+  return {
+    ok: false,
+    status: res.status,
+    message: `HTTP ${String(res.status)}${extractApiErrorSuffix(res.body)}`,
+  };
 }
 
 export async function rerunWorkflowRun(
@@ -100,4 +143,67 @@ export async function rerunWorkflowRun(
     status: res.status,
     message: `HTTP ${String(res.status)}${extractApiErrorSuffix(res.body)}`,
   };
+}
+
+async function fetchRefPairContent(params: {
+  readonly client: GitHubApiClientOptions;
+  readonly basePath: string | null;
+  readonly headPath: string | null;
+  readonly mergeBaseSha: string;
+  readonly headSha: string;
+}): Promise<{ readonly baseContent: string | null; readonly headContent: string | null }> {
+  const [baseContent, headContent] = await Promise.all([
+    params.basePath === null
+      ? Promise.resolve(null)
+      : fetchFileContentAtRef(params.client, params.basePath, params.mergeBaseSha),
+    params.headPath === null
+      ? Promise.resolve(null)
+      : fetchFileContentAtRef(params.client, params.headPath, params.headSha),
+  ]);
+  return { baseContent, headContent };
+}
+
+export async function fetchApiFieldDiffs(params: {
+  readonly client: GitHubApiClientOptions;
+  readonly baseSha: string;
+  readonly headSha: string;
+  readonly filesRes: PullRequestFilesResult;
+}): Promise<{
+  readonly packageJsonDiffs: ReadonlyMap<string, PackageJsonDiffInput>;
+  readonly pnpmWorkspaceDiff: PnpmWorkspaceDiffInput | null;
+}> {
+  const packageJsonDiffs = new Map<string, PackageJsonDiffInput>();
+  if (
+    params.filesRes.packageJsonRefMap.size === 0 &&
+    params.filesRes.pnpmWorkspaceRefs === null
+  ) {
+    return { packageJsonDiffs, pnpmWorkspaceDiff: null };
+  }
+  const mergeBaseSha = await fetchCompareMergeBase(
+    params.client,
+    params.baseSha,
+    params.headSha,
+  );
+  for (const [path, refs] of params.filesRes.packageJsonRefMap.entries()) {
+    const contents = await fetchRefPairContent({
+      client: params.client,
+      basePath: refs.basePath,
+      headPath: refs.headPath,
+      mergeBaseSha,
+      headSha: params.headSha,
+    });
+    packageJsonDiffs.set(path, { path, ...contents });
+  }
+  const wsRefs = params.filesRes.pnpmWorkspaceRefs;
+  const pnpmWorkspaceDiff =
+    wsRefs === null
+      ? null
+      : await fetchRefPairContent({
+          client: params.client,
+          basePath: wsRefs.basePath,
+          headPath: wsRefs.headPath,
+          mergeBaseSha,
+          headSha: params.headSha,
+        });
+  return { packageJsonDiffs, pnpmWorkspaceDiff };
 }

@@ -13,6 +13,7 @@ import { listGitDiffChangedFiles, readGitBlobText } from "./base-config-sync.ts"
 import {
   evaluateOldCodeTestRun,
   findChangedTestFiles,
+  findChangedTestHelperFiles,
   formatBugRegressionReport,
   parseVitestJsonReport,
   type BugRegressionRunResult,
@@ -137,6 +138,7 @@ async function executeOldWorktreeVitest(params: {
   readonly worktreeDir: string;
   readonly reportPath: string;
   readonly testedFiles: readonly string[];
+  readonly helperFiles: readonly string[];
 }): Promise<BugRegressionRunResult> {
   const ciEnv = buildCiCheckEnv(process.env);
   await runCommandBuffer(
@@ -149,7 +151,7 @@ async function executeOldWorktreeVitest(params: {
     cwd: params.cwd,
     headSha: params.headSha,
     worktreeDir: params.worktreeDir,
-    testedFiles: params.testedFiles,
+    testedFiles: [...params.testedFiles, ...params.helperFiles],
   });
   const runResult = await runCapturedCommand({
     bin: "pnpm",
@@ -198,6 +200,7 @@ export async function runBugRegressionCheck(params: {
     params.headSha,
   );
   const testedFiles = findChangedTestFiles(changedFiles);
+  const helperFiles = findChangedTestHelperFiles(changedFiles);
   if (testedFiles.length === 0) {
     const evaluation = evaluateOldCodeTestRun({
       testedFiles,
@@ -229,6 +232,7 @@ export async function runBugRegressionCheck(params: {
       worktreeDir,
       reportPath,
       testedFiles,
+      helperFiles,
     });
   } finally {
     await cleanupWorktree(params.cwd, worktreeDir, tempRoot);

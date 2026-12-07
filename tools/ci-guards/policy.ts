@@ -3,6 +3,7 @@ import {
   findBacktickCodeSpans,
 } from "../check-shared.ts";
 import type { RepoSlug } from "../stopgap-github.ts";
+import { checkPnpmWorkspaceYamlChange } from "./pnpm-workspace-policy.ts";
 import {
   CHECK_ADJUSTMENT_LABEL,
   checkPackageJsonScriptsChange,
@@ -26,6 +27,11 @@ export const WATCHED_ISSUE_LABELS: ReadonlySet<string> = new Set([
 export interface ChangedFileEntry {
   readonly path: string;
   readonly status: "added" | "modified" | "deleted";
+}
+
+export interface PnpmWorkspaceDiffInput {
+  readonly baseContent: string | null;
+  readonly headContent: string | null;
 }
 
 export type LinkedIssueRecord =
@@ -194,13 +200,13 @@ function validateLinkedIssues(
         break;
     }
   }
-
   return { validIssues, violations };
 }
 
 function checkSingleChangedEntry(
   entry: ChangedFileEntry,
   packageJsonDiffs: ReadonlyMap<string, PackageJsonDiffInput>,
+  pnpmWorkspaceDiff: PnpmWorkspaceDiffInput | null,
 ): PrPolicyViolation | null {
   const classification = classifyProtectedPath(entry.path);
   if (classification.kind === "full") {
@@ -210,6 +216,16 @@ function checkSingleChangedEntry(
       message: `普通 PR 不允许改动受保护文件 "${entry.path}"（类别：${classification.category}）。请撤销该改动；若确需调整检查规则或配置，请另开带 "${CHECK_ADJUSTMENT_LABEL}"（「检查调整」）标签的单独工单（见 ADR 0012）。`,
     };
   }
+  if (classification.kind === "pnpm-workspace") {
+    if (pnpmWorkspaceDiff === null) {
+      return {
+        code: "protected_file_modified",
+        path: entry.path,
+        message: "缺少 pnpm-workspace.yaml 的变更前后内容，无法确认仅在 catalog 新增精确版本条目；已按安全默认拦截。",
+      };
+    }
+    return checkPnpmWorkspaceYamlChange(pnpmWorkspaceDiff);
+  }
   if (classification.kind !== "package-json-scripts") {
     return null;
   }
@@ -218,7 +234,7 @@ function checkSingleChangedEntry(
     return {
       code: "protected_package_scripts_modified",
       path: entry.path,
-      message: `缺少 ${entry.path} 的变更前后内容，无法确认未改动 scripts 字段；已按安全默认拦截。`,
+      message: `缺少 ${entry.path} 的变更前后内容，无法确认未改动受保护字段；已按安全默认拦截。`,
     };
   }
   return checkPackageJsonScriptsChange(diff);
@@ -227,13 +243,18 @@ function checkSingleChangedEntry(
 function collectProtectedFileViolations(
   changedFiles: readonly ChangedFileEntry[],
   packageJsonDiffs: ReadonlyMap<string, PackageJsonDiffInput>,
+  pnpmWorkspaceDiff: PnpmWorkspaceDiffInput | null,
 ): readonly PrPolicyViolation[] {
   const sorted = [...changedFiles].sort((a, b) =>
     compareCodeUnitOrder(a.path, b.path),
   );
   const violations: PrPolicyViolation[] = [];
   for (const entry of sorted) {
-    const violation = checkSingleChangedEntry(entry, packageJsonDiffs);
+    const violation = checkSingleChangedEntry(
+      entry,
+      packageJsonDiffs,
+      pnpmWorkspaceDiff,
+    );
     if (violation !== null) {
       violations.push(violation);
     }
@@ -248,6 +269,7 @@ export function evaluatePrPolicy(params: {
   readonly linkedIssues: readonly LinkedIssueRecord[];
   readonly changedFiles: readonly ChangedFileEntry[];
   readonly packageJsonDiffs: ReadonlyMap<string, PackageJsonDiffInput>;
+  readonly pnpmWorkspaceDiff?: PnpmWorkspaceDiffInput | null;
   readonly prMerged: boolean;
 }): PrPolicyEvaluation {
   const linkedIssueNumbers = params.linkedIssues
@@ -287,7 +309,11 @@ export function evaluatePrPolicy(params: {
 
   if (mode === "normal") {
     violations.push(
-      ...collectProtectedFileViolations(params.changedFiles, params.packageJsonDiffs),
+      ...collectProtectedFileViolations(
+        params.changedFiles,
+        params.packageJsonDiffs,
+        params.pnpmWorkspaceDiff ?? null,
+      ),
     );
   }
 

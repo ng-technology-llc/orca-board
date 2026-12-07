@@ -4,6 +4,8 @@ import { compareCodeUnitOrder } from "../check-shared.ts";
 import type { ChangedFileEntry } from "./policy.ts";
 
 const TEST_FILE_PATTERN = /\.test\.tsx?$/u;
+const TEST_HELPER_FILE_PATTERN =
+  /(?:\.(?:integration|e2e)-helper|-test-fixture)\.tsx?$/u;
 
 const VitestAssertionResultSchema = z.object({
   fullName: z.string(),
@@ -47,6 +49,7 @@ export interface BugRegressionEvaluation {
     | "missing_tests"
     | "passed_on_old_code"
     | "not_executed"
+    | "missing_report"
     | "assertion_failure"
     | "load_or_compile_failure";
   readonly reason: string;
@@ -71,6 +74,18 @@ export function findChangedTestFiles(
     .filter(
       (entry) =>
         entry.status !== "deleted" && TEST_FILE_PATTERN.test(entry.path),
+    )
+    .map((entry) => entry.path)
+    .sort(compareCodeUnitOrder);
+}
+
+export function findChangedTestHelperFiles(
+  changedFiles: readonly ChangedFileEntry[],
+): readonly string[] {
+  return changedFiles
+    .filter(
+      (entry) =>
+        entry.status !== "deleted" && TEST_HELPER_FILE_PATTERN.test(entry.path),
     )
     .map((entry) => entry.path)
     .sort(compareCodeUnitOrder);
@@ -113,9 +128,9 @@ function evaluateNonZeroReport(
 ): BugRegressionEvaluation {
   if (report === null) {
     return {
-      ok: true,
-      failureKind: "load_or_compile_failure",
-      reason: `旧代码上测试进程以退出码 ${String(exitCode)} 失败（未产出结构化测试报告，多为模块导入或语法/配置加载失败）；已输出完整原始日志供验收核对。`,
+      ok: false,
+      failureKind: "missing_report",
+      reason: `旧代码上测试进程以退出码 ${String(exitCode)} 异常退出，且未产出 Vitest JSON 报告（多为配置/运行环境崩溃而非受控测试失败）。已按安全默认拦截，请排查报错日志后重试。`,
       failedTests: [],
       suiteLoadFailures: [],
     };
