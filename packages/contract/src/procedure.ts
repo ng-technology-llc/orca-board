@@ -89,11 +89,21 @@ export const ProcedureAllowedAgentStatusesSchema = z
     "allowedAgentStatuses must not contain duplicates",
   );
 
-export const ProcedureScopeSchema = z.strictObject({
-  owner: z.literal("all"),
-  role: z.enum(["self_only", "bound_project"]).optional(),
-  standaloneAgent: z.literal("self_only").optional(),
-});
+export const ProcedureScopeSchema = z
+  .strictObject({
+    owner: z.literal("all").optional(),
+    role: z
+      .enum(["self_only", "bound_project", "bound_work_group", "bound_issue"])
+      .optional(),
+    standaloneAgent: z.literal("self_only").optional(),
+  })
+  .refine(
+    (scope) =>
+      scope.owner !== undefined ||
+      scope.role !== undefined ||
+      scope.standaloneAgent !== undefined,
+    "scope must declare at least one identity scope",
+  );
 export type ProcedureScope = z.infer<typeof ProcedureScopeSchema>;
 
 export interface ProcedureMeta {

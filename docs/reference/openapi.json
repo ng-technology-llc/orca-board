@@ -90,7 +90,11 @@
                       "planner",
                       "worker",
                       "verifier",
-                      "auditor"
+                      "auditor",
+                      "plan_reviewer",
+                      "diagnostician",
+                      "panel_reviewer",
+                      "panel_synthesizer"
                     ],
                     "type": "string"
                   },
