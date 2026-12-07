@@ -26,6 +26,7 @@ export interface ConversationTailDeps {
   readonly getFileReader: (runtime: AgentRuntimeTarget) => FileSliceReaderPort | null;
   readonly getProviderReader: (provider: AgentRuntimeTarget["summary"]["provider"]) => ProviderConversationReader | null;
   readonly persistSession: (session: LocatedSession, title: string | null) => void;
+  readonly hasKnownSession: (sessionId: ConversationSessionId) => boolean;
   readonly onConversationSeqAdvanced: (agentId: AgentId, seq: number) => void;
   readonly onEmpty: (agentId: AgentId) => void;
 }
@@ -59,6 +60,8 @@ export class ActiveConversationTail {
   private currentSession: LocatedSession | null = null;
   private cursor: JsonlTailCursor | null = null;
   private cursorInitialized = false;
+  private initialPollCompleted = false;
+  private pendingNewSessionReadFromZero = false;
   private pendingSessionSwitchInit = false;
   private state: BlockStreamState = createBlockStreamState();
   private inFallback = false;
@@ -66,6 +69,7 @@ export class ActiveConversationTail {
   private pollTimer: NodeJS.Timeout | null = null;
   private polling = false;
   private pendingNudge = false;
+  private pendingForceRelocate = false;
   private disposed = false;
 
   constructor(deps: ConversationTailDeps) { this.deps = deps; }
@@ -138,15 +142,24 @@ export class ActiveConversationTail {
     }
     if (located.kind !== "located") return null;
     const prev = this.currentSession;
+    const wasKnown = this.deps.hasKnownSession(located.session.sessionId);
     this.deps.persistSession(located.session, null);
     this.currentSession = located.session;
+    if (prev === null && this.initialPollCompleted && !wasKnown) {
+      this.pendingNewSessionReadFromZero = true;
+    }
     if (prev !== null && prev.sessionId !== located.session.sessionId) {
       this.cursor = null;
       this.cursorInitialized = false;
-      this.pendingSessionSwitchInit = true;
       this.state = createBlockStreamState();
       this.inFallback = false;
-      await this.initializeCursorForSession(fileReader, providerReader, located.session);
+      if (wasKnown) {
+        this.pendingSessionSwitchInit = true;
+        await this.initializeCursorForSession(fileReader, providerReader, located.session);
+      } else {
+        this.deps.deliveryMatcher.anchorSessionWatermark(this.deps.agentId, located.session.sessionId, 0);
+        this.cursorInitialized = true;
+      }
       this.emitSessionSwitch(prev.sessionId, located.session);
     }
     return this.currentSession;
@@ -157,6 +170,12 @@ export class ActiveConversationTail {
     providerReader: ProviderConversationReader,
     session: LocatedSession,
   ): Promise<boolean> {
+    if (this.pendingNewSessionReadFromZero) {
+      this.pendingNewSessionReadFromZero = false;
+      this.deps.deliveryMatcher.anchorSessionWatermark(this.deps.agentId, session.sessionId, 0);
+      this.cursor = null; this.cursorInitialized = true;
+      return true;
+    }
     const isSwitch = this.pendingSessionSwitchInit;
     this.pendingSessionSwitchInit = false;
     const init = await initTailCursorAtEof(fileReader, session.filePath);
@@ -191,40 +210,31 @@ export class ActiveConversationTail {
     const shouldRelocate = forceRelocate || this.currentSession === null || this.idlePollsWithoutGrowth >= SESSION_RECHECK_IDLE_POLLS;
     const session = await this.ensureLocatedSession(runtime, fileReader, providerReader, shouldRelocate);
     if (shouldRelocate) this.idlePollsWithoutGrowth = 0;
-    if (session === null) return;
-    if (!this.cursorInitialized) {
-      const shouldScanPending = await this.initializeCursorForSession(fileReader, providerReader, session);
-      if (!shouldScanPending) return;
-    }
-    const inc = await readIncrementalJsonl(fileReader, session.filePath, this.cursor);
-    this.cursor = inc.nextCursor;
-    if (inc.rotated) {
-      this.state = createBlockStreamState();
-      this.inFallback = false;
-      this.emitReset("file_rotated", session.sessionId);
+    if (session === null) { this.initialPollCompleted = true; return; }
+    if (!this.cursorInitialized && !(await this.initializeCursorForSession(fileReader, providerReader, session))) {
+      this.initialPollCompleted = true;
       return;
     }
+    this.initialPollCompleted = true;
+    const inc = await readIncrementalJsonl(fileReader, session.filePath, this.cursor);
+    this.cursor = inc.nextCursor;
+    if (inc.rotated) { this.state = createBlockStreamState(); this.inFallback = false; this.emitReset("file_rotated", session.sessionId); return; }
     if (!inc.exists || inc.lines.length === 0) { this.idlePollsWithoutGrowth += 1; return; }
     this.idlePollsWithoutGrowth = 0;
     const applied = applyJsonlLinesToState({
       lines: inc.lines, state: this.state, reader: providerReader, agentId: this.deps.agentId,
       sessionId: session.sessionId, filePath: session.filePath, fullFilePath: session.fullFilePath,
       outputStore: this.deps.outputStore, deliveryMatcher: this.deps.deliveryMatcher,
-      ...(this.deps.homeDir !== undefined ? { homeDir: this.deps.homeDir } : {}),
-      nowMs: this.deps.now().getTime(),
+      ...(this.deps.homeDir !== undefined ? { homeDir: this.deps.homeDir } : {}), nowMs: this.deps.now().getTime(),
     });
     if (this.state.latestTitle !== null) this.deps.persistSession(session, this.state.latestTitle);
-    if (shouldFallbackToTerminal(this.state) && !this.inFallback) {
-      this.inFallback = true;
-      this.emitReset("fallback_to_terminal", session.sessionId);
-      return;
-    }
+    if (shouldFallbackToTerminal(this.state) && !this.inFallback) { this.inFallback = true; this.emitReset("fallback_to_terminal", session.sessionId); return; }
     this.emitParsedUpdates(session.sessionId, applied.appended, applied.updated, applied.matchedDeliveries);
   }
 
   async pollOnce(forceRelocate = false): Promise<void> {
     if (this.disposed) return;
-    if (this.polling) { this.pendingNudge = true; return; }
+    if (this.polling) { this.pendingNudge = true; if (forceRelocate) this.pendingForceRelocate = true; return; }
     this.polling = true;
     try {
       const runtime = this.deps.getRuntime();
@@ -235,12 +245,14 @@ export class ActiveConversationTail {
     } finally {
       this.polling = false;
       const shouldImmediate = this.pendingNudge && !this.disposed;
+      const relocateNext = this.pendingForceRelocate;
       this.pendingNudge = false;
-      this.scheduleNextPoll(shouldImmediate);
+      this.pendingForceRelocate = false;
+      this.scheduleNextPoll(shouldImmediate, relocateNext);
     }
   }
 
-  private scheduleNextPoll(immediate: boolean): void {
+  private scheduleNextPoll(immediate: boolean, forceRelocate = false): void {
     if (this.disposed) return;
     if (this.isIdle()) { this.stopTimer(); this.deps.onEmpty(this.deps.agentId); return; }
     const runtime = this.deps.getRuntime();
@@ -251,7 +263,7 @@ export class ActiveConversationTail {
     this.stopTimer();
     this.pollTimer = setTimeout(() => {
       this.pollTimer = null;
-      void this.pollOnce(false).catch((err: unknown) => { this.deps.logger.debug("conversation_tail_timer_failed", { error: err }); });
+      void this.pollOnce(forceRelocate).catch((err: unknown) => { this.deps.logger.debug("conversation_tail_timer_failed", { error: err }); });
     }, delayMs);
   }
 
