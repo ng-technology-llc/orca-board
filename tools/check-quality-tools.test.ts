@@ -1,12 +1,16 @@
 import { execFile } from "node:child_process";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
-import { ESLint } from "eslint";
+import { join } from "node:path";
 import { afterEach, expect, it } from "vitest";
+import {
+  REPO_ROOT,
+  createSyntaxOnlyRepoEslint,
+  lintRepoSnippetSyntaxOnly,
+} from "./eslint-test-helpers.ts";
 
-const REPO_ROOT = resolve(import.meta.dirname, "..");
 const BIN_DIR = join(REPO_ROOT, "node_modules", ".bin");
+const syntaxEslint = createSyntaxOnlyRepoEslint();
 const tempDirs: string[] = [];
 
 interface ExecResult {
@@ -62,12 +66,12 @@ it("vitest.config.ts 锁死 retry: 0 与 allowOnly: false，且非零 retry 会�
   expect(configText).toMatch(/\ballowOnly:\s*false\b/u);
   expect(configText).toMatch(/\bprovider:\s*"v8"/u);
 
-  const eslint = new ESLint({ cwd: REPO_ROOT });
   const badConfig = configText.replace(/\bretry:\s*0\b/u, "retry: 2");
-  const results = await eslint.lintText(badConfig, {
-    filePath: join(REPO_ROOT, "vitest.config.ts"),
-  });
-  const rules = results.flatMap((res) => res.messages.map((msg) => msg.ruleId));
+  const rules = await lintRepoSnippetSyntaxOnly(
+    syntaxEslint,
+    badConfig,
+    "vitest.config.ts",
+  );
   expect(rules).toContain("orca/no-test-retry");
 });
 
@@ -115,11 +119,11 @@ it("复现调研坑 2：v8 ignore 注释能绕过覆盖率门槛，但会被本�
   );
   expect(covResult.exitCode).toBe(0);
 
-  const eslint = new ESLint({ cwd: REPO_ROOT });
-  const lintResults = await eslint.lintText(targetCode, {
-    filePath: resolve(REPO_ROOT, "packages/contract/src/index.ts"),
-  });
-  const ruleIds = lintResults.flatMap((res) => res.messages.map((msg) => msg.ruleId));
+  const ruleIds = await lintRepoSnippetSyntaxOnly(
+    syntaxEslint,
+    targetCode,
+    "packages/contract/src/index.ts",
+  );
   expect(ruleIds).toContain("orca/no-coverage-ignore-comment");
 });
 
