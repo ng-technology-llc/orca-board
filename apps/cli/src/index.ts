@@ -112,6 +112,55 @@ export {
   type ServerLauncher,
 } from "./serve-command.ts";
 export {
+  checkServiceTerminalGuard,
+  DEFAULT_SERVICE_READY_TIMEOUT_MS,
+  executeServiceCommand,
+  formatServiceHelp,
+  parseServiceCommandArgs,
+  type ExecuteServiceCommandOptions,
+  type ServiceCommandArgsResult,
+} from "./service-command.ts";
+export {
+  createDefaultServicePlatformAdapter,
+  parseLaunchctlPrintOutput,
+  parseLingerOutput,
+  parseSystemctlShowOutput,
+  probeServerHealth,
+  waitForServiceReady,
+  type CommandExecResult,
+  type HealthProbeResult,
+  type ParsedLaunchctlPrint,
+  type ParsedSystemdShow,
+  type ServicePlatformAdapter,
+} from "./service-platform.ts";
+export {
+  DEFAULT_DARWIN_LABEL,
+  DEFAULT_SERVICE_NAME,
+  buildServiceEnvironment,
+  buildServicePath,
+  normalizeServicePlatform,
+  renderLaunchdPlist,
+  renderSystemdEnvFile,
+  renderSystemdUnit,
+  resolveServiceFiles,
+  resolveServiceIdentity,
+  validateServiceName,
+  type ServiceDefinitionSpec,
+  type ServiceIdentity,
+  type ServicePaths,
+  type ServicePlatform,
+} from "./service-spec.ts";
+export {
+  type ServiceAction,
+  type ServiceManagerKind,
+  type ServiceMutationOutput,
+  type ServiceOpContext,
+  type ServiceOpError,
+  type ServiceOpErrorKind,
+  type ServiceOpResult,
+  type ServiceStatusOutput,
+} from "./service-types.ts";
+export {
   CliMergedTomlSchema,
   CliOverrideTomlSchema,
   findTomlFieldLine,

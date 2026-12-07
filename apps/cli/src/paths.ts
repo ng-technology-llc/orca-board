@@ -13,6 +13,8 @@ const ISOLATED_PORT_RANGE = 15000;
 export interface CliPaths {
   readonly configDir: string;
   readonly dataDir: string;
+  readonly stateDir: string;
+  readonly logDir: string;
   readonly configFilePath: string;
   readonly ownerTokenPath: string;
   readonly isolated: boolean;
@@ -61,10 +63,14 @@ export function resolveCliPaths(
   if (orcaHome !== undefined) {
     const root = resolve(orcaHome);
     const configDir = join(root, "config");
-    const dataDir = join(root, "data");
+    const dataDir = readNonEmptyEnv(env, "ORCA_DATA_DIR") ?? join(root, "data");
+    const stateDir = readNonEmptyEnv(env, "ORCA_STATE_DIR") ?? join(root, "state");
+    const logDir = readNonEmptyEnv(env, "ORCA_LOG_DIR") ?? join(stateDir, "logs");
     return {
       configDir,
       dataDir,
+      stateDir,
+      logDir,
       configFilePath: join(configDir, CONFIG_FILE_NAME),
       ownerTokenPath: join(configDir, OWNER_CREDENTIAL_FILE_NAME),
       isolated: true,
@@ -73,14 +79,24 @@ export function resolveCliPaths(
   const effectiveHome = readAbsoluteEnvPath(env, "HOME") ?? homeDir;
   const xdgConfig = readAbsoluteEnvPath(env, "XDG_CONFIG_HOME");
   const xdgData = readAbsoluteEnvPath(env, "XDG_DATA_HOME");
+  const xdgState = readAbsoluteEnvPath(env, "XDG_STATE_HOME");
   const configDir = join(xdgConfig ?? join(effectiveHome, ".config"), "orca-board");
-  const dataDir = join(
+  const baseDataDir = join(
     xdgData ?? join(effectiveHome, ".local", "share"),
     "orca-board",
   );
+  const baseStateDir = join(
+    xdgState ?? join(effectiveHome, ".local", "state"),
+    "orca-board",
+  );
+  const dataDir = readNonEmptyEnv(env, "ORCA_DATA_DIR") ?? baseDataDir;
+  const stateDir = readNonEmptyEnv(env, "ORCA_STATE_DIR") ?? baseStateDir;
+  const logDir = readNonEmptyEnv(env, "ORCA_LOG_DIR") ?? join(stateDir, "logs");
   return {
     configDir,
     dataDir,
+    stateDir,
+    logDir,
     configFilePath: join(configDir, CONFIG_FILE_NAME),
     ownerTokenPath: join(configDir, OWNER_CREDENTIAL_FILE_NAME),
     isolated: false,
