@@ -117,6 +117,24 @@ export default defineConfig(
     },
   },
   {
+    files: ["apps/server/src/**/*.ts"],
+    ignores: ["**/*.test.ts"],
+    rules: {
+      "orca/no-hub-timer-dispatch": "error",
+    },
+  },
+  {
+    files: ["apps/server/src/**/*.ts"],
+    ignores: [
+      "apps/server/src/adapters/sqlite-hub-state-writer.ts",
+      "apps/server/src/adapters/sqlite-hub-schema.ts",
+      "**/*.test.ts",
+    ],
+    rules: {
+      "orca/no-hub-state-sql-bypass": "error",
+    },
+  },
+  {
     files: ["vitest.config.ts"],
     rules: {
       "orca/no-test-retry": "error",

@@ -1,3 +1,5 @@
+import { HUB_BOUNDARY_DEPCRUISE_RULES } from "./tools/hub-boundary/depcruise-rules.ts";
+
 /** @type {import("dependency-cruiser").IConfiguration} */
 export default {
   forbidden: [
@@ -169,6 +171,7 @@ export default {
         path: "(?:^tools/(?:eslint-test-helpers|check-deps-fixture|guard-test-helpers)\\.ts$|^tools/guard/[^/]+-test-fixture\\.ts$|\\.(?:integration|e2e)-helper\\.tsx?$)",
       },
     },
+    ...HUB_BOUNDARY_DEPCRUISE_RULES,
   ],
   options: {
     doNotFollow: {
