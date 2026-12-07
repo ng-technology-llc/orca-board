@@ -4,6 +4,7 @@ import {
   BearerTokenSchema,
   EventSeqSchema,
   IsoTimestampSchema,
+  LOCAL_MACHINE_CODE,
   LocalProjectIdSchema,
   MachineCodeSchema,
   OneTimeCodeSchema,
@@ -37,7 +38,20 @@ const AgentBaseFields = {
   statusSince: IsoTimestampSchema,
   activity: z.string().min(1).max(500).nullable(),
   turnSeq: z.number().int().nonnegative(),
+  /**
+   * Optional remote machine reachability indicator (ADR 0014):
+   * omitted or `true` means reachable; `false` means the remote machine is
+   * currently unreachable and this agent shows its last known status.
+   * Local host (`m1`) cannot be marked unreachable.
+   */
+  machineReachable: z.boolean().optional(),
 } as const;
+
+export function isAgentMachineReachable(agent: {
+  readonly machineReachable?: boolean | undefined;
+}): boolean {
+  return agent.machineReachable !== false;
+}
 
 const WaitingAgentSummarySchema = z.strictObject({
   ...AgentBaseFields,
@@ -57,6 +71,7 @@ function checkAgentMachineConsistency(
     readonly terminalId: string;
     readonly projectId: string;
     readonly machineCode: string;
+    readonly machineReachable?: boolean | undefined;
   },
   ctx: z.RefinementCtx,
 ): void {
@@ -79,6 +94,16 @@ function checkAgentMachineConsistency(
       code: "custom",
       path: ["projectId"],
       message: "local projectId must match agent machineCode",
+    });
+  }
+  if (
+    agent.machineCode === LOCAL_MACHINE_CODE &&
+    agent.machineReachable === false
+  ) {
+    ctx.addIssue({
+      code: "custom",
+      path: ["machineReachable"],
+      message: "local machine m1 cannot be marked unreachable",
     });
   }
 }
@@ -223,6 +248,32 @@ export function checkUniqueProjects(
   }
 }
 
+export function checkConsistentMachineReachability(
+  projects: readonly ProjectGroup[],
+  ctx: z.RefinementCtx,
+): void {
+  const seenByMachine = new Map<string, boolean>();
+  for (let p = 0; p < projects.length; p += 1) {
+    const project = projects[p];
+    if (project === undefined) continue;
+    for (let a = 0; a < project.agents.length; a += 1) {
+      const agent = project.agents[a];
+      if (agent === undefined) continue;
+      const reachable = isAgentMachineReachable(agent);
+      const prev = seenByMachine.get(agent.machineCode);
+      if (prev === undefined) {
+        seenByMachine.set(agent.machineCode, reachable);
+      } else if (prev !== reachable) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["projects", p, "agents", a, "machineReachable"],
+          message: "all agents on the same machineCode must share machineReachable state",
+        });
+      }
+    }
+  }
+}
+
 export const ListAgentsOutputSchema = z
   .strictObject({
     serverTime: IsoTimestampSchema,
@@ -231,6 +282,7 @@ export const ListAgentsOutputSchema = z
   })
   .superRefine((output, ctx) => {
     checkUniqueProjects(output.projects, ctx);
+    checkConsistentMachineReachability(output.projects, ctx);
   });
 export type ListAgentsOutput = z.infer<typeof ListAgentsOutputSchema>;
 

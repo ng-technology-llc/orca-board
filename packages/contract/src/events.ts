@@ -12,6 +12,7 @@ import {
   AgentSummarySchema,
   ProjectGroupSchema,
   ProjectSummarySchema,
+  checkConsistentMachineReachability,
   checkUniqueProjects,
 } from "./schemas.ts";
 import { SnapshotReasonSchema } from "./vocabulary.ts";
@@ -31,6 +32,7 @@ export const SnapshotEventSchema = z
   })
   .superRefine((event, ctx) => {
     checkUniqueProjects(event.projects, ctx);
+    checkConsistentMachineReachability(event.projects, ctx);
   });
 export type SnapshotEvent = z.infer<typeof SnapshotEventSchema>;
 

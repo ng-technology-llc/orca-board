@@ -4,12 +4,15 @@ import { z } from "zod";
 import {
   AGENT_NOT_FOUND_ERROR,
   CONTRACT_VERSION,
+  PAIRING_EXCHANGE_RATE_LIMIT,
+  RATE_LIMITED_ERROR,
   computeContractVersion,
   contract,
   defineProcedure,
   sha256Hex,
   type AnyContractRouter,
   type ProcedureAccess,
+  type ProcedureRateLimit,
 } from "./index.ts";
 
 function makePingRouter(options?: {
@@ -17,6 +20,7 @@ function makePingRouter(options?: {
   readonly path?: `/${string}`;
   readonly access?: ProcedureAccess;
   readonly exposeToAiCli?: boolean;
+  readonly rateLimit?: ProcedureRateLimit;
   readonly input?: z.ZodType;
   readonly output?: z.ZodType;
   readonly withNotFound?: boolean;
@@ -29,9 +33,16 @@ function makePingRouter(options?: {
     tags: ["ping"],
     access: options?.access ?? { auth: "bearer", allowedIdentities: ["owner"] },
     cli: { exposeToAiCli: options?.exposeToAiCli ?? false },
+    ...(options?.rateLimit !== undefined
+      ? { rateLimit: options.rateLimit }
+      : {}),
   });
   const withErrors =
-    options?.withNotFound === true ? proc.errors(AGENT_NOT_FOUND_ERROR) : proc;
+    options?.withNotFound === true
+      ? proc.errors(AGENT_NOT_FOUND_ERROR)
+      : options?.rateLimit !== undefined
+        ? proc.errors(RATE_LIMITED_ERROR)
+        : proc;
   return {
     ping: withErrors
       .input(options?.input ?? z.strictObject({ n: z.number().int() }))
@@ -79,6 +90,7 @@ describe("computeContractVersion sensitivity", () => {
       makePingRouter({ input: z.strictObject({ n: z.string() }) }),
       makePingRouter({ output: z.strictObject({ ok: z.boolean(), seq: z.number().int() }) }),
       makePingRouter({ withNotFound: true }),
+      makePingRouter({ rateLimit: PAIRING_EXCHANGE_RATE_LIMIT }),
     ];
 
     const versions = new Set([baseVer]);

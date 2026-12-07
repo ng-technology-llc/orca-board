@@ -1,6 +1,6 @@
 import type { ErrorMap } from "@orpc/contract";
 import { z } from "zod";
-import { AgentIdSchema } from "./identifiers.ts";
+import { AgentIdSchema, DeviceIdSchema } from "./identifiers.ts";
 import { IdentityKindSchema } from "./vocabulary.ts";
 
 export const ERROR_CODES = [
@@ -17,6 +17,19 @@ export const ERROR_CODES = [
 export const ErrorCodeSchema = z.enum(ERROR_CODES);
 export type ErrorCode = z.infer<typeof ErrorCodeSchema>;
 
+export const SEGMENT2_ERROR_CODES = [
+  "DEVICE_NOT_FOUND",
+  "RATE_LIMITED",
+] as const;
+
+export const ALL_ERROR_CODES = [
+  ...ERROR_CODES,
+  ...SEGMENT2_ERROR_CODES,
+] as const;
+
+export const AllErrorCodeSchema = z.enum(ALL_ERROR_CODES);
+export type AllErrorCode = z.infer<typeof AllErrorCodeSchema>;
+
 export const AI_HINT_CODES = [
   "check_credentials",
   "request_owner_action",
@@ -30,6 +43,16 @@ export const AI_HINT_CODES = [
 
 export const AiHintCodeSchema = z.enum(AI_HINT_CODES);
 export type AiHintCode = z.infer<typeof AiHintCodeSchema>;
+
+export const SEGMENT2_AI_HINT_CODES = ["verify_device_id"] as const;
+
+export const ALL_AI_HINT_CODES = [
+  ...AI_HINT_CODES,
+  ...SEGMENT2_AI_HINT_CODES,
+] as const;
+
+export const AllAiHintCodeSchema = z.enum(ALL_AI_HINT_CODES);
+export type AllAiHintCode = z.infer<typeof AllAiHintCodeSchema>;
 
 /**
  * Explicit mapping from ErrorCode to #47 bilingual dictionary keys
@@ -50,6 +73,18 @@ export const ERROR_MESSAGE_I18N_KEYS = {
 export type ErrorMessageI18nKey =
   (typeof ERROR_MESSAGE_I18N_KEYS)[ErrorCode];
 
+export const SEGMENT2_ERROR_MESSAGE_I18N_KEYS = {
+  DEVICE_NOT_FOUND: "errors.message.device_not_found",
+  RATE_LIMITED: "errors.message.rate_limited",
+} as const satisfies Readonly<
+  Record<(typeof SEGMENT2_ERROR_CODES)[number], `errors.message.${string}`>
+>;
+
+export const ALL_ERROR_MESSAGE_I18N_KEYS = {
+  ...ERROR_MESSAGE_I18N_KEYS,
+  ...SEGMENT2_ERROR_MESSAGE_I18N_KEYS,
+} as const satisfies Readonly<Record<AllErrorCode, `errors.message.${string}`>>;
+
 /**
  * Explicit mapping from AiHintCode to #47 bilingual dictionary keys
  * (`errors.hint.<hint_code>`).
@@ -66,6 +101,45 @@ export const AI_HINT_I18N_KEYS = {
 } as const satisfies Readonly<Record<AiHintCode, `errors.hint.${string}`>>;
 
 export type AiHintI18nKey = (typeof AI_HINT_I18N_KEYS)[AiHintCode];
+
+export const SEGMENT2_AI_HINT_I18N_KEYS = {
+  verify_device_id: "errors.hint.verify_device_id",
+} as const satisfies Readonly<
+  Record<(typeof SEGMENT2_AI_HINT_CODES)[number], `errors.hint.${string}`>
+>;
+
+export const ALL_AI_HINT_I18N_KEYS = {
+  ...AI_HINT_I18N_KEYS,
+  ...SEGMENT2_AI_HINT_I18N_KEYS,
+} as const satisfies Readonly<Record<AllAiHintCode, `errors.hint.${string}`>>;
+
+export const ERROR_EXIT_CATEGORY_VALUES = [
+  "error",
+  "usage",
+  "auth",
+  "version_mismatch",
+  "backend_unavailable",
+  "backend_error",
+] as const;
+
+export type ErrorExitCategory = (typeof ERROR_EXIT_CATEGORY_VALUES)[number];
+
+/**
+ * Coarse-grained CLI exit-code category mapping (ADR 0010) owned by the
+ * contract so adding error codes in future segments does not break CLI builds.
+ */
+export const ERROR_EXIT_CATEGORIES = {
+  UNAUTHORIZED: "auth",
+  FORBIDDEN: "auth",
+  INVALID_ONE_TIME_CODE: "auth",
+  CONTRACT_VERSION_MISMATCH: "version_mismatch",
+  INVALID_INPUT: "usage",
+  AGENT_NOT_FOUND: "error",
+  DEVICE_NOT_FOUND: "error",
+  RATE_LIMITED: "error",
+  BACKEND_UNAVAILABLE: "backend_unavailable",
+  INTERNAL_ERROR: "backend_error",
+} as const satisfies Readonly<Record<AllErrorCode, ErrorExitCategory>>;
 
 export const ErrorParamValueSchema = z.union([
   z.string(),
@@ -88,6 +162,14 @@ export const ApiErrorSchema = z.strictObject({
   aiHint: AiHintCodeSchema,
 });
 export type ApiError = z.infer<typeof ApiErrorSchema>;
+
+export const AllApiErrorSchema = z.strictObject({
+  code: AllErrorCodeSchema,
+  params: ErrorParamsSchema,
+  retryable: z.boolean(),
+  aiHint: AllAiHintCodeSchema,
+});
+export type AllApiError = z.infer<typeof AllApiErrorSchema>;
 
 export const EmptyErrorParamsSchema = z.strictObject({});
 
@@ -199,3 +281,53 @@ export const INVALID_ONE_TIME_CODE_ERROR = {
     data: InvalidOneTimeCodeErrorDataSchema,
   },
 } as const satisfies ErrorMap;
+
+export const DeviceNotFoundErrorDataSchema = z.strictObject({
+  params: z.strictObject({
+    deviceId: DeviceIdSchema,
+  }),
+  retryable: z.literal(false),
+  aiHint: z.literal("verify_device_id"),
+});
+
+export const DEVICE_NOT_FOUND_ERROR = {
+  DEVICE_NOT_FOUND: {
+    status: 404,
+    message: "DEVICE_NOT_FOUND",
+    data: DeviceNotFoundErrorDataSchema,
+  },
+} as const satisfies ErrorMap;
+
+export const RateLimitedErrorDataSchema = z.strictObject({
+  params: z.strictObject({
+    retryAfterMs: z.number().int().min(1),
+  }),
+  retryable: z.literal(true),
+  aiHint: z.literal("retry_with_backoff"),
+});
+
+export const RATE_LIMITED_ERROR = {
+  RATE_LIMITED: {
+    status: 429,
+    message: "RATE_LIMITED",
+    data: RateLimitedErrorDataSchema,
+  },
+} as const satisfies ErrorMap;
+
+/**
+ * Contract semantics for HTTP 401 `UNAUTHORIZED` (ADR 0014):
+ * - Returned whenever a bearer credential is missing, invalid, or belongs to
+ *   a revoked device (the server terminates active SSE streams for a revoked
+ *   device immediately and rejects all subsequent calls with 401).
+ * - Board clients MUST clear local stored credentials and all in-memory data
+ *   on 401 `UNAUTHORIZED`, then return to the pairing screen.
+ * - Exchange endpoints return 401 `INVALID_ONE_TIME_CODE` for a bad/expired
+ *   code; clients distinguish `UNAUTHORIZED` from `INVALID_ONE_TIME_CODE`.
+ */
+export const UNAUTHORIZED_CONTRACT_POLICY = {
+  httpStatus: 401,
+  errorCode: "UNAUTHORIZED",
+  reasons: ["invalid_or_missing_credential", "device_revoked"],
+  boardClientAction: "clear_credential_and_memory_then_open_pairing",
+  serverRevocationAction: "close_device_sse_connections_immediately",
+} as const;

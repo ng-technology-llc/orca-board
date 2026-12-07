@@ -179,6 +179,37 @@ describe("BoardEventSchema variants", () => {
       expect(BoardEventSchema.safeParse(event).success).toBe(false);
     }
   });
+
+  it("carries machineReachable=false on remote upserts and rejects inconsistent snapshot reachability", () => {
+    const unreachableRemote = { ...SAMPLE_REMOTE_AGENT, machineReachable: false };
+    const reachableRemote = { ...SAMPLE_REMOTE_AGENT, id: "m2:t4", terminalId: "m2:t4", machineReachable: true };
+    expect(
+      BoardEventSchema.safeParse({
+        kind: "agent_upserted",
+        seq: 12,
+        serverTime: TS,
+        project: { kind: "remote_repo", id: REMOTE_PROJECT_ID, machineCode: null, name: "orca-board" },
+        agent: unreachableRemote,
+      }).success,
+    ).toBe(true);
+    expect(
+      BoardEventSchema.safeParse({
+        kind: "snapshot",
+        seq: 12,
+        serverTime: TS,
+        reason: "resync",
+        projects: [
+          {
+            kind: "remote_repo",
+            id: REMOTE_PROJECT_ID,
+            machineCode: null,
+            name: "orca-board",
+            agents: [unreachableRemote, reachableRemote],
+          },
+        ],
+      }).success,
+    ).toBe(false);
+  });
 });
 
 describe("SSE resume and deduplication semantics", () => {

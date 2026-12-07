@@ -17,6 +17,19 @@ const LOCAL_PROJECT_ID_PATTERN =
   /^local:m[1-9][0-9]{0,5}:[0-9a-f]{16,64}$/u;
 const ONE_TIME_CODE_PATTERN = /^[A-Za-z0-9_-]+$/u;
 const BEARER_TOKEN_PATTERN = /^[A-Za-z0-9._~+/-]+$/u;
+const DEVICE_ID_PATTERN = /^dev:[A-Za-z0-9][A-Za-z0-9_-]{7,63}$/u;
+const DEVICE_NAME_PATTERN =
+  /^[^\s\p{Cc}\p{Cf}\p{Zl}\p{Zp}](?:[^\r\n\t\p{Cc}\p{Cf}\p{Zl}\p{Zp}]*[^\s\p{Cc}\p{Cf}\p{Zl}\p{Zp}])?$/u;
+const PAIRING_SHORT_CODE_PATTERN = /^[0-9A-HJKMNP-TV-Z]{8}$/u;
+
+/**
+ * Crockford Base32 alphabet (32 symbols = 5 bits per character).
+ * Excludes I, L, O, and U to prevent human reading errors and accidental words;
+ * 8 characters yield 40 bits of entropy (ADR 0014).
+ */
+export const PAIRING_SHORT_CODE_ALPHABET =
+  "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+export const PAIRING_SHORT_CODE_LENGTH = 8;
 
 export const MachineCodeSchema = z
   .string()
@@ -147,3 +160,64 @@ export const BearerTokenSchema = z
     "bearer token must contain only valid token characters",
   );
 export type BearerToken = z.infer<typeof BearerTokenSchema>;
+
+/**
+ * Opaque identifier for a paired client device (e.g. `dev:0194b8c2a1f04e7b`).
+ * Never embeds hostnames, Tailscale names, IP addresses, or token material.
+ */
+export const DeviceIdSchema = z
+  .string()
+  .min(12)
+  .max(68)
+  .regex(
+    DEVICE_ID_PATTERN,
+    "deviceId must be an opaque dev:<id> identifier (8..64 URL-safe characters after dev:)",
+  );
+export type DeviceId = z.infer<typeof DeviceIdSchema>;
+
+export const DeviceNameSchema = z
+  .string()
+  .min(1)
+  .max(120)
+  .regex(
+    DEVICE_NAME_PATTERN,
+    "device name must be non-empty without leading/trailing spaces or control characters",
+  );
+export type DeviceName = z.infer<typeof DeviceNameSchema>;
+
+/**
+ * Canonical 8-character Crockford Base32 pairing short code (40 bits entropy).
+ * Use `normalizePairingShortCode` for human-entered input and
+ * `formatPairingShortCode` for grouped `XXXX-XXXX` display.
+ */
+export const PairingShortCodeSchema = z
+  .string()
+  .length(PAIRING_SHORT_CODE_LENGTH)
+  .regex(
+    PAIRING_SHORT_CODE_PATTERN,
+    "shortCode must be 8 uppercase Crockford Base32 characters (0-9, A-H, J-K, M-N, P-T, V-Z)",
+  );
+export type PairingShortCode = z.infer<typeof PairingShortCodeSchema>;
+
+/**
+ * Normalizes a human-entered pairing short code using Crockford Base32 rules:
+ * strips whitespace and hyphens, uppercases, maps I/L to 1 and O to 0, and
+ * rejects U or any invalid character/length.
+ */
+export function normalizePairingShortCode(
+  raw: string,
+): PairingShortCode | null {
+  const compact = raw.replace(/[\s-]+/gu, "").toUpperCase();
+  const mapped = compact.replace(/[IL]/gu, "1").replace(/O/gu, "0");
+  const parsed = PairingShortCodeSchema.safeParse(mapped);
+  return parsed.success ? parsed.data : null;
+}
+
+/**
+ * Formats a canonical 8-character Crockford Base32 short code as `XXXX-XXXX`
+ * for readable display in the board UI and `orca pair` terminal screen.
+ */
+export function formatPairingShortCode(code: PairingShortCode): string {
+  const valid = PairingShortCodeSchema.parse(code);
+  return `${valid.slice(0, 4)}-${valid.slice(4)}`;
+}

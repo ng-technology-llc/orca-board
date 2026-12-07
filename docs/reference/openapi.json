@@ -1,8 +1,8 @@
 {
   "info": {
     "title": "orca-board API",
-    "version": "v1-013bc1a08449e034",
-    "description": "Generated from packages/contract. Every request must send x-orca-contract-version: v1-013bc1a08449e034. Do not edit manually; run pnpm run generate:openapi."
+    "version": "v1-e34246ed0e5fb923",
+    "description": "Generated from packages/contract. Every request must send x-orca-contract-version: v1-e34246ed0e5fb923. Do not edit manually; run pnpm run generate:openapi."
   },
   "components": {
     "securitySchemes": {
@@ -254,6 +254,9 @@
                 "minimum": 0,
                 "maximum": 9007199254740991
               },
+              "machineReachable": {
+                "type": "boolean"
+              },
               "status": {
                 "const": "waiting"
               },
@@ -365,6 +368,9 @@
                 "type": "integer",
                 "minimum": 0,
                 "maximum": 9007199254740991
+              },
+              "machineReachable": {
+                "type": "boolean"
               },
               "status": {
                 "enum": [
@@ -921,7 +927,7 @@
       "get": {
         "operationId": "agents.list",
         "summary": "List all agents grouped by project",
-        "description": "Returns active or recently errored agents managed by herdr-core grouped by non-empty projects (remote_repo projects merge same normalized origin across machines; local projects are separated by machine and hashed path). Results are scoped by caller identity: owner sees all projects, machineLabel, and activity; role sees only its bound projectId with machineLabel=null; standalone_agent sees only its own agentId with machineLabel=null.",
+        "description": "Returns active or recently errored agents managed by herdr-core grouped by non-empty projects (remote_repo projects merge same normalized origin across machines; local projects are separated by machine and hashed path). Remote agents on an unreachable machine keep their last known status with machineReachable=false (omitted or true means reachable; local host m1 cannot be unreachable). Results are scoped by caller identity: owner sees all projects, machineLabel, and activity; role sees only its bound projectId with machineLabel=null; standalone_agent sees only its own agentId with machineLabel=null.",
         "tags": [
           "agents"
         ],
@@ -2860,7 +2866,7 @@
       "post": {
         "operationId": "auth.exchangeCode",
         "summary": "Exchange a one-time code for an owner bearer credential",
-        "description": "Consumes a short-lived one-time code issued by POST /auth/one-time-code and returns a bearer token bound strictly to the owner identity.",
+        "description": "Segment 1 unauthenticated exchange endpoint (replaced by POST /pairing/exchange when #68 merges segment2Contract into contract so only one exchange endpoint exists). Globally rate-limited to 1 request per second (429 RATE_LIMITED) without invalidating the active code on wrong guesses. Consumes a short-lived one-time code issued by POST /auth/one-time-code and returns a bearer token bound strictly to the owner identity.",
         "tags": [
           "auth"
         ],
@@ -3209,6 +3215,76 @@
               }
             }
           },
+          "429": {
+            "description": "429",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "defined": {
+                          "const": true
+                        },
+                        "code": {
+                          "const": "RATE_LIMITED"
+                        },
+                        "status": {
+                          "const": 429
+                        },
+                        "message": {
+                          "type": "string",
+                          "default": "RATE_LIMITED"
+                        },
+                        "data": {
+                          "type": "object",
+                          "properties": {
+                            "params": {
+                              "type": "object",
+                              "properties": {
+                                "retryAfterMs": {
+                                  "type": "integer",
+                                  "minimum": 1,
+                                  "maximum": 9007199254740991
+                                }
+                              },
+                              "required": [
+                                "retryAfterMs"
+                              ],
+                              "additionalProperties": false
+                            },
+                            "retryable": {
+                              "const": true
+                            },
+                            "aiHint": {
+                              "const": "retry_with_backoff"
+                            }
+                          },
+                          "required": [
+                            "params",
+                            "retryable",
+                            "aiHint"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": [
+                        "defined",
+                        "code",
+                        "status",
+                        "message",
+                        "data"
+                      ]
+                    },
+                    {
+                      "$ref": "#/components/schemas/UndefinedError"
+                    }
+                  ]
+                }
+              }
+            }
+          },
           "500": {
             "description": "500",
             "content": {
@@ -3343,6 +3419,12 @@
         },
         "x-orca-cli": {
           "exposeToAiCli": false
+        },
+        "x-orca-rate-limit": {
+          "scope": "global",
+          "maxRequests": 1,
+          "windowSeconds": 1,
+          "invalidateOnFailure": false
         }
       }
     }
