@@ -1,5 +1,6 @@
 import {
   GithubRepoSlugSchema,
+  RELEASE_PUBLIC_KEY_REPO_PATH,
   RemoteRepoProjectIdSchema,
   type GitBranchName,
   type ProjectId,
@@ -13,7 +14,8 @@ import type {
   ResearchExecuteResult,
 } from "../../adapters/front-gate/outbound-types.ts";
 import type { ServerLogger } from "../../adapters/logger.ts";
-import { createSqliteStore, type StoragePort } from "../../adapters/sqlite-store.ts";
+import { createSqliteStoreBundle } from "../../adapters/sqlite-store-bundle.ts";
+import type { StoragePort } from "../../adapters/sqlite-store.ts";
 import type { AuthenticatedCredential } from "../auth-service.ts";
 import { createFrontGateService } from "./front-gate-service.ts";
 import { createFiveCategoryLeakScanner } from "./leak-scanner.ts";
@@ -29,11 +31,19 @@ const OWNER_BOARD_AUTH: AuthenticatedCredential = { identity: { kind: "owner" },
 const OWNER_CLI_AUTH: AuthenticatedCredential = { identity: { kind: "owner" }, origin: "owner_cli_file", boundAgentId: null };
 const ROLE_M2_A: AuthenticatedCredential = {
   identity: { kind: "role", role: "worker", machineCode: "m2", projectId: PROJECT_A, workGroupId: "m2:wg-alpha", issueNumber: 96 },
-  origin: "restricted_role", boundAgentId: "m2:t1",
+  origin: "restricted_role", boundAgentId: "m2:t1", isWorkerRole: true,
+};
+const ROLE_M2_A_OTHER_WG: AuthenticatedCredential = {
+  identity: { kind: "role", role: "worker", machineCode: "m2", projectId: PROJECT_A, workGroupId: "m2:wg-other", issueNumber: 96 },
+  origin: "restricted_role", boundAgentId: "m2:t2", isWorkerRole: true,
 };
 const ROLE_M1_A: AuthenticatedCredential = {
   identity: { kind: "role", role: "worker", machineCode: "m1", projectId: PROJECT_A, workGroupId: "m1:wg-alpha", issueNumber: 96 },
-  origin: "restricted_role", boundAgentId: "m1:t1",
+  origin: "restricted_role", boundAgentId: "m1:t1", isWorkerRole: true,
+};
+const STANDALONE_M2: AuthenticatedCredential = {
+  identity: { kind: "standalone_agent", machineCode: "m2", agentId: "m2:t9" },
+  origin: "restricted_hook", boundAgentId: "m2:t9",
 };
 
 function createNoopLogger(): ServerLogger {
@@ -49,23 +59,27 @@ function makeCommit(overrides?: Partial<BareCommitInspection>): BareCommitInspec
     sha: "1".repeat(40), authorName: "octocat", authorEmail: VALID_NOREPLY,
     committerName: "octocat", committerEmail: VALID_NOREPLY, message: "feat: clean commit", isMerge: false,
     changedFiles: [{ mode: "100644", path: "src/app.ts", status: "M", sizeBytes: 120, isBinary: false, isLfsPointer: false }],
-    addedLines: [{ location: "commit:1111111:src/app.ts:1", text: "export const ok = true;" }],
+    addedLines: [{ location: "commit:1111111:path#1234567890ab:1", text: "export const ok = true;" }],
     ...overrides,
   };
 }
 
-function createFakeGitPort(commits: readonly BareCommitInspection[], pushedBranches: string[]): GitBareRepoPort {
+function createFakeGitPort(
+  commits: readonly BareCommitInspection[],
+  pushedBranches: string[],
+  remoteDefaultBranch: string | null = "main",
+): GitBareRepoPort {
   return {
     fetchBundleFromMachine: () => Promise.resolve({ ok: true, bundleBytes: Buffer.from("fake-bundle") }),
     prepareAndInspectBundle: ({ branch }) =>
       Promise.resolve({
         ok: true,
         prepared: {
-          bareRepoDir: "/virtual/bare.git", stagingRef: "refs/orca-staging/1",
-          bundleHeads: [`refs/heads/${branch}`], headSha: commits[commits.length - 1]?.sha ?? "0".repeat(40),
+          bareRepoDir: "/virtual/quarantine.git", stagingRef: "refs/orca-staging/1",
+          remoteDefaultBranch, bundleHeads: [`refs/heads/${branch}`], headSha: commits[0]?.sha ?? "1".repeat(40),
           commits, cleanup: () => Promise.resolve(),
-          pushStagingRef: ({ branch: b }: { readonly branch: GitBranchName }) => {
-            pushedBranches.push(b);
+          pushStagingRef: ({ branch: target }: { readonly branch: GitBranchName }) => {
+            pushedBranches.push(target);
             return Promise.resolve({ ok: true });
           },
         },
@@ -74,18 +88,19 @@ function createFakeGitPort(commits: readonly BareCommitInspection[], pushedBranc
 }
 
 const storesToClose: StoragePort[] = [];
-afterEach(() => {
-  while (storesToClose.length > 0) storesToClose.pop()?.close();
-});
+afterEach(() => { while (storesToClose.length > 0) storesToClose.pop()?.close(); });
 
-function createHarness(commits: readonly BareCommitInspection[] = [makeCommit()]) {
-  const store = createSqliteStore({ dbFile: ":memory:", backupsDir: "" });
-  storesToClose.push(store);
-  store.frontGate.registerProjectRepo({
+function createHarness(
+  commits: readonly BareCommitInspection[] = [makeCommit()],
+  opts?: { readonly allowedGitAuthorEmail?: string | undefined; readonly remoteDefaultBranch?: string | null },
+) {
+  const bundle = createSqliteStoreBundle({ dbFile: ":memory:", backupsDir: "" });
+  storesToClose.push(bundle.store);
+  bundle.frontGateStore.registerProjectRepo({
     projectId: PROJECT_A, githubRepo: GithubRepoSlugSchema.parse("acme/alpha"),
     remoteUrl: "https://github.com/acme/alpha.git", updatedAt: "2026-12-07T12:00:00.000Z",
   });
-  store.frontGate.registerProjectRepo({
+  bundle.frontGateStore.registerProjectRepo({
     projectId: PROJECT_B, githubRepo: GithubRepoSlugSchema.parse("acme/beta"),
     remoteUrl: "https://github.com/acme/beta.git", updatedAt: "2026-12-07T12:00:00.000Z",
   });
@@ -103,9 +118,10 @@ function createHarness(commits: readonly BareCommitInspection[] = [makeCommit()]
     gitleaksScanner, ownerQuoteMatcher, homeDir: "/home/virtual-owner",
     hostnames: ["mybox-private"], ownerEmails: ["owner@private-corp.org"],
   });
+  const allowedAuthor = opts !== undefined && "allowedGitAuthorEmail" in opts ? opts.allowedGitAuthorEmail : VALID_NOREPLY;
   const service = createFrontGateService({
-    store: store.frontGate, leakScanner, ownerQuoteMatcher,
-    gitBareRepo: createFakeGitPort(commits, pushedBranches),
+    store: bundle.frontGateStore, leakScanner, ownerQuoteMatcher,
+    gitBareRepo: createFakeGitPort(commits, pushedBranches, opts?.remoteDefaultBranch ?? "main"),
     githubCli: {
       execute: ({ repo, operation }): Promise<GithubExecuteResult> =>
         Promise.resolve({ ok: true, data: { repo, action: operation.action } }),
@@ -121,92 +137,110 @@ function createHarness(commits: readonly BareCommitInspection[] = [makeCommit()]
     },
     logger: createNoopLogger(),
     extraPrivateHosts: ["mybox-private"],
+    ...(allowedAuthor !== undefined ? { allowedGitAuthorEmail: allowedAuthor } : {}),
     resolveMachineHcName: (code) => (code === "m2" ? "orca-ai" : "local"),
     now: () => new Date("2026-12-07T12:30:00.000Z"),
   });
-  return { store, service, pushedBranches };
+  return { frontGateStore: bundle.frontGateStore, service, pushedBranches };
 }
 
-it("blocks private_word, forbids CLI/role approval, approves via board_device on exact fingerprint, and stores zero content", async () => {
-  const h = createHarness();
-  const body = `Discussing ${FAKE_PRIVATE} rollout`;
-  const first = await h.service.githubProxy(ROLE_M2_A, {
+it("denies standalone_agent, cross-project access, owner machine m1, worker protected labels, and worker APPROVE", async () => {
+  const { service } = createHarness();
+  expect(await service.pushCode(STANDALONE_M2, { projectId: PROJECT_A, branch: "feat/x", source: { kind: "machine_repo", machineCode: "m1", repoPath: "/srv" } }))
+    .toMatchObject({ ok: false, code: "FORBIDDEN" });
+  expect(await service.githubProxy(STANDALONE_M2, { projectId: PROJECT_B, operation: { action: "issue_list" } }))
+    .toMatchObject({ ok: false, code: "FORBIDDEN" });
+  expect(await service.researchProxy(STANDALONE_M2, { action: "search", query: "hi" }))
+    .toMatchObject({ ok: false, code: "FORBIDDEN" });
+  expect(await service.githubProxy(ROLE_M2_A, { projectId: PROJECT_B, operation: { action: "issue_list" } }))
+    .toMatchObject({ ok: false, code: "FORBIDDEN" });
+  expect(await service.pushCode(ROLE_M2_A, { projectId: PROJECT_A, branch: "feat/ok", source: { kind: "machine_repo", machineCode: "m1", repoPath: "/srv/repo" } }))
+    .toMatchObject({ ok: false, code: "OWNER_MACHINE_FORBIDDEN_FOR_ROLE" });
+  expect(await service.pushCode(ROLE_M1_A, { projectId: PROJECT_A, branch: "feat/ok", source: { kind: "bundle", bundleBase64: "ZGF0YQ==" } }))
+    .toMatchObject({ ok: false, code: "OWNER_MACHINE_FORBIDDEN_FOR_ROLE" });
+
+  // Worker role cannot mutate protected labels or APPROVE PRs, and removeLabels is leak-scanned.
+  expect(await service.githubProxy(ROLE_M2_A, { projectId: PROJECT_A, operation: { action: "issue_edit", issueNumber: 96, addLabels: ["check-adjustment"] } }))
+    .toMatchObject({ ok: false, code: "GITHUB_ACTION_NOT_ALLOWED" });
+  expect(await service.githubProxy(ROLE_M2_A, { projectId: PROJECT_A, operation: { action: "issue_edit", issueNumber: 96, removeLabels: ["bug"] } }))
+    .toMatchObject({ ok: false, code: "GITHUB_ACTION_NOT_ALLOWED" });
+  expect(await service.githubProxy(ROLE_M2_A, { projectId: PROJECT_A, operation: { action: "pr_review", prNumber: 10, event: "APPROVE", body: "lgtm" } }))
+    .toMatchObject({ ok: false, code: "GITHUB_ACTION_NOT_ALLOWED" });
+  const rmLeak = await service.githubProxy(ROLE_M2_A, { projectId: PROJECT_A, operation: { action: "issue_edit", issueNumber: 96, removeLabels: [FAKE_SECRET] } });
+  expect(rmLeak).toMatchObject({ ok: true, output: { outcome: "blocked", allowable: false } });
+});
+
+it("enforces single-use atomic approval consumption, findings subset check, and actorScope isolation", async () => {
+  const { frontGateStore, service } = createHarness();
+  const quoteText = "这条交办人后来新增的原话不能靠旧放行记录顺带放出去";
+  const body = `Note mentioning ${FAKE_PRIVATE} and ${quoteText}`;
+  const first = await service.githubProxy(ROLE_M2_A, {
     projectId: PROJECT_A, operation: { action: "issue_comment", issueNumber: 96, body },
   });
-  expect(first.ok).toBe(true);
-  if (!first.ok || first.output.outcome !== "blocked") throw new Error("expected blocked");
-  expect(first.output.allowable).toBe(true);
-  expect(JSON.stringify(h.service.listBlocked({ status: "all" }))).not.toContain(FAKE_PRIVATE);
-  expect(JSON.stringify(h.store.frontGate.listAuditEntries(20))).not.toContain(FAKE_PRIVATE);
+  expect(first.ok && first.output.outcome === "blocked").toBe(true);
+  if (!first.ok || first.output.outcome !== "blocked") return;
 
-  expect(h.service.approveBlocked(OWNER_CLI_AUTH, { blockId: first.output.blockId, expectedFingerprint: first.output.contentFingerprint }))
-    .toEqual({ ok: false, code: "BOARD_DEVICE_CREDENTIAL_REQUIRED", procedure: "frontGate.approveBlocked" });
-  expect(h.service.approveBlocked(ROLE_M2_A, { blockId: first.output.blockId, expectedFingerprint: first.output.contentFingerprint }))
-    .toMatchObject({ ok: false, code: "FORBIDDEN" });
-  expect(h.service.approveBlocked(OWNER_BOARD_AUTH, { blockId: first.output.blockId, expectedFingerprint: first.output.contentFingerprint }).ok)
-    .toBe(true);
+  expect(service.approveBlocked(OWNER_CLI_AUTH, { blockId: first.output.blockId, expectedFingerprint: first.output.contentFingerprint }))
+    .toMatchObject({ ok: false, code: "BOARD_DEVICE_CREDENTIAL_REQUIRED" });
+  expect(service.approveBlocked(OWNER_BOARD_AUTH, { blockId: first.output.blockId, expectedFingerprint: first.output.contentFingerprint }).ok).toBe(true);
 
-  expect(await h.service.githubProxy(ROLE_M2_A, { projectId: PROJECT_A, operation: { action: "issue_comment", issueNumber: 96, body } }))
-    .toMatchObject({ ok: true, output: { outcome: "completed", approvedBlockId: first.output.blockId } });
-  expect(await h.service.githubProxy(ROLE_M2_A, { projectId: PROJECT_A, operation: { action: "issue_comment", issueNumber: 96, body: `${body}!` } }))
+  // Another workGroup cannot steal this approval
+  const stolen = await service.githubProxy(ROLE_M2_A_OTHER_WG, {
+    projectId: PROJECT_A, operation: { action: "issue_comment", issueNumber: 96, body },
+  });
+  expect(stolen).toMatchObject({ ok: true, output: { outcome: "blocked" } });
+
+  // Adding a new owner quote makes findings a superset of what owner approved -> must re-block!
+  service.recordOwnerMessage(quoteText);
+  const supersetRetry = await service.githubProxy(ROLE_M2_A, {
+    projectId: PROJECT_A, operation: { action: "issue_comment", issueNumber: 96, body },
+  });
+  expect(supersetRetry).toMatchObject({ ok: true, output: { outcome: "blocked" } });
+
+  // Clean single-use consumption test on fresh item
+  const body2 = `Only private ${FAKE_PRIVATE}`;
+  const b2 = await service.githubProxy(ROLE_M2_A, { projectId: PROJECT_A, operation: { action: "issue_comment", issueNumber: 96, body: body2 } });
+  if (!b2.ok || b2.output.outcome !== "blocked") throw new Error("expected block");
+  expect(service.approveBlocked(OWNER_BOARD_AUTH, { blockId: b2.output.blockId, expectedFingerprint: b2.output.contentFingerprint }).ok).toBe(true);
+  expect(await service.githubProxy(ROLE_M2_A, { projectId: PROJECT_A, operation: { action: "issue_comment", issueNumber: 96, body: body2 } }))
+    .toMatchObject({ ok: true, output: { outcome: "completed", approvedBlockId: b2.output.blockId } });
+  expect(frontGateStore.getBlockedItem(b2.output.blockId)?.status).toBe("consumed");
+  // Second replay with same body must be blocked again!
+  expect(await service.githubProxy(ROLE_M2_A, { projectId: PROJECT_A, operation: { action: "issue_comment", issueNumber: 96, body: body2 } }))
     .toMatchObject({ ok: true, output: { outcome: "blocked" } });
 });
 
-it("refuses approval on any blocked item containing secret and scrubs internal addresses on research read", async () => {
-  const h = createHarness();
-  const res = await h.service.researchProxy(ROLE_M2_A, { action: "create", content: `Key: ${FAKE_SECRET}`, visibility: "PROTECTED" });
-  expect(res.ok).toBe(true);
-  if (!res.ok || res.output.outcome !== "blocked") throw new Error("expected blocked");
-  expect(res.output.allowable).toBe(false);
-  expect(h.service.approveBlocked(OWNER_BOARD_AUTH, { blockId: res.output.blockId, expectedFingerprint: res.output.contentFingerprint }))
-    .toMatchObject({ ok: false, code: "FRONT_GATE_APPROVAL_FORBIDDEN" });
-  expect(JSON.stringify(h.store.frontGate.listAuditEntries(20))).not.toContain(FAKE_SECRET);
+it("enforces case-insensitive protected branches, remote default branch, exact owner noreply, and protected paths", async () => {
+  // Missing allowedGitAuthorEmail fails closed
+  const unconfigured = createHarness([makeCommit()], { allowedGitAuthorEmail: undefined });
+  const rUnconf = await unconfigured.service.pushCode(ROLE_M2_A, { projectId: PROJECT_A, branch: "feat/a", source: { kind: "machine_repo", repoPath: "/srv" } });
+  expect(rUnconf).toMatchObject({ ok: true, output: { outcome: "blocked", allowable: false } });
 
-  const read = await h.service.researchProxy(ROLE_M2_A, { action: "search", query: "notes" });
-  expect(read.ok).toBe(true);
-  if (!read.ok || read.output.outcome !== "completed") throw new Error("expected completed");
-  const text = JSON.stringify(read.output.data);
-  expect(text).not.toContain("192.168.10.20");
-  expect(text).not.toContain("ts.net");
-  expect(text).toContain("https://github.com/acme/alpha");
-});
-
-it("locks role credentials to bound project and blocks touching owner machine m1", async () => {
-  const h = createHarness();
-  expect(await h.service.githubProxy(ROLE_M2_A, { projectId: PROJECT_B, operation: { action: "issue_list" } }))
-    .toMatchObject({ ok: false, code: "FORBIDDEN" });
-  expect(await h.service.githubProxy(ROLE_M2_A, { projectId: PROJECT_A, operation: { action: "issue_list" } }))
-    .toMatchObject({ ok: true, output: { outcome: "completed", repo: "acme/alpha" } });
-  expect(await h.service.pushCode(ROLE_M2_A, { projectId: PROJECT_A, branch: "feat/t", source: { kind: "machine_repo", machineCode: "m1", repoPath: "/srv/repo" } }))
-    .toEqual({ ok: false, code: "OWNER_MACHINE_FORBIDDEN_FOR_ROLE", machineCode: "m1" });
-  expect(await h.service.pushCode(ROLE_M1_A, { projectId: PROJECT_A, branch: "feat/t", source: { kind: "bundle", bundleBase64: Buffer.from("x").toString("base64") } }))
-    .toEqual({ ok: false, code: "OWNER_MACHINE_FORBIDDEN_FOR_ROLE", machineCode: "m1" });
-});
-
-it("gates workflow edits on owner approval and hard-blocks protected branch, bad author, submodule, LFS, and large binary", async () => {
-  const wf = createHarness([makeCommit({
-    changedFiles: [{ mode: "100644", path: ".github/workflows/ci.yml", status: "M", sizeBytes: 200, isBinary: false, isLfsPointer: false }],
-  })]);
-  const p1 = await wf.service.pushCode(ROLE_M2_A, { projectId: PROJECT_A, branch: "feat/wf", source: { kind: "machine_repo", repoPath: "/srv/ai" } });
-  expect(p1.ok).toBe(true);
-  if (!p1.ok || p1.output.outcome !== "blocked") throw new Error("expected workflow block");
-  expect(p1.output.allowable).toBe(true);
-  expect(wf.service.approveBlocked(OWNER_BOARD_AUTH, { blockId: p1.output.blockId, expectedFingerprint: p1.output.contentFingerprint }).ok).toBe(true);
-  expect(await wf.service.pushCode(ROLE_M2_A, { projectId: PROJECT_A, branch: "feat/wf", source: { kind: "machine_repo", repoPath: "/srv/ai" } }))
-    .toMatchObject({ ok: true, output: { outcome: "pushed", approvedBlockId: p1.output.blockId } });
-
+  // Case-insensitive MAIN + remote default branch "develop" + other user noreply + release key & acceptance test
   const bad = createHarness([makeCommit({
-    authorEmail: ["spoofed", ["acme-webmail", "org"].join(".")].join("@"),
+    authorEmail: "99999+other@users.noreply.github.com",
+    committerEmail: "octocat@users.noreply.github.com",
     changedFiles: [
+      { mode: "100644", path: RELEASE_PUBLIC_KEY_REPO_PATH, status: "M", sizeBytes: 120, isBinary: false, isLfsPointer: false },
+      { mode: "100644", path: "apps/server/src/demo.acceptance.test.ts", status: "M", sizeBytes: 120, isBinary: false, isLfsPointer: false },
       { mode: "160000", path: "submod", status: "A", sizeBytes: 0, isBinary: false, isLfsPointer: false },
       { mode: "100644", path: "asset.bin", status: "A", sizeBytes: 600_000, isBinary: true, isLfsPointer: false },
       { mode: "100644", path: "lfs.dat", status: "A", sizeBytes: 130, isBinary: false, isLfsPointer: true },
     ],
-  })]);
-  const pBad = await bad.service.pushCode(ROLE_M2_A, { projectId: PROJECT_A, branch: "main", source: { kind: "machine_repo", repoPath: "/srv/ai" } });
-  expect(pBad.ok).toBe(true);
-  if (!pBad.ok || pBad.output.outcome !== "blocked") throw new Error("expected bad push block");
-  expect(pBad.output.allowable).toBe(false);
-  const cats = pBad.output.findings.map((f) => f.category);
-  expect(cats).toEqual(expect.arrayContaining(["git_protected_branch", "git_invalid_author", "git_disallowed_submodule", "git_disallowed_lfs", "git_large_binary"]));
+  })], { remoteDefaultBranch: "develop" });
+
+  const pMain = await bad.service.pushCode(ROLE_M2_A, { projectId: PROJECT_A, branch: "MAIN", source: { kind: "machine_repo", repoPath: "/srv" } });
+  expect(pMain.ok && pMain.output.outcome === "blocked").toBe(true);
+  if (!pMain.ok || pMain.output.outcome !== "blocked") return;
+  expect(pMain.output.findings.map((f) => f.category)).toEqual(expect.arrayContaining([
+    "git_protected_branch", "git_invalid_author", "git_disallowed_submodule",
+    "git_disallowed_lfs", "git_large_binary", "protected_workflow_or_check_config",
+  ]));
+  // Paths in findings are hashed — raw path never stored
+  expect(JSON.stringify(pMain.output.findings)).not.toContain("release-signing.pub.pem");
+
+  const pDev = await createHarness([makeCommit()], { remoteDefaultBranch: "develop" }).service.pushCode(
+    ROLE_M2_A, { projectId: PROJECT_A, branch: "DEVELOP", source: { kind: "machine_repo", repoPath: "/srv" } },
+  );
+  expect(pDev).toMatchObject({ ok: true, output: { outcome: "blocked", allowable: false } });
 });

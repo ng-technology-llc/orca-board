@@ -12,6 +12,7 @@ import {
   FrontGateFingerprintSchema,
   GitBranchNameSchema,
   GithubAllowedActionSchema,
+  GithubLabelNameSchema,
   GithubRepoSlugSchema,
   MAX_GIT_BUNDLE_BASE64_CHARS,
   ResearchActionSchema,
@@ -57,6 +58,7 @@ export const FrontGateBlockedItemSchema = z
     findings: z.array(FrontGateFindingSchema).min(1).max(200),
     approvedAt: IsoTimestampSchema.nullable(),
     approvedBy: z.literal("owner").nullable(),
+    consumedAt: IsoTimestampSchema.nullable(),
   })
   .superRefine((item, ctx) => {
     const allAllowable = item.findings.every((f) => f.allowable);
@@ -67,11 +69,18 @@ export const FrontGateBlockedItemSchema = z
         message: "item.allowable must match whether every finding is allowable",
       });
     }
-    if (item.status === "approved" && !item.allowable) {
+    if ((item.status === "approved" || item.status === "consumed") && !item.allowable) {
       ctx.addIssue({
         code: "custom",
         path: ["status"],
-        message: "non-allowable blocked item cannot have approved status",
+        message: "non-allowable blocked item cannot have approved or consumed status",
+      });
+    }
+    if (item.status === "consumed" && item.consumedAt === null) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["consumedAt"],
+        message: "consumed blocked item must include consumedAt timestamp",
       });
     }
   });
@@ -121,7 +130,7 @@ export const PushCodeOutputSchema = z.discriminatedUnion("outcome", [
 export type PushCodeOutput = z.infer<typeof PushCodeOutputSchema>;
 
 const PositiveIssueNumberSchema = z.number().int().min(1).max(10_000_000);
-const LabelListSchema = z.array(z.string().min(1).max(80)).max(20);
+const LabelListSchema = z.array(GithubLabelNameSchema).max(20);
 
 export const GithubProxyOperationSchema = z.discriminatedUnion("action", [
   z.strictObject({
@@ -273,7 +282,7 @@ export const ResearchProxyOutputSchema = z.discriminatedUnion("outcome", [
 export type ResearchProxyOutput = z.infer<typeof ResearchProxyOutputSchema>;
 
 export const ListFrontGateBlockedInputSchema = z.strictObject({
-  status: z.enum(["pending", "approved", "all"]).optional(),
+  status: z.enum(["pending", "approved", "consumed", "all"]).optional(),
   limit: z.number().int().min(1).max(200).optional(),
 });
 export type ListFrontGateBlockedInput = z.infer<

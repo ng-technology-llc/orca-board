@@ -43,6 +43,7 @@ export interface GitleaksScannerPort {
 export interface BareCommitFileChange {
   readonly mode: string;
   readonly path: string;
+  readonly oldPath?: string;
   readonly status: string;
   readonly sizeBytes: number;
   readonly isBinary: boolean;
@@ -64,6 +65,7 @@ export interface BareCommitInspection {
 export interface PreparedBundleInspection {
   readonly bareRepoDir: string;
   readonly stagingRef: string;
+  readonly remoteDefaultBranch: string | null;
   readonly bundleHeads: readonly string[];
   readonly headSha: string | null;
   readonly commits: readonly BareCommitInspection[];
@@ -102,6 +104,9 @@ export interface GitBareRepoPort {
     readonly remoteUrl: string;
     readonly branch: GitBranchName;
     readonly bundleBytes: Buffer;
+    readonly maxSingleFileBytes?: number;
+    readonly maxTotalDiffBytes?: number;
+    readonly maxPushCommits?: number;
   }): Promise<PrepareBundleResult>;
 }
 
@@ -148,6 +153,7 @@ export interface SaveBlockedItemInput {
   readonly projectId: ProjectId | null;
   readonly actorKind: IdentityKind;
   readonly actorLabel: string;
+  readonly actorScope: string;
   readonly targetSummary: string;
   readonly contentFingerprint: FrontGateFingerprint;
   readonly allowable: boolean;
@@ -158,19 +164,24 @@ export interface FrontGateStoragePort {
   saveBlockedItem(input: SaveBlockedItemInput): FrontGateBlockedItem;
   getBlockedItem(blockId: FrontGateBlockId): FrontGateBlockedItem | null;
   listBlockedItems(params: {
-    readonly status: "pending" | "approved" | "all";
+    readonly status: "pending" | "approved" | "consumed" | "all";
     readonly limit: number;
   }): readonly FrontGateBlockedItem[];
   countPendingBlockedItems(): number;
-  findApprovedMatch(params: {
+  findApprovedCandidates(params: {
     readonly channel: FrontGateChannel;
     readonly action: string;
     readonly projectId: ProjectId | null;
+    readonly actorScope: string;
     readonly contentFingerprint: FrontGateFingerprint;
-  }): FrontGateBlockedItem | null;
+  }): readonly FrontGateBlockedItem[];
   approveBlockedItem(params: {
     readonly blockId: FrontGateBlockId;
     readonly approvedAt: string;
+  }): FrontGateBlockedItem | null;
+  consumeApprovedItem(params: {
+    readonly blockId: FrontGateBlockId;
+    readonly consumedAt: string;
   }): FrontGateBlockedItem | null;
   appendAuditEntry(entry: FrontGateAuditEntry): void;
   listAuditEntries(limit: number): readonly FrontGateAuditEntry[];

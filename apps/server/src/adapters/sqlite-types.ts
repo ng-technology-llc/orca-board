@@ -24,7 +24,6 @@ import {
   type TerminalUpsertedEvent,
 } from "@orca-board/contract";
 import { z } from "zod";
-import type { FrontGateStoragePort } from "./front-gate/outbound-types.ts";
 import type { HubStoragePort } from "./sqlite-hub-types.ts";
 import type { MigrationRunResult } from "./sqlite-migrations.ts";
 
@@ -144,7 +143,6 @@ export interface EventRetentionBounds {
 
 export interface StoragePort {
   readonly hub: HubStoragePort;
-  readonly frontGate: FrontGateStoragePort;
   getMigrationResult(): MigrationRunResult;
   listMachines(): readonly StoredMachine[];
   ensureMachineCode(params: {

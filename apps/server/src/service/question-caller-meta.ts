@@ -30,6 +30,7 @@ export interface QuestionServiceOptions {
   readonly hookIdleGraceMs?: number;
   readonly resolvedRetentionMs?: number;
   readonly sweepIntervalMs?: number;
+  readonly onOwnerMessageSent?: (text: string) => void;
   readonly now?: () => Date;
 }
 

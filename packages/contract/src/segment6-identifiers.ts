@@ -39,24 +39,53 @@ export const GithubRepoSlugSchema = z
   .regex(GITHUB_REPO_SLUG_PATTERN, "repo must match owner/repo format");
 export type GithubRepoSlug = z.infer<typeof GithubRepoSlugSchema>;
 
+function isValidGitBranchName(name: string): boolean {
+  if (
+    name === "HEAD" ||
+    name === "@" ||
+    name.startsWith("-") ||
+    name.startsWith("/") ||
+    name.endsWith("/") ||
+    name.endsWith(".") ||
+    name.includes("//") ||
+    name.startsWith("refs/") ||
+    hasAsciiControlChar(name) ||
+    GIT_BRANCH_FORBIDDEN_CHARS_PATTERN.test(name)
+  ) {
+    return false;
+  }
+  const segments = name.split("/");
+  return segments.every(
+    (seg) => seg.length > 0 && !seg.startsWith(".") && !seg.endsWith(".lock"),
+  );
+}
+
 export const GitBranchNameSchema = z
   .string()
   .min(1)
   .max(200)
   .refine(
-    (name) =>
-      !name.startsWith("-") &&
-      !name.startsWith("/") &&
-      !name.endsWith("/") &&
-      !name.endsWith(".") &&
-      !name.endsWith(".lock") &&
-      !name.includes("//") &&
-      !name.startsWith("refs/") &&
-      !hasAsciiControlChar(name) &&
-      !GIT_BRANCH_FORBIDDEN_CHARS_PATTERN.test(name),
-    "branch must be a valid short git branch name without refs/ prefix",
+    isValidGitBranchName,
+    "branch must satisfy git check-ref-format --branch without refs/ prefix",
   );
 export type GitBranchName = z.infer<typeof GitBranchNameSchema>;
+
+function isValidGithubLabelName(value: string): boolean {
+  const trimmed = value.trim();
+  if (trimmed.length === 0 || trimmed !== value) return false;
+  if (trimmed === "." || trimmed === "..") return false;
+  if (hasAsciiControlChar(trimmed)) return false;
+  return !/[\\/?#]/u.test(trimmed);
+}
+
+export const GithubLabelNameSchema = z
+  .string()
+  .min(1)
+  .max(80)
+  .refine(
+    isValidGithubLabelName,
+    "label must be a valid GitHub label without path traversal or control characters",
+  );
 
 export const ResearchMemoIdSchema = z
   .string()
@@ -123,7 +152,11 @@ export function isFindingCategoryApprovable(
   return !NON_APPROVABLE_FINDING_CATEGORIES.has(category);
 }
 
-export const FRONT_GATE_BLOCK_STATUSES = ["pending", "approved"] as const;
+export const FRONT_GATE_BLOCK_STATUSES = [
+  "pending",
+  "approved",
+  "consumed",
+] as const;
 export const FrontGateBlockStatusSchema = z.enum(FRONT_GATE_BLOCK_STATUSES);
 export type FrontGateBlockStatus = z.infer<typeof FrontGateBlockStatusSchema>;
 
@@ -164,6 +197,9 @@ export type ResearchAction = z.infer<typeof ResearchActionSchema>;
 
 export const MAX_GIT_BUNDLE_BASE64_CHARS = 24 * 1024 * 1024;
 export const DEFAULT_MAX_BINARY_FILE_BYTES = 512 * 1024;
+export const DEFAULT_MAX_SINGLE_FILE_BYTES = 2 * 1024 * 1024;
+export const DEFAULT_MAX_TOTAL_DIFF_BYTES = 10 * 1024 * 1024;
+export const DEFAULT_MAX_PUSH_COMMITS = 200;
 export const DEFAULT_OWNER_QUOTE_PROSE_THRESHOLD_UNITS = 20;
 export const DEFAULT_OWNER_QUOTE_UNSTRIPPED_THRESHOLD_UNITS = 36;
 export const DEFAULT_OWNER_QUOTE_SHINGLE_K = 6;

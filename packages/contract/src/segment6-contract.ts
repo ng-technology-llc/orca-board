@@ -35,13 +35,12 @@ import { computeContractVersion } from "./version.ts";
 
 const OUTBOUND_CALLER_ACCESS = {
   auth: "bearer",
-  allowedIdentities: ["owner", "role", "standalone_agent"],
+  allowedIdentities: ["owner", "role"],
 } as const;
 
 const OUTBOUND_CALLER_SCOPE = {
   owner: "all",
   role: "bound_project",
-  standaloneAgent: "self_only",
 } as const;
 
 const OWNER_ONLY_ACCESS = {

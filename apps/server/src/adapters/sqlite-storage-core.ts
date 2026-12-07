@@ -10,8 +10,6 @@ import {
   type MachineCode,
 } from "@orca-board/contract";
 import { z } from "zod";
-import type { FrontGateStoragePort } from "./front-gate/outbound-types.ts";
-import { SqliteFrontGateRepo } from "./front-gate/sqlite-front-gate-store.ts";
 import { SqliteAuthAndEventRepo } from "./sqlite-auth-events.ts";
 import { SqliteConversationSessionRepo } from "./sqlite-conversation-sessions.ts";
 import type { HubStoragePort } from "./sqlite-hub-types.ts";
@@ -104,7 +102,6 @@ export function openMigratedSqliteDb(options: CreateSqliteStoreOptions): OpenedS
 
 export class SqliteStorage implements StoragePort {
   readonly hub: HubStoragePort;
-  readonly frontGate: FrontGateStoragePort;
   private readonly db: DatabaseSync;
   private readonly isMemory: boolean;
   private readonly authEvents: SqliteAuthAndEventRepo;
@@ -118,7 +115,6 @@ export class SqliteStorage implements StoragePort {
     this.authEvents = new SqliteAuthAndEventRepo(params.db);
     this.sessions = new SqliteConversationSessionRepo(params.db);
     this.hub = params.hub;
-    this.frontGate = new SqliteFrontGateRepo(params.db);
   }
 
   getMigrationResult(): MigrationRunResult {

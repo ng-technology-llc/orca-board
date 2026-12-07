@@ -11,6 +11,7 @@ export interface CreateGithubCliAdapterOptions {
 
 const DEFAULT_GH_TIMEOUT_MS = 30_000;
 const UnknownJsonSchema = z.unknown();
+const GithubLabelsResponseSchema = z.array(z.object({ name: z.string() }));
 
 interface GhInvocationSpec {
   readonly args: readonly string[];
@@ -31,6 +32,18 @@ function buildQuerySuffix(params: Readonly<Record<string, string | undefined>>):
   }
   const encoded = qs.toString();
   return encoded.length > 0 ? `?${encoded}` : "";
+}
+
+function isSafeLabelName(label: string): boolean {
+  const trimmed = label.trim();
+  if (trimmed.length === 0 || trimmed !== label) return false;
+  if (trimmed === "." || trimmed === "..") return false;
+  if (/[\\/?#]/u.test(trimmed)) return false;
+  for (let i = 0; i < trimmed.length; i += 1) {
+    const code = trimmed.charCodeAt(i);
+    if (code < 0x20 || code === 0x7f) return false;
+  }
+  return true;
 }
 
 function buildGhReadSpec(
@@ -151,19 +164,18 @@ function buildGhSpec(repo: GithubRepoSlug, op: GithubProxyOperation): GhInvocati
 function parseGhCloseResult(
   code: number | null,
   stdoutText: string,
-  stderrText: string,
   rawTextOutput: boolean,
 ): GithubExecuteResult {
   if (code !== 0) {
-    return { ok: false, reason: stderrText.length > 0 ? stderrText.slice(0, 180) : `gh_exit_${String(code)}` };
+    // Fixed error code only — never forward raw stderr to callers.
+    return { ok: false, reason: `gh_exit_${String(code ?? "signal")}` };
   }
   if (rawTextOutput) return { ok: true, data: stdoutText };
   if (stdoutText.length === 0) return { ok: true, data: null };
   try {
     return { ok: true, data: parseJson(stdoutText, UnknownJsonSchema) };
   } catch (err: unknown) {
-    const msg = err instanceof Error ? err.message : String(err);
-    return { ok: false, reason: `gh_invalid_json:${msg.slice(0, 100)}` };
+    return { ok: false, reason: err instanceof SyntaxError ? "gh_invalid_json" : "gh_parse_error" };
   }
 }
 
@@ -181,14 +193,13 @@ function runGhChild(ctx: GhExecCtx, spec: GhInvocationSpec): Promise<GithubExecu
       stdio: [spec.stdinJson !== undefined ? "pipe" : "ignore", "pipe", "pipe"],
     });
     const stdoutChunks: Buffer[] = [];
-    const stderrChunks: Buffer[] = [];
     const timer = setTimeout(() => {
       child.kill("SIGKILL");
       finish({ ok: false, reason: "gh_timeout" });
     }, ctx.timeoutMs);
 
     child.stdout?.on("data", (chunk: Buffer) => stdoutChunks.push(chunk));
-    child.stderr?.on("data", (chunk: Buffer) => stderrChunks.push(chunk));
+    child.stderr?.resume();
     child.on("error", (err: unknown) => {
       clearTimeout(timer);
       const code = err instanceof Error && "code" in err && typeof err.code === "string" ? err.code : "spawn_error";
@@ -200,7 +211,6 @@ function runGhChild(ctx: GhExecCtx, spec: GhInvocationSpec): Promise<GithubExecu
         parseGhCloseResult(
           code,
           Buffer.concat(stdoutChunks).toString("utf8").trim(),
-          Buffer.concat(stderrChunks).toString("utf8").trim(),
           spec.rawTextOutput === true,
         ),
       );
@@ -214,6 +224,25 @@ function runGhChild(ctx: GhExecCtx, spec: GhInvocationSpec): Promise<GithubExecu
   });
 }
 
+function mergeNextLabels(
+  existing: readonly { readonly name: string }[],
+  adds: readonly string[],
+  removes: readonly string[],
+): readonly string[] {
+  const removeSet = new Set(removes.map((l) => l.toLowerCase()));
+  const next: string[] = [];
+  const seen = new Set<string>();
+  const pushUnique = (name: string): void => {
+    const lower = name.toLowerCase();
+    if (!seen.has(lower)) { seen.add(lower); next.push(name); }
+  };
+  for (const item of existing) {
+    if (!removeSet.has(item.name.toLowerCase())) pushUnique(item.name);
+  }
+  for (const label of adds) pushUnique(label);
+  return next;
+}
+
 async function applyLabelMutations(
   ctx: GhExecCtx,
   repo: GithubRepoSlug,
@@ -221,20 +250,29 @@ async function applyLabelMutations(
   addLabels: readonly string[] | undefined,
   removeLabels: readonly string[] | undefined,
 ): Promise<GithubExecuteResult | null> {
-  if (addLabels !== undefined && addLabels.length > 0) {
+  const adds = addLabels ?? [];
+  const removes = removeLabels ?? [];
+  if (adds.length === 0 && removes.length === 0) return null;
+  if (!adds.every(isSafeLabelName) || !removes.every(isSafeLabelName)) {
+    return { ok: false, reason: "gh_invalid_label" };
+  }
+  const labelsEndpoint = `repos/${repo}/issues/${String(issueNumber)}/labels`;
+  if (removes.length === 0) {
     const addRes = await runGhChild(ctx, {
-      args: ["api", `repos/${repo}/issues/${String(issueNumber)}/labels`, "--method", "POST", "--input", "-"],
-      stdinJson: { labels: addLabels },
+      args: ["api", labelsEndpoint, "--method", "POST", "--input", "-"],
+      stdinJson: { labels: adds },
     });
-    if (!addRes.ok) return addRes;
+    return addRes.ok ? null : addRes;
   }
-  for (const label of removeLabels ?? []) {
-    const rmRes = await runGhChild(ctx, {
-      args: ["api", `repos/${repo}/issues/${String(issueNumber)}/labels/${encodeURIComponent(label)}`, "--method", "DELETE"],
-    });
-    if (!rmRes.ok) return rmRes;
-  }
-  return null;
+  const currentRes = await runGhChild(ctx, { args: ["api", labelsEndpoint] });
+  if (!currentRes.ok) return currentRes;
+  const parsed = GithubLabelsResponseSchema.safeParse(currentRes.data);
+  if (!parsed.success) return { ok: false, reason: "gh_invalid_json" };
+  const putRes = await runGhChild(ctx, {
+    args: ["api", labelsEndpoint, "--method", "PUT", "--input", "-"],
+    stdinJson: { labels: mergeNextLabels(parsed.data, adds, removes) },
+  });
+  return putRes.ok ? null : putRes;
 }
 
 async function executeGhOperation(
