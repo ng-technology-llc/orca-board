@@ -85,7 +85,7 @@ it("Repro R7-#2b: explicit confirmWakeRead=false exhaustion on live role must ro
   }
 });
 
-it("Repro R7-#3: events arriving while work group is halted must stay pending and execute cleanly after owner resetRoleBreaker", async () => {
+it("Repro R7-#3: events arriving while work group is halted stay pending, run after reset, and stale wakes are dropped if a queued transition moves state", async () => {
   const world = new HubSimWorld();
   try {
     await world.hub.start();
@@ -96,28 +96,48 @@ it("Repro R7-#3: events arriving while work group is halted must stay pending an
     });
     expect(world.hub.getWorkGroup(SIM_IDS.wg1)?.state).toBe("halted");
 
-    // Non-known-fact event AND known-fact event both arrive while halted
+    // Non-known-fact event arrives while halted -> stays pending, executes cleanly on reset
     await world.hub.handleEvent({
       eventId: "ev:r7-3-ans", triggerEvent: "owner_question_answered", projectId: SIM_IDS.projectId,
       workGroupId: SIM_IDS.wg1, issueNumber: 101, subjectKey: "q:r7-3",
+    });
+    expect(world.wakeAudit.length).toBe(0);
+    expect(world.repo.listEventsByStatus("pending").filter((e) => e.workGroupId === SIM_IDS.wg1).length).toBe(1);
+
+    const w1 = world.terminals.get(SIM_IDS.worker1);
+    if (w1 !== undefined) { w1.alive = true; w1.status = "idle"; w1.busy = false; }
+    await world.hub.resetRoleBreaker({ roleSlotKey: SIM_SLOTS.wg1Worker });
+    await world.emitLiveSignal({ kind: "status", agentId: SIM_IDS.worker1, terminalId: w1?.terminalId ?? null, status: "idle", busy: false });
+    expect(world.wakeAudit.some((w) => w.role === "worker" && w.triggerEvents.includes("owner_question_answered"))).toBe(true);
+    world.assertAllInvariants();
+
+    // Trip again, then queue BOTH owner_question_answered and pr_merged while halted:
+    // on reset, pr_merged advances wg1 to awaiting_audit -> auditor wakes, stale worker wake is dropped!
+    await world.emitLiveSignal({
+      kind: "turn", agentId: SIM_IDS.worker1,
+      terminalId: world.terminals.get(SIM_IDS.worker1)?.terminalId ?? null, turn: 5,
+    });
+    expect(world.hub.getWorkGroup(SIM_IDS.wg1)?.state).toBe("halted");
+    await world.hub.handleEvent({
+      eventId: "ev:r7-3-ans-2", triggerEvent: "owner_question_answered", projectId: SIM_IDS.projectId,
+      workGroupId: SIM_IDS.wg1, issueNumber: 101, subjectKey: "q:r7-3-stale",
     });
     await world.hub.handleEvent({
       eventId: "ev:r7-3-merge", triggerEvent: "pr_merged", projectId: SIM_IDS.projectId,
       workGroupId: SIM_IDS.wg1, issueNumber: 101, subjectKey: "501:sha-r7-3",
     });
-    // While halted: neither worker nor auditor is woken, and business events stay pending!
-    expect(world.wakeAudit.length).toBe(0);
     expect(world.repo.listEventsByStatus("pending").filter((e) => e.workGroupId === SIM_IDS.wg1).length).toBe(2);
 
-    // Owner resets breaker -> worker1 is alive & idle -> queued events MUST execute in order!
-    const w1 = world.terminals.get(SIM_IDS.worker1);
+    const workerWakesBefore = world.wakeAudit.filter((w) => w.role === "worker").length;
     if (w1 !== undefined) { w1.alive = true; w1.status = "idle"; w1.busy = false; }
     await world.hub.resetRoleBreaker({ roleSlotKey: SIM_SLOTS.wg1Worker });
     await world.emitLiveSignal({ kind: "status", agentId: SIM_IDS.worker1, terminalId: w1?.terminalId ?? null, status: "idle", busy: false });
 
-    expect(world.wakeAudit.some((w) => w.role === "worker" && w.triggerEvents.includes("owner_question_answered"))).toBe(true);
-    expect(world.wakeAudit.some((w) => w.role === "auditor" && w.triggerEvents.includes("pr_merged"))).toBe(true);
     expect(world.hub.getWorkGroup(SIM_IDS.wg1)?.state).toBe("awaiting_audit");
+    expect(world.wakeAudit.some((w) => w.role === "auditor" && w.triggerEvents.includes("pr_merged"))).toBe(true);
+    expect(world.wakeAudit.filter((w) => w.role === "worker").length).toBe(workerWakesBefore);
+    expect(world.repo.listInboxByStatus("dropped").some((m) => m.ruleId === "wr:owner-answer-resume")).toBe(true);
+    world.assertAllInvariants();
   } finally {
     world.close();
   }

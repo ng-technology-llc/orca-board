@@ -1,5 +1,5 @@
 import type { DatabaseSync } from "node:sqlite";
-import { AgentIdSchema, TerminalIdSchema, type AgentId, type HubAlert, type RoleKind, type WorkGroupId } from "@orca-board/contract";
+import { AgentIdSchema, TerminalIdSchema, type AgentId, type HubAlert, type WorkGroupId } from "@orca-board/contract";
 import { createSqliteHubBundle } from "../../adapters/sqlite-hub-store.ts";
 import type { HubStoragePort } from "../../adapters/sqlite-hub-types.ts";
 import type { HubTestSabotage } from "./hub-service-types.ts";
@@ -11,13 +11,20 @@ import {
 } from "./hub-sim-crash-store.ts";
 import {
   SIM_IDS, SimClock, cloneDbAcrossCrash, createClonedMigratedDb, createDefaultFaultState,
-  createSilentSimLogger, makeTerminalState, toFactSnapshot, toHerdrSnapshot,
+  makeTerminalState, seedSimHubEntities, toFactSnapshot, toHerdrSnapshot,
   type FakeGitHubWorkItem, type FakeTerminalState, type SimFaultState,
 } from "./hub-sim-env.ts";
+import { checkHubMatchesShadowState } from "./hub-sim-drop-check.ts";
+import {
+  createShadowAuditingLogger,
+  wrapHubWithShadow,
+  type SimDropAudit,
+} from "./hub-sim-shadow-helpers.ts";
 import {
   assertFinalLivenessInvariants, assertStepInvariants, auditWakeImmediately,
   type ExpectedMatchedEvent, type InvariantViolation, type SimWakeAudit,
 } from "./hub-sim-invariants.ts";
+import { SimShadowModel } from "./hub-sim-shadow.ts";
 import type {
   HubEventInput, HubHerdrLiveSignal, HubLimitsConfig, HubRoleRuntimePort, HubTransitionRule,
 } from "./hub-types.ts";
@@ -26,13 +33,8 @@ import { DEFAULT_HUB_RULES, buildRoleSlotKey } from "./hub-wake-rules.ts";
 export type { InvariantViolation, SimWakeAudit };
 
 export const SIM_LIMITS: HubLimitsConfig = {
-  stuckAlarmMs: 30_000,
-  maxWakesPerRole: 6,
-  roleTimeoutMs: 600_000,
-  maxBypassTurnsPerRole: 2,
-  reconcileTimeoutMs: 5_000,
-  maxActionRetries: 3,
-  actionRetryBaseMs: 500,
+  stuckAlarmMs: 30_000, maxWakesPerRole: 6, roleTimeoutMs: 600_000,
+  maxBypassTurnsPerRole: 2, reconcileTimeoutMs: 5_000, maxActionRetries: 3, actionRetryBaseMs: 500,
 };
 
 export const SIM_SLOTS = {
@@ -44,28 +46,6 @@ export const SIM_SLOTS = {
   wg2Worker: buildRoleSlotKey({ projectId: SIM_IDS.projectId, workGroupId: SIM_IDS.wg2, issueNumber: 102, role: "worker" }),
   liaison: buildRoleSlotKey({ projectId: SIM_IDS.projectId, workGroupId: null, issueNumber: null, role: "liaison" }),
 } as const;
-
-function seedSimHubEntities(hub: HubService, terminals: ReadonlyMap<AgentId, FakeTerminalState>): void {
-  hub.initWorkGroup({ workGroupId: SIM_IDS.wg1, projectId: SIM_IDS.projectId, issueNumber: 101, track: "full", initialState: "executing" });
-  hub.initWorkGroup({ workGroupId: SIM_IDS.wg2, projectId: SIM_IDS.projectId, issueNumber: 102, track: "full", initialState: "executing" });
-  hub.initSubTask({ workGroupId: SIM_IDS.wg1, issueNumber: 101, projectId: SIM_IDS.projectId, initialState: "working" });
-  hub.initLiaison(SIM_IDS.projectId);
-  const bindings: ReadonlyArray<readonly [AgentId, WorkGroupId | null, number | null, RoleKind]> = [
-    [SIM_IDS.worker1, SIM_IDS.wg1, 101, "worker"],
-    [SIM_IDS.verifier1, SIM_IDS.wg1, 101, "verifier"],
-    [SIM_IDS.auditor1, SIM_IDS.wg1, 101, "auditor"],
-    [SIM_IDS.diagnostician1, SIM_IDS.wg1, 101, "diagnostician"],
-    [SIM_IDS.planner1, SIM_IDS.wg1, 101, "planner"],
-    [SIM_IDS.worker2, SIM_IDS.wg2, 102, "worker"],
-    [SIM_IDS.liaison1, null, null, "liaison"],
-  ];
-  for (const [agentId, workGroupId, issueNumber, role] of bindings) {
-    hub.registerRole({
-      agentId, terminalId: terminals.get(agentId)?.terminalId ?? null,
-      projectId: SIM_IDS.projectId, workGroupId, issueNumber, role,
-    });
-  }
-}
 
 export interface HubSimWorldOptions {
   readonly rules?: readonly HubTransitionRule[];
@@ -85,6 +65,7 @@ export class HubSimWorld {
   readonly readLockKeys = new Set<string>();
   readonly expectedEvents: ExpectedMatchedEvent[] = [];
   readonly stopCalls: AgentId[] = [];
+  readonly shadow: SimShadowModel;
 
   db: DatabaseSync;
   repo: HubStoragePort;
@@ -111,13 +92,33 @@ export class HubSimWorld {
     this.rules = options.rules ?? DEFAULT_HUB_RULES;
     this.testSabotage = options.testSabotage;
     this.omitStateWriterWrap = options.omitStateWriterWrap === true;
+    this.shadow = new SimShadowModel(this.rules, SIM_LIMITS, this.testSabotage);
     this.db = createClonedMigratedDb();
-    const wrapped = wrapHubStoreWithCrashHook(createSqliteHubBundle(this.db), this.crashController, { omitStateWriterWrap: this.omitStateWriterWrap });
+    const wrapped = this.createBundleWithHooks(this.db);
     this.repo = wrapped.hubStore;
     this.stateWriter = wrapped.stateWriter;
     this.seedTerminalsAndGitHub();
     this.hub = this.buildHub();
     seedSimHubEntities(this.hub, this.terminals);
+  }
+
+  private createBundleWithHooks(db: DatabaseSync) {
+    const rawBundle = createSqliteHubBundle(db);
+    return wrapHubStoreWithCrashHook(rawBundle, this.crashController, {
+      omitStateWriterWrap: this.omitStateWriterWrap,
+      hooks: {
+        allocateCommitSeq: () => this.shadow.allocateCommitSeq(),
+        onCommitBatch: (batch, commitSeq) => {
+          this.shadow.applyCommittedBatch(batch, commitSeq, this.clock.nowMsValue());
+          checkHubMatchesShadowState({ repo: rawBundle.hubStore, shadow: this.shadow, violations: this.violations });
+        },
+        onCommitKilled: (commitSeq) => { this.shadow.markCommitKilled(commitSeq); },
+      },
+    });
+  }
+
+  get dropAudit(): readonly SimDropAudit[] {
+    return this.shadow.dropAudit;
   }
 
   private seedTerminalsAndGitHub(): void {
@@ -187,7 +188,11 @@ export class HubSimWorld {
         if (term !== undefined) { term.alive = false; term.busy = false; }
         return Promise.resolve();
       },
-      respawnLostRole: () => Promise.resolve(this.spawnReplacementTerminal()),
+      respawnLostRole: (params) => {
+        const spawned = this.spawnReplacementTerminal();
+        this.shadow.recordRoleRespawned(params.roleSlotKey, spawned.agentId, spawned.initialTurn, this.clock.nowMsValue());
+        return Promise.resolve(spawned);
+      },
       getAgentRuntimeSnapshot: (agentId) => {
         const term = this.terminals.get(agentId);
         if (term === undefined || !term.alive) return null;
@@ -197,9 +202,10 @@ export class HubSimWorld {
   }
 
   private buildHub(): HubService {
-    return createHubService({
+    const inner = createHubService({
       hubStore: this.repo, stateWriter: this.stateWriter, runtime: this.createRuntimePort(), limits: SIM_LIMITS,
-      logger: createSilentSimLogger(), rules: this.rules, now: () => this.clock.now(), scheduler: this.clock,
+      logger: createShadowAuditingLogger(this.shadow, () => this.clock.nowMsValue()),
+      rules: this.rules, now: () => this.clock.now(), scheduler: this.clock,
       boardPush: { onAlert: (alert) => { this.boardAlerts.push(alert); } },
       ...(this.testSabotage !== undefined ? { testSabotage: this.testSabotage } : {}),
       factProbe: {
@@ -215,18 +221,27 @@ export class HubSimWorld {
           const shouldFail = this.faults.failHerdrSnapshot;
           if (this.herdrSnapshotGate !== null) { const gate = this.herdrSnapshotGate; this.herdrSnapshotGate = null; await gate(); }
           if (shouldFail) throw new Error("SIM_HERDR_UNAVAILABLE");
-          return Promise.resolve({ seq: this.herdrSeq, terminals: [...this.terminals.values()].map(toHerdrSnapshot) });
+          const terminals = [...this.terminals.values()].map(toHerdrSnapshot);
+          this.shadow.recordFetchedHerdrSnapshot(terminals);
+          return Promise.resolve({ seq: this.herdrSeq, terminals });
         },
         fetchGitHubSnapshot: async () => {
           if (this.faults.failGitHubSnapshot) throw new Error("SIM_GITHUB_UNAVAILABLE");
-          return Promise.resolve([...this.githubItems.values()]);
+          const items = [...this.githubItems.values()];
+          this.shadow.recordFetchedGitHubSnapshot(items);
+          return Promise.resolve(items);
         },
       },
-      subscribeLiveSources: (handlers) => {
-        this.liveHandlers = handlers;
-        return () => { if (this.liveHandlers === handlers) this.liveHandlers = null; };
+      subscribeLiveSources: () => {
+        const wrappedHandlers = {
+          onEvent: async (event: HubEventInput): Promise<void> => { await this.hub.handleEvent(event); },
+          onHerdrSignal: (signal: HubHerdrLiveSignal): Promise<void> => this.hub.handleHerdrSignal(signal),
+        };
+        this.liveHandlers = wrappedHandlers;
+        return () => { if (this.liveHandlers === wrappedHandlers) this.liveHandlers = null; };
       },
     });
+    return wrapHubWithShadow({ inner, shadow: this.shadow, limits: SIM_LIMITS, nowMs: () => this.clock.nowMsValue() });
   }
 
   killAndRecreateHub(): void {
@@ -238,7 +253,7 @@ export class HubSimWorld {
     });
     this.deadDbs.push(this.db);
     this.db = cloneDbAcrossCrash(this.db, true);
-    const wrapped = wrapHubStoreWithCrashHook(createSqliteHubBundle(this.db), this.crashController, { omitStateWriterWrap: this.omitStateWriterWrap });
+    const wrapped = this.createBundleWithHooks(this.db);
     this.repo = wrapped.hubStore;
     this.stateWriter = wrapped.stateWriter;
     this.hub = this.buildHub();
@@ -282,22 +297,20 @@ export class HubSimWorld {
     assertStepInvariants({
       repo: this.repo, rules: this.rules, activeTimerCount: this.clock.activeTimers().length,
       factProbeCalls: this.factProbeCalls, readLockKeys: this.readLockKeys,
-      wakeAudit: this.wakeAudit, violations: this.violations,
+      wakeAudit: this.wakeAudit, shadow: this.shadow, violations: this.violations,
     });
   }
 
   assertFinalLiveness(): void {
     assertFinalLivenessInvariants({
       repo: this.repo, rules: this.rules, terminals: this.terminals, readLockKeys: this.readLockKeys,
-      wakeAudit: this.wakeAudit, expectedEvents: this.expectedEvents,
+      wakeAudit: this.wakeAudit, shadow: this.shadow, expectedEvents: this.expectedEvents,
       nowMs: this.clock.nowMsValue(), violations: this.violations,
     });
   }
 
   close(): void {
-    this.crashController.disarm();
-    this.clock.clearAll();
-    this.db.close();
+    this.crashController.disarm(); this.clock.clearAll(); this.db.close();
     for (const dead of this.deadDbs) dead.close();
     this.deadDbs.length = 0;
   }

@@ -92,20 +92,21 @@ export const KnownFactRowSchema = z.object({
 
 export const WorkGroupRowSchema = z.object({
   work_group_id: WorkGroupIdSchema, project_id: ProjectIdSchema, issue_number: z.number().int().min(1),
-  track: WorkGroupTrackSchema, state: WorkGroupStateSchema, pre_halt_state: WorkGroupStateSchema.nullable(),
+  track: WorkGroupTrackSchema, state: WorkGroupStateSchema, state_epoch: z.number().int().min(1),
+  pre_halt_state: WorkGroupStateSchema.nullable(),
   queue_halted: z.number().int().min(0).max(1), halted_reason: z.string().nullable(),
   archived_at: IsoTimestampSchema.nullable(), updated_at: IsoTimestampSchema,
 });
 
 export const SubTaskRowSchema = z.object({
   work_group_id: WorkGroupIdSchema, issue_number: z.number().int().min(1), project_id: ProjectIdSchema,
-  state: SubTaskStateSchema, pre_halt_state: SubTaskStateSchema.nullable(),
+  state: SubTaskStateSchema, state_epoch: z.number().int().min(1), pre_halt_state: SubTaskStateSchema.nullable(),
   pr_number: z.number().int().min(1).nullable(), head_sha: z.string().nullable(),
   halted_reason: z.string().nullable(), updated_at: IsoTimestampSchema,
 });
 
 export const LiaisonRowSchema = z.object({
-  project_id: ProjectIdSchema, state: z.enum(HUB_LIAISON_STATES),
+  project_id: ProjectIdSchema, state: z.enum(HUB_LIAISON_STATES), state_epoch: z.number().int().min(1),
   pre_halt_state: z.enum(HUB_LIAISON_STATES).nullable(),
   queue_halted: z.number().int().min(0).max(1), halted_reason: z.string().nullable(), updated_at: IsoTimestampSchema,
 });
@@ -123,10 +124,13 @@ export const InboxRowSchema = z.object({
   prompt_template_key: CapabilityNameSchema,
   payload_json: z.string(),
   status: z.enum(HUB_INBOX_STATUSES),
+  entity_state_epoch: z.number().int().min(1),
   wake_id: z.string().nullable(),
   target_agent_id: AgentIdSchema.nullable(),
   created_at: IsoTimestampSchema,
   delivered_at: IsoTimestampSchema.nullable(),
+  drop_reason: z.string().nullable(),
+  dropped_at: IsoTimestampSchema.nullable(),
 });
 
 export const HubRoleRowSchema = z.object({
@@ -209,22 +213,22 @@ export function mapKnownFactRow(r: z.infer<typeof KnownFactRowSchema>): StoredKn
 export function mapWorkGroupRow(r: z.infer<typeof WorkGroupRowSchema>): StoredWorkGroup {
   return {
     workGroupId: r.work_group_id, projectId: r.project_id, issueNumber: r.issue_number,
-    track: r.track, state: r.state, preHaltState: r.pre_halt_state, queueHalted: r.queue_halted === 1,
-    haltedReason: r.halted_reason, archivedAt: r.archived_at, updatedAt: r.updated_at,
+    track: r.track, state: r.state, stateEpoch: r.state_epoch, preHaltState: r.pre_halt_state,
+    queueHalted: r.queue_halted === 1, haltedReason: r.halted_reason, archivedAt: r.archived_at, updatedAt: r.updated_at,
   };
 }
 
 export function mapSubTaskRow(r: z.infer<typeof SubTaskRowSchema>): StoredSubTask {
   return {
     workGroupId: r.work_group_id, issueNumber: r.issue_number, projectId: r.project_id,
-    state: r.state, preHaltState: r.pre_halt_state, prNumber: r.pr_number, headSha: r.head_sha,
-    haltedReason: r.halted_reason, updatedAt: r.updated_at,
+    state: r.state, stateEpoch: r.state_epoch, preHaltState: r.pre_halt_state,
+    prNumber: r.pr_number, headSha: r.head_sha, haltedReason: r.halted_reason, updatedAt: r.updated_at,
   };
 }
 
 export function mapLiaisonRow(r: z.infer<typeof LiaisonRowSchema>): StoredLiaison {
   return {
-    projectId: r.project_id, state: r.state, preHaltState: r.pre_halt_state,
+    projectId: r.project_id, state: r.state, stateEpoch: r.state_epoch, preHaltState: r.pre_halt_state,
     queueHalted: r.queue_halted === 1, haltedReason: r.halted_reason, updatedAt: r.updated_at,
   };
 }
@@ -235,8 +239,9 @@ export function mapInboxRow(r: z.infer<typeof InboxRowSchema>): HubInboxMessage 
     projectId: r.project_id, workGroupId: r.work_group_id, issueNumber: r.issue_number,
     targetRole: r.target_role, ruleId: r.rule_id, triggerEvent: r.trigger_event,
     promptTemplateKey: r.prompt_template_key, payload: parseJson(r.payload_json, PayloadRecordSchema),
-    status: r.status, wakeId: r.wake_id, targetAgentId: r.target_agent_id,
+    status: r.status, entityStateEpoch: r.entity_state_epoch, wakeId: r.wake_id, targetAgentId: r.target_agent_id,
     createdAt: r.created_at, deliveredAt: r.delivered_at,
+    dropReason: r.drop_reason, droppedAt: r.dropped_at,
   };
 }
 

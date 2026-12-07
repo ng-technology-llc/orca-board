@@ -3,6 +3,7 @@ import type {
   AgentId,
   AgentStatus,
   ProjectId,
+  RoleKind,
   TerminalId,
   WorkGroupId,
 } from "@orca-board/contract";
@@ -14,6 +15,7 @@ import {
 } from "@orca-board/contract";
 import type { ServerLogger } from "../../adapters/logger.ts";
 import { runSqliteMigrations } from "../../adapters/sqlite-migrations.ts";
+import type { HubService } from "./hub-service-types.ts";
 import type {
   HubHerdrTerminalSnapshot,
   HubStuckFactSnapshot,
@@ -252,4 +254,26 @@ export function createDefaultFaultState(): SimFaultState {
     failFactProbe: false,
     failWorkGroupCallback: false,
   };
+}
+
+export function seedSimHubEntities(hub: HubService, terminals: ReadonlyMap<AgentId, FakeTerminalState>): void {
+  hub.initWorkGroup({ workGroupId: SIM_IDS.wg1, projectId: SIM_IDS.projectId, issueNumber: 101, track: "full", initialState: "executing" });
+  hub.initWorkGroup({ workGroupId: SIM_IDS.wg2, projectId: SIM_IDS.projectId, issueNumber: 102, track: "full", initialState: "executing" });
+  hub.initSubTask({ workGroupId: SIM_IDS.wg1, issueNumber: 101, projectId: SIM_IDS.projectId, initialState: "working" });
+  hub.initLiaison(SIM_IDS.projectId);
+  const bindings: ReadonlyArray<readonly [AgentId, WorkGroupId | null, number | null, RoleKind]> = [
+    [SIM_IDS.worker1, SIM_IDS.wg1, 101, "worker"],
+    [SIM_IDS.verifier1, SIM_IDS.wg1, 101, "verifier"],
+    [SIM_IDS.auditor1, SIM_IDS.wg1, 101, "auditor"],
+    [SIM_IDS.diagnostician1, SIM_IDS.wg1, 101, "diagnostician"],
+    [SIM_IDS.planner1, SIM_IDS.wg1, 101, "planner"],
+    [SIM_IDS.worker2, SIM_IDS.wg2, 102, "worker"],
+    [SIM_IDS.liaison1, null, null, "liaison"],
+  ];
+  for (const [agentId, workGroupId, issueNumber, role] of bindings) {
+    hub.registerRole({
+      agentId, terminalId: terminals.get(agentId)?.terminalId ?? null,
+      projectId: SIM_IDS.projectId, workGroupId, issueNumber, role,
+    });
+  }
 }

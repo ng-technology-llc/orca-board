@@ -109,6 +109,7 @@ export interface StoredWorkGroup {
   readonly issueNumber: number;
   readonly track: WorkGroupTrack;
   readonly state: WorkGroupState;
+  readonly stateEpoch: number;
   readonly preHaltState: WorkGroupState | null;
   readonly queueHalted: boolean;
   readonly haltedReason: string | null;
@@ -116,11 +117,16 @@ export interface StoredWorkGroup {
   readonly updatedAt: string;
 }
 
+export type UpsertWorkGroupInput = Omit<StoredWorkGroup, "stateEpoch"> & {
+  readonly stateEpoch?: number;
+};
+
 export interface StoredSubTask {
   readonly workGroupId: WorkGroupId;
   readonly issueNumber: number;
   readonly projectId: ProjectId;
   readonly state: SubTaskState;
+  readonly stateEpoch: number;
   readonly preHaltState: SubTaskState | null;
   readonly prNumber: number | null;
   readonly headSha: string | null;
@@ -128,14 +134,23 @@ export interface StoredSubTask {
   readonly updatedAt: string;
 }
 
+export type UpsertSubTaskInput = Omit<StoredSubTask, "stateEpoch"> & {
+  readonly stateEpoch?: number;
+};
+
 export interface StoredLiaison {
   readonly projectId: ProjectId;
   readonly state: HubLiaisonState;
+  readonly stateEpoch: number;
   readonly preHaltState: HubLiaisonState | null;
   readonly queueHalted: boolean;
   readonly haltedReason: string | null;
   readonly updatedAt: string;
 }
+
+export type UpsertLiaisonInput = Omit<StoredLiaison, "stateEpoch"> & {
+  readonly stateEpoch?: number;
+};
 
 export interface EnqueueHubInboxInput {
   readonly messageId: string;
@@ -150,14 +165,18 @@ export interface EnqueueHubInboxInput {
   readonly promptTemplateKey: CapabilityName;
   readonly payload: Readonly<Record<string, unknown>>;
   readonly status: "pending" | "parked";
+  readonly entityStateEpoch?: number;
   readonly createdAt: string;
 }
 
-export interface HubInboxMessage extends Omit<EnqueueHubInboxInput, "status"> {
+export interface HubInboxMessage extends Omit<EnqueueHubInboxInput, "status" | "entityStateEpoch"> {
   readonly status: HubInboxStatus;
+  readonly entityStateEpoch: number;
   readonly wakeId: string | null;
   readonly targetAgentId: AgentId | null;
   readonly deliveredAt: string | null;
+  readonly dropReason: string | null;
+  readonly droppedAt: string | null;
 }
 
 export interface UpsertHubRoleInput {

@@ -42,12 +42,19 @@ async function settleSingleWakeGroup(params: {
 }): Promise<number> {
   const nowIso = params.nowDate.toISOString();
   const role = params.hubStore.getRole(params.roleSlotKey);
+  const roleHalted = role !== null && (
+    role.trippedReason !== null ||
+    (role.workGroupId !== null
+      ? params.hubStore.getWorkGroup(role.workGroupId)?.state === "halted"
+      : params.hubStore.getLiaison(role.projectId)?.state === "halted")
+  );
+  const targetStatus = roleHalted ? "parked" : "pending";
   const agentChanged = params.targetAgentId !== null && role?.agentId !== params.targetAgentId;
   const checkAgentId = params.targetAgentId ?? role?.agentId ?? null;
   if (checkAgentId === null) {
     return params.hubStore.rollbackDispatchingWake({
       roleSlotKey: params.roleSlotKey, wakeId: params.wakeId, nowIso, nextRetryAt: null,
-      includeSent: true, resetRetries: true,
+      includeSent: true, resetRetries: true, targetStatus,
     });
   }
   const targetAlive = params.runtime.getAgentRuntimeSnapshot(checkAgentId) !== null;
@@ -64,7 +71,7 @@ async function settleSingleWakeGroup(params: {
     if (!params.isSent || staleTarget) {
       return params.hubStore.rollbackDispatchingWake({
         roleSlotKey: params.roleSlotKey, wakeId: params.wakeId, nowIso, nextRetryAt: null,
-        includeSent: true, resetRetries: staleTarget,
+        includeSent: true, resetRetries: staleTarget, targetStatus,
       });
     }
     return 0;

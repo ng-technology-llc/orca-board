@@ -29,7 +29,9 @@ export function upsertRegisteredRole(params: {
   });
   const existing = hubStore.getRole(roleSlotKey);
   const timeoutMs = input.roleTimeoutMs ?? limits.roleTimeoutMs;
-  const keepStopped = existing !== null && existing.trippedReason !== null;
+  const wg = input.workGroupId !== null ? hubStore.getWorkGroup(input.workGroupId) : null;
+  const wgStopped = wg !== null && (wg.state === "disbanded" || wg.state === "halted");
+  const keepStopped = (existing !== null && existing.trippedReason !== null) || wgStopped;
   return hubStore.upsertRole({
     roleSlotKey, projectId: input.projectId, workGroupId: input.workGroupId,
     issueNumber: input.issueNumber, role: input.role, agentId: input.agentId,

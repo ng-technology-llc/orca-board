@@ -36,6 +36,10 @@ export interface HubTestSabotage {
   readonly skipConfirmWakeRead?: boolean;
   readonly uncoalescedWakes?: boolean;
   readonly skipCircuitBreaker?: boolean;
+  readonly skipStaleWakeCheck?: boolean;
+  readonly abandonProbeOnFailure?: boolean;
+  readonly prematureDropValidWake?: boolean;
+  readonly prematureDropValidDiagWake?: boolean;
 }
 
 export interface HubService {

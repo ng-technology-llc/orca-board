@@ -18,7 +18,10 @@ import type {
   UpdateAlarmStateCasInput,
   UpsertHubAlarmInput,
   UpsertHubRoleInput,
+  UpsertLiaisonInput,
+  UpsertSubTaskInput,
   UpsertTerminalWatermarkInput,
+  UpsertWorkGroupInput,
 } from "./sqlite-hub-models.ts";
 
 export interface HubStoragePort {
@@ -47,13 +50,13 @@ export interface HubStoragePort {
   listKnownFactsByScope(scopeKey: string): readonly StoredKnownFact[];
 
   // Two-layer state + liaison (read + insert-only create; mutations live on HubStateWritePort)
-  createWorkGroup(wg: StoredWorkGroup): StoredWorkGroup;
+  createWorkGroup(wg: UpsertWorkGroupInput): StoredWorkGroup;
   getWorkGroup(workGroupId: WorkGroupId): StoredWorkGroup | null;
   listWorkGroups(): readonly StoredWorkGroup[];
-  createSubTask(st: StoredSubTask): StoredSubTask;
+  createSubTask(st: UpsertSubTaskInput): StoredSubTask;
   getSubTask(workGroupId: WorkGroupId, issueNumber: number): StoredSubTask | null;
   listSubTasks(workGroupId: WorkGroupId): readonly StoredSubTask[];
-  ensureLiaison(liaison: StoredLiaison): StoredLiaison;
+  ensureLiaison(liaison: UpsertLiaisonInput): StoredLiaison;
   getLiaison(projectId: ProjectId): StoredLiaison | null;
 
   // Rule counters & wake locks
@@ -93,10 +96,24 @@ export interface HubStoragePort {
     readonly nextRetryAt: string | null;
     readonly includeSent?: boolean;
     readonly resetRetries?: boolean;
+    readonly targetStatus?: "pending" | "parked";
   }): number;
   parkPendingInboxForSlot(roleSlotKey: string): number;
+  parkPendingInboxMessages(messageIds: readonly string[]): number;
+  parkPendingInboxForWorkGroup(workGroupId: WorkGroupId): number;
   unparkInboxForSlot(roleSlotKey: string): number;
-  discardInboxForSlot(params: { readonly roleSlotKey: string; readonly releaseWakeLocks: boolean }): number;
+  unparkInboxForWorkGroup(workGroupId: WorkGroupId): number;
+  dropInboxMessages(params: {
+    readonly messageIds: readonly string[];
+    readonly dropReason: string;
+    readonly droppedAtIso: string;
+  }): number;
+  dropInboxForWorkGroup(params: {
+    readonly workGroupId: WorkGroupId;
+    readonly dropReason: string;
+    readonly droppedAtIso: string;
+  }): readonly HubInboxMessage[];
+  discardInboxForSlot(params: { readonly roleSlotKey: string; readonly releaseWakeLocks: boolean; readonly droppedAtIso?: string }): number;
 
   // Roles & circuit breakers
   upsertRole(input: UpsertHubRoleInput): StoredHubRole;
@@ -115,6 +132,7 @@ export interface HubStoragePort {
   upsertArmedAlarm(input: UpsertHubAlarmInput): StoredHubAlarm;
   updateAlarmStateCas(params: UpdateAlarmStateCasInput): StoredHubAlarm | null;
   recordAlarmProbeRetry(alarmKey: string, expectedGeneration: number, retryCount: number, nextProbeAt: string | null, nowIso: string): boolean;
+  resetArmedAlarmProbeRetries(nowIso: string): number;
   cancelAlarm(alarmKey: string, nowIso: string): boolean;
   cancelAlarmsForSlot(roleSlotKey: string, nowIso: string): number;
   pauseArmedAlarmsForSlot(roleSlotKey: string, nowIso: string): number;

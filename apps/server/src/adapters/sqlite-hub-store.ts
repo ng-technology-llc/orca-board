@@ -1,5 +1,6 @@
 import type { DatabaseSync } from "node:sqlite";
 import type { AgentId, HubAlert, HubAlertId, ProjectId, WakeRuleId, WorkGroupId } from "@orca-board/contract";
+import { SqliteHubAlarmsRepo } from "./sqlite-hub-alarms-repo.ts";
 import { SqliteHubEventsRepo } from "./sqlite-hub-events-repo.ts";
 import {
   FullRuleCounterRowSchema,
@@ -14,7 +15,7 @@ import {
   SqliteHubStateWriter,
   type HubStateWritePort,
 } from "./sqlite-hub-state-writer.ts";
-import { SqliteHubInboxAlarmRepo, SqliteHubTxRunner } from "./sqlite-hub-tx.ts";
+import { SqliteHubInboxRepo, SqliteHubTxRunner } from "./sqlite-hub-tx.ts";
 import type {
   AppendHubEventInput,
   EnqueueHubInboxInput,
@@ -35,7 +36,10 @@ import type {
   UpdateAlarmStateCasInput,
   UpsertHubAlarmInput,
   UpsertHubRoleInput,
+  UpsertLiaisonInput,
+  UpsertSubTaskInput,
   UpsertTerminalWatermarkInput,
+  UpsertWorkGroupInput,
 } from "./sqlite-hub-types.ts";
 
 const UPSERT_ROLE_SQL = `INSERT INTO hub_roles (
@@ -69,14 +73,16 @@ export class SqliteHubRepo implements HubStoragePort {
   private readonly tx: SqliteHubTxRunner;
   private readonly events: SqliteHubEventsRepo;
   private readonly stateReadCreate: SqliteHubStateReadCreateRepo;
-  private readonly inboxAlarms: SqliteHubInboxAlarmRepo;
+  private readonly inbox: SqliteHubInboxRepo;
+  private readonly alarms: SqliteHubAlarmsRepo;
 
   constructor(db: DatabaseSync, sharedTx?: SqliteHubTxRunner) {
     this.db = db;
     this.tx = sharedTx ?? new SqliteHubTxRunner(db);
     this.events = new SqliteHubEventsRepo(db);
     this.stateReadCreate = new SqliteHubStateReadCreateRepo(db);
-    this.inboxAlarms = new SqliteHubInboxAlarmRepo(db, this.tx);
+    this.inbox = new SqliteHubInboxRepo(db, this.tx);
+    this.alarms = new SqliteHubAlarmsRepo(db);
   }
 
   runSyncTx<T>(work: () => T): T { return this.tx.runSyncTx(work); }
@@ -100,13 +106,13 @@ export class SqliteHubRepo implements HubStoragePort {
   upsertKnownFact(fact: StoredKnownFact): void { this.events.upsertKnownFact(fact); }
   listKnownFactsByScope(scopeKey: string): readonly StoredKnownFact[] { return this.events.listKnownFactsByScope(scopeKey); }
 
-  createWorkGroup(wg: StoredWorkGroup): StoredWorkGroup { return this.stateReadCreate.createWorkGroup(wg); }
+  createWorkGroup(wg: UpsertWorkGroupInput): StoredWorkGroup { return this.stateReadCreate.createWorkGroup(wg); }
   getWorkGroup(workGroupId: WorkGroupId): StoredWorkGroup | null { return this.stateReadCreate.getWorkGroup(workGroupId); }
   listWorkGroups(): readonly StoredWorkGroup[] { return this.stateReadCreate.listWorkGroups(); }
-  createSubTask(st: StoredSubTask): StoredSubTask { return this.stateReadCreate.createSubTask(st); }
+  createSubTask(st: UpsertSubTaskInput): StoredSubTask { return this.stateReadCreate.createSubTask(st); }
   getSubTask(workGroupId: WorkGroupId, issueNumber: number): StoredSubTask | null { return this.stateReadCreate.getSubTask(workGroupId, issueNumber); }
   listSubTasks(workGroupId: WorkGroupId): readonly StoredSubTask[] { return this.stateReadCreate.listSubTasks(workGroupId); }
-  ensureLiaison(liaison: StoredLiaison): StoredLiaison { return this.stateReadCreate.ensureLiaison(liaison); }
+  ensureLiaison(liaison: UpsertLiaisonInput): StoredLiaison { return this.stateReadCreate.ensureLiaison(liaison); }
   getLiaison(projectId: ProjectId): StoredLiaison | null { return this.stateReadCreate.getLiaison(projectId); }
 
   getRuleTriggerCount(scopeKey: string, ruleId: WakeRuleId): number {
@@ -151,18 +157,23 @@ export class SqliteHubRepo implements HubStoragePort {
     return Number(res.changes) === 1;
   }
 
-  insertInboxMessage(input: EnqueueHubInboxInput): HubInboxMessage { return this.inboxAlarms.insertInboxMessage(input); }
-  listPendingInboxForSlot(roleSlotKey: string): readonly HubInboxMessage[] { return this.inboxAlarms.listPendingInboxForSlot(roleSlotKey); }
-  listInboxByStatus(status: HubInboxStatus): readonly HubInboxMessage[] { return this.inboxAlarms.listInboxByStatus(status); }
-  listDispatchingInbox(): readonly HubInboxMessage[] { return this.inboxAlarms.listDispatchingInbox(); }
-  listRoleSlotsWithPendingInbox(): readonly string[] { return this.inboxAlarms.listRoleSlotsWithPendingInbox(); }
-  claimPendingInboxForWake(params: { readonly roleSlotKey: string; readonly messageIds: readonly string[]; readonly wakeId: string; readonly targetAgentId: AgentId; readonly nowIso: string }): number { return this.inboxAlarms.claimPendingInboxForWake(params); }
-  markInboxSentByWakeId(wakeId: string): number { return this.inboxAlarms.markInboxSentByWakeId(wakeId); }
-  markInboxDeliveredByWakeId(wakeId: string, deliveredAtIso: string): number { return this.inboxAlarms.markInboxDeliveredByWakeId(wakeId, deliveredAtIso); }
-  rollbackDispatchingWake(params: { readonly roleSlotKey: string; readonly wakeId: string; readonly nowIso: string; readonly nextRetryAt: string | null; readonly includeSent?: boolean; readonly resetRetries?: boolean }): number { return this.inboxAlarms.rollbackDispatchingWake(params); }
-  parkPendingInboxForSlot(roleSlotKey: string): number { return this.inboxAlarms.parkPendingInboxForSlot(roleSlotKey); }
-  unparkInboxForSlot(roleSlotKey: string): number { return this.inboxAlarms.unparkInboxForSlot(roleSlotKey); }
-  discardInboxForSlot(params: { readonly roleSlotKey: string; readonly releaseWakeLocks: boolean }): number { return this.inboxAlarms.discardInboxForSlot(params); }
+  insertInboxMessage(input: EnqueueHubInboxInput): HubInboxMessage { return this.inbox.insertInboxMessage(input); }
+  listPendingInboxForSlot(roleSlotKey: string): readonly HubInboxMessage[] { return this.inbox.listPendingInboxForSlot(roleSlotKey); }
+  listInboxByStatus(status: HubInboxStatus): readonly HubInboxMessage[] { return this.inbox.listInboxByStatus(status); }
+  listDispatchingInbox(): readonly HubInboxMessage[] { return this.inbox.listDispatchingInbox(); }
+  listRoleSlotsWithPendingInbox(): readonly string[] { return this.inbox.listRoleSlotsWithPendingInbox(); }
+  claimPendingInboxForWake(params: { readonly roleSlotKey: string; readonly messageIds: readonly string[]; readonly wakeId: string; readonly targetAgentId: AgentId; readonly nowIso: string }): number { return this.inbox.claimPendingInboxForWake(params); }
+  markInboxSentByWakeId(wakeId: string): number { return this.inbox.markInboxSentByWakeId(wakeId); }
+  markInboxDeliveredByWakeId(wakeId: string, deliveredAtIso: string): number { return this.inbox.markInboxDeliveredByWakeId(wakeId, deliveredAtIso); }
+  rollbackDispatchingWake(params: { readonly roleSlotKey: string; readonly wakeId: string; readonly nowIso: string; readonly nextRetryAt: string | null; readonly includeSent?: boolean; readonly resetRetries?: boolean; readonly targetStatus?: "pending" | "parked" }): number { return this.inbox.rollbackDispatchingWake(params); }
+  parkPendingInboxForSlot(roleSlotKey: string): number { return this.inbox.parkPendingInboxForSlot(roleSlotKey); }
+  parkPendingInboxMessages(messageIds: readonly string[]): number { return this.inbox.parkPendingInboxMessages(messageIds); }
+  parkPendingInboxForWorkGroup(workGroupId: WorkGroupId): number { return this.inbox.parkPendingInboxForWorkGroup(workGroupId); }
+  unparkInboxForSlot(roleSlotKey: string): number { return this.inbox.unparkInboxForSlot(roleSlotKey); }
+  unparkInboxForWorkGroup(workGroupId: WorkGroupId): number { return this.inbox.unparkInboxForWorkGroup(workGroupId); }
+  dropInboxMessages(params: { readonly messageIds: readonly string[]; readonly dropReason: string; readonly droppedAtIso: string }): number { return this.inbox.dropInboxMessages(params); }
+  dropInboxForWorkGroup(params: { readonly workGroupId: WorkGroupId; readonly dropReason: string; readonly droppedAtIso: string }): readonly HubInboxMessage[] { return this.inbox.dropInboxForWorkGroup(params); }
+  discardInboxForSlot(params: { readonly roleSlotKey: string; readonly releaseWakeLocks: boolean; readonly droppedAtIso?: string }): number { return this.inbox.discardInboxForSlot(params); }
 
   upsertRole(input: UpsertHubRoleInput): StoredHubRole {
     this.db.prepare(UPSERT_ROLE_SQL).run(
@@ -207,18 +218,19 @@ export class SqliteHubRepo implements HubStoragePort {
       .map((raw) => mapHubRoleRow(HubRoleRowSchema.parse(raw)));
   }
 
-  getAlarm(alarmKey: string): StoredHubAlarm | null { return this.inboxAlarms.getAlarm(alarmKey); }
-  listAllAlarms(): readonly StoredHubAlarm[] { return this.inboxAlarms.listAllAlarms(); }
-  listArmedAlarms(): readonly StoredHubAlarm[] { return this.inboxAlarms.listArmedAlarms(); }
-  listAlarmsForSlot(roleSlotKey: string): readonly StoredHubAlarm[] { return this.inboxAlarms.listAlarmsForSlot(roleSlotKey); }
-  getEarliestWakeupDueIso(): string | null { return this.inboxAlarms.getEarliestWakeupDueIso(); }
-  upsertArmedAlarm(input: UpsertHubAlarmInput): StoredHubAlarm { return this.inboxAlarms.upsertArmedAlarm(input); }
-  updateAlarmStateCas(params: UpdateAlarmStateCasInput): StoredHubAlarm | null { return this.inboxAlarms.updateAlarmStateCas(params); }
-  recordAlarmProbeRetry(alarmKey: string, expectedGeneration: number, retryCount: number, nextProbeAt: string | null, nowIso: string): boolean { return this.inboxAlarms.recordAlarmProbeRetry(alarmKey, expectedGeneration, retryCount, nextProbeAt, nowIso); }
-  cancelAlarm(alarmKey: string, nowIso: string): boolean { return this.inboxAlarms.cancelAlarm(alarmKey, nowIso); }
-  cancelAlarmsForSlot(roleSlotKey: string, nowIso: string): number { return this.inboxAlarms.cancelAlarmsForSlot(roleSlotKey, nowIso); }
-  pauseArmedAlarmsForSlot(roleSlotKey: string, nowIso: string): number { return this.inboxAlarms.pauseArmedAlarmsForSlot(roleSlotKey, nowIso); }
-  resumePausedAlarmsForWorkGroup(workGroupId: WorkGroupId, issueNumber: number | null, nowIso: string): number { return this.inboxAlarms.resumePausedAlarmsForWorkGroup(workGroupId, issueNumber, nowIso); }
+  getAlarm(alarmKey: string): StoredHubAlarm | null { return this.alarms.getAlarm(alarmKey); }
+  listAllAlarms(): readonly StoredHubAlarm[] { return this.alarms.listAllAlarms(); }
+  listArmedAlarms(): readonly StoredHubAlarm[] { return this.alarms.listArmedAlarms(); }
+  listAlarmsForSlot(roleSlotKey: string): readonly StoredHubAlarm[] { return this.alarms.listAlarmsForSlot(roleSlotKey); }
+  getEarliestWakeupDueIso(): string | null { return this.alarms.getEarliestWakeupDueIso(); }
+  upsertArmedAlarm(input: UpsertHubAlarmInput): StoredHubAlarm { return this.alarms.upsertArmedAlarm(input); }
+  updateAlarmStateCas(params: UpdateAlarmStateCasInput): StoredHubAlarm | null { return this.alarms.updateAlarmStateCas(params); }
+  recordAlarmProbeRetry(alarmKey: string, expectedGeneration: number, retryCount: number, nextProbeAt: string | null, nowIso: string): boolean { return this.alarms.recordAlarmProbeRetry(alarmKey, expectedGeneration, retryCount, nextProbeAt, nowIso); }
+  resetArmedAlarmProbeRetries(nowIso: string): number { return this.alarms.resetArmedAlarmProbeRetries(nowIso); }
+  cancelAlarm(alarmKey: string, nowIso: string): boolean { return this.alarms.cancelAlarm(alarmKey, nowIso); }
+  cancelAlarmsForSlot(roleSlotKey: string, nowIso: string): number { return this.alarms.cancelAlarmsForSlot(roleSlotKey, nowIso); }
+  pauseArmedAlarmsForSlot(roleSlotKey: string, nowIso: string): number { return this.alarms.pauseArmedAlarmsForSlot(roleSlotKey, nowIso); }
+  resumePausedAlarmsForWorkGroup(workGroupId: WorkGroupId, issueNumber: number | null, nowIso: string): number { return this.alarms.resumePausedAlarmsForWorkGroup(workGroupId, issueNumber, nowIso); }
 
   getReconcileMeta(): StoredReconcileMeta { return this.events.getReconcileMeta(); }
   bumpDesiredReconcileRound(nowIso: string): StoredReconcileMeta { return this.events.bumpDesiredReconcileRound(nowIso); }

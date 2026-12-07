@@ -22,6 +22,7 @@ import type {
   HubRoleRuntimePort,
   HubTimerHandle,
   HubTimerScheduler,
+  HubTransitionRule,
 } from "./hub-types.ts";
 
 const DEFAULT_MAX_ACTION_RETRIES = 3;
@@ -32,6 +33,7 @@ export interface HubExecutorOptions {
   readonly runtime: HubRoleRuntimePort;
   readonly factProbe: HubFactProbePort;
   readonly limits: HubLimitsConfig;
+  readonly rules: readonly HubTransitionRule[];
   readonly logger: ServerLogger;
   readonly now: () => Date;
   readonly scheduler: HubTimerScheduler;
@@ -82,7 +84,7 @@ export class HubExecutor {
   private wakeCtx(): WakeExecContext {
     return {
       hubStore: this.options.hubStore, runtime: this.options.runtime, logger: this.options.logger,
-      maxRetries: this.maxRetries(), retryBaseMs: this.retryBaseMs(), now: this.options.now,
+      rules: this.options.rules, maxRetries: this.maxRetries(), retryBaseMs: this.retryBaseMs(), now: this.options.now,
       ...(this.options.testSabotage !== undefined ? { testSabotage: this.options.testSabotage } : {}),
       tripRoleSlotInTx: this.options.tripRoleSlotInTx,
       pushAlerts: (alerts) => { this.pushBoardUpdates(alerts); },
@@ -214,7 +216,10 @@ export class HubExecutor {
   }
 
   private isAlarmDueAndReady(alarm: StoredHubAlarm, nowMs: number): boolean {
-    if (this.inFlightProbes.has(alarm.alarmKey) || alarm.probeRetryCount >= this.maxRetries()) return false;
+    if (this.inFlightProbes.has(alarm.alarmKey)) return false;
+    if (this.options.testSabotage?.abandonProbeOnFailure === true && alarm.probeRetryCount >= this.maxRetries()) {
+      return false;
+    }
     if (Date.parse(alarm.nextProbeAt ?? alarm.dueAt) > nowMs) return false;
     const queueHalted = alarm.workGroupId !== null
       ? this.options.hubStore.getWorkGroup(alarm.workGroupId)?.queueHalted === true
@@ -239,6 +244,7 @@ export class HubExecutor {
               retryBaseMs: this.retryBaseMs(), now: this.options.now,
               isStopped: () => this.stopped, isGateOpen: this.options.isGateOpen,
               getDesiredRound: this.options.getDesiredReconcileRound,
+              ...(this.options.testSabotage?.abandonProbeOnFailure === true ? { abandonOnFailure: true } : {}),
             });
             return { key: alarm.alarmKey, outcome };
           } finally {

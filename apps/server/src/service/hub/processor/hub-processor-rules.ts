@@ -18,6 +18,7 @@ import {
   haltEntitiesForTrippedRoleInTx,
   isKnownFactValidForEntity,
   readCurrentEntityState,
+  readCurrentEntityStateEpoch,
   syncSubTaskRefInTx,
   writeEntityStateInTx,
   type BusinessTriggerParams,
@@ -157,6 +158,7 @@ function applySingleMatchedRuleInTx(
   });
 
   writeEntityStateInTx(ctx, params, rule.toState);
+  const entityStateEpoch = readCurrentEntityStateEpoch(ctx.hubStore, params);
 
   if (rule.targetRole !== null && rule.promptTemplateKey !== null) {
     const role = ensureRoleSlotInTx(ctx, {
@@ -170,7 +172,7 @@ function applySingleMatchedRuleInTx(
       workGroupId: params.workGroupId, issueNumber: params.issueNumber,
       targetRole: rule.targetRole, ruleId: rule.ruleId, triggerEvent: rule.triggerEvent,
       promptTemplateKey: rule.promptTemplateKey, payload: params.payload, status,
-      createdAt: ctx.nowIso,
+      entityStateEpoch, createdAt: ctx.nowIso,
     });
   }
   return rule.toState;
