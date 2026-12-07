@@ -21,8 +21,13 @@ if (simPlan.kind === "replay") {
 } else {
   const totalRuns = simPlan.batches.reduce((sum, batch) => sum + batch.numRuns, 0);
   for (const [batchIdx, batch] of simPlan.batches.entries()) {
-    it(`fast-check state machine batch ${String(batchIdx + 1)}/${String(simPlan.batches.length)} (${String(batch.numRuns)} seeds, total ${String(totalRuns)}, seed=${String(batch.seed)}) holds all ADR 0021 invariants + liveness with REAL mid-tx SIGKILL`, async () => {
-      const kills = await runPropertySimulation({ numRuns: batch.numRuns, seed: batch.seed });
+    const offsetSuffix = batch.path !== undefined ? `, offset=${batch.path}` : "";
+    it(`fast-check state machine batch ${String(batchIdx + 1)}/${String(simPlan.batches.length)} (${String(batch.numRuns)} seeds, total ${String(totalRuns)}, seed=${String(batch.seed)}${offsetSuffix}) holds all ADR 0021 invariants + liveness with REAL mid-tx SIGKILL`, async () => {
+      const kills = await runPropertySimulation({
+        numRuns: batch.numRuns,
+        seed: batch.seed,
+        ...(batch.path !== undefined ? { path: batch.path } : {}),
+      });
       expect(kills).toBeGreaterThanOrEqual(batch.numRuns >= 25 ? 11 : 0);
     });
   }

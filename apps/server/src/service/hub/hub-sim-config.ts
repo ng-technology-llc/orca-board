@@ -15,6 +15,7 @@ export const INT32_MAX = 2_147_483_647;
 interface HubSimBatch {
   readonly seed: number;
   readonly numRuns: number;
+  readonly path?: string;
 }
 
 export type HubSimExecutionPlan =
@@ -55,8 +56,8 @@ export interface HubSimNightlyReport {
 const POSITIVE_INT_RE = /^[1-9]\d*$/u;
 const SIGNED_INT_RE = /^-?\d+$/u;
 const FC_PATH_RE = /^\d+(?::\d+)*$/u;
-const FC_COMMANDS_REPLAY_PATH_RE = /^[A-Za-z0-9:_-]+$/u;
-const REPLAY_PATH_COMMENT_RE = /\/\*replayPath="([A-Za-z0-9:_-]+)"\*\//u;
+const FC_COMMANDS_REPLAY_PATH_RE = /^[A-Za-z0-9+/]*:[A-Za-z0-9+/]*$/u;
+const REPLAY_PATH_COMMENT_RE = /\/\*replayPath="([A-Za-z0-9+/]*:[A-Za-z0-9+/]*)"\*\//u;
 
 function readTrimmedEnv(
   env: Readonly<Record<string, string | undefined>>,
@@ -126,13 +127,11 @@ function buildSeededBatches(
   totalRuns: number,
 ): readonly HubSimBatch[] {
   const batches: HubSimBatch[] = [];
-  let remaining = totalRuns;
   let offset = 0;
-  while (remaining > 0) {
-    const numRuns = Math.min(MAX_VITEST_BATCH_RUNS, remaining);
-    batches.push({ seed: (baseSeed + offset) | 0, numRuns });
-    remaining -= numRuns;
-    offset += 1;
+  while (offset < totalRuns) {
+    const numRuns = Math.min(MAX_VITEST_BATCH_RUNS, totalRuns - offset);
+    batches.push({ seed: baseSeed, numRuns, path: String(offset) });
+    offset += numRuns;
   }
   return batches;
 }
