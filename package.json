@@ -13,6 +13,8 @@
     "lint": "node tools/run-with-ci-env.ts eslint --max-warnings=0 .",
     "test": "node tools/run-with-ci-env.ts vitest run",
     "test:coverage": "node tools/run-with-ci-env.ts vitest run --coverage",
+    "generate:openapi": "node tools/run-with-ci-env.ts node tools/check-openapi.ts --write",
+    "check:openapi": "node tools/run-with-ci-env.ts node tools/check-openapi.ts",
     "check:layout": "node tools/run-with-ci-env.ts node tools/check-layout.ts",
     "check:deps": "node tools/run-with-ci-env.ts depcruise --config .dependency-cruiser.mjs --output-type err-long apps packages tools",
     "check:dup": "node tools/run-with-ci-env.ts jscpd --config tools/jscpd.json apps packages tools",
@@ -20,7 +22,7 @@
     "check:stopgap": "node tools/run-with-ci-env.ts node tools/check-stopgap.ts",
     "check:adr": "node tools/run-with-ci-env.ts node tools/check-adr.ts",
     "check:glossary": "node tools/run-with-ci-env.ts node tools/check-glossary.ts",
-    "check": "pnpm run typecheck && pnpm run lint && pnpm run test && pnpm run check:layout && pnpm run check:deps && pnpm run check:dup && pnpm run check:unused && pnpm run check:stopgap && pnpm run check:adr && pnpm run check:glossary"
+    "check": "pnpm run typecheck && pnpm run lint && pnpm run test && pnpm run check:openapi && pnpm run check:layout && pnpm run check:deps && pnpm run check:dup && pnpm run check:unused && pnpm run check:stopgap && pnpm run check:adr && pnpm run check:glossary"
   },
   "dependencies": {
     "@orca-board/contract": "workspace:*",
@@ -29,6 +31,8 @@
   "devDependencies": {
     "@eslint-react/eslint-plugin": "catalog:",
     "@eslint/js": "catalog:",
+    "@orpc/openapi": "catalog:",
+    "@orpc/zod": "catalog:",
     "@types/node": "catalog:",
     "@typescript-eslint/rule-tester": "catalog:",
     "@typescript-eslint/utils": "catalog:",
