@@ -38,15 +38,24 @@ export async function lintRepoSnippetSyntaxOnly(
 }
 
 /**
- * 加载仓库真实的 eslint.config.ts，但只对临时目录里的单文件最小 tsconfig 启用类型检查
+ * 加载仓库真实的 eslint.config.ts，但只对临时目录里的最小 tsconfig 启用类型检查
  * （types: [] + lib: ["ES5"]），避免加载整仓 100+ 文件与全部 @types。
+ *
+ * 每个样例写入独立真实文件并用 lintFiles 检查：CI=true 下 @typescript-eslint/typescript-estree
+ * 会自动切到 single-run 模式（读磁盘文件而非 lintText 内存文本），写实文件可保证本地与 CI 行为完全一致。
  */
 export async function lintMinimalTypedSamples(
   samples: readonly string[],
 ): Promise<readonly (readonly string[])[]> {
   const dir = await mkdtemp(join(tmpdir(), "orca-eslint-typed-"));
   try {
-    const samplePath = join(dir, "sample.ts");
+    const filePaths: string[] = [];
+    for (const [idx, code] of samples.entries()) {
+      const samplePath = join(dir, `sample-${String(idx)}.ts`);
+      await writeFile(samplePath, code, "utf8");
+      filePaths.push(samplePath);
+    }
+
     const tsconfigPath = join(dir, "tsconfig.json");
     await writeFile(
       tsconfigPath,
@@ -60,11 +69,10 @@ export async function lintMinimalTypedSamples(
           lib: ["ES5"],
           types: [],
         },
-        include: ["sample.ts"],
+        include: ["sample-*.ts"],
       }),
       "utf8",
     );
-    await writeFile(samplePath, "", "utf8");
 
     const eslint = new ESLint({
       cwd: dir,
@@ -83,14 +91,14 @@ export async function lintMinimalTypedSamples(
       ],
     });
 
-    const allRuleIds: Array<readonly string[]> = [];
-    for (const code of samples) {
-      const results = await eslint.lintText(code, { filePath: samplePath });
-      allRuleIds.push(
-        results.flatMap((res) => res.messages.map((msg) => msg.ruleId ?? "fatal")),
-      );
-    }
-    return allRuleIds;
+    const results = await eslint.lintFiles(filePaths);
+    const byPath = new Map<string, readonly string[]>(
+      results.map((res) => [
+        res.filePath,
+        res.messages.map((msg) => msg.ruleId ?? "fatal"),
+      ]),
+    );
+    return filePaths.map((p) => byPath.get(p) ?? []);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
