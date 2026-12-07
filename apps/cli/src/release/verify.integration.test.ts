@@ -123,6 +123,7 @@ it("verifies signed artifact SHA-256 and byte size on disk, and rejects corrupte
       target: "linux-x64",
       archivePath: fixture.archivePath,
       publicKeyPath: fixture.publicKeyPath,
+      currentReleaseSeq: 0,
     }),
   ).toMatchObject({ ok: false, code: "ARTIFACT_SHA256_MISMATCH" });
 
@@ -134,6 +135,7 @@ it("verifies signed artifact SHA-256 and byte size on disk, and rejects corrupte
       target: "linux-x64",
       archivePath: fixture.archivePath,
       publicKeyPath: fixture.publicKeyPath,
+      currentReleaseSeq: 0,
     }),
   ).toMatchObject({ ok: false, code: "ARTIFACT_SIZE_MISMATCH" });
 });
@@ -152,6 +154,7 @@ it("reads and validates installed release-metadata.json", async () => {
     JSON.stringify({
       schemaVersion: 1,
       version: "0.1.0",
+      releaseSeq: 1,
       tag: "v0.1.0",
       commitSha: "b".repeat(40),
       target: "linux-x64",
@@ -162,6 +165,6 @@ it("reads and validates installed release-metadata.json", async () => {
   );
   expect(await readInstalledReleaseMetadata(dir)).toMatchObject({
     ok: true,
-    metadata: { version: "0.1.0", target: "linux-x64" },
+    metadata: { version: "0.1.0", releaseSeq: 1, target: "linux-x64" },
   });
 });

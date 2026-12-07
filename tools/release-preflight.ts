@@ -1,18 +1,28 @@
 import { appendFile } from "node:fs/promises";
+import { resolve } from "node:path";
 import { parseArgs } from "node:util";
 import {
+  MAX_RELEASE_SEQ,
+  RELEASE_PUBLIC_KEY_REPO_PATH,
   RELEASE_REPOSITORY,
   ReleaseVersionSchema,
   parseReleaseTagToVersion,
 } from "@orca-board/contract";
 import { formatUnknownError, runCliIfMain } from "./check-shared.ts";
 import { readRepoNodeVersion } from "./release/bundle.ts";
-import { readAndValidatePinnedPublicKey } from "./release/crypto-helpers.ts";
+import {
+  parseEd25519SpkiPublicKey,
+  readAndValidatePinnedPublicKey,
+  type ParsedEd25519PublicKey,
+} from "./release/crypto-helpers.ts";
 import {
   findHighestPublishedReleaseSeq,
+  readGitFileAtCommit,
   resolveGitCommitSha,
   verifyCommitOnMainBranch,
 } from "./release/github-release.ts";
+
+const DEFAULT_REPO_ROOT = resolve(import.meta.dirname, "..");
 
 export interface PreflightOptions {
   readonly repoRoot: string;
@@ -43,22 +53,33 @@ function parsePositiveInt(raw: string, flagName: string): number {
   if (!/^[1-9][0-9]*$/u.test(raw)) {
     throw new Error(`${flagName} 必须是正整数（收到 "${raw}"）。`);
   }
-  return Number.parseInt(raw, 10);
+  const value = Number.parseInt(raw, 10);
+  if (value > MAX_RELEASE_SEQ) {
+    throw new Error(`${flagName} 不能超过上限 ${String(MAX_RELEASE_SEQ)}。`);
+  }
+  return value;
 }
 
 function resolveTagAndVersion(options: PreflightOptions): {
   readonly tag: string;
   readonly version: string;
+  readonly hasExplicitTarget: boolean;
 } {
   const rawTag = options.tag?.trim() ?? "";
-  const effectiveTag = rawTag.length > 0 ? rawTag : options.dryRun ? "v0.0.0" : "";
+  const hasExplicitTag = rawTag.length > 0;
+  const effectiveTag = hasExplicitTag ? rawTag : options.dryRun ? "v0.0.0" : "";
   const version = parseReleaseTagToVersion(effectiveTag);
   if (version === null) {
     throw new Error(
       `发版标签 "${effectiveTag}" 不符合规范；必须是 vMAJOR.MINOR.PATCH（例如 v0.1.0）。`,
     );
   }
-  return { tag: effectiveTag, version };
+  const hasExplicitCommit = (options.commitSha?.trim().length ?? 0) > 0;
+  return {
+    tag: effectiveTag,
+    version,
+    hasExplicitTarget: hasExplicitTag || hasExplicitCommit || !options.dryRun,
+  };
 }
 
 async function resolveTargetCommitSha(
@@ -74,12 +95,67 @@ async function resolveTargetCommitSha(
   return resolveGitCommitSha(options.repoRoot, refSpec);
 }
 
-async function resolveNextReleaseSeq(options: PreflightOptions): Promise<number> {
+async function resolveCommitPublicKeyAndNodeVersion(params: {
+  readonly options: PreflightOptions;
+  readonly commitSha: string;
+  readonly readFromCommit: boolean;
+}): Promise<{ readonly pinnedKey: ParsedEd25519PublicKey; readonly nodeVersion: string }> {
+  const { options, commitSha, readFromCommit } = params;
+  if (!readFromCommit) {
+    const pinnedKey = await readAndValidatePinnedPublicKey(
+      options.repoRoot,
+      options.publicKeyPath,
+    );
+    const nodeVersion = ReleaseVersionSchema.parse(
+      await readRepoNodeVersion(options.repoRoot),
+    );
+    return { pinnedKey, nodeVersion };
+  }
+  const pinnedKey =
+    options.publicKeyPath !== undefined
+      ? await readAndValidatePinnedPublicKey(options.repoRoot, options.publicKeyPath)
+      : await readPinnedPublicKeyFromCommit(options.repoRoot, commitSha);
+  const rawNodeVersion = await readGitFileAtCommit(
+    options.repoRoot,
+    commitSha,
+    ".node-version",
+  );
+  if (rawNodeVersion === null) {
+    throw new Error(`目标提交 ${commitSha} 缺少 .node-version 文件。`);
+  }
+  return {
+    pinnedKey,
+    nodeVersion: ReleaseVersionSchema.parse(rawNodeVersion.trim()),
+  };
+}
+
+async function readPinnedPublicKeyFromCommit(
+  repoRoot: string,
+  commitSha: string,
+): Promise<ParsedEd25519PublicKey> {
+  const rawPem = await readGitFileAtCommit(
+    repoRoot,
+    commitSha,
+    RELEASE_PUBLIC_KEY_REPO_PATH,
+  );
+  if (rawPem === null) {
+    throw new Error(
+      `目标提交 ${commitSha} 缺少发版验签公钥（${RELEASE_PUBLIC_KEY_REPO_PATH}），已拒绝继续。请交办人先在自己的普通终端执行 "pnpm run release:keygen" 生成钥匙并提交公钥到主干。`,
+    );
+  }
+  return parseEd25519SpkiPublicKey(rawPem);
+}
+
+async function resolveNextReleaseSeq(
+  options: PreflightOptions,
+  pinnedKey: ParsedEd25519PublicKey,
+): Promise<number> {
   const highestPublishedSeq =
     options.skipRemoteSeqLookup === true
       ? 0
       : await findHighestPublishedReleaseSeq({
           repo: options.repo ?? RELEASE_REPOSITORY,
+          pinnedPublicKey: pinnedKey,
           ...(options.githubToken !== undefined
             ? { token: options.githubToken }
             : {}),
@@ -93,17 +169,18 @@ async function resolveNextReleaseSeq(options: PreflightOptions): Promise<number>
       `发版序号 ${String(releaseSeq)} 必须严格大于已发布的最高序号 ${String(highestPublishedSeq)}。`,
     );
   }
+  if (releaseSeq > MAX_RELEASE_SEQ) {
+    throw new Error(
+      `发版序号 ${String(releaseSeq)} 超过安全上限 ${String(MAX_RELEASE_SEQ)}。`,
+    );
+  }
   return releaseSeq;
 }
 
 export async function runReleasePreflight(
   options: PreflightOptions,
 ): Promise<PreflightResult> {
-  const pinnedKey = await readAndValidatePinnedPublicKey(
-    options.repoRoot,
-    options.publicKeyPath,
-  );
-  const { tag, version } = resolveTagAndVersion(options);
+  const { tag, version, hasExplicitTarget } = resolveTagAndVersion(options);
   const commitSha = await resolveTargetCommitSha(options, tag);
   if (options.verifyMain) {
     const mainCheck = await verifyCommitOnMainBranch({
@@ -115,10 +192,12 @@ export async function runReleasePreflight(
       throw new Error(mainCheck.reason);
     }
   }
-  const releaseSeq = await resolveNextReleaseSeq(options);
-  const nodeVersion = ReleaseVersionSchema.parse(
-    await readRepoNodeVersion(options.repoRoot),
-  );
+  const { pinnedKey, nodeVersion } = await resolveCommitPublicKeyAndNodeVersion({
+    options,
+    commitSha,
+    readFromCommit: hasExplicitTarget,
+  });
+  const releaseSeq = await resolveNextReleaseSeq(options, pinnedKey);
   return {
     version,
     tag,
@@ -167,7 +246,7 @@ async function runCli(): Promise<void> {
   });
   const rawSeq = parsed.values["seq"]?.trim() ?? "";
   const result = await runReleasePreflight({
-    repoRoot: process.cwd(),
+    repoRoot: DEFAULT_REPO_ROOT,
     ...(parsed.values["tag"] !== undefined ? { tag: parsed.values["tag"] } : {}),
     ...(parsed.values["commit"] !== undefined
       ? { commitSha: parsed.values["commit"] }

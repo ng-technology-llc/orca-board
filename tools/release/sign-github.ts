@@ -7,9 +7,14 @@ import {
   RELEASE_REPOSITORY,
   parseReleaseTagToVersion,
 } from "@orca-board/contract";
-import { assertNotInAiTerminal } from "./crypto-helpers.ts";
 import {
+  assertNotInAiTerminal,
+  readAndValidatePinnedPublicKey,
+} from "./crypto-helpers.ts";
+import {
+  assertTargetDraftReleaseReady,
   findHighestPublishedReleaseSeq,
+  listAllGitHubReleases,
   resolveGitCommitSha,
   verifyCommitOnMainBranch,
 } from "./github-release.ts";
@@ -24,78 +29,98 @@ export interface RunSignGitHubTagOptions {
   readonly repo?: string;
   readonly privateKeyPath?: string;
   readonly publicKeyPath?: string;
-  readonly seqOverride?: number;
   readonly publish?: boolean;
+  readonly mainRef?: string;
   readonly env?: Readonly<Record<string, string | undefined>>;
   readonly promptPassphrase?: PassphrasePromptFn;
+  readonly tokenOverride?: string;
+  readonly fetchImpl?: typeof fetch;
+  readonly downloadAssets?: (tag: string, repo: string, destDir: string) => Promise<void>;
+  readonly uploadSignature?: (tag: string, repo: string, sigPath: string) => Promise<void>;
+  readonly publishRelease?: (tag: string, repo: string) => Promise<void>;
 }
 
 async function validateReleaseTagOnMain(
   repoRoot: string,
   tag: string,
-): Promise<string> {
-  if (parseReleaseTagToVersion(tag) === null) {
+  mainRef?: string,
+): Promise<{ readonly version: string; readonly commitSha: string }> {
+  const version = parseReleaseTagToVersion(tag);
+  if (version === null) {
     throw new Error(`非法发版标签 "${tag}"，必须是 vX.Y.Z 格式。`);
   }
   const commitSha = await resolveGitCommitSha(repoRoot, `refs/tags/${tag}`);
-  const mainCheck = await verifyCommitOnMainBranch({ cwd: repoRoot, commitSha });
+  const mainCheck = await verifyCommitOnMainBranch({
+    cwd: repoRoot,
+    commitSha,
+    ...(mainRef !== undefined ? { mainRef } : {}),
+  });
   if (!mainCheck.ok) {
     throw new Error(mainCheck.reason);
   }
-  return commitSha;
+  return { version, commitSha };
 }
 
-async function uploadAndMaybePublish(params: {
-  readonly repo: string;
-  readonly tag: string;
-  readonly signed: RunSignResult;
-  readonly publish: boolean;
-}): Promise<void> {
+async function defaultDownloadAssets(
+  tag: string,
+  repo: string,
+  destDir: string,
+): Promise<void> {
+  await execFileAsync("gh", [
+    "release",
+    "download",
+    tag,
+    "--repo",
+    repo,
+    "--dir",
+    destDir,
+  ]);
+}
+
+async function defaultUploadSignature(
+  tag: string,
+  repo: string,
+  sigPath: string,
+): Promise<void> {
   await execFileAsync("gh", [
     "release",
     "upload",
-    params.tag,
-    params.signed.manifestPath,
-    params.signed.signaturePath,
+    tag,
+    sigPath,
     "--repo",
-    params.repo,
-    "--clobber",
+    repo,
   ]);
-  if (params.publish) {
-    await execFileAsync("gh", [
-      "release",
-      "edit",
-      params.tag,
-      "--repo",
-      params.repo,
-      "--draft=false",
-    ]);
-  }
 }
 
-export async function runReleaseSignGitHubTag(
-  options: RunSignGitHubTagOptions,
-): Promise<RunSignResult> {
-  const env = options.env ?? process.env;
-  assertNotInAiTerminal("release:sign", env);
-  const commitSha = await validateReleaseTagOnMain(options.repoRoot, options.tag);
-  const repo = options.repo ?? RELEASE_REPOSITORY;
-  const { stdout: ghTokenOut } = await execFileAsync("gh", ["auth", "token"]);
-  const highestSeq = await findHighestPublishedReleaseSeq({
+async function defaultPublishRelease(tag: string, repo: string): Promise<void> {
+  await execFileAsync("gh", [
+    "release",
+    "edit",
+    tag,
+    "--repo",
     repo,
-    token: ghTokenOut.trim(),
-  });
+    "--draft=false",
+  ]);
+}
+
+async function resolveGitHubToken(tokenOverride?: string): Promise<string> {
+  if (tokenOverride !== undefined) return tokenOverride;
+  const { stdout } = await execFileAsync("gh", ["auth", "token"]);
+  return stdout.trim();
+}
+
+async function downloadSignAndUploadDraft(params: {
+  readonly options: RunSignGitHubTagOptions;
+  readonly env: Readonly<Record<string, string | undefined>>;
+  readonly repo: string;
+  readonly commitSha: string;
+  readonly highestSeq: number;
+}): Promise<RunSignResult> {
+  const { options, env, repo, commitSha, highestSeq } = params;
   const workDir = await mkdtemp(join(tmpdir(), "orca-release-sign-"));
   try {
-    await execFileAsync("gh", [
-      "release",
-      "download",
-      options.tag,
-      "--repo",
-      repo,
-      "--dir",
-      workDir,
-    ]);
+    const download = options.downloadAssets ?? defaultDownloadAssets;
+    await download(options.tag, repo, workDir);
     const signed = await runReleaseSignDirectory({
       repoRoot: options.repoRoot,
       artifactsDir: workDir,
@@ -105,9 +130,6 @@ export async function runReleaseSignGitHubTag(
         : {}),
       ...(options.publicKeyPath !== undefined
         ? { publicKeyPath: options.publicKeyPath }
-        : {}),
-      ...(options.seqOverride !== undefined
-        ? { seqOverride: options.seqOverride }
         : {}),
       env,
       ...(options.promptPassphrase !== undefined
@@ -122,14 +144,52 @@ export async function runReleaseSignGitHubTag(
         `草稿清单中的标签/提交号与本地主干标签 ${options.tag}（${commitSha}）不一致，已拒绝上传。`,
       );
     }
-    await uploadAndMaybePublish({
-      repo,
-      tag: options.tag,
-      signed,
-      publish: options.publish !== false,
-    });
+    const upload = options.uploadSignature ?? defaultUploadSignature;
+    await upload(options.tag, repo, signed.signaturePath);
+    if (options.publish !== false) {
+      const publish = options.publishRelease ?? defaultPublishRelease;
+      await publish(options.tag, repo);
+    }
     return signed;
   } finally {
     await rm(workDir, { recursive: true, force: true });
   }
+}
+
+export async function runReleaseSignGitHubTag(
+  options: RunSignGitHubTagOptions,
+): Promise<RunSignResult> {
+  const env = options.env ?? process.env;
+  assertNotInAiTerminal("release:sign", env);
+  const { version, commitSha } = await validateReleaseTagOnMain(
+    options.repoRoot,
+    options.tag,
+    options.mainRef,
+  );
+  const pinnedPub = await readAndValidatePinnedPublicKey(
+    options.repoRoot,
+    options.publicKeyPath,
+  );
+  const repo = options.repo ?? RELEASE_REPOSITORY;
+  const token = await resolveGitHubToken(options.tokenOverride);
+  const releases = await listAllGitHubReleases({
+    repo,
+    token,
+    ...(options.fetchImpl !== undefined ? { fetchImpl: options.fetchImpl } : {}),
+  });
+  assertTargetDraftReleaseReady({ releases, tag: options.tag, version });
+  const highestSeq = await findHighestPublishedReleaseSeq({
+    repo,
+    token,
+    pinnedPublicKey: pinnedPub,
+    releases,
+    ...(options.fetchImpl !== undefined ? { fetchImpl: options.fetchImpl } : {}),
+  });
+  return downloadSignAndUploadDraft({
+    options,
+    env,
+    repo,
+    commitSha,
+    highestSeq,
+  });
 }

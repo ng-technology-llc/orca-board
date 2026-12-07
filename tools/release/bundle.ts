@@ -174,6 +174,7 @@ async function packAllTargets(params: {
         metadata: {
           schemaVersion: 1,
           version: params.options.version,
+          releaseSeq: params.options.releaseSeq,
           tag: params.options.tag,
           commitSha: params.options.commitSha,
           target,

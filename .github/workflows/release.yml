@@ -61,6 +61,7 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           EVENT_NAME: ${{ github.event_name }}
+          GITHUB_REF_FULL: ${{ github.ref }}
           REF_NAME: ${{ github.ref_name }}
           INPUT_DRY_RUN: ${{ inputs.dry_run }}
           INPUT_TAG: ${{ inputs.tag }}
@@ -80,6 +81,10 @@ jobs:
                 args+=(--no-verify-main)
               fi
             else
+              if [ "$GITHUB_REF_FULL" != "refs/heads/main" ]; then
+                echo "非演练 workflow_dispatch 必须在 refs/heads/main 上触发（当前为 ${GITHUB_REF_FULL}）。" >&2
+                exit 1
+              fi
               if [ -z "$INPUT_TAG" ]; then
                 echo "非演练模式必须指定主干上已存在的 tag（如 v0.1.0）。" >&2
                 exit 1
@@ -135,7 +140,7 @@ jobs:
     needs:
       - preflight
       - package
-    if: needs.preflight.outputs.dry_run != 'true'
+    if: needs.preflight.outputs.dry_run != 'true' && (github.event_name == 'push' || github.ref == 'refs/heads/main')
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:

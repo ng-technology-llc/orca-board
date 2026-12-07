@@ -88,6 +88,7 @@ it("refuses verification and key loading when the pinned public key file is miss
   const verified = await verifySignedReleaseManifest({
     manifestBytes: signed.manifestText,
     signatureBytes: signed.sigText,
+    currentReleaseSeq: 0,
     readFileText: () => Promise.resolve(null),
   });
   expect(verified).toMatchObject({
@@ -145,6 +146,17 @@ it("verifies a valid Ed25519 signed manifest and enforces monotonic sequence che
     installedSeq: 5,
     candidateSeq: 3,
   });
+
+  const invalidSeq = await verifySignedReleaseManifest({
+    manifestBytes: signed.manifestText,
+    signatureBytes: signed.sigText,
+    publicKeyPem: kp.publicKeyPem,
+    currentReleaseSeq: Number.NaN,
+  });
+  expect(invalidSeq).toMatchObject({
+    ok: false,
+    code: "SEQUENCE_REQUIRED",
+  });
 });
 
 it("rejects tampered manifests, tampered signatures, wrong keys, and non-canonical formatting", async () => {
@@ -157,6 +169,7 @@ it("rejects tampered manifests, tampered signatures, wrong keys, and non-canonic
     await verifySignedReleaseManifest({
       manifestBytes: signed.manifestText,
       signatureBytes: signed.sigText,
+      currentReleaseSeq: 0,
       publicKeyPem: otherKp.publicKeyPem,
     }),
   ).toMatchObject({ ok: false, code: "KEY_FINGERPRINT_MISMATCH" });
@@ -165,6 +178,7 @@ it("rejects tampered manifests, tampered signatures, wrong keys, and non-canonic
     await verifySignedReleaseManifest({
       manifestBytes: serializeReleaseManifest({ ...manifest, releaseSeq: 99 }),
       signatureBytes: signed.sigText,
+      currentReleaseSeq: 0,
       publicKeyPem: kp.publicKeyPem,
     }),
   ).toMatchObject({ ok: false, code: "MANIFEST_HASH_MISMATCH" });
@@ -179,6 +193,7 @@ it("rejects tampered manifests, tampered signatures, wrong keys, and non-canonic
     await verifySignedReleaseManifest({
       manifestBytes: signed.manifestText,
       signatureBytes: forgedSigText,
+      currentReleaseSeq: 0,
       publicKeyPem: kp.publicKeyPem,
     }),
   ).toMatchObject({ ok: false, code: "SIGNATURE_VERIFICATION_FAILED" });
@@ -187,6 +202,7 @@ it("rejects tampered manifests, tampered signatures, wrong keys, and non-canonic
     await verifySignedReleaseManifest({
       manifestBytes: JSON.stringify(manifest),
       signatureBytes: signed.sigText,
+      currentReleaseSeq: 0,
       publicKeyPem: kp.publicKeyPem,
     }),
   ).toMatchObject({ ok: false, code: "MANIFEST_NON_CANONICAL" });

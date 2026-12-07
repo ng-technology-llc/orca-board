@@ -7,6 +7,7 @@ import { promisify } from "node:util";
 import {
   RELEASE_CHECKSUMS_FILENAME,
   RELEASE_MANIFEST_FILENAME,
+  RELEASE_METADATA_FILENAME,
   RELEASE_TARGETS,
   buildReleaseSigningPayload,
   formatReleaseArchiveFilename,
@@ -41,12 +42,31 @@ async function createFakeReleaseArtifactsDir(
   dir: string,
   version: string,
   releaseSeq: number,
+  embeddedSeqOverride?: number,
 ): Promise<ReleaseManifest> {
   const artifacts = [];
+  const stagingRoot = await makeTempDir("orca-fake-tar-");
   for (const target of RELEASE_TARGETS) {
     const filename = formatReleaseArchiveFilename(version, target);
-    const bytes = Buffer.from(`archive-${version}-${target}`, "utf8");
-    await writeFile(join(dir, filename), bytes);
+    const targetDir = join(stagingRoot, target);
+    await mkdir(targetDir, { recursive: true });
+    await writeFile(
+      join(targetDir, RELEASE_METADATA_FILENAME),
+      JSON.stringify({
+        schemaVersion: 1,
+        version,
+        releaseSeq: embeddedSeqOverride ?? releaseSeq,
+        tag: `v${version}`,
+        commitSha: "c".repeat(40),
+        target,
+        nodeVersion: "26.13.1",
+        builtAt: "2026-12-07T09:00:00.000Z",
+      }),
+      "utf8",
+    );
+    const archivePath = join(dir, filename);
+    await execFileAsync("tar", ["-czf", archivePath, "-C", targetDir, "."]);
+    const bytes = await readFile(archivePath);
     artifacts.push({
       target,
       filename,
@@ -163,6 +183,12 @@ it("rejects weak key permissions, sequence rollback, and tampered archives when 
   await expect(
     runReleaseSignDirectory({ ...base, minPreviousSeq: 2 }),
   ).rejects.toThrow("严格大于");
+
+  const mismatchDir = await makeTempDir("orca-sign-mismatch-");
+  await createFakeReleaseArtifactsDir(mismatchDir, "0.1.0", 2, 99);
+  await expect(
+    runReleaseSignDirectory({ ...base, artifactsDir: mismatchDir }),
+  ).rejects.toThrow("release-metadata.json");
 
   await writeFile(
     join(artifactsDir, formatReleaseArchiveFilename("0.1.0", "linux-x64")),

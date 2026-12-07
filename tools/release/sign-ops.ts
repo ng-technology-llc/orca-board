@@ -1,15 +1,20 @@
-import { chmod, mkdir, readFile, stat, writeFile } from "node:fs/promises";
+import { execFile } from "node:child_process";
+import { chmod, lstat, mkdir, readFile, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
+import { promisify } from "node:util";
 import {
+  InstalledReleaseMetadataSchema,
   RELEASE_CHECKSUMS_FILENAME,
   RELEASE_MANIFEST_FILENAME,
+  RELEASE_METADATA_FILENAME,
   RELEASE_PUBLIC_KEY_REPO_PATH,
   RELEASE_SIGNATURE_FILENAME,
   ReleaseManifestSchema,
   formatReleaseChecksums,
   parseJson,
   serializeReleaseManifest,
+  type ReleaseArtifactEntry,
   type ReleaseManifest,
   type ReleaseSignatureFile,
 } from "@orca-board/contract";
@@ -26,6 +31,8 @@ import {
 } from "./crypto-helpers.ts";
 import { promptHiddenPassphrase, type PassphrasePromptFn } from "./tty-prompt.ts";
 
+const execFileAsync = promisify(execFile);
+
 function resolveDefaultPrivateKeyPath(
   env: Readonly<Record<string, string | undefined>> = process.env,
   home: string = homedir(),
@@ -38,13 +45,12 @@ function resolveDefaultPrivateKeyPath(
   return join(base, "orca-board", "release-keys", "release-signing.key.pem");
 }
 
-async function fileExists(filePath: string): Promise<boolean> {
+async function pathLstatOrNull(filePath: string) {
   try {
-    await stat(filePath);
-    return true;
+    return await lstat(filePath);
   } catch (err: unknown) {
     if (err instanceof Error && "code" in err && err.code === "ENOENT") {
-      return false;
+      return null;
     }
     throw err;
   }
@@ -77,7 +83,11 @@ export async function runReleaseKeygen(
     options.publicKeyPath ?? join(options.repoRoot, RELEASE_PUBLIC_KEY_REPO_PATH),
   );
   await assertPrivateKeyOutsideRepo(privateKeyPath, options.repoRoot);
-  if (options.force !== true && (await fileExists(privateKeyPath))) {
+  const existing = await pathLstatOrNull(privateKeyPath);
+  if (existing !== null && existing.isSymbolicLink()) {
+    throw new Error(`发版私钥路径不得是符号链接：${privateKeyPath}`);
+  }
+  if (options.force !== true && existing !== null) {
     throw new Error(
       `发版私钥文件已存在：${privateKeyPath}。为防止覆盖现有钥匙导致已经装了的人无法验签，默认拒绝覆盖；确需轮换新钥匙请显式传 --force 并先备份旧钥匙。`,
     );
@@ -107,33 +117,76 @@ export async function runReleaseKeygen(
   };
 }
 
+async function readMetadataFromArchive(archivePath: string): Promise<string> {
+  for (const entryName of [
+    `./${RELEASE_METADATA_FILENAME}`,
+    RELEASE_METADATA_FILENAME,
+  ]) {
+    try {
+      const { stdout } = await execFileAsync(
+        "tar",
+        ["-xOzf", archivePath, entryName],
+        { maxBuffer: 1024 * 1024 },
+      );
+      if (stdout.trim().length > 0) {
+        return stdout;
+      }
+    } catch (err: unknown) {
+      if (!(err instanceof Error)) throw err;
+    }
+  }
+  throw new Error(
+    `压缩包 ${archivePath} 中缺少合法的 ${RELEASE_METADATA_FILENAME}，已拒绝盖章。`,
+  );
+}
+
+async function verifySingleArchiveEntry(
+  artifactsDir: string,
+  manifest: ReleaseManifest,
+  artifact: ReleaseArtifactEntry,
+): Promise<void> {
+  const archivePath = join(artifactsDir, artifact.filename);
+  const actual = await computeFileSha256AndSize(archivePath);
+  if (actual.sizeBytes !== artifact.sizeBytes) {
+    throw new Error(
+      `${artifact.filename} 大小不一致（清单=${String(artifact.sizeBytes)} 实际=${String(actual.sizeBytes)}）。`,
+    );
+  }
+  if (actual.sha256 !== artifact.sha256) {
+    throw new Error(
+      `${artifact.filename} SHA-256 不一致（清单=${artifact.sha256} 实际=${actual.sha256}）。`,
+    );
+  }
+  const rawMeta = await readMetadataFromArchive(archivePath);
+  const meta = parseJson(rawMeta, InstalledReleaseMetadataSchema);
+  if (
+    meta.version !== manifest.version ||
+    meta.releaseSeq !== manifest.releaseSeq ||
+    meta.tag !== manifest.tag ||
+    meta.commitSha !== manifest.commitSha ||
+    meta.target !== artifact.target ||
+    meta.nodeVersion !== manifest.nodeVersion
+  ) {
+    throw new Error(
+      `${artifact.filename} 内嵌 ${RELEASE_METADATA_FILENAME} 与清单不一致（含 releaseSeq/version/tag/commitSha/target/nodeVersion），已拒绝盖章。`,
+    );
+  }
+}
+
 async function verifyLocalArchivesAgainstManifest(
   artifactsDir: string,
   manifest: ReleaseManifest,
 ): Promise<void> {
   const checksumsPath = join(artifactsDir, RELEASE_CHECKSUMS_FILENAME);
-  if (await fileExists(checksumsPath)) {
-    const rawChecksums = await readFile(checksumsPath, "utf8");
-    const expectedChecksums = formatReleaseChecksums(manifest);
-    if (rawChecksums !== expectedChecksums) {
-      throw new Error(
-        `${RELEASE_CHECKSUMS_FILENAME} 与 ${RELEASE_MANIFEST_FILENAME} 不一致，已拒绝盖章。`,
-      );
-    }
+  const rawChecksums = await readFile(checksumsPath, "utf8");
+  const expectedChecksums = formatReleaseChecksums(manifest);
+  if (rawChecksums !== expectedChecksums) {
+    throw new Error(
+      `${RELEASE_CHECKSUMS_FILENAME} 与 ${RELEASE_MANIFEST_FILENAME} 不一致，已拒绝盖章。`,
+    );
   }
   for (const artifact of manifest.artifacts) {
-    const archivePath = join(artifactsDir, artifact.filename);
-    const actual = await computeFileSha256AndSize(archivePath);
-    if (actual.sizeBytes !== artifact.sizeBytes) {
-      throw new Error(
-        `${artifact.filename} 大小不一致（清单=${String(artifact.sizeBytes)} 实际=${String(actual.sizeBytes)}）。`,
-      );
-    }
-    if (actual.sha256 !== artifact.sha256) {
-      throw new Error(
-        `${artifact.filename} SHA-256 不一致（清单=${artifact.sha256} 实际=${actual.sha256}）。`,
-      );
-    }
+    await verifySingleArchiveEntry(artifactsDir, manifest, artifact);
   }
 }
 
@@ -142,7 +195,6 @@ export interface RunSignDirOptions {
   readonly artifactsDir: string;
   readonly privateKeyPath?: string;
   readonly publicKeyPath?: string;
-  readonly seqOverride?: number;
   readonly minPreviousSeq?: number;
   readonly signedAt?: string;
   readonly env?: Readonly<Record<string, string | undefined>>;
@@ -175,30 +227,29 @@ export async function runReleaseSignDirectory(
   assertEncryptedPrivateKeyPem(encryptedPrivateKeyPem);
 
   const manifestPath = join(options.artifactsDir, RELEASE_MANIFEST_FILENAME);
-  const rawManifest = parseJson(
-    await readFile(manifestPath, "utf8"),
-    ReleaseManifestSchema,
-  );
-  const effectiveSeq = options.seqOverride ?? rawManifest.releaseSeq;
-  if (
-    options.minPreviousSeq !== undefined &&
-    effectiveSeq <= options.minPreviousSeq
-  ) {
+  const rawManifestText = await readFile(manifestPath, "utf8");
+  const manifest = parseJson(rawManifestText, ReleaseManifestSchema);
+  if (rawManifestText !== serializeReleaseManifest(manifest)) {
     throw new Error(
-      `发版序号 ${String(effectiveSeq)} 必须严格大于已发布的最高序号 ${String(options.minPreviousSeq)}。`,
+      `${RELEASE_MANIFEST_FILENAME} 不是规范序列化格式，已拒绝盖章。`,
     );
   }
-  const manifest: ReleaseManifest = { ...rawManifest, releaseSeq: effectiveSeq };
+  if (
+    options.minPreviousSeq !== undefined &&
+    manifest.releaseSeq <= options.minPreviousSeq
+  ) {
+    throw new Error(
+      `发版序号 ${String(manifest.releaseSeq)} 必须严格大于已发布的最高序号 ${String(options.minPreviousSeq)}。`,
+    );
+  }
   await verifyLocalArchivesAgainstManifest(options.artifactsDir, manifest);
-  const canonicalManifestText = serializeReleaseManifest(manifest);
-  await writeFile(manifestPath, canonicalManifestText, "utf8");
 
   const prompt = options.promptPassphrase ?? promptHiddenPassphrase;
   const passphrase = await prompt(
     `请输入发版私钥密码以对 ${manifest.tag}（序号 ${String(manifest.releaseSeq)}）盖章（不回显）：`,
   );
   const signed = signCanonicalManifestWithEncryptedKey({
-    manifestText: canonicalManifestText,
+    manifestText: rawManifestText,
     encryptedPrivateKeyPem,
     passphrase,
     expectedPublicKeyPem: pinnedPub.pem,

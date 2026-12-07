@@ -1,14 +1,27 @@
-import { createReadStream } from "node:fs";
-import type { ReadStream } from "node:tty";
+import { closeSync, openSync } from "node:fs";
+import { ReadStream as TtyReadStream, isatty } from "node:tty";
 
 export type PassphrasePromptFn = (promptLabel: string) => Promise<string>;
 
+interface RawTtyInput {
+  readonly isTTY?: boolean;
+  readonly isRaw?: boolean;
+  setRawMode(mode: boolean): unknown;
+  resume(): unknown;
+  pause(): unknown;
+  setEncoding(encoding: BufferEncoding): unknown;
+  on(event: "data", listener: (chunk: string) => void): unknown;
+  once(event: "error", listener: (err: Error) => void): unknown;
+  off(event: "data", listener: (chunk: string) => void): unknown;
+  off(event: "error", listener: (err: Error) => void): unknown;
+}
+
 function readHiddenLineFromTty(
-  input: NodeJS.ReadStream,
+  input: RawTtyInput,
   promptLabel: string,
 ): Promise<string> {
   return new Promise((resolvePromise, rejectPromise) => {
-    const wasRaw = input.isRaw;
+    const wasRaw = input.isRaw === true;
     process.stderr.write(promptLabel);
     input.setRawMode(true);
     input.resume();
@@ -51,7 +64,7 @@ function readHiddenLineFromTty(
   });
 }
 
-function isTtyReadStream(stream: unknown): stream is ReadStream {
+function isTtyReadStream(stream: unknown): stream is RawTtyInput {
   return (
     typeof stream === "object" &&
     stream !== null &&
@@ -62,21 +75,34 @@ function isTtyReadStream(stream: unknown): stream is ReadStream {
   );
 }
 
+function openControllingTtyFd(): number {
+  try {
+    return openSync("/dev/tty", "r");
+  } catch (err: unknown) {
+    throw new Error(
+      "无法打开交互式控制终端（/dev/tty）读取密码；请在交办人自己的交互式终端中运行，禁止通过命令行参数传递密码。",
+      { cause: err },
+    );
+  }
+}
+
 export async function promptHiddenPassphrase(
   promptLabel: string,
 ): Promise<string> {
   if (isTtyReadStream(process.stdin)) {
     return readHiddenLineFromTty(process.stdin, promptLabel);
   }
-  const devTty = createReadStream("/dev/tty");
+  const fd = openControllingTtyFd();
+  if (!isatty(fd)) {
+    closeSync(fd);
+    throw new Error(
+      "打开的 /dev/tty 不是交互式终端；请在交办人自己的交互式终端中运行。",
+    );
+  }
+  const ttyStream = new TtyReadStream(fd);
   try {
-    if (!isTtyReadStream(devTty)) {
-      throw new Error(
-        "无法打开交互式终端读取密码；请在交办人自己的交互式终端中运行，禁止通过命令行参数传递密码。",
-      );
-    }
-    return await readHiddenLineFromTty(devTty, promptLabel);
+    return await readHiddenLineFromTty(ttyStream, promptLabel);
   } finally {
-    devTty.destroy();
+    ttyStream.destroy();
   }
 }
