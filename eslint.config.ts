@@ -8,6 +8,10 @@ import tseslint from "typescript-eslint";
 import { orcaPlugin } from "./tools/eslint-rules/index.ts";
 
 const reactRecommended = eslintReact.configs["recommended-type-checked"];
+const RESTRICTED_NETWORK_GLOBALS = ["fetch", "WebSocket"] as const;
+const GLOBAL_NETWORK_CONTAINERS = ["globalThis", "global", "window", "self"] as const;
+const RESTRICTED_NETWORK_GLOBAL_MESSAGE =
+  "能力边界违规（ADR 0018 / 0022）：禁止直接调用全局 fetch / WebSocket 发外网请求，请走受控前台适配层。";
 
 export default defineConfig(
   {
@@ -132,6 +136,36 @@ export default defineConfig(
     ],
     rules: {
       "orca/no-hub-state-sql-bypass": "error",
+    },
+  },
+  {
+    files: ["apps/server/src/**/*.ts", "packages/**/*.ts"],
+    ignores: [
+      "**/*.test.ts",
+      "**/*-test-fixture.ts",
+      "**/*.integration-helper.ts",
+      "**/*.e2e-helper.ts",
+      "apps/server/src/adapters/claude-permission-hook.ts",
+      "apps/server/src/adapters/front-gate/research-http-adapter.ts",
+    ],
+    rules: {
+      "no-restricted-globals": [
+        "error",
+        ...RESTRICTED_NETWORK_GLOBALS.map((name) => ({
+          name,
+          message: RESTRICTED_NETWORK_GLOBAL_MESSAGE,
+        })),
+      ],
+      "no-restricted-properties": [
+        "error",
+        ...GLOBAL_NETWORK_CONTAINERS.flatMap((object) =>
+          RESTRICTED_NETWORK_GLOBALS.map((property) => ({
+            object,
+            property,
+            message: RESTRICTED_NETWORK_GLOBAL_MESSAGE,
+          })),
+        ),
+      ],
     },
   },
   {

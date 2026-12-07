@@ -84,6 +84,14 @@ export const SERVER_PROBES: readonly ProbeCase[] = [
     code: 'import type { StoragePort } from "./adapters/sqlite-store.ts";\nexport function bad(s: StoragePort): unknown { return s.stateWriter; }\n',
   },
   {
+    id: "server-storage-no-front-gate",
+    relPath: "apps/server/src/__probe-storage-front-gate.ts",
+    expectCompile: "fail",
+    expectedCodes: PROPERTY_MISSING_CODES,
+    description: "公共 StoragePort 上禁止暴露 frontGate 写库能力",
+    code: 'import type { StoragePort } from "./adapters/sqlite-store.ts";\nexport function bad(s: StoragePort): unknown { return s.frontGate; }\n',
+  },
+  {
     id: "server-sqlite-store-no-bundle-export",
     relPath: "apps/server/src/__probe-sqlite-store-export.ts",
     expectCompile: "fail",
