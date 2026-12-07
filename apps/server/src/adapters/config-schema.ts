@@ -67,6 +67,7 @@ const FrontGateSectionSchema = z.strictObject({
   git_bin: z.string().min(1).max(512),
   gh_bin: z.string().min(1).max(512),
   private_gitleaks_config: z.string().min(1).max(1024).optional(),
+  default_gitleaks_config: z.string().min(1).max(1024).optional(),
   allowed_git_author_email: z.string().min(1).max(256).optional(),
   owner_quote_prose_threshold_units: z.number().int().min(6).max(500),
   owner_quote_unstripped_threshold_units: z.number().int().min(10).max(1000),

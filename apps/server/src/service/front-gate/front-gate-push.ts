@@ -8,7 +8,6 @@ import {
 import type { PreparedBundleInspection } from "../../adapters/front-gate/outbound-types.ts";
 import type { AuthenticatedCredential } from "../auth-service.ts";
 import {
-  collectCommitTextSections,
   computeCanonicalFingerprint,
   computeGitPushFingerprint,
   normalizeSafeErrorCode,
@@ -91,22 +90,18 @@ async function collectAllPushFindings(
     ...(options.maxTotalDiffBytes !== undefined ? { maxTotalDiffBytes: options.maxTotalDiffBytes } : {}),
     ...(options.maxPushCommits !== undefined ? { maxPushCommits: options.maxPushCommits } : {}),
   });
-  const bareScan = await options.leakScanner.scanBareRepo({
-    bareRepoDir: prepared.bareRepoDir,
-    stagingRef: prepared.stagingRef,
+  const scanRes = await options.leakScanner.scanVirtualFiles({
+    files: prepared.virtualFiles,
+    ...(prepared.trustedGitleaksConfigPath !== null
+      ? { defaultConfigPath: prepared.trustedGitleaksConfigPath }
+      : {}),
   });
-  if (!bareScan.ok) {
-    return { ok: false, code: "FRONT_GATE_SCANNER_UNAVAILABLE", reason: normalizeSafeErrorCode(bareScan.reason, "scanner_unavailable") };
-  }
-  const textScan = await options.leakScanner.scanSections(
-    collectCommitTextSections(input.branch, prepared.commits),
-  );
-  if (!textScan.ok) {
-    return { ok: false, code: "FRONT_GATE_SCANNER_UNAVAILABLE", reason: normalizeSafeErrorCode(textScan.reason, "scanner_unavailable") };
+  if (!scanRes.ok) {
+    return { ok: false, code: "FRONT_GATE_SCANNER_UNAVAILABLE", reason: normalizeSafeErrorCode(scanRes.reason, "scanner_unavailable") };
   }
   return {
     ok: true,
-    findings: deduplicateFindings([...policyFindings, ...bareScan.findings, ...textScan.findings]),
+    findings: deduplicateFindings([...policyFindings, ...scanRes.findings]),
   };
 }
 

@@ -1,8 +1,8 @@
 import type { FrontGateFinding, FrontGateLeakCategory } from "@orca-board/contract";
 import { describe, expect, it } from "vitest";
 import type {
+  GitleaksLeakHit,
   GitleaksScannerPort,
-  ScanLabeledLine,
 } from "../../adapters/front-gate/outbound-types.ts";
 import {
   scanEmails,
@@ -27,21 +27,18 @@ function createFakeGitleaksPort(options?: {
   readonly failMode?: "secret" | "private_word";
 }): GitleaksScannerPort {
   return {
-    scanLabeledLines({ lines, mode }) {
-      if (options?.failMode === mode) {
-        return Promise.resolve({ kind: "unavailable", reason: `simulated_${mode}_failure` });
+    scanVirtualFiles({ files }) {
+      if (options?.failMode !== undefined) {
+        return Promise.resolve({ kind: "unavailable", reason: `simulated_${options.failMode}_failure` });
       }
-      const needle = mode === "secret" ? FAKE_SECRET_SENTINEL : FAKE_PRIVATE_WORD;
-      const hits = lines
-        .filter((line: ScanLabeledLine) => line.text.includes(needle))
-        .map((line: ScanLabeledLine) => ({ location: line.location }));
+      const hits: GitleaksLeakHit[] = [];
+      for (const vf of files) {
+        for (const line of vf.lines) {
+          if (line.text.includes(FAKE_SECRET_SENTINEL)) hits.push({ category: "secret", location: line.location });
+          if (line.text.includes(FAKE_PRIVATE_WORD)) hits.push({ category: "private_word", location: line.location });
+        }
+      }
       return Promise.resolve(hits.length > 0 ? { kind: "leaks", hits } : { kind: "clean" });
-    },
-    scanBareRepoCommits({ mode }) {
-      if (options?.failMode === mode) {
-        return Promise.resolve({ kind: "unavailable", reason: `simulated_${mode}_failure` });
-      }
-      return Promise.resolve({ kind: "clean" });
     },
   };
 }
@@ -213,7 +210,7 @@ describe("five-category leak scanner and deliberate-bypass sabotage self-tests",
         if (!res.ok) return res;
         return { ok: true, findings: res.findings.filter((f) => f.category !== droppedCategory) };
       },
-      scanBareRepo: (params) => base.scanBareRepo(params),
+      scanVirtualFiles: (params) => base.scanVirtualFiles(params),
     };
     expect(await verifyAllFiveCategoriesBlocked(sabotaged)).toEqual([droppedCategory]);
   });

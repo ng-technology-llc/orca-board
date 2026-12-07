@@ -1,7 +1,7 @@
 import type { FrontGateFinding } from "@orca-board/contract";
 import type {
   GitleaksScannerPort,
-  GitleaksTextScanOutcome,
+  OutboundVirtualFile,
   ScanLabeledLine,
 } from "../../adapters/front-gate/outbound-types.ts";
 import {
@@ -30,51 +30,64 @@ export type LeakScanResult =
 
 export interface FiveCategoryLeakScanner {
   scanSections(sections: readonly LeakScanSection[]): Promise<LeakScanResult>;
-  scanBareRepo(params: {
-    readonly bareRepoDir: string;
-    readonly stagingRef: string;
+  scanVirtualFiles(params: {
+    readonly files: readonly OutboundVirtualFile[];
+    readonly defaultConfigPath?: string;
   }): Promise<LeakScanResult>;
 }
 
-function expandSectionsToLines(
+function sectionsToVirtualFiles(
   sections: readonly LeakScanSection[],
-): readonly ScanLabeledLine[] {
-  const lines: ScanLabeledLine[] = [];
+): readonly OutboundVirtualFile[] {
+  const files: OutboundVirtualFile[] = [];
   for (const section of sections) {
+    if (section.text.length === 0) continue;
     const rawLines = section.text.split(/\r?\n/u);
-    for (let i = 0; i < rawLines.length; i += 1) {
-      const lineText = rawLines[i] ?? "";
-      if (lineText.length === 0) continue;
-      const loc =
-        rawLines.length === 1
-          ? section.location
-          : `${section.location}:${String(i + 1)}`;
-      lines.push({ location: loc, text: lineText });
-    }
+    const lines: ScanLabeledLine[] = rawLines.map((lineText, idx) => ({
+      location: rawLines.length === 1 ? section.location : `${section.location}:${String(idx + 1)}`,
+      text: lineText,
+    }));
+    files.push({
+      locationPrefix: section.location,
+      safeLocationPrefix: section.location,
+      lines,
+    });
   }
-  return lines;
+  return files;
 }
 
-function collectGitleaksFindings(
-  outcome: GitleaksTextScanOutcome,
-  category: "secret" | "private_word",
-):
-  | { readonly ok: true; readonly findings: readonly FrontGateFinding[] }
-  | { readonly ok: false; readonly reason: string } {
-  if (outcome.kind === "unavailable") {
-    return { ok: false, reason: outcome.reason };
+function appendVirtualFileNonSecretInputs(
+  vf: OutboundVirtualFile,
+  quoteSections: LeakScanSection[],
+  scanLines: ScanLabeledLine[],
+): void {
+  if (vf.relPath !== undefined && vf.relPath.length > 0) {
+    const pathLoc = `${vf.safeLocationPrefix ?? vf.locationPrefix} (path)`;
+    quoteSections.push({ location: pathLoc, text: vf.relPath });
+    scanLines.push({ location: pathLoc, text: vf.relPath, isPath: true });
   }
-  if (outcome.kind === "clean") {
-    return { ok: true, findings: [] };
+  if (vf.lines.length === 0) return;
+  for (const line of vf.lines) {
+    if (line.text.length > 0) scanLines.push(line);
   }
-  return {
-    ok: true,
-    findings: outcome.hits.map((hit) => ({
-      category,
-      location: hit.location,
-      allowable: category !== "secret",
-    })),
-  };
+  const joined = vf.lines.map((l) => l.text).join("\n");
+  if (joined.trim().length > 0) {
+    quoteSections.push({ location: vf.locationPrefix, text: joined });
+  }
+}
+
+function collectNonSecretInputsFromVirtualFiles(
+  files: readonly OutboundVirtualFile[],
+): {
+  readonly quoteSections: readonly LeakScanSection[];
+  readonly scanLines: readonly ScanLabeledLine[];
+} {
+  const quoteSections: LeakScanSection[] = [];
+  const scanLines: ScanLabeledLine[] = [];
+  for (const vf of files) {
+    appendVirtualFileNonSecretInputs(vf, quoteSections, scanLines);
+  }
+  return { quoteSections, scanLines };
 }
 
 export function deduplicateFindings(
@@ -92,37 +105,41 @@ export function deduplicateFindings(
   return out;
 }
 
-async function scanTextSections(
+async function runFiveCategoryVirtualFileScan(
   options: FiveCategoryLeakScannerOptions,
-  sections: readonly LeakScanSection[],
+  files: readonly OutboundVirtualFile[],
+  defaultConfigPath: string | undefined,
 ): Promise<LeakScanResult> {
-  const lines = expandSectionsToLines(sections);
-  const [secretOutcome, privateOutcome] = await Promise.all([
-    options.gitleaksScanner.scanLabeledLines({ lines, mode: "secret" }),
-    options.gitleaksScanner.scanLabeledLines({ lines, mode: "private_word" }),
-  ]);
+  const glOutcome = await options.gitleaksScanner.scanVirtualFiles({
+    files,
+    ...(defaultConfigPath !== undefined ? { defaultConfigPath } : {}),
+  });
+  if (glOutcome.kind === "unavailable") {
+    return { ok: false, reason: glOutcome.reason };
+  }
 
-  const secretRes = collectGitleaksFindings(secretOutcome, "secret");
-  if (!secretRes.ok) return secretRes;
-  const privateRes = collectGitleaksFindings(privateOutcome, "private_word");
-  if (!privateRes.ok) return privateRes;
+  const findings: FrontGateFinding[] =
+    glOutcome.kind === "leaks"
+      ? glOutcome.hits.map((hit) => ({
+          category: hit.category,
+          location: hit.location,
+          allowable: hit.category !== "secret",
+        }))
+      : [];
 
-  const findings: FrontGateFinding[] = [
-    ...secretRes.findings,
-    ...privateRes.findings,
-  ];
-  for (const section of sections) {
+  const { quoteSections, scanLines } = collectNonSecretInputsFromVirtualFiles(files);
+  for (const section of quoteSections) {
     if (section.text.trim().length === 0) continue;
     if (options.ownerQuoteMatcher.inspect(section.text).matched) {
       findings.push({ category: "owner_quote", location: section.location, allowable: true });
     }
   }
   findings.push(
-    ...scanHomePathsAndHostnames(lines, {
+    ...scanHomePathsAndHostnames(scanLines, {
       homeDir: options.homeDir,
       hostnames: options.hostnames,
     }),
-    ...scanEmails(lines, {
+    ...scanEmails(scanLines, {
       ownerEmails: options.ownerEmails,
       ...(options.allowedEmails !== undefined ? { allowedEmails: options.allowedEmails } : {}),
     }),
@@ -135,30 +152,10 @@ export function createFiveCategoryLeakScanner(
 ): FiveCategoryLeakScanner {
   return {
     scanSections(sections: readonly LeakScanSection[]): Promise<LeakScanResult> {
-      return scanTextSections(options, sections);
+      return runFiveCategoryVirtualFileScan(options, sectionsToVirtualFiles(sections), undefined);
     },
-
-    async scanBareRepo(params): Promise<LeakScanResult> {
-      const [secretOutcome, privateOutcome] = await Promise.all([
-        options.gitleaksScanner.scanBareRepoCommits({
-          bareRepoDir: params.bareRepoDir,
-          stagingRef: params.stagingRef,
-          mode: "secret",
-        }),
-        options.gitleaksScanner.scanBareRepoCommits({
-          bareRepoDir: params.bareRepoDir,
-          stagingRef: params.stagingRef,
-          mode: "private_word",
-        }),
-      ]);
-      const secretRes = collectGitleaksFindings(secretOutcome, "secret");
-      if (!secretRes.ok) return secretRes;
-      const privateRes = collectGitleaksFindings(privateOutcome, "private_word");
-      if (!privateRes.ok) return privateRes;
-      return {
-        ok: true,
-        findings: deduplicateFindings([...secretRes.findings, ...privateRes.findings]),
-      };
+    scanVirtualFiles(params): Promise<LeakScanResult> {
+      return runFiveCategoryVirtualFileScan(options, params.files, params.defaultConfigPath);
     },
   };
 }

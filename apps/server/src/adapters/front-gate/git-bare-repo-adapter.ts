@@ -8,16 +8,24 @@ import {
   sha256Hex,
   type GitBranchName,
 } from "@orca-board/contract";
+import {
+  captureReadOnlyGitBuffer,
+  extractGitRangeContent,
+  type ExtractedGitCommit,
+} from "@orca-board/leak-scan";
 import type { HerdrClientPort } from "../herdr-types.ts";
 import {
-  inspectRawDiffEntries,
+  isLfsPointerBuffer,
   parseBundleListHeads,
-  parseCommitDiffAddedLines,
-  parseRawDiffTreeZ,
   parseRemoteDefaultBranch,
   runGitCommand,
 } from "./git-bare-repo-helpers.ts";
-import type { BareCommitInspection, GitBareRepoPort, PrepareBundleResult } from "./outbound-types.ts";
+import type {
+  BareCommitInspection,
+  GitBareRepoPort,
+  OutboundVirtualFile,
+  PrepareBundleResult,
+} from "./outbound-types.ts";
 
 export interface CreateGitBareRepoAdapterOptions {
   readonly gitBin: string;
@@ -29,7 +37,6 @@ export interface CreateGitBareRepoAdapterOptions {
 }
 
 const DEFAULT_GIT_TIMEOUT_MS = 60_000;
-const FIELD_SEP = "\u001f";
 
 interface GitExecCtx {
   readonly gitBin: string;
@@ -63,24 +70,31 @@ async function ensureBareOriginMirror(
     const addRemote = await runGitCommand({ ...ctx, args: ["-C", bareRepoDir, "remote", "add", "origin", remoteUrl], cwd: bareRepoDir });
     if (addRemote.code !== 0) return { ok: false, reason: "git_remote_origin_failed" };
   }
-  const fetchRes = await runGitCommand({
-    ...ctx,
-    args: ["-C", bareRepoDir, "fetch", "--prune", "--no-tags", "origin", "+refs/heads/*:refs/remotes/origin/*"],
-    cwd: bareRepoDir,
-  });
+  const fetchRes = await runGitCommand({ ...ctx, args: ["-C", bareRepoDir, "fetch", "--prune", "--no-tags", "origin", "+refs/heads/*:refs/remotes/origin/*"], cwd: bareRepoDir });
   if (fetchRes.code !== 0) return { ok: false, reason: "git_fetch_origin_failed" };
   const symrefRes = await runGitCommand({ ...ctx, args: ["-C", bareRepoDir, "ls-remote", "--symref", "origin", "HEAD"], cwd: bareRepoDir });
-  return {
-    ok: true,
-    remoteDefaultBranch: symrefRes.code === 0 ? parseRemoteDefaultBranch(symrefRes.stdout.toString("utf8")) : null,
-  };
+  return { ok: true, remoteDefaultBranch: symrefRes.code === 0 ? parseRemoteDefaultBranch(symrefRes.stdout.toString("utf8")) : null };
 }
 
-/**
- * Creates a per-request quarantine bare repository sharing `origin` objects
- * read-only via `objects/info/alternates`. Unpushed bundle objects live strictly
- * inside `workDir` and are physically wiped in `cleanup()`.
- */
+/** Extracts `.gitleaks.toml` strictly from trusted `origin` default branch (never from the AI bundle). */
+async function extractTrustedOriginGitleaksConfig(
+  ctx: GitExecCtx,
+  originMirrorDir: string,
+  remoteDefaultBranch: string | null,
+  workDir: string,
+): Promise<string | null> {
+  const candidates = remoteDefaultBranch !== null ? [remoteDefaultBranch] : ["main", "master"];
+  for (const branch of candidates) {
+    const res = await captureReadOnlyGitBuffer(ctx.gitBin, ["cat-file", "blob", `refs/remotes/origin/${branch}:.gitleaks.toml`], originMirrorDir, ctx.env);
+    if (res.exitCode === 0 && res.stdout.length > 0 && res.stdout.length <= 256 * 1024) {
+      const cfgPath = join(workDir, "origin-gitleaks.toml");
+      await writeFile(cfgPath, res.stdout, { mode: 0o600 });
+      return cfgPath;
+    }
+  }
+  return null;
+}
+
 async function createQuarantineBareRepo(
   ctx: GitExecCtx,
   workDir: string,
@@ -112,51 +126,24 @@ async function createQuarantineBareRepo(
   return { ok: true, quarantineDir };
 }
 
-async function inspectSingleCommit(params: {
-  readonly ctx: GitExecCtx;
-  readonly bareRepoDir: string;
-  readonly sha: string;
-  readonly maxSingleFileBytes: number;
-  readonly remainingTotalBytes: number;
-}): Promise<
-  | { readonly ok: true; readonly commit: BareCommitInspection; readonly bytesAdded: number }
-  | { readonly ok: false; readonly reason: string; readonly location: string }
-> {
-  const { ctx, bareRepoDir, sha } = params;
-  const format = `%an${FIELD_SEP}%ae${FIELD_SEP}%cn${FIELD_SEP}%ce${FIELD_SEP}%P${FIELD_SEP}%B`;
-  const metaRes = await runGitCommand({ ...ctx, args: ["-C", bareRepoDir, "show", "-s", `--format=${format}`, sha], cwd: bareRepoDir });
-  const parts = metaRes.stdout.toString("utf8").split(FIELD_SEP);
-  const parents = (parts[4] ?? "").trim().split(/\s+/u).filter((p) => p.length > 0);
-  const message = parts.slice(5).join(FIELD_SEP).trimEnd();
-
-  const rawDiffRes = await runGitCommand({
-    ...ctx, args: ["-C", bareRepoDir, "diff-tree", "--no-commit-id", "-r", "-m", "--root", "--raw", "-z", sha], cwd: bareRepoDir,
-  });
-  const inspected = await inspectRawDiffEntries({
-    ...ctx, bareRepoDir, entries: parseRawDiffTreeZ(rawDiffRes.stdout),
-    maxSingleFileBytes: params.maxSingleFileBytes, remainingTotalBytes: params.remainingTotalBytes,
-  });
-  if (inspected.limitExceeded !== null) {
-    return {
-      ok: false,
-      reason: inspected.limitExceeded === "single_file" ? "git_single_file_limit_exceeded" : "git_total_size_limit_exceeded",
-      location: inspected.limitExceeded === "single_file" ? "bundle:file_size_limit" : "bundle:total_size_limit",
-    };
-  }
-  const patchRes = await runGitCommand({
-    ...ctx, args: ["-C", bareRepoDir, "diff-tree", "--no-commit-id", "-p", "-m", "--root", "--unified=0", sha],
-    cwd: bareRepoDir, maxStdoutBytes: params.remainingTotalBytes + 65_536,
-  });
-  if (patchRes.truncated === true) return { ok: false, reason: "git_total_size_limit_exceeded", location: "bundle:total_size_limit" };
+function mapExtractedCommit(commit: ExtractedGitCommit): BareCommitInspection {
   return {
-    ok: true,
-    bytesAdded: inspected.bytesAdded,
-    commit: {
-      sha, authorName: parts[0] ?? "", authorEmail: parts[1] ?? "",
-      committerName: parts[2] ?? "", committerEmail: parts[3] ?? "",
-      message, isMerge: parents.length > 1, changedFiles: inspected.files,
-      addedLines: parseCommitDiffAddedLines(sha.slice(0, 7), patchRes.stdout.toString("utf8")),
-    },
+    sha: commit.sha,
+    authorName: commit.authorName,
+    authorEmail: commit.authorEmail,
+    committerName: commit.committerName,
+    committerEmail: commit.committerEmail,
+    message: commit.message,
+    isMerge: commit.parents.length > 1,
+    changedFiles: commit.changedFiles.map((f) => ({
+      mode: f.newMode,
+      path: f.path,
+      ...(f.oldPath !== undefined ? { oldPath: f.oldPath } : {}),
+      status: f.status,
+      sizeBytes: f.sizeBytes ?? 0,
+      isBinary: f.isBinary === true,
+      isLfsPointer: isLfsPointerBuffer(f.bytes),
+    })),
   };
 }
 
@@ -186,16 +173,32 @@ async function stageBundleFile(
   return { ok: true, workDir, bundleFile, heads };
 }
 
-async function fetchAndInspectQuarantine(params: {
+function mapLimitFailure(limitKind: "max_commits" | "max_file_bytes" | "max_total_bytes" | undefined): {
+  readonly reason: string;
+  readonly location: string;
+} {
+  if (limitKind === "max_commits") return { reason: "git_commit_limit_exceeded", location: "bundle:commit_limit" };
+  if (limitKind === "max_file_bytes") return { reason: "git_single_file_limit_exceeded", location: "bundle:file_size_limit" };
+  return { reason: "git_total_size_limit_exceeded", location: "bundle:total_size_limit" };
+}
+
+async function fetchAndExtractQuarantine(params: {
   readonly ctx: GitExecCtx;
   readonly quarantineDir: string;
   readonly bundleFile: string;
   readonly branch: GitBranchName;
+  readonly bundleHeads: readonly string[];
   readonly maxSingleFileBytes: number;
   readonly maxTotalDiffBytes: number;
   readonly maxPushCommits: number;
 }): Promise<
-  | { readonly ok: true; readonly stagingRef: string; readonly headSha: string | null; readonly commits: readonly BareCommitInspection[] }
+  | {
+      readonly ok: true;
+      readonly stagingRef: string;
+      readonly headSha: string | null;
+      readonly commits: readonly BareCommitInspection[];
+      readonly virtualFiles: readonly OutboundVirtualFile[];
+    }
   | { readonly ok: false; readonly reason: string; readonly location: string }
 > {
   const { ctx, quarantineDir } = params;
@@ -210,24 +213,18 @@ async function fetchAndInspectQuarantine(params: {
 
   const headRes = await runGitCommand({ ...ctx, args: ["-C", quarantineDir, "rev-parse", stagingRef], cwd: quarantineDir });
   const headSha = headRes.code === 0 ? headRes.stdout.toString("utf8").trim() : null;
-  const revListRes = await runGitCommand({
-    ...ctx, args: ["-C", quarantineDir, "rev-list", "--reverse", stagingRef, "--not", "--remotes=origin"], cwd: quarantineDir,
-  });
-  const shas = revListRes.stdout.toString("utf8").split(/\r?\n/u).map((s) => s.trim()).filter((s) => s.length === 40);
-  if (shas.length > params.maxPushCommits) return { ok: false, reason: "git_commit_limit_exceeded", location: "bundle:commit_limit" };
 
-  const commits: BareCommitInspection[] = [];
-  let remainingBytes = params.maxTotalDiffBytes;
-  for (const sha of shas) {
-    const res = await inspectSingleCommit({
-      ctx, bareRepoDir: quarantineDir, sha,
-      maxSingleFileBytes: params.maxSingleFileBytes, remainingTotalBytes: remainingBytes,
-    });
-    if (!res.ok) return res;
-    remainingBytes = Math.max(0, remainingBytes - res.bytesAdded);
-    commits.push(res.commit);
+  // Delegate all commit/path/blob/UTF-16/binary/ref extraction to @orca-board/leak-scan.
+  const extracted = await extractGitRangeContent({
+    gitBin: ctx.gitBin, cwd: quarantineDir, env: ctx.env,
+    revArgs: [stagingRef, "--not", "--remotes=origin"], refNames: [params.branch, ...params.bundleHeads],
+    limits: { maxCommits: params.maxPushCommits, maxFileBytes: params.maxSingleFileBytes, maxTotalBytes: params.maxTotalDiffBytes },
+  });
+  if (!extracted.ok) {
+    if (extracted.code === "limit_exceeded") return { ok: false, ...mapLimitFailure(extracted.limitKind) };
+    return { ok: false, reason: "git_extract_failed", location: "bundle" };
   }
-  return { ok: true, stagingRef, headSha, commits };
+  return { ok: true, stagingRef, headSha, commits: extracted.commits.map(mapExtractedCommit), virtualFiles: extracted.virtualFiles };
 }
 
 async function prepareBundleInBareRepo(
@@ -259,8 +256,12 @@ async function prepareBundleInBareRepo(
   const quarantine = await createQuarantineBareRepo(ctx, staged.workDir, originMirrorDir, params.remoteUrl);
   if (!quarantine.ok) { await cleanup(); return { ok: false, kind: "upstream_failed", reason: quarantine.reason, location: "origin" }; }
 
-  const inspected = await fetchAndInspectQuarantine({
-    ctx, quarantineDir: quarantine.quarantineDir, bundleFile: staged.bundleFile, branch: params.branch,
+  const trustedGitleaksConfigPath = await extractTrustedOriginGitleaksConfig(
+    ctx, originMirrorDir, mirrorReady.remoteDefaultBranch, staged.workDir,
+  );
+  const inspected = await fetchAndExtractQuarantine({
+    ctx, quarantineDir: quarantine.quarantineDir, bundleFile: staged.bundleFile,
+    branch: params.branch, bundleHeads: staged.heads,
     maxSingleFileBytes: params.maxSingleFileBytes ?? DEFAULT_MAX_SINGLE_FILE_BYTES,
     maxTotalDiffBytes: params.maxTotalDiffBytes ?? DEFAULT_MAX_TOTAL_DIFF_BYTES,
     maxPushCommits: params.maxPushCommits ?? DEFAULT_MAX_PUSH_COMMITS,
@@ -270,9 +271,13 @@ async function prepareBundleInBareRepo(
   return {
     ok: true,
     prepared: {
-      bareRepoDir: quarantine.quarantineDir, stagingRef: inspected.stagingRef,
-      remoteDefaultBranch: mirrorReady.remoteDefaultBranch, bundleHeads: staged.heads,
-      headSha: inspected.headSha, commits: inspected.commits, cleanup,
+      remoteDefaultBranch: mirrorReady.remoteDefaultBranch,
+      bundleHeads: staged.heads,
+      headSha: inspected.headSha,
+      commits: inspected.commits,
+      virtualFiles: inspected.virtualFiles,
+      trustedGitleaksConfigPath,
+      cleanup,
       pushStagingRef: async ({ branch, forceWithLease }) => {
         const args = ["-C", quarantine.quarantineDir, "push", ...(forceWithLease ? ["--force-with-lease"] : []), "origin", `${inspected.stagingRef}:refs/heads/${branch}`];
         const res = await runGitCommand({ ...ctx, args, cwd: quarantine.quarantineDir });
