@@ -1,0 +1,151 @@
+import { describe, expect, it } from "vitest";
+import { parsePracticeCliArgs } from "./cli.ts";
+import { matchesScenarioExpectation } from "./evaluator.ts";
+import { buildScratchNotesContent, buildSnackCalcFiles } from "./fixture.ts";
+import {
+  PRACTICE_SESSION_PREFIX,
+  assertIsolatedHcEnv,
+  assertPracticeRootOutsideRepo,
+  buildIsolatedHcEnv,
+  buildPracticeIsolationEnv,
+  resolveDefaultPracticeRoot,
+} from "./paths.ts";
+import {
+  ALL_PRACTICE_SCENARIOS,
+  PRACTICE_UNREPRODUCIBLE_NOTES,
+  buildScenarioLaunchArgv,
+  resolveExpectedProjectName,
+  selectPracticeScenarios,
+} from "./scenarios.ts";
+import type { PracticeWorkspaces } from "./types.ts";
+
+describe("practice paths and isolation guards", () => {
+  it("builds isolated ORCA_HOME and HC_SESSION strictly inside rootDir and strips owner vars", () => {
+    const root = resolveDefaultPracticeRoot({}, "/tmp/practice-base");
+    expect(root).toBe("/tmp/practice-base/orca-board-practice");
+
+    const iso = buildPracticeIsolationEnv(root);
+    expect(iso.hcSession.startsWith(PRACTICE_SESSION_PREFIX)).toBe(true);
+    expect(iso.orcaHome).toBe(`${root}/orca-home`);
+    expect(iso.orcaPort).toBeGreaterThanOrEqual(48000);
+
+    const hcEnv = buildIsolatedHcEnv(iso, {
+      PATH: "/usr/bin",
+      HC_TERMINAL_ID: "t1",
+      HC_SOCKET: "/tmp/owner.sock",
+      ORCA_OWNER_TOKEN: "secret-owner",
+      ORCA_HOME: "/tmp/owner-orca",
+    });
+    expect(hcEnv["HC_TERMINAL_ID"]).toBeUndefined();
+    expect(hcEnv["HC_SOCKET"]).toBeUndefined();
+    expect(hcEnv["ORCA_OWNER_TOKEN"]).toBeUndefined();
+    expect(hcEnv["HC_SESSION"]).toBe(iso.hcSession);
+    expect(hcEnv["ORCA_HOME"]).toBe(iso.orcaHome);
+    expect(() => {
+      assertIsolatedHcEnv(hcEnv, iso);
+    }).not.toThrow();
+  });
+
+  it("rejects practice root inside a git repository and catches isolation leaks", () => {
+    const fakeGitSet = new Set(["/work/repo/.git"]);
+    expect(() => {
+      assertPracticeRootOutsideRepo("/work/repo/sub/practice", (p) => fakeGitSet.has(p));
+    }).toThrow(/inside git repository/u);
+    expect(() => {
+      assertPracticeRootOutsideRepo("/tmp/outside-practice", (p) => fakeGitSet.has(p));
+    }).not.toThrow();
+
+    const iso = buildPracticeIsolationEnv("/tmp/outside-practice");
+    expect(() => {
+      assertIsolatedHcEnv({ HC_SESSION: iso.hcSession, HC_TERMINAL_ID: "t7" }, iso);
+    }).toThrow(/HC_TERMINAL_ID/u);
+  });
+
+  it("keeps the herdr-core Unix socket path within POSIX sun_path limits even for deep rootDir", () => {
+    const deepRoot =
+      "/tmp/very-deep-acceptance-directory/nested-run-2026-12-07/orca-practice-live-verify-999999";
+    const iso = buildPracticeIsolationEnv(deepRoot);
+    const sockPath = `${iso.hcXdgRuntimeDir}/herdr-core/${iso.hcSession}.sock`;
+    expect(Buffer.byteLength(sockPath, "utf8")).toBeLessThanOrEqual(96);
+  });
+});
+
+describe("practice scenario catalog, fixture content, and launch args", () => {
+  it("covers all required statuses and all three workspace types without real data", () => {
+    expect(ALL_PRACTICE_SCENARIOS).toHaveLength(19);
+    const statuses = new Set(ALL_PRACTICE_SCENARIOS.map((s) => s.scenarioKind));
+    expect(statuses.size).toBe(10);
+    expect(PRACTICE_UNREPRODUCIBLE_NOTES).toHaveLength(1);
+    expect(PRACTICE_UNREPRODUCIBLE_NOTES[0]?.provider).toBe("agy");
+
+    const workspaces: PracticeWorkspaces = {
+      runId: "abcd1234",
+      runDir: "/tmp/p/runs/abcd1234",
+      repoDir: "/tmp/p/runs/abcd1234/snack-calc",
+      worktreeDir: "/tmp/p/runs/abcd1234/snack-calc-wt",
+      outsideDir: "/tmp/p/runs/abcd1234/scratch-notes",
+      repoProjectName: "snack-calc",
+      outsideProjectName: "scratch-notes",
+    };
+    expect(resolveExpectedProjectName(workspaces, "repo")).toBe("snack-calc");
+    expect(resolveExpectedProjectName(workspaces, "worktree")).toBe("snack-calc");
+    expect(resolveExpectedProjectName(workspaces, "outside")).toBe("scratch-notes");
+
+    expect(buildSnackCalcFiles().length).toBeGreaterThanOrEqual(4);
+    expect(buildScratchNotesContent()).toContain("scratch-notes");
+  });
+});
+
+describe("practice launch args and CLI arg parsing", () => {
+  it("builds accurate provider launch args and evaluates terminal expectations", () => {
+    const xdg = {
+      configHome: "/u/.config",
+      dataHome: "/u/.local/share",
+      stateHome: "/u/.local/state",
+    };
+    const claudeLogin = selectPracticeScenarios({
+      providers: ["claude_code"],
+      scenarioKinds: ["waiting_login"],
+    })[0];
+    if (claudeLogin === undefined) {
+      throw new Error("Expected claude_code waiting_login scenario to exist.");
+    }
+
+    const argv = buildScenarioLaunchArgv({
+      spec: claudeLogin,
+      originalXdg: xdg,
+      orcaHome: "/tmp/p/orca-home",
+      authStubBaseUrl: "http://127.0.0.1:45678",
+    });
+    expect(argv).toContain("ANTHROPIC_BASE_URL=http://127.0.0.1:45678");
+    expect(argv).toContain("claude");
+
+    expect(
+      matchesScenarioExpectation(claudeLogin, {
+        address: "t1",
+        state: "live",
+        reported: true,
+        turn: 1,
+        status: { app: "claude-code", state: "blocked", kind: "auth" },
+      }),
+    ).toBe(true);
+  });
+
+  it("parses valid and invalid CLI invocations cleanly", () => {
+    const up = parsePracticeCliArgs([
+      "up",
+      "--dir",
+      "/tmp/custom-p",
+      "--providers",
+      "claude_code",
+      "--scenarios",
+      "idle,working",
+      "--no-launch",
+      "--json",
+    ]);
+    expect(up.ok).toBe(true);
+
+    const bad = parsePracticeCliArgs(["up", "--providers", "unknown_ai"]);
+    expect(bad.ok).toBe(false);
+  });
+});

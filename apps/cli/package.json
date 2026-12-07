@@ -4,7 +4,8 @@
   "private": true,
   "type": "module",
   "bin": {
-    "orca": "./src/bin.ts"
+    "orca": "./src/bin.ts",
+    "orca-practice": "./src/practice-bin.ts"
   },
   "exports": {
     ".": "./src/index.ts"
