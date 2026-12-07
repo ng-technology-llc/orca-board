@@ -7,6 +7,7 @@ import {
 import { ORPCError } from "@orpc/client";
 import { expect, it } from "vitest";
 import { classifyApiError, createBoardApiClient } from "./api-client.ts";
+import { createOwnerSendClient } from "./owner-send-client.ts";
 
 function makeRecordingFetch(
   seen: { readonly method: string; readonly path: string; readonly contentType: string | null }[],
@@ -82,4 +83,38 @@ it("classifies Segment 3 ORPC error codes cleanly", () => {
   expect(classifyApiError(new ORPCError("TERMINAL_NOT_READY", { status: 503 }))).toBe("TERMINAL_NOT_READY");
   expect(classifyApiError(new ORPCError("UNKNOWN", { status: 413 }))).toBe("IMAGE_TOO_LARGE");
   expect(classifyApiError(new ORPCError("UNKNOWN", { status: 415 }))).toBe("UNSUPPORTED_IMAGE_TYPE");
+});
+
+it("sends owner messages via dedicated createOwnerSendClient while omitting sendMessage from generic board client", async () => {
+  const seen: { readonly method: string; readonly path: string }[] = [];
+  const ownerSend = createOwnerSendClient({
+    baseUrl: "http://127.0.0.1:47130",
+    getToken: () => "tok-owner",
+    fetch: (input, init) => {
+      const req = input instanceof Request ? input : new Request(input, init);
+      const url = new URL(req.url);
+      expect(req.headers.get(CONTRACT_VERSION_HEADER)).toBe(CONTRACT_VERSION);
+      expect(req.headers.get("authorization")).toBe("Bearer tok-owner");
+      seen.push({ method: req.method, path: decodeURIComponent(url.pathname) });
+      return Promise.resolve(
+        new Response(
+          JSON.stringify({
+            messageId: "msg:0123456789abcdef",
+            agentId: "m1:t1",
+            deliveryState: "delivered",
+            sentAt: "2026-12-07T10:00:00.000Z",
+            imageCount: 0,
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        ),
+      );
+    },
+  });
+  const out = await ownerSend.sendMessage({
+    agentId: AgentIdSchema.parse("m1:t1"),
+    expectedStatus: "idle",
+    text: "hello",
+  });
+  expect(out.deliveryState).toBe("delivered");
+  expect(seen).toEqual([{ method: "POST", path: "/api/agents/m1:t1/messages" }]);
 });

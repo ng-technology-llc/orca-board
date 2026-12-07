@@ -11,6 +11,7 @@ import { createBoardApiClient } from "../api-client.ts";
 import { createBrowserCredentialStore } from "../auth.ts";
 import type { ConversationStreamAdapter } from "../conversation-stream.ts";
 import type { EventStreamAdapter } from "../event-stream.ts";
+import { createOwnerSendClient } from "../owner-send-client.ts";
 import { BoardApp } from "./BoardApp.tsx";
 import {
   QueueStream,
@@ -25,10 +26,16 @@ function setupBoard(fakeState: FakeSeg3State) {
   credentialStore.write("tok-owner");
   const boardStream = new QueueStream<Segment3BoardEvent>();
   const convStream = new QueueStream<ConversationEvent>();
+  const fakeFetch = createFakeSeg3Fetch(fakeState, convStream);
   const apiBundle = createBoardApiClient({
     baseUrl: "http://127.0.0.1:47130",
     getToken: () => credentialStore.read(),
-    fetch: createFakeSeg3Fetch(fakeState, convStream),
+    fetch: fakeFetch,
+  });
+  const ownerSendClient = createOwnerSendClient({
+    baseUrl: "http://127.0.0.1:47130",
+    getToken: () => credentialStore.read(),
+    fetch: fakeFetch,
   });
   const eventAdapter: EventStreamAdapter = {
     subscribeEvents: (...args) => Promise.resolve(boardStream.toIterable(args[1].signal)),
@@ -39,6 +46,7 @@ function setupBoard(fakeState: FakeSeg3State) {
   render(
     <BoardApp
       apiBundle={apiBundle}
+      ownerSendClient={ownerSendClient}
       eventStreamAdapter={eventAdapter}
       conversationStreamAdapter={convAdapter}
       credentialStore={credentialStore}

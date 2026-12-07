@@ -66,6 +66,10 @@ export {
   toggleLocale,
 } from "./locale.ts";
 export {
+  createOwnerSendClient,
+  type OwnerSendClient,
+} from "./owner-send-client.ts";
+export {
   createQuestionStore,
   type QuestionFeedbackNotice,
   type QuestionStore,

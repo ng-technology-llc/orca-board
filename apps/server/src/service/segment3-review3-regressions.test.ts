@@ -20,9 +20,10 @@ import type { HerdrClientPort, HerdrTerminal } from "../adapters/herdr-types.ts"
 import { createNoopLogger } from "../adapters/logger.ts";
 import { PerMachineSerialQueue } from "../adapters/remote-file-slice-reader.ts";
 import { createSqliteStore } from "../adapters/sqlite-store.ts";
-import { createAgentActionService } from "./agent-action-service.ts";
 import type { AgentLifecycleEvent, AgentLifecycleListener, AgentRuntimeTarget, BoardService } from "./board-service.ts";
 import { createConversationService } from "./conversation-service.ts";
+import { createOwnerSendService } from "./owner-send-service.ts";
+import { StagedImageStore } from "./staged-image-store.ts";
 
 const createdDirs: string[] = [];
 const AGENT_1 = AgentIdSchema.parse("m1:t1");
@@ -99,11 +100,11 @@ function makeFullHarness(params: {
     logger: createNoopLogger(), remoteQueue, remoteExecTimeoutSeconds: 5,
     homeDir: "/home/dev", now: () => new Date("2026-12-06T10:10:00.000Z"),
   });
-  const actionService = createAgentActionService({
-    boardService, conversationService, herdrClient, herdrDispatch, logger: createNoopLogger(), cleanupIntervalMs: 0,
-  });
+  const logger = createNoopLogger();
+  const stagedImages = new StagedImageStore({ herdrClient, logger, cleanupIntervalMs: 0 });
+  const ownerSendService = createOwnerSendService({ boardService, conversationService, stagedImages, herdrClient, herdrDispatch, logger });
   return {
-    store, sendMock, execMock, conversationService, actionService,
+    store, sendMock, execMock, conversationService, ownerSendService, stagedImages,
     emitLifecycle: (ev: AgentLifecycleEvent) => { for (const fn of listeners) fn(ev); },
   };
 }
@@ -159,7 +160,7 @@ it("Review3 #1: /clear BEFORE sendMessage (capturePreSendWatermark persists new 
   };
 
   // User sends first message on cl-s3 -> capturePreSendWatermark persists cl-s3 into SQLite BEFORE tail relocates!
-  const sent = await h.actionService.sendMessage({ agentId: AGENT_1, expectedStatus: "idle", text: "first after clear" });
+  const sent = await h.ownerSendService.sendMessage({ agentId: AGENT_1, expectedStatus: "idle", text: "first after clear" });
   if (!sent.ok) throw new Error("send failed");
 
   const events: ConversationEvent[] = [];
@@ -181,7 +182,7 @@ it("Review3 #1: /clear BEFORE sendMessage (capturePreSendWatermark persists new 
   expect(events[2]).toMatchObject({ messageId: sent.output.messageId, deliveryState: "read" });
 
   ac.abort(); await iter.return();
-  h.actionService.close(); h.conversationService.close(); h.store.close();
+  h.stagedImages.close(); h.conversationService.close(); h.store.close();
 });
 
 it("Review3 #2: tail consuming USER_INPUT BEFORE sendToTerminal resolves still emits read, and failed send rolls back tracking", async () => {
@@ -218,7 +219,7 @@ it("Review3 #2: tail consuming USER_INPUT BEFORE sendToTerminal resolves still e
   const iter = sub.stream[Symbol.asyncIterator]();
   await firstEmptyPromise;
 
-  const sendPromise = h.actionService.sendMessage({ agentId: AGENT_1, expectedStatus: "idle", text: "fast echo" });
+  const sendPromise = h.ownerSendService.sendMessage({ agentId: AGENT_1, expectedStatus: "idle", text: "fast echo" });
   const ev1 = await iter.next();
   const ev2 = await iter.next();
   resolveSendGate();
@@ -233,7 +234,7 @@ it("Review3 #2: tail consuming USER_INPUT BEFORE sendToTerminal resolves still e
   });
 
   ac.abort(); await iter.return();
-  h.actionService.close(); h.conversationService.close(); h.store.close();
+  h.stagedImages.close(); h.conversationService.close(); h.store.close();
 
   // Verify failed sendToTerminal rolls back pre-registered pending delivery
   const hErr = makeFullHarness({
@@ -241,10 +242,10 @@ it("Review3 #2: tail consuming USER_INPUT BEFORE sendToTerminal resolves still e
     locate: () => Promise.resolve({ kind: "empty" }),
     sendToTerminal: () => Promise.reject(new HerdrRpcError(-32000, "unavailable", { kind: "unavailable" })),
   });
-  expect(await hErr.actionService.sendMessage({ agentId: AGENT_1, expectedStatus: "idle", text: "fail" })).toMatchObject({
+  expect(await hErr.ownerSendService.sendMessage({ agentId: AGENT_1, expectedStatus: "idle", text: "fail" })).toMatchObject({
     ok: false, code: "TERMINAL_NOT_READY",
   });
-  hErr.actionService.close(); hErr.conversationService.close(); hErr.store.close();
+  hErr.stagedImages.close(); hErr.conversationService.close(); hErr.store.close();
 });
 
 it("Review3 #3: blocks remote codex with dead PID and fails-closed when remote process check is unreachable", async () => {
@@ -256,10 +257,10 @@ it("Review3 #3: blocks remote codex with dead PID and fails-closed when remote p
       code: 0, timed_out: false, stdout: Buffer.from("DEAD\n", "utf8").toString("base64"), stderr: "", truncated: false, ms: 5,
     }),
   });
-  const r1 = await hCodex.actionService.sendMessage({ agentId: REMOTE_AGENT, expectedStatus: "new_reply", text: "ls" });
+  const r1 = await hCodex.ownerSendService.sendMessage({ agentId: REMOTE_AGENT, expectedStatus: "new_reply", text: "ls" });
   expect(r1).toMatchObject({ ok: false, code: "AGENT_STATUS_NOT_SENDABLE" });
   expect(hCodex.sendMock).not.toHaveBeenCalled();
-  hCodex.actionService.close(); hCodex.conversationService.close(); hCodex.store.close();
+  hCodex.stagedImages.close(); hCodex.conversationService.close(); hCodex.store.close();
 
   // Remote claude_code where remote exec fails / unreachable -> must fail-closed (503 MACHINE_UNREACHABLE), NEVER 200!
   const hUnreach = makeFullHarness({
@@ -267,8 +268,8 @@ it("Review3 #3: blocks remote codex with dead PID and fails-closed when remote p
     locate: () => Promise.resolve({ kind: "unreachable" }),
     execOnMachine: () => Promise.resolve({ code: 127, timed_out: false, stdout: "", stderr: "exec failed", truncated: false, ms: 5 }),
   });
-  const r2 = await hUnreach.actionService.sendMessage({ agentId: REMOTE_AGENT, expectedStatus: "new_reply", text: "ls" });
+  const r2 = await hUnreach.ownerSendService.sendMessage({ agentId: REMOTE_AGENT, expectedStatus: "new_reply", text: "ls" });
   expect(r2).toMatchObject({ ok: false, code: "MACHINE_UNREACHABLE" });
   expect(hUnreach.sendMock).not.toHaveBeenCalled();
-  hUnreach.actionService.close(); hUnreach.conversationService.close(); hUnreach.store.close();
+  hUnreach.stagedImages.close(); hUnreach.conversationService.close(); hUnreach.store.close();
 });

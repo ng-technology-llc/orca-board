@@ -9,6 +9,7 @@ import {
   formatFallbackReasonLabel,
   formatProviderLabel,
 } from "../labels.ts";
+import type { OwnerSendClient } from "../owner-send-client.ts";
 import { useConversation } from "../use-conversation.ts";
 import { ConversationMessageList } from "./ConversationMessageList.tsx";
 import { InterruptControl } from "./InterruptControl.tsx";
@@ -19,6 +20,7 @@ import { TerminalScreenView } from "./TerminalScreenView.tsx";
 export interface ConversationViewProps {
   readonly locale: Locale;
   readonly apiBundle: BoardApiClientBundle;
+  readonly ownerSendClient: OwnerSendClient;
   readonly conversationStreamAdapter: ConversationStreamAdapter;
   readonly agentId: AgentId;
   readonly agent: AgentSummary | null;
@@ -215,7 +217,7 @@ export function ConversationView(props: ConversationViewProps): ReactElement {
         onUnauthorized={onUnauthorized} onVersionMismatch={onVersionMismatch}
       />
       <MessageComposer
-        locale={locale} apiBundle={apiBundle} agent={agent}
+        locale={locale} apiBundle={apiBundle} ownerSendClient={props.ownerSendClient} agent={agent}
         viewingPreviousSession={conv.viewingSessionId !== null}
         onBackToCurrentSession={backToCurrent} onOpenTerminalFallback={openTerminal}
         {...(openQuestionsForAgent !== undefined ? { onOpenQuestions: openQuestionsForAgent } : {})}

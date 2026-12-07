@@ -210,6 +210,7 @@ function BoardRuntime(props: BoardRuntimeProps): ReactElement {
       <main className="board-main">
         <BoardMainView
           locale={props.locale} apiBundle={props.session.apiBundle}
+          ownerSendClient={props.session.ownerSendClient}
           conversationStreamAdapter={props.session.conversationStreamAdapter}
           questionsController={state.questionsController}
           isExchanging={state.token === null && state.pendingAttempt !== null}

@@ -41,7 +41,8 @@ const boardEventsSubscribeProcedure = defineProcedure({
 export const boardClientContract = {
   agents: {
     ...contract.agents,
-    ...segment3Contract.agents,
+    uploadImage: segment3Contract.agents.uploadImage,
+    interrupt: segment3Contract.agents.interrupt,
   },
   conversations: segment3Contract.conversations,
   terminals: segment3Contract.terminals,
@@ -95,30 +96,36 @@ export interface BoardApiClientBundle {
   readonly orpc: BoardOrpcQueryUtils;
 }
 
-function normalizeApiUrl(baseUrl: string): string {
+export function normalizeBoardApiUrl(baseUrl: string): string {
   const trimmed = baseUrl.endsWith("/") ? baseUrl.slice(0, -1) : baseUrl;
   return `${trimmed}/api`;
+}
+
+export function buildBoardApiHeaders(
+  getToken: () => string | null,
+  lastEventId?: string,
+): Record<string, string> {
+  const headers: Record<string, string> = {
+    [CONTRACT_VERSION_HEADER]: CONTRACT_VERSION,
+  };
+  const token = getToken();
+  if (token !== null && token.length > 0) {
+    headers[AUTHORIZATION_HEADER] = `Bearer ${token}`;
+  }
+  if (lastEventId !== undefined && lastEventId.length > 0) {
+    headers["last-event-id"] = lastEventId;
+  }
+  return headers;
 }
 
 export function createBoardApiClient(
   options: CreateBoardApiClientOptions,
 ): BoardApiClientBundle {
   const link = new OpenAPILink<BoardClientContext>(boardClientContract, {
-    url: normalizeApiUrl(options.baseUrl),
+    url: normalizeBoardApiUrl(options.baseUrl),
     ...(options.fetch !== undefined ? { fetch: options.fetch } : {}),
-    headers: ({ context }): Record<string, string> => {
-      const headers: Record<string, string> = {
-        [CONTRACT_VERSION_HEADER]: CONTRACT_VERSION,
-      };
-      const token = options.getToken();
-      if (token !== null && token.length > 0) {
-        headers[AUTHORIZATION_HEADER] = `Bearer ${token}`;
-      }
-      if (context.lastEventId !== undefined && context.lastEventId.length > 0) {
-        headers["last-event-id"] = context.lastEventId;
-      }
-      return headers;
-    },
+    headers: ({ context }): Record<string, string> =>
+      buildBoardApiHeaders(options.getToken, context.lastEventId),
   });
 
   const client: BoardContractClient = createORPCClient(link);

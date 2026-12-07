@@ -23,10 +23,15 @@ import {
   createOrpcEventStreamAdapter,
   type EventStreamAdapter,
 } from "./event-stream.ts";
+import {
+  createOwnerSendClient,
+  type OwnerSendClient,
+} from "./owner-send-client.ts";
 
 export interface BoardSessionOptions {
   readonly baseUrl?: string;
   readonly apiBundle?: BoardApiClientBundle;
+  readonly ownerSendClient?: OwnerSendClient;
   readonly eventStreamAdapter?: EventStreamAdapter;
   readonly conversationStreamAdapter?: ConversationStreamAdapter;
   readonly credentialStore?: CredentialStore;
@@ -52,6 +57,7 @@ export interface BoardSessionSetup {
   readonly questionStore: QuestionStore;
   readonly queryClient: QueryClient;
   readonly apiBundle: BoardApiClientBundle;
+  readonly ownerSendClient: OwnerSendClient;
   readonly eventStreamAdapter: EventStreamAdapter;
   readonly conversationStreamAdapter: ConversationStreamAdapter;
   readonly tokenHolder: TokenHolder;
@@ -102,10 +108,17 @@ export function initBoardSession(
       : null;
   const initialToken = initialCode === null ? credentialStore.read() : null;
   const tokenHolder = createTokenHolder(initialToken);
+  const apiBaseUrl = options.baseUrl ?? getDefaultBaseUrl();
   const apiBundle =
     options.apiBundle ??
     createBoardApiClient({
-      baseUrl: options.baseUrl ?? getDefaultBaseUrl(),
+      baseUrl: apiBaseUrl,
+      getToken: () => tokenHolder.get(),
+    });
+  const ownerSendClient =
+    options.ownerSendClient ??
+    createOwnerSendClient({
+      baseUrl: apiBaseUrl,
       getToken: () => tokenHolder.get(),
     });
   const eventStreamAdapter =
@@ -121,6 +134,7 @@ export function initBoardSession(
     questionStore,
     queryClient,
     apiBundle,
+    ownerSendClient,
     eventStreamAdapter,
     conversationStreamAdapter,
     tokenHolder,

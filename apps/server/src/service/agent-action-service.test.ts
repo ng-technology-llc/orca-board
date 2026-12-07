@@ -17,6 +17,8 @@ import { createNoopLogger } from "../adapters/logger.ts";
 import { createAgentActionService } from "./agent-action-service.ts";
 import type { AgentRuntimeTarget, BoardService } from "./board-service.ts";
 import type { ConversationService } from "./conversation-service.ts";
+import { createOwnerSendService } from "./owner-send-service.ts";
+import { StagedImageStore } from "./staged-image-store.ts";
 
 const AGENT_1 = AgentIdSchema.parse("m1:t1");
 const AGENT_2 = AgentIdSchema.parse("m1:t2");
@@ -107,10 +109,7 @@ function makeActionHarness(params?: {
     putTerminalFile: putMock, interruptTerminal: interruptMock,
     execOnMachine: execMock, isConnected: () => true, close: vi.fn(),
   };
-  const herdrDispatch: HerdrDispatchPort = {
-    sendToTerminal: sendMock,
-    runTerminal: vi.fn(),
-  };
+  const herdrDispatch: HerdrDispatchPort = { sendToTerminal: sendMock, runTerminal: vi.fn() };
   const boardService: BoardService = {
     start: vi.fn(), stop: vi.fn(), listAgents: vi.fn(), markAgentRead: vi.fn(),
     subscribeEvents: vi.fn(), listMachineStates: vi.fn(), pollMachinesOnce: vi.fn(),
@@ -120,19 +119,19 @@ function makeActionHarness(params?: {
   };
   const conversationService: ConversationService = {
     getConversation: vi.fn(), listSessions: vi.fn(), getOutput: vi.fn(), subscribeConversation: vi.fn(),
-    capturePreSendWatermark: vi.fn().mockResolvedValue({
-      sessionId: null, byteOffset: 0, liveSessionVanished: false, remoteForegroundDead: false,
-    }),
+    capturePreSendWatermark: vi.fn().mockResolvedValue({ sessionId: null, byteOffset: 0, liveSessionVanished: false, remoteForegroundDead: false }),
     registerPendingOutboundMessage: vi.fn(), untrackOutboundMessage: vi.fn(),
     nudgeAfterSend: vi.fn(), trackOutboundMessage: vi.fn(), close: vi.fn(),
   };
-  const service = createAgentActionService({
-    boardService, conversationService, herdrClient, herdrDispatch, logger: createNoopLogger(),
-    cleanupIntervalMs: 0, unusedImageTtlMs: 1000, usedImageTtlMs: 2000,
-    ...(params?.removeLocalFile !== undefined ? { removeLocalFile: params.removeLocalFile } : {}),
-    ...(params?.now !== undefined ? { now: params.now } : {}),
+  const logger = createNoopLogger();
+  const nowOpt = params?.now !== undefined ? { now: params.now } : {};
+  const stagedImages = new StagedImageStore({
+    herdrClient, logger, cleanupIntervalMs: 0, unusedTtlMs: 1000, usedTtlMs: 2000,
+    ...(params?.removeLocalFile !== undefined ? { removeLocalFile: params.removeLocalFile } : {}), ...nowOpt,
   });
-  return { service, sendMock, sentCalls, execMock };
+  const service = createAgentActionService({ boardService, herdrClient, logger, stagedImages, ...nowOpt });
+  const ownerSend = createOwnerSendService({ boardService, conversationService, stagedImages, herdrClient, herdrDispatch, logger, ...nowOpt });
+  return { service, ownerSend, sendMock, sentCalls, execMock };
 }
 
 it("blocks sendMessage on waiting, crashed-to-shell, unreported, and expectedStatus mismatch without calling terminal.send", async () => {
@@ -148,7 +147,7 @@ it("blocks sendMessage on waiting, crashed-to-shell, unreported, and expectedSta
 
   for (const item of cases) {
     const h = makeActionHarness({ runtimes: new Map([[AGENT_1, item.rt]]) });
-    const res = await h.service.sendMessage({
+    const res = await h.ownerSend.sendMessage({
       agentId: AGENT_1,
       expectedStatus: item.expectedStatus,
       text: "hello",
@@ -177,18 +176,18 @@ it("sends with proper ifStatus (never force), maps unavailable to retryable 503,
   const up = await h.service.uploadImage({ agentId: AGENT_1, file: pngFile });
   if (!up.ok) throw new Error("upload failed");
 
-  expect(await h.service.sendMessage({ agentId: AGENT_1, expectedStatus: "working", text: "check", imageIds: [up.output.imageId] })).toEqual({
+  expect(await h.ownerSend.sendMessage({ agentId: AGENT_1, expectedStatus: "working", text: "check", imageIds: [up.output.imageId] })).toEqual({
     ok: false, code: "TERMINAL_NOT_READY", agentId: AGENT_1, retryAfterMs: 1000,
   });
 
-  expect(await h.service.sendMessage({ agentId: AGENT_1, expectedStatus: "working", text: "check", imageIds: [up.output.imageId] })).toMatchObject({
+  expect(await h.ownerSend.sendMessage({ agentId: AGENT_1, expectedStatus: "working", text: "check", imageIds: [up.output.imageId] })).toMatchObject({
     ok: true, output: { deliveryState: "queued" },
   });
   expect(h.sentCalls[1]?.ifStatus).toBe("working");
   expect(h.sentCalls[1]?.text).toMatch(/^check\n\n\/tmp\/staged\/orca-[0-9a-f]+\.png$/u);
 
   rts.set(AGENT_1, makeRuntime({ status: "new_reply", terminal: { status: { state: "done" } } }));
-  expect(await h.service.sendMessage({ agentId: AGENT_1, expectedStatus: "new_reply", text: "next" })).toMatchObject({
+  expect(await h.ownerSend.sendMessage({ agentId: AGENT_1, expectedStatus: "new_reply", text: "next" })).toMatchObject({
     ok: true, output: { deliveryState: "delivered" },
   });
   const lastCall = h.sentCalls[h.sentCalls.length - 1];
@@ -226,10 +225,10 @@ it("enforces image upload size/MIME/agent-binding and cleans up expired local an
   const up2 = await h.service.uploadImage({ agentId: AGENT_2, file: new File([new Uint8Array([2])], "b.png", { type: "image/png" }) });
   if (!up1.ok || !up2.ok) throw new Error("expected uploads");
 
-  expect(await h.service.sendMessage({ agentId: AGENT_2, expectedStatus: "idle", text: "steal", imageIds: [up1.output.imageId] })).toEqual({
+  expect(await h.ownerSend.sendMessage({ agentId: AGENT_2, expectedStatus: "idle", text: "steal", imageIds: [up1.output.imageId] })).toEqual({
     ok: false, code: "IMAGE_ATTACHMENT_NOT_FOUND", imageId: up1.output.imageId,
   });
-  expect(await h.service.sendMessage({ agentId: AGENT_1, expectedStatus: "idle", text: "missing", imageIds: [ImageAttachmentIdSchema.parse("img:missing01")] })).toMatchObject({
+  expect(await h.ownerSend.sendMessage({ agentId: AGENT_1, expectedStatus: "idle", text: "missing", imageIds: [ImageAttachmentIdSchema.parse("img:missing01")] })).toMatchObject({
     ok: false, code: "IMAGE_ATTACHMENT_NOT_FOUND",
   });
 
