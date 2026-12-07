@@ -131,6 +131,7 @@ describe("gh 参数识别与待查内容提取", () => {
     ]);
     expect(apiWrite.isOutbound).toBe(true);
     expect(apiWrite.inlineTexts).toEqual([
+      { label: "endpoint", text: "repos/o/r/issues/1/comments" },
       { label: "--raw-field", text: "title=hello" },
     ]);
     expect(apiWrite.fileRefs).toEqual([
@@ -144,6 +145,68 @@ describe("gh 参数识别与待查内容提取", () => {
     expect(
       analyzeGhArgs(["gist", "edit", "abc123", "--add", "a.txt"]).fileRefs,
     ).toEqual([{ label: "--add", pathText: "a.txt" }]);
+
+    // #51 第 9 条：-h 作为参数值或与正文参数同用不放行；连写短参数；gh api 网址与 -H；gh release upload / create 附件
+    const helpAsTitle = analyzeGhArgs(["issue", "create", "-t", "-h", "-b", "密文"]);
+    expect(helpAsTitle.isOutbound).toBe(true);
+    expect(helpAsTitle.inlineTexts).toEqual([
+      { label: "--title", text: "-h" },
+      { label: "--body", text: "密文" },
+    ]);
+
+    const helpWithBody = analyzeGhArgs(["issue", "create", "-t", "x", "-h", "-b", "密文"]);
+    expect(helpWithBody.isOutbound).toBe(true);
+    expect(helpWithBody.inlineTexts).toContainEqual({ label: "--body", text: "密文" });
+
+    const helpFalse = analyzeGhArgs(["issue", "create", "-t", "x", "--help=false", "-b", "密文"]);
+    expect(helpFalse.isOutbound).toBe(true);
+
+    const clusterInline = analyzeGhArgs(["pr", "create", "-t", "x", "-db密文内容"]);
+    expect(clusterInline.isOutbound).toBe(true);
+    expect(clusterInline.inlineTexts).toContainEqual({ label: "--body", text: "密文内容" });
+
+    const clusterFile = analyzeGhArgs(["pr", "create", "-t", "x", "-dF./secret.md"]);
+    expect(clusterFile.isOutbound).toBe(true);
+    expect(clusterFile.fileRefs).toContainEqual({ label: "--body-file", pathText: "./secret.md" });
+
+    const apiQuery = analyzeGhArgs(["api", "repos/o/r/issues?q=secret"]);
+    expect(apiQuery.isOutbound).toBe(true);
+    expect(apiQuery.inlineTexts).toContainEqual({
+      label: "endpoint",
+      text: "repos/o/r/issues?q=secret",
+    });
+
+    const apiHeader = analyzeGhArgs(["api", "repos/o/r/issues", "-H", "X-Custom: secret"]);
+    expect(apiHeader.isOutbound).toBe(true);
+    expect(apiHeader.inlineTexts).toContainEqual({
+      label: "--header",
+      text: "X-Custom: secret",
+    });
+
+    const releaseUpload = analyzeGhArgs([
+      "release",
+      "upload",
+      "v1.0.0",
+      "asset.txt#带说明标签",
+    ]);
+    expect(releaseUpload.isOutbound).toBe(true);
+    expect(releaseUpload.fileRefs).toEqual([{ label: "release 附件", pathText: "asset.txt" }]);
+    expect(releaseUpload.inlineTexts).toEqual([
+      { label: "release 附件标签", text: "带说明标签" },
+    ]);
+
+    const releaseCreateWithAsset = analyzeGhArgs([
+      "release",
+      "create",
+      "v1.0.0",
+      "dist.txt",
+      "--notes",
+      "说明",
+    ]);
+    expect(releaseCreateWithAsset.fileRefs).toContainEqual({
+      label: "release 附件",
+      pathText: "dist.txt",
+    });
   });
 
   it("resolvePrivateConfigPath 遵循 ORCA_BOARD_PRIVATE_GITLEAKS 优先、否则默认路径", () => {
@@ -803,6 +866,138 @@ describe("真实 gitleaks 端到端防泄露检查（使用假密钥与临时假
       expect(blockedRes.stderr).toContain("fake-private-host");
 
       await expect(access(hostShimCalled)).rejects.toThrow();
+    },
+    E2E_TIMEOUT_MS,
+  );
+
+  it(
+    "复现并拦下 #51 第 9 条：-h 混用、连写短参数、--fill、gh api 网址与 -H、gh release upload",
+    async () => {
+      const fakeToken = buildFakeGitHubToken();
+      const deps = createTestDeps();
+
+      // 1. -h 混用与 -t -h
+      const rHelpVal = await checkGhInvocation(
+        ["issue", "create", "-t", "-h", "-b", `token=${fakeToken}`],
+        deps,
+      );
+      expect(rHelpVal.action).toBe("deny");
+
+      const rHelpMixed = await checkGhInvocation(
+        ["issue", "create", "-t", "x", "-h", "-b", `token=${fakeToken}`],
+        deps,
+      );
+      expect(rHelpMixed.action).toBe("deny");
+
+      // 2. 连写短参数（-db<值> 与 -dF<文件>）
+      const rClusterBody = await checkGhInvocation(
+        ["pr", "create", "-t", "x", `-dbtoken=${fakeToken}`],
+        deps,
+      );
+      expect(rClusterBody.action).toBe("deny");
+
+      const secretFile = join(tempDir, "cluster-secret.md");
+      await writeFile(secretFile, `token=${fakeToken}\n`, "utf8");
+      const rClusterFile = await checkGhInvocation(
+        ["pr", "create", "-t", "x", `-dF${secretFile}`],
+        deps,
+      );
+      expect(rClusterFile.action).toBe("deny");
+
+      // 3. gh api 网址查询参数与 -H
+      const rApiUrl = await checkGhInvocation(
+        ["api", `repos/o/r/issues?body=${fakeToken}`],
+        deps,
+      );
+      expect(rApiUrl.action).toBe("deny");
+
+      const rApiHeader = await checkGhInvocation(
+        ["api", "repos/o/r/issues", "-H", `X-Token: ${fakeToken}`],
+        deps,
+      );
+      expect(rApiHeader.action).toBe("deny");
+
+      // 4. gh release upload 附件内容与 #标签
+      const rUploadFile = await checkGhInvocation(
+        ["release", "upload", "v1.0.0", secretFile],
+        deps,
+      );
+      expect(rUploadFile.action).toBe("deny");
+
+      const cleanAsset = join(tempDir, "clean-asset.txt");
+      await writeFile(cleanAsset, "干净文件\n", "utf8");
+      const rUploadLabel = await checkGhInvocation(
+        ["release", "upload", "v1.0.0", `${cleanAsset}#含 fake-host-alpha-88`],
+        deps,
+      );
+      expect(rUploadLabel.action).toBe("deny");
+
+      // 5. gh pr create --fill / -f / -df 读取本地分支提交说明：含假密钥拦下、干净提交放行
+      const fillTools = await createIsolatedToolBin({
+        dir: join(tempDir, "fill-tool-bin"),
+        hostEnv: process.env,
+        includeGit: true,
+        includeGitleaks: true,
+      });
+      if (fillTools.realGitPath === null) {
+        throw new Error("测试环境未找到真 git");
+      }
+      const repoDir = join(tempDir, "fill-repo");
+      await mkdir(repoDir);
+      const gitEnv: Record<string, string | undefined> = {
+        PATH: fillTools.binDir,
+        HOME: fakeHomeDir,
+        GIT_CONFIG_GLOBAL: "/dev/null",
+        GIT_CONFIG_NOSYSTEM: "1",
+      };
+      const git = async (args: readonly string[]): Promise<void> => {
+        const res = await spawnCommand({
+          bin: fillTools.realGitPath ?? "git",
+          args,
+          cwd: repoDir,
+          env: gitEnv,
+        });
+        if (res.code !== 0) throw new Error(`git ${args.join(" ")} 失败：${res.stderr}`);
+      };
+      await git(["init", "-q", "-b", "main"]);
+      await writeFile(join(repoDir, "a.txt"), "init\n", "utf8");
+      await git(["add", "."]);
+      await git(["-c", "user.name=T", "-c", "user.email=t@e.invalid", "commit", "-q", "-m", "clean init"]);
+      await git(["checkout", "-q", "-b", "feat"]);
+      await writeFile(join(repoDir, "b.txt"), "clean body\n", "utf8");
+      await git(["add", "."]);
+      await git([
+        "-c",
+        "user.name=T",
+        "-c",
+        "user.email=t@e.invalid",
+        "commit",
+        "-q",
+        "-m",
+        `feat: 带假密钥 ${fakeToken}`,
+      ]);
+
+      const fillDeps = createDefaultDeps({
+        env: {
+          PATH: fillTools.binDir,
+          HOME: fakeHomeDir,
+          ORCA_BOARD_PRIVATE_GITLEAKS: fakePrivateConfigPath,
+        },
+        homeDir: fakeHomeDir,
+        cwd: repoDir,
+        stdinIsTTY: true,
+      });
+      expect((await checkGhInvocation(["pr", "create", "--fill"], fillDeps)).action).toBe("deny");
+      expect((await checkGhInvocation(["pr", "create", "-df"], fillDeps)).action).toBe("deny");
+
+      // 换干净分支提交 -> --fill 放行
+      await git(["checkout", "-q", "-b", "feat-clean", "main"]);
+      await writeFile(join(repoDir, "c.txt"), "ok\n", "utf8");
+      await git(["add", "."]);
+      await git(["-c", "user.name=T", "-c", "user.email=t@e.invalid", "commit", "-q", "-m", "clean feat"]);
+      expect(
+        (await checkGhInvocation(["pr", "create", "--fill", "--base", "main"], fillDeps)).action,
+      ).toBe("allow");
     },
     E2E_TIMEOUT_MS,
   );

@@ -50,6 +50,8 @@ export interface OutboundCommandPlan {
   readonly inlineTexts: readonly InlineTextItem[];
   readonly fileRefs: readonly FileRefItem[];
   readonly readsStdin: boolean;
+  readonly fillsFromGit?: boolean;
+  readonly baseBranch?: string;
 }
 
 export type GuardResult =
@@ -68,6 +70,7 @@ export interface GuardDeps {
   readonly stdinIsTTY: boolean;
   readonly readStdinBytes: () => Promise<Buffer>;
   readonly readFileBytes: (filePath: string) => Promise<Buffer>;
+  readonly readGitFillMessages?: (baseBranch?: string) => Promise<string>;
   readonly checkPrivateConfigReadable: (
     filePath: string,
   ) => Promise<string | null>;
@@ -94,6 +97,10 @@ interface SubcommandRule {
   readonly requireFlagMatch: boolean;
   readonly textFlags: readonly FlagSpec[];
   readonly fileFlag?: FlagSpec;
+  readonly supportsFill?: boolean;
+  readonly positionalFilesAfterFirst?: boolean;
+  readonly otherValueLong?: readonly string[];
+  readonly otherValueShort?: readonly string[];
 }
 
 const NOT_OUTBOUND: OutboundCommandPlan = {
@@ -104,6 +111,23 @@ const NOT_OUTBOUND: OutboundCommandPlan = {
   readsStdin: false,
 };
 
+const COMMON_VALUE_LONG = [
+  "--repo",
+  "--assignee",
+  "--label",
+  "--milestone",
+  "--project",
+  "--reviewer",
+  "--template",
+  "--base",
+  "--head",
+  "--recover",
+  "--target",
+  "--discussion-category",
+  "--notes-start-tag",
+] as const;
+const COMMON_VALUE_SHORT = ["R", "a", "l", "m", "p", "r", "T", "B", "H"] as const;
+
 const TITLE_AND_BODY_RULE: SubcommandRule = {
   requireFlagMatch: false,
   textFlags: [
@@ -111,11 +135,20 @@ const TITLE_AND_BODY_RULE: SubcommandRule = {
     { label: "--body", long: ["--body"], short: ["b"] },
   ],
   fileFlag: { label: "--body-file", long: ["--body-file"], short: ["F"] },
+  otherValueLong: COMMON_VALUE_LONG,
+  otherValueShort: COMMON_VALUE_SHORT,
+};
+
+const PR_CREATE_RULE: SubcommandRule = {
+  ...TITLE_AND_BODY_RULE,
+  supportsFill: true,
 };
 
 const COMMENT_ONLY_RULE: SubcommandRule = {
   requireFlagMatch: true,
   textFlags: [{ label: "--comment", long: ["--comment"], short: ["c"] }],
+  otherValueLong: ["--repo", "--reason"],
+  otherValueShort: ["R", "r"],
 };
 
 const RELEASE_RULE: SubcommandRule = {
@@ -125,15 +158,27 @@ const RELEASE_RULE: SubcommandRule = {
     { label: "--notes", long: ["--notes"], short: ["n"] },
   ],
   fileFlag: { label: "--notes-file", long: ["--notes-file"], short: ["F"] },
+  positionalFilesAfterFirst: true,
+  otherValueLong: ["--repo", "--target", "--discussion-category", "--notes-start-tag"],
+  otherValueShort: ["R"],
+};
+
+const RELEASE_UPLOAD_RULE: SubcommandRule = {
+  requireFlagMatch: false,
+  textFlags: [],
+  positionalFilesAfterFirst: true,
+  otherValueLong: ["--repo"],
+  otherValueShort: ["R"],
 };
 
 const STANDARD_RULES: Readonly<Record<string, SubcommandRule>> = {
   "issue:create": TITLE_AND_BODY_RULE,
+  "issue:new": TITLE_AND_BODY_RULE,
   "issue:comment": TITLE_AND_BODY_RULE,
   "issue:edit": TITLE_AND_BODY_RULE,
   "issue:close": COMMENT_ONLY_RULE,
   "issue:reopen": COMMENT_ONLY_RULE,
-  "pr:create": TITLE_AND_BODY_RULE,
+  "pr:create": PR_CREATE_RULE,
   "pr:comment": TITLE_AND_BODY_RULE,
   "pr:edit": TITLE_AND_BODY_RULE,
   "pr:review": TITLE_AND_BODY_RULE,
@@ -146,10 +191,13 @@ const STANDARD_RULES: Readonly<Record<string, SubcommandRule>> = {
       { label: "--body", long: ["--body"], short: ["b"] },
     ],
     fileFlag: { label: "--body-file", long: ["--body-file"], short: ["F"] },
+    otherValueLong: ["--repo", "--match-head-commit"],
+    otherValueShort: ["R"],
   },
   "release:create": RELEASE_RULE,
   "release:new": RELEASE_RULE,
-  "release:edit": RELEASE_RULE,
+  "release:edit": { ...RELEASE_RULE, positionalFilesAfterFirst: false },
+  "release:upload": RELEASE_UPLOAD_RULE,
 };
 
 function matchValueFlag(
@@ -180,13 +228,13 @@ function matchValueFlag(
   return null;
 }
 
-function hasHelpOrVersionFlag(args: readonly string[]): boolean {
-  if (args[0] === "help" || args[0] === "--version") return true;
-  for (const arg of args) {
-    if (arg === "--") return false;
-    if (arg === "--help" || arg === "-h") return true;
-  }
-  return false;
+function isRootHelpOrVersion(args: readonly string[]): boolean {
+  return (
+    args[0] === "help" ||
+    args[0] === "--version" ||
+    args[0] === "--help" ||
+    args[0] === "-h"
+  );
 }
 
 function skipLeadingGlobalFlags(args: readonly string[], start: number): number {
@@ -212,52 +260,226 @@ function inspectStandardRule(
 ): OutboundCommandPlan {
   const inlineTexts: InlineTextItem[] = [];
   const fileRefs: FileRefItem[] = [];
+  const positionals: string[] = [];
   let readsStdin = false;
   let matchedAny = false;
+  let fillsFromGit = false;
+  let baseBranch: string | undefined;
+  let sawStandaloneHelp = false;
+  let afterDoubleDash = false;
 
-  for (let i = 0; i < args.length && args[i] !== "--"; ) {
-    const fileMatch =
-      rule.fileFlag !== undefined
-        ? matchValueFlag(args, i, rule.fileFlag.long, rule.fileFlag.short, true)
-        : null;
-    if (fileMatch !== null && rule.fileFlag !== undefined) {
-      matchedAny = true;
-      if (fileMatch.value === "-") readsStdin = true;
-      else if (fileMatch.value.length > 0) fileRefs.push({ label: rule.fileFlag.label, pathText: fileMatch.value });
-      i = fileMatch.nextIndex;
+  const textShortMap = new Map<string, FlagSpec>();
+  for (const tf of rule.textFlags) {
+    for (const sc of tf.short) textShortMap.set(sc, tf);
+  }
+  const fileShortSet = new Set(rule.fileFlag?.short ?? []);
+  const otherShortSet = new Set(rule.otherValueShort ?? []);
+
+  for (let i = 0; i < args.length; ) {
+    const arg = args[i];
+    if (arg === undefined) break;
+    if (!afterDoubleDash && arg === "--") {
+      afterDoubleDash = true;
+      i += 1;
+      continue;
+    }
+    if (afterDoubleDash) {
+      positionals.push(arg);
+      i += 1;
       continue;
     }
 
-    let matchedText = false;
-    for (const tf of rule.textFlags) {
-      const m = matchValueFlag(args, i, tf.long, tf.short, true);
-      if (m !== null) {
+    if (arg === "--help" || arg === "-h") {
+      sawStandaloneHelp = true;
+      i += 1;
+      continue;
+    }
+
+    if (rule.supportsFill === true) {
+      if (
+        arg === "--fill" ||
+        arg === "--fill=true" ||
+        arg === "--fill-first" ||
+        arg === "--fill-first=true" ||
+        arg === "--fill-verbose" ||
+        arg === "--fill-verbose=true"
+      ) {
+        fillsFromGit = true;
         matchedAny = true;
-        if (m.value.length > 0) inlineTexts.push({ label: tf.label, text: m.value });
-        i = m.nextIndex;
-        matchedText = true;
-        break;
+        i += 1;
+        continue;
+      }
+      const baseMatch = matchValueFlag(args, i, ["--base"], ["B"]);
+      if (baseMatch !== null) {
+        if (baseMatch.value.length > 0) baseBranch = baseMatch.value;
+        i = baseMatch.nextIndex;
+        continue;
       }
     }
-    if (!matchedText) i += 1;
+
+    // 长选项匹配（文件、文字、其它带值长选项）
+    if (arg.startsWith("--")) {
+      const fileMatch =
+        rule.fileFlag !== undefined
+          ? matchValueFlag(args, i, rule.fileFlag.long, [])
+          : null;
+      if (fileMatch !== null && rule.fileFlag !== undefined) {
+        matchedAny = true;
+        if (fileMatch.value === "-") readsStdin = true;
+        else if (fileMatch.value.length > 0) {
+          fileRefs.push({ label: rule.fileFlag.label, pathText: fileMatch.value });
+        }
+        i = fileMatch.nextIndex;
+        continue;
+      }
+      let matchedLongText = false;
+      for (const tf of rule.textFlags) {
+        const m = matchValueFlag(args, i, tf.long, []);
+        if (m !== null) {
+          matchedAny = true;
+          if (m.value.length > 0) inlineTexts.push({ label: tf.label, text: m.value });
+          i = m.nextIndex;
+          matchedLongText = true;
+          break;
+        }
+      }
+      if (matchedLongText) continue;
+
+      if (rule.otherValueLong !== undefined) {
+        const other = matchValueFlag(args, i, rule.otherValueLong, []);
+        if (other !== null) {
+          i = other.nextIndex;
+          continue;
+        }
+      }
+      i += 1;
+      continue;
+    }
+
+    // 短选项与连写短选项簇（按 Go pflag 规则从左到右解析）
+    if (arg.startsWith("-") && arg.length >= 2) {
+      let nextIdx = i + 1;
+      for (let j = 1; j < arg.length; j += 1) {
+        const ch = arg[j];
+        if (ch === undefined) break;
+        const extractTail = (): string => {
+          if (j < arg.length - 1) {
+            return j === 1 && arg[2] === "=" ? arg.slice(3) : arg.slice(j + 1);
+          }
+          nextIdx = i + 2;
+          return args[i + 1] ?? "";
+        };
+
+        if (rule.fileFlag !== undefined && fileShortSet.has(ch)) {
+          const val = extractTail();
+          matchedAny = true;
+          if (val === "-") readsStdin = true;
+          else if (val.length > 0) fileRefs.push({ label: rule.fileFlag.label, pathText: val });
+          break;
+        }
+        const tf = textShortMap.get(ch);
+        if (tf !== undefined) {
+          const val = extractTail();
+          matchedAny = true;
+          if (val.length > 0) inlineTexts.push({ label: tf.label, text: val });
+          break;
+        }
+        if (otherShortSet.has(ch)) {
+          const val = extractTail();
+          if (rule.supportsFill === true && ch === "B" && val.length > 0) {
+            baseBranch = val;
+          }
+          break;
+        }
+        if (rule.supportsFill === true && ch === "f") {
+          fillsFromGit = true;
+          matchedAny = true;
+        } else if (ch === "h") {
+          sawStandaloneHelp = true;
+        }
+        if (!/^[A-Za-z]$/.test(ch)) break;
+      }
+      i = nextIdx;
+      continue;
+    }
+
+    positionals.push(arg);
+    i += 1;
   }
 
+  if (rule.positionalFilesAfterFirst === true && positionals.length > 1) {
+    for (const rawAsset of positionals.slice(1)) {
+      const hashIdx = rawAsset.indexOf("#");
+      const pathText = hashIdx === -1 ? rawAsset : rawAsset.slice(0, hashIdx);
+      const labelText = hashIdx === -1 ? "" : rawAsset.slice(hashIdx + 1);
+      if (pathText.length > 0) {
+        fileRefs.push({ label: "release 附件", pathText });
+        matchedAny = true;
+      }
+      if (labelText.length > 0) {
+        inlineTexts.push({ label: "release 附件标签", text: labelText });
+        matchedAny = true;
+      }
+    }
+  }
+
+  const hasPayload =
+    inlineTexts.length > 0 || fileRefs.length > 0 || readsStdin || fillsFromGit;
+  if (sawStandaloneHelp && !hasPayload) return NOT_OUTBOUND;
   if (rule.requireFlagMatch && !matchedAny) return NOT_OUTBOUND;
-  return { isOutbound: true, summary, inlineTexts, fileRefs, readsStdin };
+  return {
+    isOutbound: true,
+    summary,
+    inlineTexts,
+    fileRefs,
+    readsStdin,
+    ...(fillsFromGit ? { fillsFromGit: true } : {}),
+    ...(baseBranch !== undefined ? { baseBranch } : {}),
+  };
 }
 
 function inspectGhApiArgs(args: readonly string[]): OutboundCommandPlan {
   let explicitMethod: string | undefined;
   let hasWritePayload = false;
+  let hasHeader = false;
+  let sawStandaloneHelp = false;
+  let afterDoubleDash = false;
   const inlineTexts: InlineTextItem[] = [];
+  const endpoints: string[] = [];
   const fileRefs: FileRefItem[] = [];
   let readsStdin = false;
 
-  for (let i = 0; i < args.length && args[i] !== "--"; ) {
+  for (let i = 0; i < args.length; ) {
+    const arg = args[i];
+    if (arg === undefined) break;
+    if (!afterDoubleDash && arg === "--") {
+      afterDoubleDash = true;
+      i += 1;
+      continue;
+    }
+    if (afterDoubleDash) {
+      endpoints.push(arg);
+      i += 1;
+      continue;
+    }
+    if (arg === "--help" || arg === "-h") {
+      sawStandaloneHelp = true;
+      i += 1;
+      continue;
+    }
     const methodFlag = matchValueFlag(args, i, ["--method"], ["X"]);
     if (methodFlag !== null) {
       explicitMethod = methodFlag.value.trim().toUpperCase();
       i = methodFlag.nextIndex;
+      continue;
+    }
+    const headerFlag = matchValueFlag(args, i, ["--header"], ["H"]);
+    if (headerFlag !== null) {
+      hasHeader = true;
+      if (headerFlag.value.length > 0) {
+        inlineTexts.push({ label: "--header", text: headerFlag.value });
+      }
+      i = headerFlag.nextIndex;
       continue;
     }
     const inputFlag = matchValueFlag(args, i, ["--input"], []);
@@ -293,10 +515,19 @@ function inspectGhApiArgs(args: readonly string[]): OutboundCommandPlan {
     const other = matchValueFlag(
       args,
       i,
-      ["--cache", "--header", "--hostname", "--jq", "--preview", "--template"],
-      ["H", "q", "p", "t"],
+      ["--cache", "--hostname", "--jq", "--preview", "--template"],
+      ["q", "p", "t"],
     );
-    i = other !== null ? other.nextIndex : i + 1;
+    if (other !== null) {
+      i = other.nextIndex;
+      continue;
+    }
+    if (arg.startsWith("-")) {
+      i += 1;
+      continue;
+    }
+    endpoints.push(arg);
+    i += 1;
   }
 
   const effectiveMethod =
@@ -305,8 +536,24 @@ function inspectGhApiArgs(args: readonly string[]): OutboundCommandPlan {
       : hasWritePayload
         ? "POST"
         : "GET";
-  if (GH_API_READ_METHODS.has(effectiveMethod)) return NOT_OUTBOUND;
-  return { isOutbound: true, summary: `gh api (${effectiveMethod})`, inlineTexts, fileRefs, readsStdin };
+  const hasQueryEndpoint = endpoints.some((e) => e.includes("?"));
+  const isWrite = !GH_API_READ_METHODS.has(effectiveMethod);
+  if (sawStandaloneHelp && !isWrite && !hasHeader && !hasQueryEndpoint) {
+    return NOT_OUTBOUND;
+  }
+  if (!isWrite && !hasHeader && !hasQueryEndpoint) return NOT_OUTBOUND;
+
+  const allInline: InlineTextItem[] = [
+    ...endpoints.map((ep) => ({ label: "endpoint", text: ep })),
+    ...inlineTexts,
+  ];
+  return {
+    isOutbound: true,
+    summary: `gh api (${effectiveMethod})`,
+    inlineTexts: allInline,
+    fileRefs,
+    readsStdin,
+  };
 }
 
 function inspectGhGistArgs(
@@ -318,6 +565,7 @@ function inspectGhGistArgs(
   const fileRefs: FileRefItem[] = [];
   const positionals: string[] = [];
   let readsStdin = false;
+  let sawStandaloneHelp = false;
   let afterDoubleDash = false;
 
   for (let i = 0; i < args.length; ) {
@@ -329,6 +577,11 @@ function inspectGhGistArgs(
       continue;
     }
     if (!afterDoubleDash) {
+      if (arg === "--help" || arg === "-h") {
+        sawStandaloneHelp = true;
+        i += 1;
+        continue;
+      }
       const desc = matchValueFlag(args, i, ["--desc"], ["d"]);
       if (desc !== null) {
         if (desc.value.length > 0) inlineTexts.push({ label: "--desc", text: desc.value });
@@ -373,6 +626,14 @@ function inspectGhGistArgs(
       else if (target.length > 0) fileRefs.push({ label: "gist 文件", pathText: target });
     }
   }
+  if (
+    sawStandaloneHelp &&
+    inlineTexts.length === 0 &&
+    fileRefs.length === 0 &&
+    !readsStdin
+  ) {
+    return NOT_OUTBOUND;
+  }
   return { isOutbound: true, summary: `gh gist ${action}`, inlineTexts, fileRefs, readsStdin };
 }
 
@@ -384,7 +645,7 @@ export function analyzeGhArgs(
   stdinIsTTY = true,
 ): OutboundCommandPlan {
   const args = ArgvSchema.parse(rawArgs);
-  if (args.length === 0 || hasHelpOrVersionFlag(args)) return NOT_OUTBOUND;
+  if (args.length === 0 || isRootHelpOrVersion(args)) return NOT_OUTBOUND;
 
   const groupIdx = skipLeadingGlobalFlags(args, 0);
   const group = args[groupIdx];
@@ -491,6 +752,26 @@ export async function checkGhInvocation(
     parts.push({ label: "标准输入 (-)", text: stdinBytes.toString("utf8") });
   }
 
+  if (plan.fillsFromGit === true) {
+    if (deps.readGitFillMessages === undefined) {
+      return {
+        action: "deny",
+        reason: `已拦下 ${plan.summary}：使用了 --fill 但无法读取本地分支提交说明，不能查就不发。`,
+      };
+    }
+    try {
+      const fillText = await deps.readGitFillMessages(plan.baseBranch);
+      if (fillText.length > 0) {
+        parts.push({ label: "--fill 提交说明", text: fillText });
+      }
+    } catch (err: unknown) {
+      return {
+        action: "deny",
+        reason: `已拦下 ${plan.summary}：无法读取 --fill 对应的提交说明（${formatUnknownError(err)}），不能查就不发。`,
+      };
+    }
+  }
+
   const payload = assembleScanPayload(parts);
   const [defaultOutcome, privateOutcome] = await Promise.all([
     deps.runGitleaksStdin({ input: payload.buffer, mode: "default" }),
@@ -570,6 +851,69 @@ export async function runGhWrapper(
   return result.signal !== null ? 128 : result.exitCode;
 }
 
+async function readLocalGitFillMessages(params: {
+  readonly cwd: string;
+  readonly env: Readonly<Record<string, string | undefined>>;
+  readonly baseBranch?: string;
+}): Promise<string> {
+  const realGit = await findRealBinary({
+    binaryName: "git",
+    env: params.env,
+    shimEnvVar: "ORCA_BOARD_GIT_SHIM",
+    realEnvVar: "ORCA_BOARD_REAL_GIT",
+    selfPaths: [],
+    wrapperMarkers: ["check-git-push.ts", "git-push-shim.sh"],
+  });
+  if (realGit === null) {
+    throw new Error("未找到 git 可执行文件");
+  }
+
+  const runGit = (gitArgs: readonly string[]): Promise<{ readonly code: number; readonly stdout: string; readonly stderr: string }> =>
+    new Promise((resolvePromise) => {
+      const child = spawn(realGit, gitArgs, {
+        cwd: params.cwd,
+        env: params.env,
+        stdio: ["ignore", "pipe", "pipe"],
+      });
+      const out: Buffer[] = [];
+      const err: Buffer[] = [];
+      child.stdout.on("data", (c: Buffer) => out.push(c));
+      child.stderr.on("data", (c: Buffer) => err.push(c));
+      child.on("error", (e: unknown) => {
+        resolvePromise({ code: 1, stdout: "", stderr: formatUnknownError(e) });
+      });
+      child.on("close", (code) => {
+        resolvePromise({
+          code: code ?? 1,
+          stdout: Buffer.concat(out).toString("utf8"),
+          stderr: Buffer.concat(err).toString("utf8"),
+        });
+      });
+    });
+
+  const candidates: string[] = [];
+  if (params.baseBranch !== undefined && params.baseBranch.length > 0) {
+    candidates.push(`origin/${params.baseBranch}`, params.baseBranch);
+  } else {
+    candidates.push("origin/HEAD", "origin/main", "origin/master", "main", "master");
+  }
+
+  let revRange = "HEAD";
+  for (const ref of candidates) {
+    const check = await runGit(["rev-parse", "--verify", "--quiet", `${ref}^{commit}`]);
+    if (check.code === 0) {
+      revRange = `${ref}..HEAD`;
+      break;
+    }
+  }
+
+  const logRes = await runGit(["log", "--format=%B", revRange]);
+  if (logRes.code !== 0) {
+    throw new Error(logRes.stderr.trim() || `git log 退出码 ${String(logRes.code)}`);
+  }
+  return logRes.stdout;
+}
+
 export function createDefaultDeps(options?: {
   readonly env?: Readonly<Record<string, string | undefined>>;
   readonly homeDir?: string;
@@ -590,6 +934,12 @@ export function createDefaultDeps(options?: {
     stdinIsTTY,
     readStdinBytes: () => readStreamToBuffer(process.stdin),
     readFileBytes: (filePath) => readFile(filePath),
+    readGitFillMessages: (baseBranch) =>
+      readLocalGitFillMessages({
+        cwd: resolvedCwd,
+        env,
+        ...(baseBranch !== undefined ? { baseBranch } : {}),
+      }),
     checkPrivateConfigReadable,
     runGitleaksStdin: (params) =>
       runGitleaksStdin({
