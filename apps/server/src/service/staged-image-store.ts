@@ -13,6 +13,7 @@ import type { ServerLogger } from "../adapters/logger.ts";
 
 const UNUSED_IMAGE_TTL_MS = 15 * 60_000;
 const USED_IMAGE_TTL_MS = 2 * 60 * 60_000;
+const DEFAULT_CLEANUP_INTERVAL_MS = 5 * 60_000;
 
 export interface StagedImageRecord {
   readonly imageId: ImageAttachmentId;
@@ -32,6 +33,7 @@ export interface StagedImageStoreOptions {
   readonly logger: ServerLogger;
   readonly unusedTtlMs?: number;
   readonly usedTtlMs?: number;
+  readonly cleanupIntervalMs?: number;
   readonly removeLocalFile?: (filePath: string) => Promise<void>;
   readonly now?: () => Date;
 }
@@ -66,6 +68,7 @@ export class StagedImageStore {
   private readonly usedTtlMs: number;
   private readonly removeLocalFile: (filePath: string) => Promise<void>;
   private readonly now: () => Date;
+  private cleanupTimer: NodeJS.Timeout | null = null;
 
   constructor(options: StagedImageStoreOptions) {
     this.herdrClient = options.herdrClient;
@@ -74,6 +77,15 @@ export class StagedImageStore {
     this.usedTtlMs = options.usedTtlMs ?? USED_IMAGE_TTL_MS;
     this.removeLocalFile = options.removeLocalFile ?? defaultRemoveLocalFile;
     this.now = options.now ?? (() => new Date());
+    const intervalMs = options.cleanupIntervalMs ?? DEFAULT_CLEANUP_INTERVAL_MS;
+    if (intervalMs > 0) {
+      this.cleanupTimer = setInterval(() => {
+        void this.cleanupExpiredOnce().catch((err: unknown) => {
+          this.logger.debug("periodic_image_cleanup_failed", { error: err });
+        });
+      }, intervalMs);
+      this.cleanupTimer.unref();
+    }
   }
 
   register(params: {
@@ -181,5 +193,12 @@ export class StagedImageStore {
     }
     await Promise.all(doomed.map((rec) => this.deletePhysicalFile(rec)));
     return doomed.length;
+  }
+
+  close(): void {
+    if (this.cleanupTimer !== null) {
+      clearInterval(this.cleanupTimer);
+      this.cleanupTimer = null;
+    }
   }
 }

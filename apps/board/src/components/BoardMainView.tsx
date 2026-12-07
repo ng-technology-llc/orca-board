@@ -14,6 +14,7 @@ import type {
 import type { BoardStoreSnapshot } from "../board-store.ts";
 import type { ConversationStreamAdapter } from "../conversation-stream.ts";
 import { formatBoardApiError } from "../labels.ts";
+import type { OwnerSendClient } from "../owner-send-client.ts";
 import type { QuestionsController } from "../use-questions.ts";
 import { ConversationView } from "./ConversationView.tsx";
 import { ProjectSection } from "./ProjectSection.tsx";
@@ -105,6 +106,7 @@ function findTerminalInProjects(
 export interface BoardMainViewProps {
   readonly locale: Locale;
   readonly apiBundle: BoardApiClientBundle;
+  readonly ownerSendClient: OwnerSendClient;
   readonly conversationStreamAdapter: ConversationStreamAdapter;
   readonly questionsController: QuestionsController;
   readonly isExchanging: boolean;
@@ -214,6 +216,7 @@ function BoardDetailStage(props: {
         key={selection.agentId}
         locale={main.locale}
         apiBundle={main.apiBundle}
+        ownerSendClient={main.ownerSendClient}
         conversationStreamAdapter={main.conversationStreamAdapter}
         agentId={selection.agentId}
         agent={findAgentInProjects(main.snapshot.projects, selection.agentId)}

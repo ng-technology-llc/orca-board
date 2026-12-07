@@ -23,6 +23,8 @@ import { createSqliteStore } from "../adapters/sqlite-store.ts";
 import { createAgentActionService } from "./agent-action-service.ts";
 import type { AgentLifecycleEvent, AgentLifecycleListener, AgentRuntimeTarget, BoardService } from "./board-service.ts";
 import { createConversationService } from "./conversation-service.ts";
+import { createOwnerSendService } from "./owner-send-service.ts";
+import { StagedImageStore } from "./staged-image-store.ts";
 
 const createdDirs: string[] = [];
 const AGENT_1 = AgentIdSchema.parse("m1:t1");
@@ -93,11 +95,12 @@ function makeHarness(params: {
     ...(params.localFileReader !== undefined ? { localFileReader: params.localFileReader } : {}),
     homeDir: "/home/dev", now: () => new Date("2026-12-06T10:10:00.000Z"),
   });
-  const actionService = createAgentActionService({
-    boardService, conversationService, herdrClient, herdrDispatch, logger: createNoopLogger(), cleanupIntervalMs: 0,
-  });
+  const logger = createNoopLogger();
+  const stagedImages = new StagedImageStore({ herdrClient, logger, cleanupIntervalMs: 0 });
+  const actionService = createAgentActionService({ boardService, herdrClient, logger, stagedImages });
+  const ownerSendService = createOwnerSendService({ boardService, conversationService, stagedImages, herdrClient, herdrDispatch, logger });
   return {
-    store, sendMock, conversationService, actionService,
+    store, sendMock, conversationService, actionService, ownerSendService,
     emitLifecycle: (ev: AgentLifecycleEvent) => { for (const fn of listeners) fn(ev); },
   };
 }
@@ -112,7 +115,7 @@ afterEach(() => {
 it("Review #1: blocks sendMessage in done state when foreground PID exited (ESRCH) or persisted session vanished", async () => {
   // Dead PID 999999 (ESRCH) while cached terminal still reports state=done and foreground=claude
   const h1 = makeHarness({ runtime: makeRuntime({ status: "new_reply", herdrState: "done", fgPid: 999_999 }), locateResult: () => ({ kind: "empty" }) });
-  const r1 = await h1.actionService.sendMessage({ agentId: AGENT_1, expectedStatus: "new_reply", text: "rm -rf /nope" });
+  const r1 = await h1.ownerSendService.sendMessage({ agentId: AGENT_1, expectedStatus: "new_reply", text: "rm -rf /nope" });
   expect(r1).toMatchObject({ ok: false, code: "AGENT_STATUS_NOT_SENDABLE" });
   expect(h1.sendMock).not.toHaveBeenCalled();
   h1.actionService.close(); h1.conversationService.close(); h1.store.close();
@@ -127,7 +130,7 @@ it("Review #1: blocks sendMessage in done state when foreground PID exited (ESRC
     agentId: remoteAgent, sessionId: ConversationSessionIdSchema.parse("old-live-sess"),
     provider: "claude_code", filePath: "/remote/s.jsonl", nowIso: "2026-12-06T10:00:00.000Z", markCurrent: true,
   });
-  const r2 = await h2.actionService.sendMessage({ agentId: remoteAgent, expectedStatus: "new_reply", text: "echo oops" });
+  const r2 = await h2.ownerSendService.sendMessage({ agentId: remoteAgent, expectedStatus: "new_reply", text: "echo oops" });
   expect(r2).toMatchObject({ ok: false, code: "AGENT_STATUS_NOT_SENDABLE" });
   expect(h2.sendMock).not.toHaveBeenCalled();
   h2.actionService.close(); h2.conversationService.close(); h2.store.close();

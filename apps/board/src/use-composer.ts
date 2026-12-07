@@ -17,9 +17,11 @@ import {
   validateImageFileForUpload,
   type ComposerImageItem,
 } from "./image-attachments.ts";
+import type { OwnerSendClient } from "./owner-send-client.ts";
 
 export interface UseComposerControllerParams {
   readonly apiBundle: BoardApiClientBundle;
+  readonly ownerSendClient: OwnerSendClient;
   readonly agent: AgentSummary | null;
   readonly isLocked: boolean;
   readonly onMessageSent: (
@@ -211,7 +213,7 @@ function useImageUploadQueue(params: {
 }
 
 function useSendMessageMutation(params: {
-  readonly apiBundle: BoardApiClientBundle;
+  readonly ownerSendClient: OwnerSendClient;
   readonly onSuccess: (output: SendAgentMessageOutput, sentText: string) => void;
   readonly onUnauthorized: () => void;
   readonly onVersionMismatch: () => void;
@@ -224,7 +226,7 @@ function useSendMessageMutation(params: {
       readonly text: string;
       readonly imageIds: readonly NonNullable<ComposerImageItem["imageId"]>[];
     }) => {
-      const output = await params.apiBundle.client.agents.sendMessage({
+      const output = await params.ownerSendClient.sendMessage({
         agentId: input.agentId,
         expectedStatus: input.expectedStatus,
         text: input.text,
@@ -247,14 +249,14 @@ function useSendMessageMutation(params: {
 export function useComposerController(
   params: UseComposerControllerParams,
 ): ComposerController {
-  const { apiBundle, agent, isLocked, onUnauthorized, onVersionMismatch } = params;
+  const { apiBundle, ownerSendClient, agent, isLocked, onUnauthorized, onVersionMismatch } = params;
   const [text, setText] = useState<string>("");
   const [errorCode, setErrorCode] = useState<BoardApiErrorCode | null>(null);
   const uploadQueue = useImageUploadQueue({
     apiBundle, onUnauthorized, onVersionMismatch, onError: setErrorCode,
   });
   const sendMutation = useSendMessageMutation({
-    apiBundle,
+    ownerSendClient,
     onSuccess: (output, sentText) => {
       setText("");
       uploadQueue.clearImages();

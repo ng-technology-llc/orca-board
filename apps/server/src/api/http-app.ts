@@ -3,22 +3,20 @@ import {
   CONTRACT_VERSION,
   CONTRACT_VERSION_HEADER,
 } from "@orca-board/contract";
-import { SmartCoercionPlugin } from "@orpc/json-schema";
 import { OpenAPIHandler } from "@orpc/openapi/fetch";
-import { ZodToJsonSchemaConverter } from "@orpc/zod/zod4";
 import { Hono, type MiddlewareHandler } from "hono";
 import type { AgentActionService } from "../service/agent-action-service.ts";
-import type { AgentLaunchService } from "../service/agent-launch-service.ts";
 import type { AuthService } from "../service/auth-service.ts";
 import type { BoardService } from "../service/board-service.ts";
 import type { ConversationService } from "../service/conversation-service.ts";
 import type { QuestionService } from "../service/question-service.ts";
+import { createOrpcRouter } from "./orpc-router.ts";
 import {
-  createOrpcRouter,
-  normalizeOrpcError,
+  buildOpenApiHandlerOptions,
   type ApiLogger,
+  type ApiRouteHandler,
   type RequestContext,
-} from "./orpc-router.ts";
+} from "./orpc-shared.ts";
 
 export const API_PREFIX = "/api";
 
@@ -38,7 +36,7 @@ export interface CreateHttpAppOptions {
   readonly conversationService?: ConversationService;
   readonly agentActionService?: AgentActionService;
   readonly questionService?: QuestionService;
-  readonly agentLaunchService?: AgentLaunchService;
+  readonly extraHandlers?: readonly ApiRouteHandler[];
   readonly logger: ApiLogger;
   readonly sseHeartbeatSeconds: number;
   readonly allowedHosts?: readonly string[];
@@ -129,9 +127,9 @@ function mountBoardStaticRoutes(
   });
 }
 
-function createConfiguredOpenApiHandler(
+function createPrimaryOpenApiHandler(
   options: CreateHttpAppOptions,
-): OpenAPIHandler<RequestContext> {
+): ApiRouteHandler {
   const router = createOrpcRouter({
     authService: options.authService,
     boardService: options.boardService,
@@ -144,39 +142,44 @@ function createConfiguredOpenApiHandler(
     ...(options.questionService !== undefined
       ? { questionService: options.questionService }
       : {}),
-    ...(options.agentLaunchService !== undefined
-      ? { agentLaunchService: options.agentLaunchService }
-      : {}),
     logger: options.logger,
   });
-  return new OpenAPIHandler(router, {
-    plugins: [
-      new SmartCoercionPlugin({
-        schemaConverters: [new ZodToJsonSchemaConverter()],
-      }),
-    ],
-    eventIteratorKeepAliveEnabled: true,
-    eventIteratorKeepAliveInterval: options.sseHeartbeatSeconds * 1000,
-    eventIteratorKeepAliveComment: "heartbeat",
-    eventIteratorInitialCommentEnabled: true,
-    eventIteratorInitialComment: "connected",
-    interceptors: [
-      async (interceptOpts) => {
-        try {
-          return await interceptOpts.next();
-        } catch (err: unknown) {
-          throw normalizeOrpcError(err, options.logger);
-        }
-      },
-    ],
-  });
+  const handler = new OpenAPIHandler(
+    router,
+    buildOpenApiHandlerOptions({
+      logger: options.logger,
+      sseHeartbeatSeconds: options.sseHeartbeatSeconds,
+    }),
+  );
+  return {
+    handle(request, handleOptions) {
+      return handler.handle(request, handleOptions);
+    },
+  };
+}
+
+async function dispatchApiHandlers(
+  handlers: readonly ApiRouteHandler[],
+  request: Request,
+  context: RequestContext,
+): Promise<Response | null> {
+  for (const handler of handlers) {
+    const result = await handler.handle(request, { prefix: API_PREFIX, context });
+    if (result.matched) {
+      return decorateSseResponse(result.response);
+    }
+  }
+  return null;
 }
 
 export function createHttpApp(options: CreateHttpAppOptions): Hono {
   const extraAllowedHosts = new Set<string>(
     (options.allowedHosts ?? []).map((host) => host.trim().toLowerCase()),
   );
-  const openApiHandler = createConfiguredOpenApiHandler(options);
+  const apiHandlers: readonly ApiRouteHandler[] = [
+    createPrimaryOpenApiHandler(options),
+    ...(options.extraHandlers ?? []),
+  ];
   const app = new Hono();
   const isShuttingDown = options.isShuttingDown ?? (() => false);
   const pid = options.pid ?? process.pid;
@@ -207,9 +210,9 @@ export function createHttpApp(options: CreateHttpAppOptions): Hono {
       lastEventIdHeader: c.req.header("last-event-id"),
       signal: c.req.raw.signal,
     };
-    const result = await openApiHandler.handle(c.req.raw, { prefix: API_PREFIX, context });
-    if (result.matched) {
-      return decorateSseResponse(result.response);
+    const response = await dispatchApiHandlers(apiHandlers, c.req.raw, context);
+    if (response !== null) {
+      return response;
     }
     return c.json({ code: "NOT_FOUND", message: "NOT_FOUND" }, 404);
   });

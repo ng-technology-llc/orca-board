@@ -1,32 +1,32 @@
 import {
-  CONTRACT_VERSION, ProcedureAccessSchema, Segment5BoardEventSchema, SubscribeEventsInputSchema,
-  contract, defineProcedure, segment3Contract, segment5Contract,
-  type Identity, type Segment5BoardEvent,
+  Segment5BoardEventSchema,
+  SubscribeEventsInputSchema,
+  contract,
+  defineProcedure,
+  segment3Contract,
+  segment5Contract,
+  type Identity,
+  type Segment5BoardEvent,
 } from "@orca-board/contract";
-import { ORPCError, ValidationError, eventIterator, implement, withEventMeta } from "@orpc/server";
+import { ORPCError, eventIterator, implement, withEventMeta } from "@orpc/server";
 import type { AgentActionService } from "../service/agent-action-service.ts";
-import type { AgentLaunchService } from "../service/agent-launch-service.ts";
 import type { AuthenticatedCredential, AuthService } from "../service/auth-service.ts";
 import type { BoardService } from "../service/board-service.ts";
 import type { ConversationService } from "../service/conversation-service.ts";
 import type { QuestionService } from "../service/question-service.ts";
 import {
-  mapSegment3ValidationError, requireService, throwAgentActionError,
-  throwConversationError, throwReadTerminalError, wrapConversationEventStream,
+  createContractAuthMiddleware,
+  type ApiLogger,
+  type RequestContext,
+} from "./orpc-shared.ts";
+import {
+  requireService,
+  throwAgentActionError,
+  throwConversationError,
+  throwReadTerminalError,
+  wrapConversationEventStream,
 } from "./segment3-handlers.ts";
-import { throwAgentLaunchError, throwQuestionServiceError } from "./segment5-handlers.ts";
-
-export interface ApiLogger {
-  warn(event: string, fields?: Readonly<Record<string, unknown>>): void;
-  error(event: string, fields?: Readonly<Record<string, unknown>>): void;
-}
-
-export interface RequestContext {
-  readonly contractVersionHeader: string | undefined;
-  readonly authorizationHeader: string | undefined;
-  readonly lastEventIdHeader: string | undefined;
-  readonly signal: AbortSignal | undefined;
-}
+import { throwQuestionServiceError } from "./segment5-handlers.ts";
 
 export interface CreateOrpcRouterOptions {
   readonly authService: AuthService;
@@ -34,7 +34,6 @@ export interface CreateOrpcRouterOptions {
   readonly conversationService?: ConversationService;
   readonly agentActionService?: AgentActionService;
   readonly questionService?: QuestionService;
-  readonly agentLaunchService?: AgentLaunchService;
   readonly logger: ApiLogger;
 }
 
@@ -51,7 +50,11 @@ const serverEventsSubscribeProcedure = defineProcedure({
   .output(eventIterator(Segment5BoardEventSchema));
 
 const serverContract = {
-  agents: { ...contract.agents, ...segment3Contract.agents, ...segment5Contract.agents },
+  agents: {
+    ...contract.agents,
+    uploadImage: segment3Contract.agents.uploadImage,
+    interrupt: segment3Contract.agents.interrupt,
+  },
   conversations: segment3Contract.conversations,
   terminals: segment3Contract.terminals,
   questions: segment5Contract.questions,
@@ -71,87 +74,6 @@ function parseOptionalAfterSeq(
   return Number.isSafeInteger(parsed) && parsed >= 0 ? parsed : undefined;
 }
 
-function extractFirstValidationField(error: ValidationError): string | undefined {
-  const firstIssue = error.issues[0];
-  if (firstIssue === undefined || firstIssue.path === undefined) return undefined;
-  const parts = firstIssue.path.map((segment) =>
-    typeof segment === "object" && "key" in segment
-      ? String(segment.key)
-      : String(segment),
-  );
-  return parts.length > 0 ? parts.join(".") : undefined;
-}
-
-export function normalizeOrpcError(error: unknown, logger: ApiLogger): Error {
-  if (error instanceof ORPCError) {
-    if (error.code === "BAD_REQUEST" && error.cause instanceof ValidationError) {
-      const field = extractFirstValidationField(error.cause);
-      const specialized = mapSegment3ValidationError(error.cause, field);
-      if (specialized !== null) return specialized;
-      return new ORPCError("INVALID_INPUT", {
-        status: 400,
-        message: "INVALID_INPUT",
-        data: {
-          params: field !== undefined ? { field } : {},
-          retryable: false,
-          aiHint: "fix_input",
-        },
-      });
-    }
-    return error;
-  }
-  logger.error("api_unhandled_error", { error });
-  return new ORPCError("INTERNAL_ERROR", {
-    status: 500,
-    message: "INTERNAL_ERROR",
-    data: { params: {}, retryable: false, aiHint: "report_internal_error" },
-  });
-}
-
-function createGuardedImplementer(options: CreateOrpcRouterOptions) {
-  const base = implement(serverContract).$context<RequestContext>();
-
-  return base.use(({ context, next, path, procedure, errors }) => {
-    const clientVersion = context.contractVersionHeader?.trim() ?? "";
-    if (clientVersion !== CONTRACT_VERSION) {
-      throw errors.CONTRACT_VERSION_MISMATCH({
-        data: {
-          params: {
-            clientVersion: clientVersion.length > 0 ? clientVersion : "missing",
-            serverVersion: CONTRACT_VERSION,
-          },
-          retryable: false,
-          aiHint: "restart_cli",
-        },
-      });
-    }
-
-    const parsedAccess = ProcedureAccessSchema.safeParse(procedure["~orpc"].meta.access);
-    if (!parsedAccess.success) {
-      options.logger.error("procedure_missing_access_metadata", { procedure: path.join(".") });
-      throw errors.INTERNAL_ERROR({
-        data: { params: {}, retryable: false, aiHint: "report_internal_error" },
-      });
-    }
-
-    let resolvedAuth: AuthenticatedCredential | null = null;
-    if (parsedAccess.data.auth === "bearer") {
-      const auth = options.authService.authenticateBearerHeaderWithMeta(context.authorizationHeader);
-      if (auth === null) {
-        throw errors.UNAUTHORIZED({ data: { params: {}, retryable: false, aiHint: "check_credentials" } });
-      }
-      if (!parsedAccess.data.allowedIdentities.includes(auth.identity.kind)) {
-        throw errors.FORBIDDEN({
-          data: { params: { identity: auth.identity.kind, procedure: path.join(".") }, retryable: false, aiHint: "request_owner_action" },
-        });
-      }
-      resolvedAuth = auth;
-    }
-
-    return next({ context: { identity: resolvedAuth?.identity ?? null, auth: resolvedAuth } });
-  });
-}
-
 function requireIdentity(identity: Identity | null): Identity {
   if (identity === null) {
     throw new ORPCError("INTERNAL_ERROR", { status: 500, message: "INTERNAL_ERROR", data: { params: {}, retryable: false, aiHint: "report_internal_error" } });
@@ -164,6 +86,12 @@ function requireAuth(auth: AuthenticatedCredential | null): AuthenticatedCredent
     throw new ORPCError("INTERNAL_ERROR", { status: 500, message: "INTERNAL_ERROR", data: { params: {}, retryable: false, aiHint: "report_internal_error" } });
   }
   return auth;
+}
+
+function createGuardedImplementer(options: CreateOrpcRouterOptions) {
+  return implement(serverContract)
+    .$context<RequestContext>()
+    .use(createContractAuthMiddleware(options.authService, options.logger));
 }
 
 type GuardedImplementer = ReturnType<typeof createGuardedImplementer>;
@@ -187,19 +115,9 @@ function buildAgentHandlers(guarded: GuardedImplementer, options: CreateOrpcRout
       if (!res.ok) throwAgentActionError(res);
       return res.output;
     }),
-    sendMessage: guarded.agents.sendMessage.handler(async ({ input }) => {
-      const res = await requireService(options.agentActionService).sendMessage(input);
-      if (!res.ok) throwAgentActionError(res);
-      return res.output;
-    }),
     interrupt: guarded.agents.interrupt.handler(async ({ input }) => {
       const res = await requireService(options.agentActionService).interruptAgent(input);
       if (!res.ok) throwAgentActionError(res);
-      return res.output;
-    }),
-    launch: guarded.agents.launch.handler(async ({ input }) => {
-      const res = await requireService(options.agentLaunchService).launchAgent(input);
-      if (!res.ok) throwAgentLaunchError(res);
       return res.output;
     }),
   };

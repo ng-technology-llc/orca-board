@@ -14,6 +14,7 @@ import {
 import type { BoardApiClientBundle } from "../api-client.ts";
 import { extractClipboardImageFiles } from "../image-attachments.ts";
 import { formatBoardApiError } from "../labels.ts";
+import type { OwnerSendClient } from "../owner-send-client.ts";
 import {
   useComposerController,
   type ComposerController,
@@ -27,6 +28,7 @@ import {
 export interface MessageComposerProps {
   readonly locale: Locale;
   readonly apiBundle: BoardApiClientBundle;
+  readonly ownerSendClient: OwnerSendClient;
   readonly agent: AgentSummary | null;
   readonly viewingPreviousSession: boolean;
   readonly onBackToCurrentSession: () => void;
@@ -159,6 +161,7 @@ export function MessageComposer(props: MessageComposerProps): ReactElement {
   const isLocked = lockInfo !== null;
   const ctrl = useComposerController({
     apiBundle: props.apiBundle,
+    ownerSendClient: props.ownerSendClient,
     agent,
     isLocked,
     onMessageSent: props.onMessageSent,

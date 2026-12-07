@@ -18,6 +18,8 @@ import { PerMachineSerialQueue } from "./adapters/remote-file-slice-reader.ts";
 import { createSessionLocator } from "./adapters/session-locator.ts";
 import { createSqliteStore, type StoragePort } from "./adapters/sqlite-store.ts";
 import { API_PREFIX, createHttpApp } from "./api/http-app.ts";
+import { createOwnerLaunchRouteHandler } from "./api/owner-launch-route.ts";
+import { createOwnerSendRouteHandler } from "./api/owner-send-route.ts";
 import { attachPreStartupErrorHandlers, attachProcessLifecycleHandlers, buildServerSanitizerContext, closeHttpServerGracefully, isServiceModeEnv, listenHttpServer, recordStartupFailure } from "./server-lifecycle.ts";
 import { createAgentActionService, type AgentActionService } from "./service/agent-action-service.ts";
 import { createAgentLaunchService, type AgentLaunchService } from "./service/agent-launch-service.ts";
@@ -25,14 +27,16 @@ import { createAuthService, type AuthService } from "./service/auth-service.ts";
 import { createBoardService, type BoardService } from "./service/board-service.ts";
 import { createConversationService, type ConversationService } from "./service/conversation-service.ts";
 import { createBoardEventBus, type BoardEventBus } from "./service/event-bus.ts";
+import { createOwnerSendService, type OwnerSendService } from "./service/owner-send-service.ts";
 import { createQuestionService, type QuestionService } from "./service/question-service.ts";
+import { StagedImageStore } from "./service/staged-image-store.ts";
 
 export {
   API_PREFIX, ConfigValidationError, ServerAlreadyRunningError, loadServerConfig,
   type AgentActionService, type AgentLaunchService, type AuthService, type BoardEventBus,
   type BoardService, type ConversationService, type FileSliceReaderPort, type HerdrClientPort,
-  type HerdrDispatchPort, type LoadConfigOptions, type ProjectResolverPort, type QuestionService,
-  type ServerConfig, type ServerLogger, type SessionLocatorPort, type StoragePort,
+  type HerdrDispatchPort, type LoadConfigOptions, type OwnerSendService, type ProjectResolverPort,
+  type QuestionService, type ServerConfig, type ServerLogger, type SessionLocatorPort, type StoragePort,
 };
 export * from "./service/hub/index.ts";
 
@@ -63,6 +67,7 @@ export interface RunningServer {
   readonly boardService: BoardService;
   readonly conversationService: ConversationService;
   readonly agentActionService: AgentActionService;
+  readonly ownerSendService: OwnerSendService;
   readonly questionService: QuestionService;
   readonly agentLaunchService: AgentLaunchService;
   readonly store: StoragePort;
@@ -105,6 +110,7 @@ interface AssembledRuntime {
   readonly boardService: BoardService;
   readonly conversationService: ConversationService;
   readonly agentActionService: AgentActionService;
+  readonly ownerSendService: OwnerSendService;
   readonly questionService: QuestionService;
   readonly agentLaunchService: AgentLaunchService;
   readonly boundPortRef: { port: number };
@@ -162,8 +168,10 @@ function assembleRuntime(config: ServerConfig, logger: ServerLogger, options?: S
     ...(options?.localFileReader !== undefined ? { localFileReader: options.localFileReader } : {}),
     ...homeOpt, ...nowOpt,
   });
-  const agentActionService = createAgentActionService({
-    boardService, conversationService, herdrClient, herdrDispatch, logger, remoteQueue,
+  const stagedImages = new StagedImageStore({ herdrClient, logger, ...nowOpt });
+  const agentActionService = createAgentActionService({ boardService, herdrClient, logger, stagedImages, ...nowOpt });
+  const ownerSendService = createOwnerSendService({
+    boardService, conversationService, stagedImages, herdrClient, herdrDispatch, logger, remoteQueue,
     remoteExecTimeoutSeconds: config.herdr.remote_exec_timeout_seconds, ...nowOpt,
   });
   const questionService = createQuestionService({ boardService, conversationService, store, logger, ...homeOpt, ...nowOpt });
@@ -176,7 +184,7 @@ function assembleRuntime(config: ServerConfig, logger: ServerLogger, options?: S
     ...(options?.agyBin !== undefined ? { agyBin: options.agyBin } : {}),
     ...nowOpt,
   });
-  return { store, authService, ownerToken: authService.ensureOwnerToken(), boardService, conversationService, agentActionService, questionService, agentLaunchService, boundPortRef };
+  return { store, authService, ownerToken: authService.ensureOwnerToken(), boardService, conversationService, agentActionService, ownerSendService, questionService, agentLaunchService, boundPortRef };
 }
 
 function stopRuntimeServices(runtime: AssembledRuntime): Promise<void> {
@@ -208,6 +216,7 @@ function createRunningServerHandle(params: {
     startedAt: params.startedAt, ownerToken: params.runtime.ownerToken,
     authService: params.runtime.authService, boardService: params.runtime.boardService,
     conversationService: params.runtime.conversationService, agentActionService: params.runtime.agentActionService,
+    ownerSendService: params.runtime.ownerSendService,
     questionService: params.runtime.questionService, agentLaunchService: params.runtime.agentLaunchService,
     store: params.runtime.store, logger: params.logger,
     isShuttingDown(): boolean { return params.shutdownState.shuttingDown; },
@@ -228,14 +237,15 @@ function resolveBoardStaticReader(options?: StartServerOptions) {
   return createBoardStaticAssetReader(targetDir) ?? undefined;
 }
 
+function createDefaultLoggerAndLock(config: ServerConfig, options?: StartServerOptions): { readonly logger: ServerLogger; readonly lock: ExclusiveFileLock } {
+  const logger = options?.logger ?? createDefaultLogger(config, options);
+  const lock = acquireExclusiveLock({ lockFile: config.paths.lockFile, port: config.server.port, ...(options?.now !== undefined ? { now: options.now } : {}) });
+  return { logger, lock };
+}
+
 export async function startServer(options?: StartServerOptions): Promise<RunningServer> {
   const config = options?.config ?? loadServerConfig(options?.configOptions);
-  const logger = options?.logger ?? createDefaultLogger(config, options);
-  const lock: ExclusiveFileLock = acquireExclusiveLock({
-    lockFile: config.paths.lockFile,
-    port: config.server.port,
-    ...(options?.now !== undefined ? { now: options.now } : {}),
-  });
+  const { logger, lock } = createDefaultLoggerAndLock(config, options);
   const startedAt = (options?.now ?? (() => new Date()))().toISOString();
   const shutdownState = { shuttingDown: false };
   let runtime: AssembledRuntime | null = null;
@@ -247,7 +257,11 @@ export async function startServer(options?: StartServerOptions): Promise<Running
     const app = createHttpApp({
       authService: runtime.authService, boardService: runtime.boardService,
       conversationService: runtime.conversationService, agentActionService: runtime.agentActionService,
-      questionService: runtime.questionService, agentLaunchService: runtime.agentLaunchService,
+      questionService: runtime.questionService,
+      extraHandlers: [
+        createOwnerSendRouteHandler({ authService: runtime.authService, ownerSendService: runtime.ownerSendService, logger }),
+        createOwnerLaunchRouteHandler({ authService: runtime.authService, agentLaunchService: runtime.agentLaunchService, logger }),
+      ],
       logger, sseHeartbeatSeconds: config.server.sse_heartbeat_seconds,
       ...(readBoardStaticAsset !== undefined ? { readBoardStaticAsset } : {}),
       isShuttingDown: () => shutdownState.shuttingDown, pid: process.pid, startedAt,
@@ -256,16 +270,11 @@ export async function startServer(options?: StartServerOptions): Promise<Running
     runtime.boundPortRef.port = listened.boundPort;
     httpServer = listened.server;
     logger.operation("server_started", { host: config.server.host, port: listened.boundPort, isolated: config.paths.isolated });
-    return createRunningServerHandle({
-      config, boundPort: listened.boundPort, startedAt, runtime, httpServer, lock, logger, shutdownState,
-    });
+    return createRunningServerHandle({ config, boundPort: listened.boundPort, startedAt, runtime, httpServer, lock, logger, shutdownState });
   } catch (err: unknown) {
     shutdownState.shuttingDown = true;
     if (httpServer !== null) await closeHttpServerGracefully(httpServer, config.server.shutdown_grace_ms);
-    if (runtime !== null) {
-      await stopRuntimeServices(runtime);
-      runtime.store.close();
-    }
+    if (runtime !== null) { await stopRuntimeServices(runtime); runtime.store.close(); }
     lock.release();
     throw err;
   }
@@ -275,15 +284,10 @@ export async function runServeCli(): Promise<void> {
   const detachEarly = attachPreStartupErrorHandlers(process.env);
   try {
     const running = await startServer();
-    if (!isServiceModeEnv(process.env)) {
-      process.stdout.write(`orca-board server listening on ${running.baseUrl}${API_PREFIX}\n`);
-    }
+    if (!isServiceModeEnv(process.env)) process.stdout.write(`orca-board server listening on ${running.baseUrl}${API_PREFIX}\n`);
     attachProcessLifecycleHandlers({
-      baseUrl: running.baseUrl,
-      apiPrefix: API_PREFIX,
-      shutdownGraceMs: running.config.server.shutdown_grace_ms,
-      logger: running.logger,
-      stop: () => running.stop(),
+      baseUrl: running.baseUrl, apiPrefix: API_PREFIX, shutdownGraceMs: running.config.server.shutdown_grace_ms,
+      logger: running.logger, stop: () => running.stop(),
     });
   } finally {
     detachEarly();
