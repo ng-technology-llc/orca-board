@@ -150,7 +150,9 @@ export function normalizeTransportError(
     return buildCliFailure({
       code: fallbackCode,
       params: { status: err.status },
-      retryable: fallbackCode === "BACKEND_UNAVAILABLE",
+      retryable:
+        fallbackCode === "BACKEND_UNAVAILABLE" ||
+        fallbackCode === "RATE_LIMITED",
       aiHint: mapFallbackHint(fallbackCode),
       ...(translator !== undefined ? { translator } : {}),
     });

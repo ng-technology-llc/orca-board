@@ -21,9 +21,18 @@ const ErrSchema = z.object({
   }),
 });
 
-const TailscaleReportSchema = z.object({
+const TailscaleReportSchema = z.strictObject({
   ready: z.boolean(),
-  boardUrl: z.string().nullable(),
+  backendTarget: z.string(),
+  checks: z.object({
+    installed: z.boolean(),
+    running: z.boolean(),
+    magicDns: z.boolean(),
+    https: z.boolean(),
+    serve: z.boolean(),
+    funnelDisabled: z.boolean(),
+  }),
+  issues: z.array(z.unknown()),
   suggestedCommands: z.array(z.string()),
 });
 

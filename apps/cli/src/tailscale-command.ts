@@ -1,5 +1,6 @@
 import {
   formatBuiltinCommandHelp,
+  invalidOptionFailure,
   parseStrictStringFlags,
 } from "./arg-router.ts";
 import { isInsideHerdrTerminal } from "./credentials.ts";
@@ -62,6 +63,12 @@ export function parseTailscaleCommandArgs(
   const urlOverride = parsed.values["url"];
   const orcaHomeOverride = parsed.values["orca-home"];
   const portOverride = parsed.values["port"];
+  if (urlOverride !== undefined && portOverride !== undefined) {
+    return {
+      ok: false,
+      failure: invalidOptionFailure("port", "conflicts_with_url", translator),
+    };
+  }
   return {
     ok: true,
     kind: "check",
@@ -127,13 +134,14 @@ export function buildTailscaleNotReadyFailure(
   translator?: CliTranslator,
 ): CliFailure {
   const missingChecks = report.issues.map((issue) => issue.code).join(", ");
+  const details = report.issues.map((issue) => issue.message).join(" ");
   const commands =
     report.suggestedCommands.length > 0
       ? report.suggestedCommands.join(" && ")
       : TAILSCALE_ADMIN_DNS_URL;
   return buildCliFailure({
     code: "INVALID_INPUT",
-    params: { missingChecks, commands },
+    params: { missingChecks, details, commands },
     retryable: false,
     aiHint: "fix_input",
     detailKey: CLI_DETAIL_I18N_KEYS.TAILSCALE_NOT_READY,

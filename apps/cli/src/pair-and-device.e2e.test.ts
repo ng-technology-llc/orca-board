@@ -6,18 +6,30 @@ import { fileURLToPath } from "node:url";
 import {
   ListDevicesOutputSchema,
   RevokeDeviceOutputSchema,
+  formatPairingShortCode,
   parseJson,
 } from "@orca-board/contract";
 import { afterEach, expect, it } from "vitest";
 import { z } from "zod";
 import { CLI_EXIT_CODES } from "./exit-codes.ts";
-import { TEST_OWNER_TOKEN } from "./fake-backend.integration-helper.ts";
+import {
+  TEST_ONE_TIME_CODE,
+  TEST_OWNER_TOKEN,
+} from "./fake-backend.integration-helper.ts";
 import {
   TEST_DEVICE_ID_1,
   TEST_DEVICE_ID_2,
+  TEST_PAIRING_SHORT_CODE,
   startFakeSegment2Backend,
 } from "./fake-segment2-backend.integration-helper.ts";
 import { CLI_DETAIL_I18N_KEYS } from "./messages.ts";
+import {
+  ALT_SCREEN_ENTER,
+  ALT_SCREEN_EXIT,
+  CURSOR_HIDE,
+  CURSOR_SHOW,
+  SCREEN_CLEAR_HOME,
+} from "./qr.ts";
 
 const BIN_PATH = resolve(dirname(fileURLToPath(import.meta.url)), "bin.ts");
 const CliErrSchema = z.object({
@@ -27,29 +39,74 @@ const CliErrSchema = z.object({
     detailKey: z.string().optional(),
   }),
 });
-const TailscaleCheckSchema = z.object({
+const PublicTailscaleCheckSchema = z.strictObject({
   ready: z.boolean(),
-  boardUrl: z.string().nullable(),
+  backendTarget: z.string(),
+  checks: z.strictObject({
+    installed: z.boolean(),
+    running: z.boolean(),
+    magicDns: z.boolean(),
+    https: z.boolean(),
+    serve: z.boolean(),
+    funnelDisabled: z.boolean(),
+  }),
+  issues: z.array(z.unknown()),
   suggestedCommands: z.array(z.string()),
 });
+const PtyResultSchema = z.strictObject({
+  exitCode: z.number().int(),
+  output: z.string(),
+});
+
+const PTY_DRIVER_SCRIPT = [
+  "import json, os, pty, select, signal, subprocess, sys, time",
+  "mode, trigger = sys.argv[1], sys.argv[2]",
+  "cmd = sys.argv[3:]",
+  "master, slave = pty.openpty()",
+  "proc = subprocess.Popen(cmd, stdin=slave, stdout=slave, stderr=slave, close_fds=True)",
+  "os.close(slave)",
+  "chunks, acted = [], False",
+  "deadline = time.time() + 10",
+  "while time.time() < deadline:",
+  "    r, _, _ = select.select([master], [], [], 0.05)",
+  "    if r:",
+  "        try:",
+  "            data = os.read(master, 4096)",
+  "        except OSError:",
+  "            break",
+  "        if not data:",
+  "            break",
+  "        chunks.append(data)",
+  "        if not acted and trigger.encode() in b''.join(chunks):",
+  "            acted = True",
+  "            if mode == 'key':",
+  "                os.write(master, b'q')",
+  "            elif mode == 'sigint':",
+  "                proc.send_signal(signal.SIGINT)",
+  "    if proc.poll() is not None:",
+  "        break",
+  "os.close(master)",
+  "rc = proc.wait(timeout=3)",
+  "out = b''.join(chunks).decode('utf-8', errors='replace')",
+  "sys.stdout.write(json.dumps({'exitCode': rc, 'output': out}))",
+].join("\n");
 
 const cleanups: Array<() => Promise<void>> = [];
 
 afterEach(async () => {
   while (cleanups.length > 0) {
     const fn = cleanups.pop();
-    if (fn !== undefined) {
-      await fn();
-    }
+    if (fn !== undefined) await fn();
   }
 });
 
-function runBin(
+function spawnCaptured(
+  command: string,
   args: readonly string[],
   env: Readonly<Record<string, string | undefined>>,
 ): Promise<{ readonly exitCode: number; readonly stdout: string; readonly stderr: string }> {
   return new Promise((resolvePromise, rejectPromise) => {
-    const child = spawn(process.execPath, [BIN_PATH, ...args], {
+    const child = spawn(command, [...args], {
       env: { PATH: process.env["PATH"], ...env },
       stdio: ["ignore", "pipe", "pipe"],
     });
@@ -105,23 +162,58 @@ async function createFakeTailscaleBin(
   return binDir;
 }
 
-it("runs real orca binary for device ls, device revoke, and enforces herdr-core terminal and TTY guards on orca pair", async () => {
+function buildReadyTailscaleFixtures(backendPort: number): {
+  readonly statusJson: string;
+  readonly serveJson: string;
+} {
+  return {
+    statusJson: JSON.stringify({
+      BackendState: "Running",
+      MagicDNSSuffix: "tailnet.example",
+      CurrentTailnet: { MagicDNSEnabled: true },
+      CertDomains: ["m1.tailnet.example"],
+      Self: { DNSName: "m1.tailnet.example." },
+    }),
+    serveJson: JSON.stringify({
+      TCP: { "443": { HTTPS: true } },
+      Web: {
+        "m1.tailnet.example:443": {
+          Handlers: { "/": { Proxy: `http://127.0.0.1:${String(backendPort)}` } },
+        },
+      },
+    }),
+  };
+}
+
+function assertCleanPtyAltScreenOutput(output: string): void {
+  const groupedShort = formatPairingShortCode(TEST_PAIRING_SHORT_CODE);
+  expect(output).toContain(`${ALT_SCREEN_ENTER}${CURSOR_HIDE}${SCREEN_CLEAR_HOME}`);
+  expect(output).toContain("\x1b[30;47m");
+  expect(output).toContain(groupedShort);
+  expect(output).not.toContain(TEST_ONE_TIME_CODE);
+  const exitSeq = `${SCREEN_CLEAR_HOME}${CURSOR_SHOW}${ALT_SCREEN_EXIT}`;
+  const exitIdx = output.lastIndexOf(exitSeq);
+  expect(exitIdx).toBeGreaterThan(-1);
+  expect(output.slice(exitIdx + exitSeq.length)).toBe("");
+}
+
+it("runs real orca binary for device ls, device revoke, and enforces terminal/TTY guards on orca pair", async () => {
   const orcaHome = await setupOrcaHome();
   const backend = await startFakeSegment2Backend();
   cleanups.push(() => backend.close());
 
-  const pairInTerminal = await runBin(["pair"], {
+  const pairInTerminal = await spawnCaptured(process.execPath, [BIN_PATH, "pair"], {
     HOME: orcaHome,
     ORCA_HOME: orcaHome,
     ORCA_URL: backend.baseUrl,
-    HC_TERMINAL_ID: "t9",
+    HC_TERMINAL_SOCKET: "/tmp/hc.sock",
   });
   expect(pairInTerminal.exitCode).toBe(CLI_EXIT_CODES.AUTH);
   expect(parseJson(pairInTerminal.stderr, CliErrSchema).error.detailKey).toBe(
     CLI_DETAIL_I18N_KEYS.PAIR_DISALLOWED_IN_TERMINAL,
   );
 
-  const pairNoTty = await runBin(["pair"], {
+  const pairNoTty = await spawnCaptured(process.execPath, [BIN_PATH, "pair"], {
     HOME: orcaHome,
     ORCA_HOME: orcaHome,
     ORCA_URL: backend.baseUrl,
@@ -133,16 +225,7 @@ it("runs real orca binary for device ls, device revoke, and enforces herdr-core 
   );
   expect(backend.requests).toHaveLength(0);
 
-  const deviceInTerminal = await runBin(["device", "ls"], {
-    HOME: orcaHome,
-    ORCA_HOME: orcaHome,
-    ORCA_URL: backend.baseUrl,
-    HC_TERMINAL_ID: "t9",
-  });
-  expect(deviceInTerminal.exitCode).toBe(CLI_EXIT_CODES.AUTH);
-  expect(backend.requests).toHaveLength(0);
-
-  const lsRes = await runBin(["device", "ls"], {
+  const lsRes = await spawnCaptured(process.execPath, [BIN_PATH, "device", "ls"], {
     HOME: orcaHome,
     ORCA_HOME: orcaHome,
     ORCA_URL: backend.baseUrl,
@@ -150,17 +233,17 @@ it("runs real orca binary for device ls, device revoke, and enforces herdr-core 
   expect(lsRes.exitCode).toBe(CLI_EXIT_CODES.OK);
   expect(parseJson(lsRes.stdout, ListDevicesOutputSchema).devices).toHaveLength(2);
 
-  const revokeRes = await runBin(["device", "revoke", TEST_DEVICE_ID_1], {
-    HOME: orcaHome,
-    ORCA_HOME: orcaHome,
-    ORCA_URL: backend.baseUrl,
-  });
+  const revokeRes = await spawnCaptured(
+    process.execPath,
+    [BIN_PATH, "device", "revoke", TEST_DEVICE_ID_1],
+    { HOME: orcaHome, ORCA_HOME: orcaHome, ORCA_URL: backend.baseUrl },
+  );
   expect(revokeRes.exitCode).toBe(CLI_EXIT_CODES.OK);
   expect(parseJson(revokeRes.stdout, RevokeDeviceOutputSchema).deviceId).toBe(
     TEST_DEVICE_ID_1,
   );
 
-  const lsAfter = await runBin(["device", "ls"], {
+  const lsAfter = await spawnCaptured(process.execPath, [BIN_PATH, "device", "ls"], {
     HOME: orcaHome,
     ORCA_HOME: orcaHome,
     ORCA_URL: backend.baseUrl,
@@ -170,45 +253,57 @@ it("runs real orca binary for device ls, device revoke, and enforces herdr-core 
   ]);
 });
 
-it("runs real orca tailscale check against isolated read-only tailscale shim for ready and unconfigured states", async () => {
+it("runs real orca tailscale check against isolated shim without leaking dnsName or boardUrl to stdout", async () => {
   const orcaHome = await setupOrcaHome();
-  const statusJson = JSON.stringify({
-    BackendState: "Running",
-    MagicDNSSuffix: "tailnet.example",
-    CurrentTailnet: { MagicDNSEnabled: true },
-    CertDomains: ["m1.tailnet.example"],
-    Self: { DNSName: "m1.tailnet.example." },
-  });
-  const readyServeJson = JSON.stringify({
-    TCP: { "443": { HTTPS: true } },
-    Web: {
-      "m1.tailnet.example:443": {
-        Handlers: { "/": { Proxy: "http://127.0.0.1:49222" } },
-      },
-    },
-  });
+  const fixtures = buildReadyTailscaleFixtures(49222);
 
-  const readyBin = await createFakeTailscaleBin(statusJson, readyServeJson);
-  const readyRun = await runBin(["tailscale", "check", "--port", "49222"], {
-    HOME: orcaHome,
-    ORCA_HOME: orcaHome,
-    PATH: `${readyBin}:${process.env["PATH"] ?? ""}`,
-  });
+  const readyBin = await createFakeTailscaleBin(fixtures.statusJson, fixtures.serveJson);
+  const readyRun = await spawnCaptured(
+    process.execPath,
+    [BIN_PATH, "tailscale", "check", "--port", "49222"],
+    { HOME: orcaHome, ORCA_HOME: orcaHome, PATH: `${readyBin}:${process.env["PATH"] ?? ""}` },
+  );
   expect(readyRun.exitCode).toBe(CLI_EXIT_CODES.OK);
-  const readyData = parseJson(readyRun.stdout, TailscaleCheckSchema);
-  expect(readyData.ready).toBe(true);
-  expect(readyData.boardUrl).toBe("https://m1.tailnet.example");
+  expect(readyRun.stdout).not.toContain("m1.tailnet.example");
+  expect(parseJson(readyRun.stdout, PublicTailscaleCheckSchema).ready).toBe(true);
 
-  const emptyBin = await createFakeTailscaleBin(statusJson, "{}");
-  const notReadyRun = await runBin(["tailscale", "check", "--port", "49222"], {
-    HOME: orcaHome,
-    ORCA_HOME: orcaHome,
-    PATH: `${emptyBin}:${process.env["PATH"] ?? ""}`,
-  });
+  const emptyBin = await createFakeTailscaleBin(fixtures.statusJson, "{}");
+  const notReadyRun = await spawnCaptured(
+    process.execPath,
+    [BIN_PATH, "tailscale", "check", "--port", "49222"],
+    { HOME: orcaHome, ORCA_HOME: orcaHome, PATH: `${emptyBin}:${process.env["PATH"] ?? ""}` },
+  );
   expect(notReadyRun.exitCode).toBe(CLI_EXIT_CODES.ERROR);
-  const notReadyData = parseJson(notReadyRun.stdout, TailscaleCheckSchema);
+  const notReadyData = parseJson(notReadyRun.stdout, PublicTailscaleCheckSchema);
   expect(notReadyData.ready).toBe(false);
   expect(notReadyData.suggestedCommands).toEqual([
     "tailscale serve --bg http://127.0.0.1:49222",
   ]);
+});
+
+it("runs real orca pair inside a real OS PTY and clears alternate screen on keypress, SIGINT, and TTL expiry with zero main-screen residue", async () => {
+  const orcaHome = await setupOrcaHome();
+  const backend = await startFakeSegment2Backend({ pairingTtlSeconds: 1 });
+  cleanups.push(() => backend.close());
+  const fixtures = buildReadyTailscaleFixtures(backend.port);
+  const tsBin = await createFakeTailscaleBin(fixtures.statusJson, fixtures.serveJson);
+  const groupedShort = formatPairingShortCode(TEST_PAIRING_SHORT_CODE);
+  const env = {
+    HOME: orcaHome,
+    ORCA_HOME: orcaHome,
+    ORCA_URL: backend.baseUrl,
+    PATH: `${tsBin}:${process.env["PATH"] ?? ""}`,
+  };
+
+  for (const mode of ["key", "sigint", "ttl"] as const) {
+    const res = await spawnCaptured(
+      "python3",
+      ["-c", PTY_DRIVER_SCRIPT, mode, groupedShort, process.execPath, BIN_PATH, "pair"],
+      env,
+    );
+    expect(res.exitCode).toBe(0);
+    const ptyOut = parseJson(res.stdout, PtyResultSchema);
+    expect(ptyOut.exitCode).toBe(CLI_EXIT_CODES.OK);
+    assertCleanPtyAltScreenOutput(ptyOut.output);
+  }
 });

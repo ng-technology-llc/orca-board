@@ -259,6 +259,14 @@ function resolveConfiguredPort(
   return { ok: true, port: layered.defaultPort };
 }
 
+function buildLoopbackConfig(port: number, apiPrefix: string, paths: CliPaths): ResolveCliConfigResult {
+  const baseUrl = `http://${LOOPBACK_HOST}:${String(port)}`;
+  return {
+    ok: true,
+    config: { host: LOOPBACK_HOST, port, apiPrefix, baseUrl, apiBaseUrl: `${baseUrl}${apiPrefix}`, paths },
+  };
+}
+
 export async function resolveCliConfig(
   options: ResolveCliConfigOptions,
 ): Promise<ResolveCliConfigResult> {
@@ -284,22 +292,19 @@ export async function resolveCliConfig(
   }
   const apiPrefix = normalizeApiPrefix(rawPrefix);
 
+  if (options.portOverride !== undefined) {
+    const explicitPort = resolveConfiguredPort(options, paths, layered);
+    if (!explicitPort.ok) return explicitPort;
+    if (options.urlOverride === undefined) {
+      return buildLoopbackConfig(explicitPort.port, apiPrefix, paths);
+    }
+  }
   const explicitUrl = options.urlOverride ?? readNonEmptyEnv(options.env, "ORCA_URL");
   if (explicitUrl !== undefined) {
     return buildUrlConfig(explicitUrl, apiPrefix, paths, options.translator);
   }
   const portResult = resolveConfiguredPort(options, paths, layered);
-  if (!portResult.ok) return portResult;
-  const baseUrl = `http://${LOOPBACK_HOST}:${String(portResult.port)}`;
-  return {
-    ok: true,
-    config: {
-      host: LOOPBACK_HOST,
-      port: portResult.port,
-      apiPrefix,
-      baseUrl,
-      apiBaseUrl: `${baseUrl}${apiPrefix}`,
-      paths,
-    },
-  };
+  return portResult.ok
+    ? buildLoopbackConfig(portResult.port, apiPrefix, paths)
+    : portResult;
 }

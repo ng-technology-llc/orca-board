@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 import {
   CreateOneTimeCodeOutputSchema,
+  CreatePairingOutputSchema,
   type AnyContractRouter,
   type BearerToken,
 } from "@orca-board/contract";
@@ -157,21 +158,30 @@ export async function executeOpenCommand(
     }
   }
 
-  const rpcResult = await callParsedContractProcedure(
-    {
-      router: options.router,
-      apiBaseUrl: options.apiBaseUrl,
-      token: options.token,
-      ...(options.contractVersion !== undefined
-        ? { contractVersion: options.contractVersion }
-        : {}),
-      ...(options.fetchImpl !== undefined ? { fetchImpl: options.fetchImpl } : {}),
-      ...(options.translator !== undefined ? { translator: options.translator } : {}),
-    },
-    ["auth", "createOneTimeCode"],
-    undefined,
-    CreateOneTimeCodeOutputSchema,
-  );
+  const rpcOptions = {
+    router: options.router,
+    apiBaseUrl: options.apiBaseUrl,
+    token: options.token,
+    ...(options.contractVersion !== undefined
+      ? { contractVersion: options.contractVersion }
+      : {}),
+    ...(options.fetchImpl !== undefined ? { fetchImpl: options.fetchImpl } : {}),
+    ...(options.translator !== undefined ? { translator: options.translator } : {}),
+  };
+  const rpcResult =
+    "pairing" in options.router
+      ? await callParsedContractProcedure(
+          rpcOptions,
+          ["pairing", "create"],
+          {},
+          CreatePairingOutputSchema,
+        )
+      : await callParsedContractProcedure(
+          rpcOptions,
+          ["auth", "createOneTimeCode"],
+          undefined,
+          CreateOneTimeCodeOutputSchema,
+        );
   if (!rpcResult.ok) {
     return rpcResult;
   }

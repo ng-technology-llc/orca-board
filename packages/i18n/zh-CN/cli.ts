@@ -55,7 +55,7 @@ export const zhCnCli = {
   "cli.error.pair_requires_tty": "orca pair 必须在交互式终端中运行，以便使用备用屏幕显示配对码并在退出时立即清除。",
   "cli.error.device_disallowed_in_terminal": "禁止在 herdr-core 终端内运行 orca device：设备管理仅限交办人在 herdr-core 终端外的普通本机终端执行。",
   "cli.error.tailscale_disallowed_in_terminal": "禁止在 herdr-core 终端内运行 orca tailscale：请在 herdr-core 终端外的普通本机终端检查 Tailscale 配置。",
-  "cli.error.tailscale_not_ready": "Tailscale 尚未配好（缺失项：{missingChecks}）。建议操作：{commands}。命令工具不会代跑需要管理员权限的命令。",
+  "cli.error.tailscale_not_ready": "Tailscale 尚未配好（缺失项：{missingChecks}）：{details} 建议命令：{commands}。命令工具不会代跑需要管理员权限的命令。",
   "cli.error.server_entry_not_found": "未找到后台启动入口，请确认已构建或设置 ORCA_SERVER_ENTRY。",
   "cli.error.unknown_command": "未知命令：{command}。运行 orca --help 查看可用命令。",
   "cli.error.invalid_option": "参数 {field} 无效（{detail}）。",

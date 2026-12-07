@@ -157,6 +157,7 @@ export interface ExecutePairCommandOptions {
   readonly backendPort: number;
   readonly token: BearerToken;
   readonly deviceName?: DeviceName;
+  readonly extraHomeDirs?: readonly string[];
   readonly contractVersion?: string;
   readonly fetchImpl?: CliFetchFn;
   readonly runTailscaleCommand?: TailscaleCommandRunner;
@@ -168,6 +169,23 @@ export interface PairCommandOutcome {
   readonly exitReason: PairingScreenExitReason;
 }
 
+export function checkPairTtyGuard(
+  pairingScreen: PairingScreenSession,
+  translator?: CliTranslator,
+): CliFailure | null {
+  if (pairingScreen.isInteractiveTty()) {
+    return null;
+  }
+  return buildCliFailure({
+    code: "INVALID_INPUT",
+    params: {},
+    retryable: false,
+    aiHint: "fix_input",
+    detailKey: CLI_DETAIL_I18N_KEYS.PAIR_REQUIRES_TTY,
+    ...(translator !== undefined ? { translator } : {}),
+  });
+}
+
 function checkPairPreconditions(
   options: ExecutePairCommandOptions,
 ): CliFailure | null {
@@ -175,17 +193,7 @@ function checkPairPreconditions(
     const blocked = checkPairTerminalGuard(options.env, options.translator);
     if (blocked !== null) return blocked;
   }
-  if (!options.pairingScreen.isInteractiveTty()) {
-    return buildCliFailure({
-      code: "INVALID_INPUT",
-      params: {},
-      retryable: false,
-      aiHint: "fix_input",
-      detailKey: CLI_DETAIL_I18N_KEYS.PAIR_REQUIRES_TTY,
-      ...(options.translator !== undefined ? { translator: options.translator } : {}),
-    });
-  }
-  return null;
+  return checkPairTtyGuard(options.pairingScreen, options.translator);
 }
 
 function requestPairingSession(
@@ -226,6 +234,9 @@ export async function executePairCommand(
     backendPort: options.backendPort,
     ...(options.runTailscaleCommand !== undefined
       ? { runCommand: options.runTailscaleCommand }
+      : {}),
+    ...(options.extraHomeDirs !== undefined
+      ? { extraHomeDirs: options.extraHomeDirs }
       : {}),
     ...(options.translator !== undefined ? { translator: options.translator } : {}),
   });

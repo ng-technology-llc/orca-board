@@ -26,6 +26,7 @@ import {
 } from "./open-command.ts";
 import {
   checkPairTerminalGuard,
+  checkPairTtyGuard,
   executePairCommand,
   formatPairHelp,
   parsePairCommandArgs,
@@ -47,6 +48,7 @@ import {
 import type { ServicePlatformAdapter } from "./service-platform.ts";
 import {
   checkTailscaleSetup,
+  toPublicTailscaleReport,
   type TailscaleCommandRunner,
 } from "./tailscale.ts";
 import {
@@ -68,6 +70,7 @@ interface BuiltinAuthenticatedOpts {
 export interface BuiltinHandlerContext {
   readonly env: Readonly<Record<string, string | undefined>>;
   readonly homeDir: string;
+  readonly realHomeDir: string;
   readonly writeStdout: (text: string) => void;
   readonly fileExists: (filePath: string) => Promise<boolean>;
   readonly openBrowser: BrowserOpener;
@@ -204,11 +207,14 @@ export async function handlePairCommand(
   }
   const blocked = checkPairTerminalGuard(ctx.env, ctx.translator);
   if (blocked !== null) return ctx.emitFailure(blocked);
+  const ttyBlocked = checkPairTtyGuard(ctx.pairingScreen, ctx.translator);
+  if (ttyBlocked !== null) return ctx.emitFailure(ttyBlocked);
   return ctx.runAuthenticated(globals, parsed, contractVersion, async (opts, cfg) => {
     const out = await executePairCommand({
       ...opts,
       env: ctx.env,
       backendPort: cfg.port,
+      extraHomeDirs: [ctx.homeDir, ctx.realHomeDir],
       ...(parsed.deviceName !== undefined ? { deviceName: parsed.deviceName } : {}),
       runTailscaleCommand: ctx.runTailscaleCommand,
       pairingScreen: ctx.pairingScreen,
@@ -286,8 +292,9 @@ export async function handleTailscaleCommand(
   const report = await checkTailscaleSetup({
     backendPort: resolved.config.port,
     runCommand: ctx.runTailscaleCommand,
+    extraHomeDirs: [ctx.homeDir, ctx.realHomeDir],
     translator: ctx.translator,
   });
-  ctx.emitJsonStdout(report);
+  ctx.emitJsonStdout(toPublicTailscaleReport(report));
   return report.ready ? CLI_EXIT_CODES.OK : CLI_EXIT_CODES.ERROR;
 }

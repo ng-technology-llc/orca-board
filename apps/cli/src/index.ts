@@ -108,6 +108,7 @@ export {
 } from "./open-command.ts";
 export {
   checkPairTerminalGuard,
+  checkPairTtyGuard,
   executePairCommand,
   formatPairHelp,
   formatPairingScreenContent,
@@ -125,8 +126,12 @@ export {
   createDefaultPairingScreenSession,
   renderTerminalQrCode,
   type PairingScreenExitReason,
+  type PairingScreenInputStream,
+  type PairingScreenIo,
+  type PairingScreenOutputStream,
   type PairingScreenSession,
   type PairingScreenShowOptions,
+  type PairingScreenSignalTarget,
 } from "./qr.ts";
 export {
   createDefaultCliDeps,
@@ -211,7 +216,9 @@ export {
   TAILSCALE_ADMIN_DNS_URL,
   checkTailscaleSetup,
   createDefaultTailscaleRunner,
+  toPublicTailscaleReport,
   type CheckTailscaleOptions,
+  type PublicTailscaleCheckReport,
   type TailscaleCheckIssue,
   type TailscaleCheckMatrix,
   type TailscaleCheckReport,
