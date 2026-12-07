@@ -1,7 +1,9 @@
 import {
   CONTRACT_VERSION,
+  PAIRING_EXCHANGE_RATE_LIMIT,
   baseProcedure,
   contract,
+  listContractProcedures,
   parseJson,
 } from "@orca-board/contract";
 import { describe, expect, it } from "vitest";
@@ -15,8 +17,20 @@ import {
   renderOpenApiJson,
 } from "./check-openapi.ts";
 
+const OpenApiOperationMetaSchema = z.object({
+  security: z.array(z.record(z.string(), z.array(z.string()))),
+  "x-orca-access": z.unknown(),
+  "x-orca-cli": z.object({ exposeToAiCli: z.boolean() }),
+  "x-orca-rate-limit": z.unknown().optional(),
+});
+
+const OpenApiPathsMetaSchema = z.record(
+  z.string(),
+  z.record(z.string(), OpenApiOperationMetaSchema),
+);
+
 describe("OpenAPI generation from contract", () => {
-  it("generates OpenAPI 3.1.1 with all Segment 1 paths, security schemes, and version", async () => {
+  it("generates OpenAPI 3.1.1 with all Segment 1 and Segment 2 paths, security schemes, and version", async () => {
     const raw = await renderOpenApiJson(contract, true);
     const doc = parseJson(raw, z.record(z.string(), z.unknown()));
     expect(doc["openapi"]).toBe(OPENAPI_EXPECTED_VERSION);
@@ -34,38 +48,35 @@ describe("OpenAPI generation from contract", () => {
       "/agents/{agentId}/read",
       "/auth/exchange",
       "/auth/one-time-code",
+      "/devices",
+      "/devices/{deviceId}",
       "/events",
+      "/pairing",
+      "/pairing/exchange",
     ]);
   });
 
-  it("sets bearerAuth, x-orca-access, and x-orca-cli on every operation", async () => {
+  it("sets bearerAuth, x-orca-access, x-orca-cli, and x-orca-rate-limit on operations", async () => {
     const doc = await generateOpenApiDocument(contract, true);
-    const paths = z
-      .record(
-        z.string(),
-        z.record(
-          z.string(),
-          z.object({
-            security: z.array(z.record(z.string(), z.array(z.string()))),
-            "x-orca-access": z.unknown(),
-            "x-orca-cli": z.object({ exposeToAiCli: z.boolean() }),
-          }),
-        ),
-      )
-      .parse(doc["paths"]);
+    const paths = OpenApiPathsMetaSchema.parse(doc["paths"]);
 
     expect(paths["/agents"]?.["get"]?.security).toEqual([{ bearerAuth: [] }]);
-    expect(paths["/agents"]?.["get"]?.["x-orca-cli"]).toEqual({
-      exposeToAiCli: true,
-    });
-    expect(paths["/auth/one-time-code"]?.["post"]?.security).toEqual([
-      { bearerAuth: [] },
-    ]);
-    expect(paths["/auth/one-time-code"]?.["post"]?.["x-orca-cli"]).toEqual({
-      exposeToAiCli: false,
-    });
+    expect(paths["/agents"]?.["get"]?.["x-orca-cli"]).toEqual({ exposeToAiCli: true });
+    expect(paths["/auth/one-time-code"]?.["post"]?.security).toEqual([{ bearerAuth: [] }]);
+    expect(paths["/auth/one-time-code"]?.["post"]?.["x-orca-cli"]).toEqual({ exposeToAiCli: false });
     expect(paths["/auth/exchange"]?.["post"]?.security).toEqual([]);
-    expect(paths["/events"]?.["get"]?.["x-orca-cli"]).toEqual({
+    expect(paths["/events"]?.["get"]?.["x-orca-cli"]).toEqual({ exposeToAiCli: false });
+    expect(paths["/pairing"]?.["post"]?.security).toEqual([{ bearerAuth: [] }]);
+    expect(paths["/pairing"]?.["post"]?.["x-orca-cli"]).toEqual({ exposeToAiCli: false });
+    expect(paths["/pairing/exchange"]?.["post"]?.security).toEqual([]);
+    expect(paths["/pairing/exchange"]?.["post"]?.["x-orca-cli"]).toEqual({ exposeToAiCli: false });
+    expect(paths["/pairing/exchange"]?.["post"]?.["x-orca-rate-limit"]).toEqual(
+      PAIRING_EXCHANGE_RATE_LIMIT,
+    );
+    expect(paths["/devices"]?.["get"]?.security).toEqual([{ bearerAuth: [] }]);
+    expect(paths["/devices"]?.["get"]?.["x-orca-cli"]).toEqual({ exposeToAiCli: false });
+    expect(paths["/devices/{deviceId}"]?.["delete"]?.security).toEqual([{ bearerAuth: [] }]);
+    expect(paths["/devices/{deviceId}"]?.["delete"]?.["x-orca-cli"]).toEqual({
       exposeToAiCli: false,
     });
   });
@@ -114,7 +125,7 @@ describe("checkOpenApi unit enforcement", () => {
       readSpecText: () => Promise.resolve(expected),
     });
     expect(ok.ok).toBe(true);
-    expect(ok.procedureCount).toBe(5);
+    expect(ok.procedureCount).toBe(listContractProcedures(contract).length);
     expect(ok.contractVersion).toBe(CONTRACT_VERSION);
   });
 });

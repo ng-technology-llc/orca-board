@@ -44,9 +44,18 @@ export const ProcedureCliSchema = z.strictObject({
 });
 export type ProcedureCli = z.infer<typeof ProcedureCliSchema>;
 
+export const ProcedureRateLimitSchema = z.strictObject({
+  scope: z.enum(["global"]),
+  maxRequests: z.number().int().min(1),
+  windowSeconds: z.number().int().min(1),
+  invalidateOnFailure: z.boolean(),
+});
+export type ProcedureRateLimit = z.infer<typeof ProcedureRateLimitSchema>;
+
 export interface ProcedureMeta {
   readonly access?: ProcedureAccess;
   readonly cli?: ProcedureCli;
+  readonly rateLimit?: ProcedureRateLimit;
 }
 
 export interface ProcedureRouteOptions {
@@ -58,6 +67,7 @@ export interface ProcedureRouteOptions {
   readonly successStatus?: number;
   readonly access: ProcedureAccess;
   readonly cli: ProcedureCli;
+  readonly rateLimit?: ProcedureRateLimit;
 }
 
 export const baseProcedure = oc.$meta<ProcedureMeta>({}).errors(COMMON_ERRORS);
@@ -71,8 +81,15 @@ export function defineProcedure(
 function createConfiguredProcedure(options: ProcedureRouteOptions) {
   const security =
     options.access.auth === "bearer" ? [{ bearerAuth: [] }] : [];
+  const meta: ProcedureMeta = {
+    access: options.access,
+    cli: options.cli,
+    ...(options.rateLimit !== undefined
+      ? { rateLimit: options.rateLimit }
+      : {}),
+  };
   return baseProcedure
-    .meta({ access: options.access, cli: options.cli })
+    .meta(meta)
     .route({
       method: options.method,
       path: options.path,
@@ -87,6 +104,9 @@ function createConfiguredProcedure(options: ProcedureRouteOptions) {
         security,
         "x-orca-access": options.access,
         "x-orca-cli": options.cli,
+        ...(options.rateLimit !== undefined
+          ? { "x-orca-rate-limit": options.rateLimit }
+          : {}),
       }),
     });
 }
@@ -196,6 +216,32 @@ function validateProcedureErrors(
   }
 }
 
+function validateProcedureRateLimit(
+  keyPath: string,
+  meta: unknown,
+  errorMap: unknown,
+  violations: ContractMetadataViolation[],
+): void {
+  const rawRateLimit = readRecordProperty(meta, "rateLimit");
+  if (rawRateLimit === undefined) {
+    return;
+  }
+  const parsedRateLimit = ProcedureRateLimitSchema.safeParse(rawRateLimit);
+  if (!parsedRateLimit.success) {
+    violations.push({
+      procedure: keyPath,
+      message: `Procedure "${keyPath}" declares invalid rateLimit metadata; use ProcedureRateLimitSchema via defineProcedure`,
+    });
+    return;
+  }
+  if (readRecordProperty(errorMap, "RATE_LIMITED") === undefined) {
+    violations.push({
+      procedure: keyPath,
+      message: `Procedure "${keyPath}" declares rateLimit metadata but does not declare RATE_LIMITED error in errorMap`,
+    });
+  }
+}
+
 function validateSingleProcedure(
   entry: ContractProcedureEntry,
   violations: ContractMetadataViolation[],
@@ -240,6 +286,7 @@ function validateSingleProcedure(
   }
   const errorMap: unknown = def.errorMap;
   validateProcedureErrors(entry.keyPath, errorMap, violations);
+  validateProcedureRateLimit(entry.keyPath, meta, errorMap, violations);
 }
 
 export function validateContractMetadata(

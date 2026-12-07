@@ -11,8 +11,12 @@ import {
   EVENT_KINDS,
   GLOSSARY_TERMS,
   IDENTITY_KINDS,
+  PAIRING_EXCHANGE_RATE_LIMIT,
   PROJECT_KINDS,
+  PUBLIC_BOARD_SHELL_ASSETS,
+  ProcedureAccessSchema,
   ROLE_KINDS,
+  UNAUTHENTICATED_SURFACE_POLICY,
   WAITING_KINDS,
   WORK_GROUP_ROLE_KINDS,
   baseProcedure,
@@ -104,17 +108,54 @@ const INVALID_CONTRACT_CASES: readonly {
     },
     expected: "4-field data schema",
   },
+  {
+    router: {
+      missingRateLimitErr: defineProcedure({
+        method: "POST",
+        path: "/bad-rate-limit",
+        summary: "Bad rate limit",
+        description: "Declares rateLimit without RATE_LIMITED error",
+        tags: ["pairing"],
+        access: { auth: "one_time_code" },
+        cli: { exposeToAiCli: false },
+        rateLimit: PAIRING_EXCHANGE_RATE_LIMIT,
+      }).output(z.strictObject({})),
+    },
+    expected: "RATE_LIMITED error",
+  },
+  {
+    router: {
+      invalidRateLimitMeta: baseProcedure
+        .meta({
+          access: { auth: "one_time_code" },
+          cli: { exposeToAiCli: false },
+          rateLimit: {
+            scope: "global",
+            maxRequests: 0,
+            windowSeconds: 1,
+            invalidateOnFailure: false,
+          },
+        })
+        .route({ method: "POST", path: "/bad-rate-limit-meta" })
+        .output(z.strictObject({})),
+    },
+    expected: "invalid rateLimit metadata",
+  },
 ];
 
 describe("contract structure, access, cli, and error metadata", () => {
-  it("exposes all five Segment 1 procedures with valid access, cli, route, and 4-field errors", () => {
+  it("exposes all Segment 1 and Segment 2 procedures with valid access, cli, rateLimit, route, and 4-field errors", () => {
     const entries = listContractProcedures(contract);
     expect(entries.map((e) => e.keyPath)).toEqual([
       "agents.list",
       "agents.markRead",
       "auth.createOneTimeCode",
       "auth.exchangeCode",
+      "devices.list",
+      "devices.revoke",
       "events.subscribe",
+      "pairing.create",
+      "pairing.exchange",
     ]);
     expect(validateContractMetadata(contract)).toEqual([]);
     expect(contract.agents.list["~orpc"].meta.cli).toEqual({ exposeToAiCli: true });
@@ -122,9 +163,38 @@ describe("contract structure, access, cli, and error metadata", () => {
     expect(contract.auth.createOneTimeCode["~orpc"].meta.cli).toEqual({ exposeToAiCli: false });
     expect(contract.auth.exchangeCode["~orpc"].meta.cli).toEqual({ exposeToAiCli: false });
     expect(contract.events.subscribe["~orpc"].meta.cli).toEqual({ exposeToAiCli: false });
+    expect(contract.pairing.create["~orpc"].meta.access).toEqual({
+      auth: "bearer",
+      allowedIdentities: ["owner"],
+    });
+    expect(contract.pairing.create["~orpc"].meta.cli).toEqual({ exposeToAiCli: false });
+    expect(contract.pairing.exchange["~orpc"].meta.access).toEqual({ auth: "one_time_code" });
+    expect(contract.pairing.exchange["~orpc"].meta.cli).toEqual({ exposeToAiCli: false });
+    expect(contract.pairing.exchange["~orpc"].meta.rateLimit).toEqual(PAIRING_EXCHANGE_RATE_LIMIT);
+    expect(contract.devices.list["~orpc"].meta.access).toEqual({
+      auth: "bearer",
+      allowedIdentities: ["owner"],
+    });
+    expect(contract.devices.list["~orpc"].meta.cli).toEqual({ exposeToAiCli: false });
+    expect(contract.devices.revoke["~orpc"].meta.access).toEqual({
+      auth: "bearer",
+      allowedIdentities: ["owner"],
+    });
+    expect(contract.devices.revoke["~orpc"].meta.cli).toEqual({ exposeToAiCli: false });
   });
 
-  it("blocks missing access, missing cli, owner-only AI CLI exposure, and malformed errors", () => {
+  it("restricts unauthenticated API procedures strictly to exchange endpoints and blocks invalid metadata", () => {
+    const unauthenticatedPaths = listContractProcedures(contract)
+      .filter((entry) => {
+        const meta = z
+          .object({ access: ProcedureAccessSchema })
+          .parse(entry.procedure["~orpc"].meta);
+        return meta.access.auth !== "bearer";
+      })
+      .map((entry) => entry.keyPath);
+    expect(unauthenticatedPaths).toEqual([
+      ...UNAUTHENTICATED_SURFACE_POLICY.exchangeProcedures,
+    ]);
     for (const entry of INVALID_CONTRACT_CASES) {
       const violations = validateContractMetadata(entry.router);
       expect(violations.some((v) => v.message.includes(entry.expected))).toBe(true);
@@ -165,6 +235,7 @@ describe("GLOSSARY.md alignment", () => {
       ...WORK_GROUP_ROLE_KINDS,
       ...EVENT_KINDS,
       ...PROJECT_KINDS,
+      ...PUBLIC_BOARD_SHELL_ASSETS,
       ...ERROR_CODES,
       ...AI_HINT_CODES,
     ].map((token) => token.toLowerCase());

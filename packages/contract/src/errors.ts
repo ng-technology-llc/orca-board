@@ -1,6 +1,6 @@
 import type { ErrorMap } from "@orpc/contract";
 import { z } from "zod";
-import { AgentIdSchema } from "./identifiers.ts";
+import { AgentIdSchema, DeviceIdSchema } from "./identifiers.ts";
 import { IdentityKindSchema } from "./vocabulary.ts";
 
 export const ERROR_CODES = [
@@ -9,7 +9,9 @@ export const ERROR_CODES = [
   "CONTRACT_VERSION_MISMATCH",
   "INVALID_INPUT",
   "AGENT_NOT_FOUND",
+  "DEVICE_NOT_FOUND",
   "INVALID_ONE_TIME_CODE",
+  "RATE_LIMITED",
   "BACKEND_UNAVAILABLE",
   "INTERNAL_ERROR",
 ] as const;
@@ -23,6 +25,7 @@ export const AI_HINT_CODES = [
   "restart_cli",
   "fix_input",
   "verify_agent_id",
+  "verify_device_id",
   "refresh_one_time_code",
   "retry_with_backoff",
   "report_internal_error",
@@ -42,7 +45,9 @@ export const ERROR_MESSAGE_I18N_KEYS = {
   CONTRACT_VERSION_MISMATCH: "errors.message.contract_version_mismatch",
   INVALID_INPUT: "errors.message.invalid_input",
   AGENT_NOT_FOUND: "errors.message.agent_not_found",
+  DEVICE_NOT_FOUND: "errors.message.device_not_found",
   INVALID_ONE_TIME_CODE: "errors.message.invalid_one_time_code",
+  RATE_LIMITED: "errors.message.rate_limited",
   BACKEND_UNAVAILABLE: "errors.message.backend_unavailable",
   INTERNAL_ERROR: "errors.message.internal_error",
 } as const satisfies Readonly<Record<ErrorCode, `errors.message.${string}`>>;
@@ -60,6 +65,7 @@ export const AI_HINT_I18N_KEYS = {
   restart_cli: "errors.hint.restart_cli",
   fix_input: "errors.hint.fix_input",
   verify_agent_id: "errors.hint.verify_agent_id",
+  verify_device_id: "errors.hint.verify_device_id",
   refresh_one_time_code: "errors.hint.refresh_one_time_code",
   retry_with_backoff: "errors.hint.retry_with_backoff",
   report_internal_error: "errors.hint.report_internal_error",
@@ -199,3 +205,53 @@ export const INVALID_ONE_TIME_CODE_ERROR = {
     data: InvalidOneTimeCodeErrorDataSchema,
   },
 } as const satisfies ErrorMap;
+
+export const DeviceNotFoundErrorDataSchema = z.strictObject({
+  params: z.strictObject({
+    deviceId: DeviceIdSchema,
+  }),
+  retryable: z.literal(false),
+  aiHint: z.literal("verify_device_id"),
+});
+
+export const DEVICE_NOT_FOUND_ERROR = {
+  DEVICE_NOT_FOUND: {
+    status: 404,
+    message: "DEVICE_NOT_FOUND",
+    data: DeviceNotFoundErrorDataSchema,
+  },
+} as const satisfies ErrorMap;
+
+export const RateLimitedErrorDataSchema = z.strictObject({
+  params: z.strictObject({
+    retryAfterMs: z.number().int().min(1),
+  }),
+  retryable: z.literal(true),
+  aiHint: z.literal("retry_with_backoff"),
+});
+
+export const RATE_LIMITED_ERROR = {
+  RATE_LIMITED: {
+    status: 429,
+    message: "RATE_LIMITED",
+    data: RateLimitedErrorDataSchema,
+  },
+} as const satisfies ErrorMap;
+
+/**
+ * Contract semantics for HTTP 401 `UNAUTHORIZED` (ADR 0014):
+ * - Returned whenever a bearer credential is missing, invalid, or belongs to
+ *   a revoked device (the server terminates active SSE streams for a revoked
+ *   device immediately and rejects all subsequent calls with 401).
+ * - Board clients MUST clear local stored credentials and all in-memory data
+ *   on 401 `UNAUTHORIZED`, then return to the pairing screen.
+ * - Exchange endpoints return 401 `INVALID_ONE_TIME_CODE` for a bad/expired
+ *   code; clients distinguish `UNAUTHORIZED` from `INVALID_ONE_TIME_CODE`.
+ */
+export const UNAUTHORIZED_CONTRACT_POLICY = {
+  httpStatus: 401,
+  errorCode: "UNAUTHORIZED",
+  reasons: ["invalid_or_missing_credential", "device_revoked"],
+  boardClientAction: "clear_credential_and_memory_then_open_pairing",
+  serverRevocationAction: "close_device_sse_connections_immediately",
+} as const;
