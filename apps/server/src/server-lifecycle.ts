@@ -1,3 +1,4 @@
+import { Server as HttpServer } from "node:http";
 import { serve, type ServerType } from "@hono/node-server";
 import {
   createDefaultSanitizerContext,
@@ -26,9 +27,9 @@ export function listenHttpServer(
 ): Promise<{ readonly server: ServerType; readonly boundPort: number }> {
   return new Promise((resolveListen, rejectListen) => {
     const server = serve({ fetch: fetchHandler, hostname: host, port });
-    if (isShuttingDown !== undefined) {
-      server.on("request", (_req, res) => {
-        res.once("finish", () => {
+    if (isShuttingDown !== undefined && server instanceof HttpServer) {
+      server.on("request", (...args) => {
+        args[1].once("finish", () => {
           if (isShuttingDown()) {
             tryCloseIdleConnections(server);
           }

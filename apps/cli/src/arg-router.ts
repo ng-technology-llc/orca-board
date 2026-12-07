@@ -21,7 +21,7 @@ export type MatchedCommand =
   | { readonly kind: "version" }
   | {
       readonly kind: "builtin";
-      readonly name: "open" | "serve";
+      readonly name: "open" | "serve" | "service";
       readonly args: readonly string[];
       readonly globals: GlobalCliFlags;
     }
@@ -214,7 +214,7 @@ export function routeCliArgv(
   if (first === undefined || first === "help") {
     return { ok: true, match: { kind: "root_help" } };
   }
-  if (first === "open" || first === "serve") {
+  if (first === "open" || first === "serve" || first === "service") {
     return {
       ok: true,
       match: { kind: "builtin", name: first, args: rest.slice(1), globals },
