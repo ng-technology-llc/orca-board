@@ -51,6 +51,7 @@ function createInitialDevices(): Map<string, DeviceSummary> {
 
 function createPairingHandlers(
   serverVersion: string,
+  pairingTtlSeconds: number,
   createdPairingDeviceNames: Array<string | undefined>,
 ) {
   return {
@@ -66,7 +67,7 @@ function createPairingHandlers(
         code: TEST_ONE_TIME_CODE,
         shortCode: TEST_PAIRING_SHORT_CODE,
         expiresAt: "2026-12-06T12:03:00Z",
-        ttlSeconds: PAIRING_TTL_SECONDS,
+        ttlSeconds: pairingTtlSeconds,
       };
     }),
     exchange: os2.pairing.exchange.handler(() => ({
@@ -129,12 +130,18 @@ function createDeviceHandlers(
 
 export async function startFakeSegment2Backend(options?: {
   readonly serverContractVersion?: string;
+  readonly pairingTtlSeconds?: number;
 }): Promise<FakeSegment2BackendHandle> {
   const serverVersion = options?.serverContractVersion ?? CONTRACT_VERSION;
+  const pairingTtlSeconds = options?.pairingTtlSeconds ?? PAIRING_TTL_SECONDS;
   const devices = createInitialDevices();
   const createdPairingDeviceNames: Array<string | undefined> = [];
   const router = os2.router({
-    pairing: createPairingHandlers(serverVersion, createdPairingDeviceNames),
+    pairing: createPairingHandlers(
+      serverVersion,
+      pairingTtlSeconds,
+      createdPairingDeviceNames,
+    ),
     devices: createDeviceHandlers(serverVersion, devices),
   });
   const base = await startOpenApiHttpServer(new OpenAPIHandler(router));

@@ -19,11 +19,19 @@ import {
   type CliPaths,
 } from "./paths.ts";
 
+const HERDR_TERMINAL_ENV_VARS = [
+  "HC_TERMINAL_ID",
+  "HC_TERMINAL_SOCKET",
+  "HC_SCOPE",
+] as const;
+
 export function isInsideHerdrTerminal(
   env: Readonly<Record<string, string | undefined>>,
 ): boolean {
-  const terminalId = env["HC_TERMINAL_ID"];
-  return terminalId !== undefined && terminalId.length > 0;
+  return HERDR_TERMINAL_ENV_VARS.some((key) => {
+    const value = env[key];
+    return value !== undefined && value.length > 0;
+  });
 }
 
 export type OwnerOverlapResult =

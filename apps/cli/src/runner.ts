@@ -152,6 +152,7 @@ function buildBuiltinContext(deps: CliRuntimeDeps): BuiltinHandlerContext {
   return {
     env: deps.env,
     homeDir: deps.homeDir,
+    realHomeDir: deps.realHomeDir,
     writeStdout: deps.writeStdout,
     fileExists: deps.fileExists,
     openBrowser: deps.openBrowser,

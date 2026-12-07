@@ -11,9 +11,11 @@ import {
   TailscaleStatusSchema,
   buildServeCommand,
   createDefaultTailscaleRunner,
+  findFunnelExposures,
   findMatchingHttpsServe,
   normalizeDnsName,
   parseTailscaleJson,
+  redactSensitiveDetail,
   type TailscaleCommandOutcome,
   type TailscaleCommandRunner,
   type TailscaleReadOnlyArgs,
@@ -54,20 +56,36 @@ export interface TailscaleCheckMatrix {
   readonly funnelDisabled: boolean;
 }
 
-export interface TailscaleCheckReport {
+export interface PublicTailscaleCheckReport {
   readonly ready: boolean;
   readonly backendTarget: string;
-  readonly boardUrl: string | null;
-  readonly dnsName: string | null;
   readonly checks: TailscaleCheckMatrix;
   readonly issues: readonly TailscaleCheckIssue[];
   readonly suggestedCommands: readonly string[];
+}
+
+export interface TailscaleCheckReport extends PublicTailscaleCheckReport {
+  readonly boardUrl: string | null;
+  readonly dnsName: string | null;
 }
 
 export interface CheckTailscaleOptions {
   readonly backendPort: number;
   readonly runCommand?: TailscaleCommandRunner;
   readonly translator?: CliTranslator;
+  readonly extraHomeDirs?: readonly string[];
+}
+
+export function toPublicTailscaleReport(
+  report: TailscaleCheckReport,
+): PublicTailscaleCheckReport {
+  return {
+    ready: report.ready,
+    backendTarget: report.backendTarget,
+    checks: report.checks,
+    issues: report.issues,
+    suggestedCommands: report.suggestedCommands,
+  };
 }
 
 function makeIssue(
@@ -147,43 +165,26 @@ function evaluateDnsAndHttps(
   dnsName: string | null,
   translate: CliTranslator,
   issues: TailscaleCheckIssue[],
-): {
-  readonly magicDns: boolean;
-  readonly https: boolean;
-  readonly allowedDomains: ReadonlySet<string>;
-} {
-  const suffix = (
-    status.MagicDNSSuffix ??
-    status.CurrentTailnet?.MagicDNSSuffix ??
-    ""
-  ).trim();
+): { readonly magicDns: boolean; readonly https: boolean; readonly allowedDomains: ReadonlySet<string> } {
+  const suffix = (status.MagicDNSSuffix ?? status.CurrentTailnet?.MagicDNSSuffix ?? "").trim();
   const magicDns =
-    status.CurrentTailnet?.MagicDNSEnabled !== false &&
-    suffix.length > 0 &&
-    dnsName !== null;
+    status.CurrentTailnet?.MagicDNSEnabled !== false && suffix.length > 0 && dnsName !== null;
   if (!magicDns) {
     issues.push(
-      makeIssue(
-        "magic_dns_disabled",
-        CLI_DETAIL_I18N_KEYS.TAILSCALE_ISSUE_MAGIC_DNS_DISABLED,
-        translate,
-        { adminUrl: TAILSCALE_ADMIN_DNS_URL },
-      ),
+      makeIssue("magic_dns_disabled", CLI_DETAIL_I18N_KEYS.TAILSCALE_ISSUE_MAGIC_DNS_DISABLED, translate, {
+        adminUrl: TAILSCALE_ADMIN_DNS_URL,
+      }),
     );
   }
   const certDomains = (status.CertDomains ?? [])
     .map((entry) => normalizeDnsName(entry))
     .filter((entry): entry is string => entry !== null);
-  const https =
-    certDomains.length > 0 && (dnsName === null || certDomains.includes(dnsName));
+  const https = certDomains.length > 0 && (dnsName === null || certDomains.includes(dnsName));
   if (!https) {
     issues.push(
-      makeIssue(
-        "https_disabled",
-        CLI_DETAIL_I18N_KEYS.TAILSCALE_ISSUE_HTTPS_DISABLED,
-        translate,
-        { adminUrl: TAILSCALE_ADMIN_DNS_URL },
-      ),
+      makeIssue("https_disabled", CLI_DETAIL_I18N_KEYS.TAILSCALE_ISSUE_HTTPS_DISABLED, translate, {
+        adminUrl: TAILSCALE_ADMIN_DNS_URL,
+      }),
     );
   }
   const allowedDomains = new Set<string>(certDomains);
@@ -191,56 +192,69 @@ function evaluateDnsAndHttps(
   return { magicDns, https, allowedDomains };
 }
 
+function recordServeStatusFailure(params: {
+  readonly rawDetail: string;
+  readonly backendTarget: string;
+  readonly dnsName: string | null;
+  readonly extraHomeDirs: readonly string[];
+  readonly translate: CliTranslator;
+  readonly issues: TailscaleCheckIssue[];
+}): { readonly serve: false; readonly funnelDisabled: true; readonly boardUrl: null } {
+  const command = buildServeCommand(params.backendTarget, null);
+  const detail = redactSensitiveDetail(params.rawDetail, {
+    dnsName: params.dnsName,
+    extraHomeDirs: params.extraHomeDirs,
+  });
+  params.issues.push(
+    makeIssue("serve_status_failed", CLI_DETAIL_I18N_KEYS.TAILSCALE_ISSUE_SERVE_STATUS_FAILED, params.translate, { detail, command }, command),
+  );
+  return { serve: false, funnelDisabled: true, boardUrl: null };
+}
+
 async function evaluateServeConfiguration(params: {
   readonly runCommand: TailscaleCommandRunner;
   readonly backendPort: number;
   readonly backendTarget: string;
   readonly allowedDomains: ReadonlySet<string>;
+  readonly dnsName: string | null;
+  readonly extraHomeDirs: readonly string[];
   readonly translate: CliTranslator;
   readonly issues: TailscaleCheckIssue[];
-}): Promise<{
-  readonly serve: boolean;
-  readonly funnelDisabled: boolean;
-  readonly boardUrl: string | null;
-}> {
+}): Promise<{ readonly serve: boolean; readonly funnelDisabled: boolean; readonly boardUrl: string | null }> {
   const serveOut = await params.runCommand(["serve", "status", "--json"]);
   if (!serveOut.ok) {
-    const command = buildServeCommand(params.backendTarget, null);
-    const detail = serveOut.kind === "not_installed" ? "ENOENT" : serveOut.detail;
-    params.issues.push(
-      makeIssue("serve_status_failed", CLI_DETAIL_I18N_KEYS.TAILSCALE_ISSUE_SERVE_STATUS_FAILED, params.translate, { detail, command }, command),
-    );
-    return { serve: false, funnelDisabled: true, boardUrl: null };
+    const rawDetail = serveOut.kind === "not_installed" ? "ENOENT" : serveOut.detail;
+    return recordServeStatusFailure({ ...params, rawDetail });
   }
   const parsedServe = parseTailscaleJson(serveOut.stdout, TailscaleServeStatusSchema);
   if (!parsedServe.ok) {
-    const command = buildServeCommand(params.backendTarget, null);
+    return recordServeStatusFailure({ ...params, rawDetail: parsedServe.detail });
+  }
+  const funnelExposures = findFunnelExposures(parsedServe.data, params.backendPort);
+  for (const exposure of funnelExposures) {
+    const command = `tailscale funnel --${exposure.mode}=${exposure.port} off`;
     params.issues.push(
-      makeIssue("serve_status_failed", CLI_DETAIL_I18N_KEYS.TAILSCALE_ISSUE_SERVE_STATUS_FAILED, params.translate, { detail: parsedServe.detail, command }, command),
+      makeIssue("funnel_enabled", CLI_DETAIL_I18N_KEYS.TAILSCALE_ISSUE_FUNNEL_ENABLED, params.translate, { command }, command),
     );
-    return { serve: false, funnelDisabled: true, boardUrl: null };
   }
   const matched = findMatchingHttpsServe(parsedServe.data, params.allowedDomains, params.backendPort);
-  if (matched === null) {
+  if (matched === null && funnelExposures.length === 0) {
     const command = buildServeCommand(params.backendTarget, parsedServe.data);
     params.issues.push(
       makeIssue("serve_not_configured", CLI_DETAIL_I18N_KEYS.TAILSCALE_ISSUE_SERVE_NOT_CONFIGURED, params.translate, { backendTarget: params.backendTarget, command }, command),
     );
     return { serve: false, funnelDisabled: true, boardUrl: null };
   }
-  if (matched.funnelEnabled) {
-    const command = `tailscale funnel --https=${matched.port} off`;
-    params.issues.push(
-      makeIssue("funnel_enabled", CLI_DETAIL_I18N_KEYS.TAILSCALE_ISSUE_FUNNEL_ENABLED, params.translate, { command }, command),
-    );
-    return { serve: true, funnelDisabled: false, boardUrl: null };
+  if (funnelExposures.length > 0) {
+    return { serve: matched !== null, funnelDisabled: false, boardUrl: null };
   }
-  return { serve: true, funnelDisabled: true, boardUrl: matched.boardUrl };
+  return { serve: true, funnelDisabled: true, boardUrl: matched?.boardUrl ?? null };
 }
 
 async function loadRunningStatus(
   runCommand: TailscaleCommandRunner,
   backendTarget: string,
+  extraHomeDirs: readonly string[],
   translate: CliTranslator,
 ): Promise<
   | { readonly ok: true; readonly status: TailscaleStatus; readonly dnsName: string | null }
@@ -251,19 +265,18 @@ async function loadRunningStatus(
     const isMissing = statusOut.kind === "not_installed";
     const issue = isMissing
       ? makeIssue("not_installed", CLI_DETAIL_I18N_KEYS.TAILSCALE_ISSUE_NOT_INSTALLED, translate, { command: "tailscale up" }, "tailscale up")
-      : makeIssue("status_failed", CLI_DETAIL_I18N_KEYS.TAILSCALE_ISSUE_STATUS_FAILED, translate, { detail: statusOut.detail }, "tailscale up");
+      : makeIssue("status_failed", CLI_DETAIL_I18N_KEYS.TAILSCALE_ISSUE_STATUS_FAILED, translate, { detail: redactSensitiveDetail(statusOut.detail, { extraHomeDirs }) }, "tailscale up");
     return { ok: false, report: earlyFailedReport(backendTarget, !isMissing, null, issue) };
   }
   const parsed = parseTailscaleJson(statusOut.stdout, TailscaleStatusSchema);
   if (!parsed.ok) {
-    const issue = makeIssue("status_failed", CLI_DETAIL_I18N_KEYS.TAILSCALE_ISSUE_STATUS_FAILED, translate, { detail: parsed.detail });
-    return { ok: false, report: earlyFailedReport(backendTarget, true, null, issue) };
+    const detail = redactSensitiveDetail(parsed.detail, { extraHomeDirs });
+    return { ok: false, report: earlyFailedReport(backendTarget, true, null, makeIssue("status_failed", CLI_DETAIL_I18N_KEYS.TAILSCALE_ISSUE_STATUS_FAILED, translate, { detail })) };
   }
   const state = parsed.data.BackendState ?? "Unknown";
   const dnsName = normalizeDnsName(parsed.data.Self?.DNSName);
   if (state !== "Running") {
-    const issue = makeIssue("not_running", CLI_DETAIL_I18N_KEYS.TAILSCALE_ISSUE_NOT_RUNNING, translate, { state, command: "tailscale up" }, "tailscale up");
-    return { ok: false, report: earlyFailedReport(backendTarget, true, dnsName, issue) };
+    return { ok: false, report: earlyFailedReport(backendTarget, true, dnsName, makeIssue("not_running", CLI_DETAIL_I18N_KEYS.TAILSCALE_ISSUE_NOT_RUNNING, translate, { state, command: "tailscale up" }, "tailscale up")) };
   }
   return { ok: true, status: parsed.data, dnsName };
 }
@@ -273,8 +286,9 @@ export async function checkTailscaleSetup(
 ): Promise<TailscaleCheckReport> {
   const runCommand = options.runCommand ?? createDefaultTailscaleRunner();
   const translate = options.translator ?? defaultCliTranslator;
+  const extraHomeDirs = options.extraHomeDirs ?? [];
   const backendTarget = `http://${LOOPBACK_HOST}:${String(options.backendPort)}`;
-  const loaded = await loadRunningStatus(runCommand, backendTarget, translate);
+  const loaded = await loadRunningStatus(runCommand, backendTarget, extraHomeDirs, translate);
   if (!loaded.ok) return loaded.report;
 
   const issues: TailscaleCheckIssue[] = [];
@@ -284,6 +298,8 @@ export async function checkTailscaleSetup(
     backendPort: options.backendPort,
     backendTarget,
     allowedDomains: dnsHttps.allowedDomains,
+    dnsName: loaded.dnsName,
+    extraHomeDirs,
     translate,
     issues,
   });
@@ -292,14 +308,7 @@ export async function checkTailscaleSetup(
     backendTarget,
     boardUrl: serveCheck.boardUrl,
     dnsName: loaded.dnsName,
-    checks: {
-      installed: true,
-      running: true,
-      magicDns: dnsHttps.magicDns,
-      https: dnsHttps.https,
-      serve: serveCheck.serve,
-      funnelDisabled: serveCheck.funnelDisabled,
-    },
+    checks: { installed: true, running: true, magicDns: dnsHttps.magicDns, https: dnsHttps.https, serve: serveCheck.serve, funnelDisabled: serveCheck.funnelDisabled },
     issues,
   });
 }

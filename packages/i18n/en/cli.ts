@@ -55,7 +55,7 @@ export const enCli = defineTranslation<typeof zhCnCli>()({
   "cli.error.pair_requires_tty": "orca pair must be run in an interactive terminal so it can display the pairing code on the alternate screen and clear it on exit.",
   "cli.error.device_disallowed_in_terminal": "Running orca device inside a herdr-core terminal is disallowed: device management is restricted to the owner in a regular local terminal outside herdr-core.",
   "cli.error.tailscale_disallowed_in_terminal": "Running orca tailscale inside a herdr-core terminal is disallowed: run Tailscale checks in a regular local terminal outside herdr-core.",
-  "cli.error.tailscale_not_ready": "Tailscale is not ready (missing: {missingChecks}). Suggested steps: {commands}. The CLI never runs privileged commands on your behalf.",
+  "cli.error.tailscale_not_ready": "Tailscale is not ready (missing: {missingChecks}): {details} Suggested commands: {commands}. The CLI never runs privileged commands on your behalf.",
   "cli.error.server_entry_not_found": "Backend server entry was not found. Verify the build or set ORCA_SERVER_ENTRY.",
   "cli.error.unknown_command": "Unknown command: {command}. Run orca --help to list available commands.",
   "cli.error.invalid_option": "Invalid option {field} ({detail}).",

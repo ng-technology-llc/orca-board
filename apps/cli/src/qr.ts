@@ -44,6 +44,32 @@ export interface PairingScreenSession {
   ) => Promise<{ readonly reason: PairingScreenExitReason }>;
 }
 
+export interface PairingScreenInputStream {
+  readonly isTTY?: boolean;
+  readonly isRaw?: boolean;
+  readonly setRawMode?: (mode: boolean) => void;
+  readonly resume: () => void;
+  readonly pause: () => void;
+  readonly on: (event: "data", listener: (chunk: Buffer | string) => void) => void;
+  readonly off: (event: "data", listener: (chunk: Buffer | string) => void) => void;
+}
+
+export interface PairingScreenOutputStream {
+  readonly isTTY?: boolean;
+  readonly write: (text: string) => void;
+}
+
+export interface PairingScreenSignalTarget {
+  readonly on: (event: "SIGINT" | "SIGTERM", listener: () => void) => void;
+  readonly off: (event: "SIGINT" | "SIGTERM", listener: () => void) => void;
+}
+
+export interface PairingScreenIo {
+  readonly stdin: PairingScreenInputStream;
+  readonly stdout: PairingScreenOutputStream;
+  readonly signals: PairingScreenSignalTarget;
+}
+
 function isExitKeyChunk(chunk: Buffer | string): boolean {
   const text = typeof chunk === "string" ? chunk : chunk.toString("utf8");
   return (
@@ -56,13 +82,21 @@ function isExitKeyChunk(chunk: Buffer | string): boolean {
   );
 }
 
-export function createDefaultPairingScreenSession(): PairingScreenSession {
+function defaultPairingScreenIo(): PairingScreenIo {
   return {
-    isInteractiveTty: () => process.stdout.isTTY && process.stdin.isTTY,
+    stdin: process.stdin,
+    stdout: process.stdout,
+    signals: process,
+  };
+}
+
+export function createDefaultPairingScreenSession(
+  io: PairingScreenIo = defaultPairingScreenIo(),
+): PairingScreenSession {
+  return {
+    isInteractiveTty: () => Boolean(io.stdout.isTTY) && Boolean(io.stdin.isTTY),
     show: ({ content, timeoutMs }) =>
       new Promise<{ readonly reason: PairingScreenExitReason }>((resolvePromise) => {
-        const stdin = process.stdin;
-        const stdout = process.stdout;
         let finished = false;
         let wasRaw = false;
 
@@ -70,14 +104,14 @@ export function createDefaultPairingScreenSession(): PairingScreenSession {
           if (finished) return;
           finished = true;
           clearTimeout(timer);
-          stdin.off("data", onData);
-          process.off("SIGINT", onSignal);
-          process.off("SIGTERM", onSignal);
-          if (stdin.isTTY && typeof stdin.setRawMode === "function") {
-            stdin.setRawMode(wasRaw);
+          io.stdin.off("data", onData);
+          io.signals.off("SIGINT", onSignal);
+          io.signals.off("SIGTERM", onSignal);
+          if (Boolean(io.stdin.isTTY) && typeof io.stdin.setRawMode === "function") {
+            io.stdin.setRawMode(wasRaw);
           }
-          stdin.pause();
-          stdout.write(`${SCREEN_CLEAR_HOME}${CURSOR_SHOW}${ALT_SCREEN_EXIT}`);
+          io.stdin.pause();
+          io.stdout.write(`${SCREEN_CLEAR_HOME}${CURSOR_SHOW}${ALT_SCREEN_EXIT}`);
           resolvePromise({ reason });
         };
 
@@ -88,16 +122,16 @@ export function createDefaultPairingScreenSession(): PairingScreenSession {
           cleanup("signal");
         };
 
-        if (stdin.isTTY && typeof stdin.setRawMode === "function") {
-          wasRaw = stdin.isRaw;
-          stdin.setRawMode(true);
+        if (Boolean(io.stdin.isTTY) && typeof io.stdin.setRawMode === "function") {
+          wasRaw = Boolean(io.stdin.isRaw);
+          io.stdin.setRawMode(true);
         }
-        stdin.resume();
-        stdin.on("data", onData);
-        process.on("SIGINT", onSignal);
-        process.on("SIGTERM", onSignal);
+        io.stdin.resume();
+        io.stdin.on("data", onData);
+        io.signals.on("SIGINT", onSignal);
+        io.signals.on("SIGTERM", onSignal);
 
-        stdout.write(
+        io.stdout.write(
           `${ALT_SCREEN_ENTER}${CURSOR_HIDE}${SCREEN_CLEAR_HOME}${content}\n`,
         );
 
