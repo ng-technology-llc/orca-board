@@ -111,7 +111,7 @@ export const Segment3BoardEventSchema = z.discriminatedUnion("kind", [
 ]);
 export type Segment3BoardEvent = z.infer<typeof Segment3BoardEventSchema>;
 
-function applyEphemeralEventSeq(
+export function applyEphemeralEventSeq(
   seq: number,
   lastAppliedDurableSeq: number,
 ): BoardEventApplyDecision {
