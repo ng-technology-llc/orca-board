@@ -35,8 +35,8 @@ import {
   type ResolvedNodeBinary,
 } from "./node-dist.ts";
 import {
+  exportCleanCommitAndStageApp,
   isExcludedFromReleaseCopy,
-  prepareStagedReleaseApp,
 } from "./staging.ts";
 
 export { isExcludedFromReleaseCopy };
@@ -99,6 +99,35 @@ export interface PackageReleaseResult {
   readonly archivePaths: readonly string[];
 }
 
+export async function assembleTargetBundleDir(params: {
+  readonly targetDir: string;
+  readonly nodeBinPath: string;
+  readonly nodeLicensePath: string;
+  readonly repoLicensePath: string;
+  readonly stagingAppDir: string;
+  readonly metadata: InstalledReleaseMetadata;
+}): Promise<InstalledReleaseMetadata> {
+  const validMeta = InstalledReleaseMetadataSchema.parse(params.metadata);
+  const binDir = join(params.targetDir, "bin");
+  await mkdir(binDir, { recursive: true });
+  await copyFile(params.nodeBinPath, join(binDir, "node"));
+  await chmod(join(binDir, "node"), 0o755);
+  await writeFile(join(binDir, "orca"), renderOrcaLauncherScript(), "utf8");
+  await chmod(join(binDir, "orca"), 0o755);
+  await cp(params.stagingAppDir, join(params.targetDir, "app"), {
+    recursive: true,
+    verbatimSymlinks: true,
+  });
+  await copyFile(params.repoLicensePath, join(params.targetDir, "LICENSE"));
+  await copyFile(params.nodeLicensePath, join(params.targetDir, "NODE_LICENSE"));
+  await writeFile(
+    join(params.targetDir, RELEASE_METADATA_FILENAME),
+    `${JSON.stringify(validMeta, null, 2)}\n`,
+    "utf8",
+  );
+  return validMeta;
+}
+
 async function packSingleTargetArchive(params: {
   readonly target: ReleaseTarget;
   readonly nodeBinPath: string;
@@ -109,25 +138,15 @@ async function packSingleTargetArchive(params: {
   readonly outDir: string;
   readonly metadata: InstalledReleaseMetadata;
 }): Promise<{ readonly entry: ReleaseArtifactEntry; readonly archivePath: string }> {
-  const validMeta = InstalledReleaseMetadataSchema.parse(params.metadata);
   const targetDir = join(params.bundleBaseDir, params.target);
-  const binDir = join(targetDir, "bin");
-  await mkdir(binDir, { recursive: true });
-  await copyFile(params.nodeBinPath, join(binDir, "node"));
-  await chmod(join(binDir, "node"), 0o755);
-  await writeFile(join(binDir, "orca"), renderOrcaLauncherScript(), "utf8");
-  await chmod(join(binDir, "orca"), 0o755);
-  await cp(params.stagingAppDir, join(targetDir, "app"), {
-    recursive: true,
-    verbatimSymlinks: true,
+  const validMeta = await assembleTargetBundleDir({
+    targetDir,
+    nodeBinPath: params.nodeBinPath,
+    nodeLicensePath: params.nodeLicensePath,
+    repoLicensePath: params.repoLicensePath,
+    stagingAppDir: params.stagingAppDir,
+    metadata: params.metadata,
   });
-  await copyFile(params.repoLicensePath, join(targetDir, "LICENSE"));
-  await copyFile(params.nodeLicensePath, join(targetDir, "NODE_LICENSE"));
-  await writeFile(
-    join(targetDir, RELEASE_METADATA_FILENAME),
-    `${JSON.stringify(validMeta, null, 2)}\n`,
-    "utf8",
-  );
   const filename = formatReleaseArchiveFilename(validMeta.version, params.target);
   const archivePath = join(params.outDir, filename);
   await execFileAsync("tar", ["-czf", archivePath, "-C", targetDir, "."], {
@@ -201,8 +220,9 @@ export async function packageReleaseTargets(
   const workDir = await mkdtemp(join(tmpdir(), "orca-release-build-"));
   try {
     const stagingAppDir = join(workDir, "app");
-    await prepareStagedReleaseApp({
+    await exportCleanCommitAndStageApp({
       repoRoot: options.repoRoot,
+      commitSha: options.commitSha,
       stagingAppDir,
       publicKeyPath: options.publicKeyPath,
     });

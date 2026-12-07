@@ -292,3 +292,4 @@ export * from "./agent-actions.ts";
 export * from "./segment3-contract.ts";
 export * from "./segment7-index.ts";
 export * from "./release.ts";
+export * from "./tar-inspect.ts";

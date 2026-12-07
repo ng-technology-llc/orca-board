@@ -1,13 +1,9 @@
-import { execFile } from "node:child_process";
 import { chmod, lstat, mkdir, readFile, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import { promisify } from "node:util";
 import {
-  InstalledReleaseMetadataSchema,
   RELEASE_CHECKSUMS_FILENAME,
   RELEASE_MANIFEST_FILENAME,
-  RELEASE_METADATA_FILENAME,
   RELEASE_PUBLIC_KEY_REPO_PATH,
   RELEASE_SIGNATURE_FILENAME,
   ReleaseManifestSchema,
@@ -30,8 +26,7 @@ import {
   validatePassphraseStrength,
 } from "./crypto-helpers.ts";
 import { promptHiddenPassphrase, type PassphrasePromptFn } from "./tty-prompt.ts";
-
-const execFileAsync = promisify(execFile);
+import { verifyArtifactsMatchCleanCommitBuild } from "./verify-tree.ts";
 
 function resolveDefaultPrivateKeyPath(
   env: Readonly<Record<string, string | undefined>> = process.env,
@@ -117,32 +112,8 @@ export async function runReleaseKeygen(
   };
 }
 
-async function readMetadataFromArchive(archivePath: string): Promise<string> {
-  for (const entryName of [
-    `./${RELEASE_METADATA_FILENAME}`,
-    RELEASE_METADATA_FILENAME,
-  ]) {
-    try {
-      const { stdout } = await execFileAsync(
-        "tar",
-        ["-xOzf", archivePath, entryName],
-        { maxBuffer: 1024 * 1024 },
-      );
-      if (stdout.trim().length > 0) {
-        return stdout;
-      }
-    } catch (err: unknown) {
-      if (!(err instanceof Error)) throw err;
-    }
-  }
-  throw new Error(
-    `压缩包 ${archivePath} 中缺少合法的 ${RELEASE_METADATA_FILENAME}，已拒绝盖章。`,
-  );
-}
-
-async function verifySingleArchiveEntry(
+async function verifyArchiveChecksumAndSize(
   artifactsDir: string,
-  manifest: ReleaseManifest,
   artifact: ReleaseArtifactEntry,
 ): Promise<void> {
   const archivePath = join(artifactsDir, artifact.filename);
@@ -157,36 +128,21 @@ async function verifySingleArchiveEntry(
       `${artifact.filename} SHA-256 不一致（清单=${artifact.sha256} 实际=${actual.sha256}）。`,
     );
   }
-  const rawMeta = await readMetadataFromArchive(archivePath);
-  const meta = parseJson(rawMeta, InstalledReleaseMetadataSchema);
-  if (
-    meta.version !== manifest.version ||
-    meta.releaseSeq !== manifest.releaseSeq ||
-    meta.tag !== manifest.tag ||
-    meta.commitSha !== manifest.commitSha ||
-    meta.target !== artifact.target ||
-    meta.nodeVersion !== manifest.nodeVersion
-  ) {
-    throw new Error(
-      `${artifact.filename} 内嵌 ${RELEASE_METADATA_FILENAME} 与清单不一致（含 releaseSeq/version/tag/commitSha/target/nodeVersion），已拒绝盖章。`,
-    );
-  }
 }
 
-async function verifyLocalArchivesAgainstManifest(
+async function verifyLocalChecksumsAgainstManifest(
   artifactsDir: string,
   manifest: ReleaseManifest,
 ): Promise<void> {
   const checksumsPath = join(artifactsDir, RELEASE_CHECKSUMS_FILENAME);
   const rawChecksums = await readFile(checksumsPath, "utf8");
-  const expectedChecksums = formatReleaseChecksums(manifest);
-  if (rawChecksums !== expectedChecksums) {
+  if (rawChecksums !== formatReleaseChecksums(manifest)) {
     throw new Error(
       `${RELEASE_CHECKSUMS_FILENAME} 与 ${RELEASE_MANIFEST_FILENAME} 不一致，已拒绝盖章。`,
     );
   }
   for (const artifact of manifest.artifacts) {
-    await verifySingleArchiveEntry(artifactsDir, manifest, artifact);
+    await verifyArchiveChecksumAndSize(artifactsDir, artifact);
   }
 }
 
@@ -197,6 +153,8 @@ export interface RunSignDirOptions {
   readonly publicKeyPath?: string;
   readonly minPreviousSeq?: number;
   readonly signedAt?: string;
+  readonly localNodeBin?: string;
+  readonly cacheDir?: string;
   readonly env?: Readonly<Record<string, string | undefined>>;
   readonly promptPassphrase?: PassphrasePromptFn;
 }
@@ -209,9 +167,7 @@ export interface RunSignResult {
   readonly fingerprintHex: string;
 }
 
-export async function runReleaseSignDirectory(
-  options: RunSignDirOptions,
-): Promise<RunSignResult> {
+async function loadSigningKeysAndManifest(options: RunSignDirOptions) {
   const env = options.env ?? process.env;
   assertNotInAiTerminal("release:sign", env);
   const pinnedPub = await readAndValidatePinnedPublicKey(
@@ -234,6 +190,14 @@ export async function runReleaseSignDirectory(
       `${RELEASE_MANIFEST_FILENAME} 不是规范序列化格式，已拒绝盖章。`,
     );
   }
+  return { pinnedPub, encryptedPrivateKeyPem, manifestPath, rawManifestText, manifest };
+}
+
+export async function runReleaseSignDirectory(
+  options: RunSignDirOptions,
+): Promise<RunSignResult> {
+  const { pinnedPub, encryptedPrivateKeyPem, manifestPath, rawManifestText, manifest } =
+    await loadSigningKeysAndManifest(options);
   if (
     options.minPreviousSeq !== undefined &&
     manifest.releaseSeq <= options.minPreviousSeq
@@ -242,7 +206,18 @@ export async function runReleaseSignDirectory(
       `发版序号 ${String(manifest.releaseSeq)} 必须严格大于已发布的最高序号 ${String(options.minPreviousSeq)}。`,
     );
   }
-  await verifyLocalArchivesAgainstManifest(options.artifactsDir, manifest);
+  await verifyLocalChecksumsAgainstManifest(options.artifactsDir, manifest);
+  await verifyArtifactsMatchCleanCommitBuild({
+    repoRoot: options.repoRoot,
+    artifactsDir: options.artifactsDir,
+    manifest,
+    pinnedPublicKey: pinnedPub,
+    hasExplicitPublicKeyOverride: options.publicKeyPath !== undefined,
+    ...(options.localNodeBin !== undefined
+      ? { localNodeBin: options.localNodeBin }
+      : {}),
+    ...(options.cacheDir !== undefined ? { cacheDir: options.cacheDir } : {}),
+  });
 
   const prompt = options.promptPassphrase ?? promptHiddenPassphrase;
   const passphrase = await prompt(

@@ -4,7 +4,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import {
+  RELEASE_CHECKSUMS_FILENAME,
   RELEASE_REPOSITORY,
+  RELEASE_TARGETS,
+  formatReleaseArchiveFilename,
   parseReleaseTagToVersion,
 } from "@orca-board/contract";
 import {
@@ -31,11 +34,14 @@ export interface RunSignGitHubTagOptions {
   readonly publicKeyPath?: string;
   readonly publish?: boolean;
   readonly mainRef?: string;
+  readonly localNodeBin?: string;
+  readonly cacheDir?: string;
   readonly env?: Readonly<Record<string, string | undefined>>;
   readonly promptPassphrase?: PassphrasePromptFn;
   readonly tokenOverride?: string;
   readonly fetchImpl?: typeof fetch;
   readonly downloadAssets?: (tag: string, repo: string, destDir: string) => Promise<void>;
+  readonly verifyAttestation?: (filePath: string, repo: string) => Promise<void>;
   readonly uploadSignature?: (tag: string, repo: string, sigPath: string) => Promise<void>;
   readonly publishRelease?: (tag: string, repo: string) => Promise<void>;
 }
@@ -77,19 +83,27 @@ async function defaultDownloadAssets(
   ]);
 }
 
+async function defaultVerifyAttestation(
+  filePath: string,
+  repo: string,
+): Promise<void> {
+  await execFileAsync("gh", [
+    "attestation",
+    "verify",
+    filePath,
+    "--repo",
+    repo,
+    "--signer-workflow",
+    `${repo}/.github/workflows/release.yml`,
+  ]);
+}
+
 async function defaultUploadSignature(
   tag: string,
   repo: string,
   sigPath: string,
 ): Promise<void> {
-  await execFileAsync("gh", [
-    "release",
-    "upload",
-    tag,
-    sigPath,
-    "--repo",
-    repo,
-  ]);
+  await execFileAsync("gh", ["release", "upload", tag, sigPath, "--repo", repo]);
 }
 
 async function defaultPublishRelease(tag: string, repo: string): Promise<void> {
@@ -109,33 +123,73 @@ async function resolveGitHubToken(tokenOverride?: string): Promise<string> {
   return stdout.trim();
 }
 
-async function downloadSignAndUploadDraft(params: {
+async function verifyDownloadedAttestations(params: {
+  readonly workDir: string;
+  readonly version: string;
+  readonly repo: string;
+  readonly verifyAttestation: (filePath: string, repo: string) => Promise<void>;
+}): Promise<void> {
+  const targets = [
+    ...RELEASE_TARGETS.map((t) => formatReleaseArchiveFilename(params.version, t)),
+    RELEASE_CHECKSUMS_FILENAME,
+  ];
+  for (const filename of targets) {
+    await params.verifyAttestation(join(params.workDir, filename), params.repo);
+  }
+}
+
+function buildSignDirectoryOptions(
+  options: RunSignGitHubTagOptions,
+  workDir: string,
+  highestSeq: number,
+  env: Readonly<Record<string, string | undefined>>,
+) {
+  return {
+    repoRoot: options.repoRoot,
+    artifactsDir: workDir,
+    minPreviousSeq: highestSeq,
+    ...(options.privateKeyPath !== undefined
+      ? { privateKeyPath: options.privateKeyPath }
+      : {}),
+    ...(options.publicKeyPath !== undefined
+      ? { publicKeyPath: options.publicKeyPath }
+      : {}),
+    ...(options.localNodeBin !== undefined
+      ? { localNodeBin: options.localNodeBin }
+      : {}),
+    ...(options.cacheDir !== undefined ? { cacheDir: options.cacheDir } : {}),
+    env,
+    ...(options.promptPassphrase !== undefined
+      ? { promptPassphrase: options.promptPassphrase }
+      : {}),
+  };
+}
+
+async function downloadVerifySignAndUpload(params: {
   readonly options: RunSignGitHubTagOptions;
   readonly env: Readonly<Record<string, string | undefined>>;
   readonly repo: string;
+  readonly version: string;
   readonly commitSha: string;
   readonly highestSeq: number;
 }): Promise<RunSignResult> {
-  const { options, env, repo, commitSha, highestSeq } = params;
+  const { options, env, repo, version, commitSha, highestSeq } = params;
   const workDir = await mkdtemp(join(tmpdir(), "orca-release-sign-"));
   try {
-    const download = options.downloadAssets ?? defaultDownloadAssets;
-    await download(options.tag, repo, workDir);
-    const signed = await runReleaseSignDirectory({
-      repoRoot: options.repoRoot,
-      artifactsDir: workDir,
-      minPreviousSeq: highestSeq,
-      ...(options.privateKeyPath !== undefined
-        ? { privateKeyPath: options.privateKeyPath }
-        : {}),
-      ...(options.publicKeyPath !== undefined
-        ? { publicKeyPath: options.publicKeyPath }
-        : {}),
-      env,
-      ...(options.promptPassphrase !== undefined
-        ? { promptPassphrase: options.promptPassphrase }
-        : {}),
+    await (options.downloadAssets ?? defaultDownloadAssets)(
+      options.tag,
+      repo,
+      workDir,
+    );
+    await verifyDownloadedAttestations({
+      workDir,
+      version,
+      repo,
+      verifyAttestation: options.verifyAttestation ?? defaultVerifyAttestation,
     });
+    const signed = await runReleaseSignDirectory(
+      buildSignDirectoryOptions(options, workDir, highestSeq, env),
+    );
     if (
       signed.manifest.tag !== options.tag ||
       signed.manifest.commitSha !== commitSha
@@ -144,11 +198,13 @@ async function downloadSignAndUploadDraft(params: {
         `草稿清单中的标签/提交号与本地主干标签 ${options.tag}（${commitSha}）不一致，已拒绝上传。`,
       );
     }
-    const upload = options.uploadSignature ?? defaultUploadSignature;
-    await upload(options.tag, repo, signed.signaturePath);
+    await (options.uploadSignature ?? defaultUploadSignature)(
+      options.tag,
+      repo,
+      signed.signaturePath,
+    );
     if (options.publish !== false) {
-      const publish = options.publishRelease ?? defaultPublishRelease;
-      await publish(options.tag, repo);
+      await (options.publishRelease ?? defaultPublishRelease)(options.tag, repo);
     }
     return signed;
   } finally {
@@ -185,10 +241,11 @@ export async function runReleaseSignGitHubTag(
     releases,
     ...(options.fetchImpl !== undefined ? { fetchImpl: options.fetchImpl } : {}),
   });
-  return downloadSignAndUploadDraft({
+  return downloadVerifySignAndUpload({
     options,
     env,
     repo,
+    version,
     commitSha,
     highestSeq,
   });
