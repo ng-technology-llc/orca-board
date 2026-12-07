@@ -99,9 +99,11 @@ it("keeps pinned chromium-headless-shell revision and version aligned with playw
   const scriptText = readFileSync(INSTALL_SCRIPT, "utf8");
   expect(scriptText).toContain(`REVISION=${shellEntry?.revision ?? ""}`);
   expect(scriptText).toContain(`VERSION=${shellEntry?.browserVersion ?? ""}`);
+  expect(scriptText).toContain("tree_sum=");
+  expect(scriptText).toMatch(/mktemp -d "\$\{cache_root\}\//u);
 });
 
-it("rejects tampered download zip and tampered cached binary via SHA-256 verification", async () => {
+it("rejects tampered download zip, partial cache dir, and tampered cached tree via SHA-256 verification", async () => {
   const cacheDir = makeTempDir("orca-pw-cache-");
   const fake = await startFakeZipServer(Buffer.from("not-a-valid-chromium-archive"));
   try {
@@ -114,6 +116,14 @@ it("rejects tampered download zip and tampered cached binary via SHA-256 verific
 
     const targetDir = join(cacheDir, "chromium_headless_shell-1255", getExpectedShellSubdir());
     mkdirSync(targetDir, { recursive: true });
+    writeFileSync(join(targetDir, "icudtl.dat"), "partial-extract-without-binary");
+
+    const partialDir = await runInstaller([cacheDir], {
+      ORCA_PLAYWRIGHT_DOWNLOAD_BASE_URL: fake.baseUrl,
+    });
+    expect(partialDir.exitCode).not.toBe(0);
+    expect(partialDir.stderr).toMatch(/SHA-256.*cached-tree/u);
+
     const fakeBin = join(targetDir, "chrome-headless-shell");
     writeFileSync(fakeBin, "tampered-binary", { mode: 0o755 });
 
@@ -121,7 +131,7 @@ it("rejects tampered download zip and tampered cached binary via SHA-256 verific
       ORCA_PLAYWRIGHT_DOWNLOAD_BASE_URL: fake.baseUrl,
     });
     expect(badCache.exitCode).not.toBe(0);
-    expect(badCache.stderr).toMatch(/SHA-256/u);
+    expect(badCache.stderr).toMatch(/SHA-256.*cached-tree/u);
   } finally {
     await new Promise<void>((resolveClose) => {
       fake.server.close(() => {
