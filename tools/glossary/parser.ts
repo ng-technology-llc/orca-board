@@ -46,6 +46,15 @@ function classifyProductSourceTarget(filePath: string): ScanTargetKind | null {
   return null;
 }
 
+function classifyCharterTarget(filePath: string): ScanTargetKind | null {
+  if (!filePath.startsWith("packages/charters/")) return null;
+  if (filePath.split("/").includes("__tests__")) return null;
+  if (/\.(?:test|spec)\.[^/]+$/u.test(filePath)) return null;
+  if (filePath.endsWith(".md") || filePath.endsWith(".txt")) return "markdown";
+  if (filePath.endsWith(".yml") || filePath.endsWith(".yaml")) return "yaml_template";
+  return null;
+}
+
 /**
  * 判定仓库文件是否纳入词汇表检查及采用哪种扫描方式。
  */
@@ -58,6 +67,8 @@ export function classifyScanTarget(
   if (filePath.startsWith("docs/") && filePath.endsWith(".md")) {
     return filePath.startsWith(RESEARCH_DIR_PREFIX) ? null : "markdown";
   }
+  const charterKind = classifyCharterTarget(filePath);
+  if (charterKind !== null) return charterKind;
   const templateKind = classifyGithubTemplateTarget(filePath);
   if (templateKind !== null) return templateKind;
   return classifyProductSourceTarget(filePath);

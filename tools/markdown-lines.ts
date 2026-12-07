@@ -1,3 +1,5 @@
+import { findBacktickCodeSpans } from "./check-shared.ts";
+
 export interface FenceState {
   readonly char: "`" | "~";
   readonly length: number;
@@ -110,4 +112,30 @@ export function classifyMarkdownLines(
     result.push({ kind: "normal", lineNum, rawLine: line });
   }
   return result;
+}
+
+/**
+ * 剥离 UTF-8 BOM 并按行切分文本；末尾单独的换行符不计作额外空行。
+ */
+export function splitMarkdownLines(content: string): readonly string[] {
+  const clean = content.startsWith("\uFEFF") ? content.slice(1) : content;
+  if (clean.length === 0) return [];
+  const lines = clean.split(/\r?\n/u);
+  if (lines.at(-1) === "") lines.pop();
+  return lines;
+}
+
+/**
+ * 将单行 Markdown 中的反引号行内代码替换成等长空格，便于扫描正文而不误中代码片段。
+ */
+export function maskInlineCodeSpans(line: string): string {
+  const spans = findBacktickCodeSpans(line);
+  if (spans.length === 0) return line;
+  let out = "";
+  let cursor = 0;
+  for (const span of spans) {
+    out += line.slice(cursor, span.start) + " ".repeat(span.end - span.start);
+    cursor = span.end;
+  }
+  return out + line.slice(cursor);
 }

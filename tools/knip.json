@@ -9,7 +9,7 @@
       "project": ["src/**/*.{ts,tsx}"]
     },
     "packages/*": {
-      "project": ["src/**/*.{ts,tsx}"]
+      "project": ["src/**/*.{ts,tsx}", "zh-CN/**/*.ts", "en/**/*.ts"]
     }
   }
 }

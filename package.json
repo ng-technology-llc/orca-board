@@ -22,7 +22,9 @@
     "check:stopgap": "node tools/run-with-ci-env.ts node tools/check-stopgap.ts",
     "check:adr": "node tools/run-with-ci-env.ts node tools/check-adr.ts",
     "check:glossary": "node tools/run-with-ci-env.ts node tools/check-glossary.ts",
-    "check": "pnpm run typecheck && pnpm run lint && pnpm run test && pnpm run check:openapi && pnpm run check:layout && pnpm run check:deps && pnpm run check:dup && pnpm run check:unused && pnpm run check:stopgap && pnpm run check:adr && pnpm run check:glossary"
+    "check:i18n": "node tools/run-with-ci-env.ts node tools/check-i18n.ts",
+    "check:docs": "node tools/run-with-ci-env.ts node tools/check-docs.ts",
+    "check": "pnpm run typecheck && pnpm run lint && pnpm run test && pnpm run check:openapi && pnpm run check:layout && pnpm run check:deps && pnpm run check:dup && pnpm run check:unused && pnpm run check:stopgap && pnpm run check:adr && pnpm run check:glossary && pnpm run check:i18n && pnpm run check:docs"
   },
   "dependencies": {
     "@orca-board/contract": "workspace:*",

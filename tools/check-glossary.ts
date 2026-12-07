@@ -1,9 +1,9 @@
 import {
   compareCodeUnitOrder,
   formatUnknownError,
+  listGitWorkspaceFiles,
   readRepoTrackedFileText,
   runCliIfMain,
-  runCommandBuffer,
 } from "./check-shared.ts";
 import { scanCodeContent, scanHtmlContent } from "./glossary/code-html-scanners.ts";
 import { classifyScanTarget, parseGlossary } from "./glossary/parser.ts";
@@ -205,18 +205,7 @@ export function createDefaultSource(
 ): GlossaryCheckSource {
   return {
     glossaryPath,
-    listRepoFiles: async () => {
-      const stdout = await runCommandBuffer(
-        "git",
-        ["ls-files", "--cached", "--others", "--exclude-standard", "-z"],
-        cwd,
-      );
-      const decoded = new TextDecoder("utf-8", { fatal: true }).decode(stdout);
-      const rawPaths = [
-        ...new Set(decoded.split("\0").filter((entry) => entry.length > 0)),
-      ].sort(compareCodeUnitOrder);
-      return RepoFileListSchema.parse(rawPaths);
-    },
+    listRepoFiles: async () => RepoFileListSchema.parse(await listGitWorkspaceFiles(cwd)),
     readFileText: async (filePath) => {
       const text = await readRepoTrackedFileText(cwd, filePath, { fatalUtf8: true });
       return text === null ? null : ScannedFileContentSchema.parse(text);

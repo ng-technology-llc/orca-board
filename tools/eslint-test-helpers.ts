@@ -1,11 +1,34 @@
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import eslintReact from "@eslint-react/eslint-plugin";
 import { ESLint } from "eslint";
 import tseslint from "typescript-eslint";
 
 export const REPO_ROOT = resolve(import.meta.dirname, "..");
+
+export interface TypedJsxLintMessage {
+  readonly ruleId: string;
+  readonly message: string;
+}
+
+const MINIMAL_JSX_DECLARATIONS = [
+  "declare namespace JSX {",
+  "  interface Element { readonly __jsxElement: true; }",
+  "  interface IntrinsicElements {",
+  "    [elemName: string]: {",
+  "      readonly children?: unknown;",
+  "      readonly className?: string;",
+  "      readonly placeholder?: string | undefined;",
+  "      readonly title?: string | undefined;",
+  '      readonly "aria-label"?: string | undefined;',
+  "      readonly alt?: string | undefined;",
+  "      readonly type?: string | undefined;",
+  "    };",
+  "  }",
+  "}",
+  "",
+].join("\n");
 
 /**
  * 加载仓库真实的 eslint.config.ts，但关闭 TypeScript 类型服务。
@@ -37,6 +60,67 @@ export async function lintRepoSnippetSyntaxOnly(
   );
 }
 
+async function runMinimalTypedLint(params: {
+  readonly dir: string;
+  readonly targetDir: string;
+  readonly extension: "ts" | "tsx";
+  readonly samples: readonly string[];
+  readonly compilerOptions: Readonly<Record<string, unknown>>;
+  readonly include: readonly string[];
+}): Promise<readonly (readonly TypedJsxLintMessage[])[]> {
+  await mkdir(params.targetDir, { recursive: true });
+  const filePaths: string[] = [];
+  for (const [idx, code] of params.samples.entries()) {
+    const samplePath = join(params.targetDir, `sample-${String(idx)}.${params.extension}`);
+    await writeFile(samplePath, code, "utf8");
+    filePaths.push(samplePath);
+  }
+
+  const tsconfigPath = join(params.dir, "tsconfig.json");
+  await writeFile(
+    tsconfigPath,
+    JSON.stringify({
+      compilerOptions: {
+        strict: true,
+        noEmit: true,
+        target: "ES2022",
+        module: "NodeNext",
+        moduleResolution: "NodeNext",
+        types: [],
+        ...params.compilerOptions,
+      },
+      include: params.include,
+    }),
+    "utf8",
+  );
+
+  const eslint = new ESLint({
+    cwd: params.dir,
+    overrideConfigFile: join(REPO_ROOT, "eslint.config.ts"),
+    overrideConfig: [
+      {
+        files: ["**/*.{ts,tsx}"],
+        languageOptions: {
+          parserOptions: {
+            projectService: false,
+            project: [tsconfigPath],
+            tsconfigRootDir: params.dir,
+          },
+        },
+      },
+    ],
+  });
+
+  const results = await eslint.lintFiles(filePaths);
+  const byPath = new Map<string, readonly TypedJsxLintMessage[]>(
+    results.map((res) => [
+      res.filePath,
+      res.messages.map((msg) => ({ ruleId: msg.ruleId ?? "fatal", message: msg.message })),
+    ]),
+  );
+  return filePaths.map((p) => byPath.get(p) ?? []);
+}
+
 /**
  * 加载仓库真实的 eslint.config.ts，但只对临时目录里的最小 tsconfig 启用类型检查
  * （types: [] + lib: ["ES5"]），避免加载整仓 100+ 文件与全部 @types。
@@ -49,56 +133,47 @@ export async function lintMinimalTypedSamples(
 ): Promise<readonly (readonly string[])[]> {
   const dir = await mkdtemp(join(tmpdir(), "orca-eslint-typed-"));
   try {
-    const filePaths: string[] = [];
-    for (const [idx, code] of samples.entries()) {
-      const samplePath = join(dir, `sample-${String(idx)}.ts`);
-      await writeFile(samplePath, code, "utf8");
-      filePaths.push(samplePath);
-    }
+    const results = await runMinimalTypedLint({
+      dir,
+      targetDir: dir,
+      extension: "ts",
+      samples,
+      compilerOptions: { lib: ["ES5"] },
+      include: ["sample-*.ts"],
+    });
+    return results.map((msgs) => msgs.map((m) => m.ruleId));
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}
 
-    const tsconfigPath = join(dir, "tsconfig.json");
-    await writeFile(
-      tsconfigPath,
-      JSON.stringify({
-        compilerOptions: {
-          strict: true,
-          noEmit: true,
-          target: "ES2022",
-          module: "NodeNext",
-          moduleResolution: "NodeNext",
-          lib: ["ES5"],
-          types: [],
-        },
-        include: ["sample-*.ts"],
-      }),
+/**
+ * 加载仓库真实的 eslint.config.ts，在最小隔离目录中对 `apps/board/src/*.tsx`
+ * 启用完整类型检查（带仓库真实的 `packages/i18n/src/types.ts`），用于验证
+ * `orca/no-hardcoded-jsx-text` 的 `LocalizedText` 类型区分与防伪造检查。
+ */
+export async function lintMinimalTypedJsxSamples(
+  samples: readonly string[],
+): Promise<readonly (readonly TypedJsxLintMessage[])[]> {
+  const dir = await mkdtemp(join(tmpdir(), "orca-eslint-jsx-"));
+  try {
+    const i18nTypesTarget = join(dir, "packages", "i18n", "src", "types.ts");
+    await mkdir(dirname(i18nTypesTarget), { recursive: true });
+    const i18nTypesSource = await readFile(
+      join(REPO_ROOT, "packages", "i18n", "src", "types.ts"),
       "utf8",
     );
+    await writeFile(i18nTypesTarget, i18nTypesSource, "utf8");
+    await writeFile(join(dir, "jsx-env.d.ts"), MINIMAL_JSX_DECLARATIONS, "utf8");
 
-    const eslint = new ESLint({
-      cwd: dir,
-      overrideConfigFile: join(REPO_ROOT, "eslint.config.ts"),
-      overrideConfig: [
-        {
-          files: ["**/*.ts"],
-          languageOptions: {
-            parserOptions: {
-              projectService: false,
-              project: [tsconfigPath],
-              tsconfigRootDir: dir,
-            },
-          },
-        },
-      ],
+    return await runMinimalTypedLint({
+      dir,
+      targetDir: join(dir, "apps", "board", "src"),
+      extension: "tsx",
+      samples,
+      compilerOptions: { jsx: "preserve", lib: ["ES2022"] },
+      include: ["jsx-env.d.ts", "packages/i18n/src/types.ts", "apps/board/src/**/*.tsx"],
     });
-
-    const results = await eslint.lintFiles(filePaths);
-    const byPath = new Map<string, readonly string[]>(
-      results.map((res) => [
-        res.filePath,
-        res.messages.map((msg) => msg.ruleId ?? "fatal"),
-      ]),
-    );
-    return filePaths.map((p) => byPath.get(p) ?? []);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

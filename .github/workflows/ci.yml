@@ -53,3 +53,7 @@ jobs:
         run: pnpm run check:adr
       - name: Check glossary forbidden terms
         run: pnpm run check:glossary
+      - name: Check bilingual dictionary (i18n)
+        run: pnpm run check:i18n
+      - name: Check bilingual docs and instruction length
+        run: pnpm run check:docs
