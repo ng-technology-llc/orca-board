@@ -51,8 +51,12 @@ afterEach(async () => {
 async function createTempOrcaHomeWithOwnerToken(): Promise<string> {
   const dir = await mkdtemp(join(tmpdir(), "orca-cli-int-"));
   cleanups.push(() => rm(dir, { recursive: true, force: true }));
-  await mkdir(join(dir, "data"), { recursive: true });
-  await writeFile(join(dir, "data", "owner-token"), `${TEST_OWNER_TOKEN}\n`, "utf8");
+  await mkdir(join(dir, "config"), { recursive: true });
+  await writeFile(
+    join(dir, "config", "owner-credential.json"),
+    `${JSON.stringify({ token: TEST_OWNER_TOKEN })}\n`,
+    "utf8",
+  );
   return dir;
 }
 
@@ -176,7 +180,6 @@ it("executes orca open with #code fragment and rejects role token on owner-only 
     {
       ORCA_HOME: orcaHome,
       ORCA_URL: backend.baseUrl,
-      HC_TERMINAL_ID: "t99",
       ORCA_TOKEN: TEST_ROLE_TOKEN,
     },
     orcaHome,

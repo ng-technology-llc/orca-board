@@ -298,6 +298,6 @@ export function formatBuiltinCommandHelp(
     "",
     `${translator(CLI_DETAIL_I18N_KEYS.OPTIONS_HEADING)}:`,
     ...optionLines,
-    "  -h, --help         Show help for this command",
+    `  -h, --help         ${translator(CLI_DETAIL_I18N_KEYS.OPTION_COMMAND_HELP)}`,
   ].join("\n")}\n`;
 }

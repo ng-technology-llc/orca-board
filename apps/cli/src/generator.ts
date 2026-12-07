@@ -8,6 +8,7 @@ import {
 import { z } from "zod";
 import {
   CLI_DETAIL_I18N_KEYS,
+  PROCEDURE_SUMMARY_I18N_KEYS,
   defaultCliTranslator,
   type CliTranslator,
 } from "./messages.ts";
@@ -107,21 +108,11 @@ function inferOptionKind(propSchema: unknown): {
     return { kind: "string", enumValues: enumVals };
   }
   const typeVal = readRecordField(unwrapped, "type");
-  if (typeVal === "boolean") {
-    return { kind: "boolean" };
-  }
-  if (typeVal === "integer") {
-    return { kind: "integer" };
-  }
-  if (typeVal === "number") {
-    return { kind: "number" };
-  }
-  if (typeVal === "string") {
-    return { kind: "string" };
-  }
-  if (typeVal === "array") {
-    return { kind: "array" };
-  }
+  if (typeVal === "boolean") return { kind: "boolean" };
+  if (typeVal === "integer") return { kind: "integer" };
+  if (typeVal === "number") return { kind: "number" };
+  if (typeVal === "string") return { kind: "string" };
+  if (typeVal === "array") return { kind: "array" };
   return { kind: "json" };
 }
 
@@ -225,6 +216,14 @@ export function generateCliCommands(
   return commands;
 }
 
+function translateCommandSummary(
+  cmd: GeneratedCommandSpec,
+  translator: CliTranslator,
+): string {
+  const summaryKey = PROCEDURE_SUMMARY_I18N_KEYS[cmd.keyPath];
+  return summaryKey !== undefined ? translator(summaryKey) : cmd.summary;
+}
+
 export function formatRootHelp(
   commands: readonly GeneratedCommandSpec[],
   contractVersion: string,
@@ -239,9 +238,13 @@ export function formatRootHelp(
   for (const cmd of commands) {
     const aliasText =
       cmd.aliases.length > 0
-        ? ` (aliases: ${cmd.aliases.map((a) => a.join(" ")).join(", ")})`
+        ? ` ${translator(CLI_DETAIL_I18N_KEYS.ALIAS_INLINE, {
+            aliases: cmd.aliases.map((a) => a.join(" ")).join(", "),
+          })}`
         : "";
-    lines.push(`  ${cmd.commandPath.join(" ")}${aliasText}  ${cmd.summary}`);
+    lines.push(
+      `  ${cmd.commandPath.join(" ")}${aliasText}  ${translateCommandSummary(cmd, translator)}`,
+    );
   }
   lines.push(
     "",
@@ -250,10 +253,10 @@ export function formatRootHelp(
     `  serve  ${translator(CLI_DETAIL_I18N_KEYS.COMMAND_SERVE_SUMMARY)}`,
     "",
     `${translator(CLI_DETAIL_I18N_KEYS.GLOBAL_OPTIONS_HEADING)}:`,
-    "  --url <url>          Override backend base URL (env: ORCA_URL)",
-    "  --orca-home <dir>    Isolate paths and port (env: ORCA_HOME)",
-    "  -h, --help           Show help",
-    "  -v, --version        Show contract version as JSON",
+    `  --url <url>          ${translator(CLI_DETAIL_I18N_KEYS.OPTION_URL)}`,
+    `  --orca-home <dir>    ${translator(CLI_DETAIL_I18N_KEYS.OPTION_ORCA_HOME)}`,
+    `  -h, --help           ${translator(CLI_DETAIL_I18N_KEYS.OPTION_HELP)}`,
+    `  -v, --version        ${translator(CLI_DETAIL_I18N_KEYS.OPTION_VERSION)}`,
   );
   return `${lines.join("\n")}\n`;
 }
@@ -265,29 +268,41 @@ export function formatCommandHelp(
 ): string {
   const lines: string[] = [
     `orca ${command.commandPath.join(" ")} (${contractVersion})`,
-    command.summary,
-    `Endpoint: ${command.method} ${command.httpPath}`,
-    `Allowed identities: ${command.allowedIdentities.join(", ")}`,
+    translateCommandSummary(command, translator),
+    translator(CLI_DETAIL_I18N_KEYS.ENDPOINT, {
+      method: command.method,
+      path: command.httpPath,
+    }),
+    translator(CLI_DETAIL_I18N_KEYS.ALLOWED_IDENTITIES, {
+      identities: command.allowedIdentities.join(", "),
+    }),
   ];
   if (command.aliases.length > 0) {
-    lines.push(`Aliases: ${command.aliases.map((a) => `orca ${a.join(" ")}`).join(", ")}`);
-  }
-  if (command.description.length > 0) {
-    lines.push("", command.description);
+    lines.push(
+      translator(CLI_DETAIL_I18N_KEYS.ALIASES, {
+        aliases: command.aliases.map((a) => `orca ${a.join(" ")}`).join(", "),
+      }),
+    );
   }
   lines.push("", `${translator(CLI_DETAIL_I18N_KEYS.OPTIONS_HEADING)}:`);
   if (command.options.length === 0) {
-    lines.push("  (no procedure input options)");
+    lines.push(`  ${translator(CLI_DETAIL_I18N_KEYS.NO_PROCEDURE_OPTIONS)}`);
   } else {
+    const reqLabel = translator(CLI_DETAIL_I18N_KEYS.REQUIRED_LABEL);
+    const optLabel = translator(CLI_DETAIL_I18N_KEYS.OPTIONAL_LABEL);
     for (const opt of command.options) {
-      const req = opt.required ? "required" : "optional";
+      const req = opt.required ? reqLabel : optLabel;
       const choices =
         opt.enumValues !== undefined ? ` [${opt.enumValues.join("|")}]` : "";
       const desc = opt.description !== undefined ? `  ${opt.description}` : "";
       lines.push(`  --${opt.flagName} <${opt.kind}> (${req})${choices}${desc}`);
     }
-    lines.push("  --input-json <json> (optional)  Provide full input object as JSON");
+    lines.push(
+      `  --input-json <json> (${optLabel})  ${translator(CLI_DETAIL_I18N_KEYS.OPTION_INPUT_JSON)}`,
+    );
   }
-  lines.push("  -h, --help  Show help for this command");
+  lines.push(
+    `  -h, --help  ${translator(CLI_DETAIL_I18N_KEYS.OPTION_COMMAND_HELP)}`,
+  );
   return `${lines.join("\n")}\n`;
 }

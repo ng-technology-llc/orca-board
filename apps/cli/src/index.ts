@@ -17,20 +17,23 @@ export {
   type RpcCallResult,
 } from "./client.ts";
 export {
-  CliConfigFileSchema,
+  CONFIG_FILE_NAME,
   DEFAULT_API_PREFIX,
-  DEFAULT_HOST,
   DEFAULT_PORT,
+  LOOPBACK_HOST,
+  OWNER_CREDENTIAL_FILE_NAME,
+  collectCandidateOwnerCredentialPaths,
   deriveIsolatedPort,
   resolveCliConfig,
   resolveCliPaths,
-  type CliConfigFile,
   type CliPaths,
   type ResolveCliConfigOptions,
   type ResolveCliConfigResult,
   type ResolvedCliConfig,
 } from "./config.ts";
 export {
+  OwnerCredentialFileSchema,
+  RestrictedCredentialFileSchema,
   isInsideHerdrTerminal,
   resolveCliCredential,
   type CredentialResolutionResult,
@@ -42,6 +45,16 @@ export {
   mapErrorCodeToExitCode,
   type CliExitCode,
 } from "./exit-codes.ts";
+export {
+  defaultFileExists,
+  defaultReadFileOutcome,
+  defaultRealPathOutcome,
+  defaultStatFileOutcome,
+  type FileIdentity,
+  type ReadFileOutcome,
+  type RealPathOutcome,
+  type StatFileOutcome,
+} from "./fs-defaults.ts";
 export {
   DEFAULT_CLI_ALIASES,
   camelToKebab,
@@ -57,7 +70,9 @@ export {
 export {
   CLI_DETAIL_I18N_KEYS,
   buildCliFailure,
+  createI18nCliTranslator,
   defaultCliTranslator,
+  resolveCliLocale,
   type BuildCliFailureOptions,
   type CliDetailKey,
   type CliErrorEnvelope,
@@ -67,6 +82,7 @@ export {
 } from "./messages.ts";
 export {
   buildBoardOpenUrl,
+  checkOpenTerminalGuard,
   createDefaultBrowserOpener,
   executeOpenCommand,
   formatOpenHelp,
@@ -78,11 +94,6 @@ export {
   type OpenCommandArgsResult,
   type OpenCommandOutput,
 } from "./open-command.ts";
-export {
-  defaultFileExists,
-  defaultReadFileText,
-  defaultResolveRealPath,
-} from "./fs-defaults.ts";
 export {
   createDefaultCliDeps,
   runOrcaCli,
@@ -99,3 +110,9 @@ export {
   type ServerLaunchSpec,
   type ServerLauncher,
 } from "./serve-command.ts";
+export {
+  CliMergedTomlSchema,
+  CliOverrideTomlSchema,
+  findTomlFieldLine,
+  type CliMergedTomlConfig,
+} from "./toml-config.ts";

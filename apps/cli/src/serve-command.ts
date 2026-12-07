@@ -5,7 +5,11 @@ import {
   formatBuiltinCommandHelp,
   parseStrictStringFlags,
 } from "./arg-router.ts";
-import type { ResolvedCliConfig } from "./config.ts";
+import {
+  DEFAULT_PORT,
+  LOOPBACK_HOST,
+  type ResolvedCliConfig,
+} from "./config.ts";
 import { isInsideHerdrTerminal } from "./credentials.ts";
 import { CLI_EXIT_CODES, type CliExitCode } from "./exit-codes.ts";
 import { defaultFileExists } from "./fs-defaults.ts";
@@ -19,7 +23,7 @@ import {
 
 export interface ServerLaunchSpec {
   readonly entryPath: string;
-  readonly host: string;
+  readonly host: typeof LOOPBACK_HOST;
   readonly port: number;
   readonly env: Readonly<Record<string, string | undefined>>;
 }
@@ -31,7 +35,6 @@ export type ServeCommandArgsResult =
   | {
       readonly ok: true;
       readonly help: false;
-      readonly hostOverride?: string;
       readonly portOverride?: string;
       readonly orcaHomeOverride?: string;
     }
@@ -41,21 +44,15 @@ export function parseServeCommandArgs(
   args: readonly string[],
   translator?: CliTranslator,
 ): ServeCommandArgsResult {
-  const parsed = parseStrictStringFlags(
-    args,
-    ["host", "port", "orca-home"],
-    translator,
-  );
+  const parsed = parseStrictStringFlags(args, ["port", "orca-home"], translator);
   if (!parsed.ok || parsed.help) {
     return parsed;
   }
-  const hostOverride = parsed.values["host"];
   const portOverride = parsed.values["port"];
   const orcaHomeOverride = parsed.values["orca-home"];
   return {
     ok: true,
     help: false,
-    ...(hostOverride !== undefined ? { hostOverride } : {}),
     ...(portOverride !== undefined ? { portOverride } : {}),
     ...(orcaHomeOverride !== undefined ? { orcaHomeOverride } : {}),
   };
@@ -69,9 +66,8 @@ export function formatServeHelp(
     "serve",
     CLI_DETAIL_I18N_KEYS.COMMAND_SERVE_SUMMARY,
     [
-      "  --host <host>      Listen host (default: 127.0.0.1, env: ORCA_HOST)",
-      "  --port <port>      Listen port (default: 47130, env: ORCA_PORT)",
-      "  --orca-home <dir>  Isolate paths and port (env: ORCA_HOME)",
+      `  --port <port>      ${translator(CLI_DETAIL_I18N_KEYS.OPTION_PORT, { port: DEFAULT_PORT })}`,
+      `  --orca-home <dir>  ${translator(CLI_DETAIL_I18N_KEYS.OPTION_ORCA_HOME)}`,
     ],
     contractVersion,
     translator,
@@ -125,11 +121,7 @@ export function createDefaultServerLauncher(): ServerLauncher {
       });
       child.once("exit", (code: number | null, signal: NodeJS.Signals | null) => {
         cleanup();
-        if (signal !== null) {
-          resolvePromise(128);
-        } else {
-          resolvePromise(code ?? 0);
-        }
+        resolvePromise(signal !== null ? 128 : (code ?? 0));
       });
     });
 }
@@ -160,7 +152,6 @@ function buildServeLaunchEnv(
     options.config.apiPrefix.length > 0 ? options.config.apiPrefix : "/";
   return {
     ...options.env,
-    ORCA_HOST: options.config.host,
     ORCA_PORT: String(options.config.port),
     ORCA_API_PREFIX: apiPrefix,
     ...(options.orcaHomeOverride !== undefined
@@ -212,7 +203,7 @@ export async function executeServeCommand(
   try {
     const rawCode = await options.launchServer({
       entryPath,
-      host: options.config.host,
+      host: LOOPBACK_HOST,
       port: options.config.port,
       env: buildServeLaunchEnv(options),
     });

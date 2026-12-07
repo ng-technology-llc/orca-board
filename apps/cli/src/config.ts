@@ -1,37 +1,54 @@
-import { join, resolve } from "node:path";
-import { parseJson, sha256Hex } from "@orca-board/contract";
-import { z } from "zod";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import {
+  defaultReadFileOutcome,
+  type ReadFileOutcome,
+} from "./fs-defaults.ts";
 import {
   CLI_DETAIL_I18N_KEYS,
   buildCliFailure,
   type CliFailure,
   type CliTranslator,
 } from "./messages.ts";
+import {
+  CONFIG_FILE_NAME,
+  DEFAULT_API_PREFIX,
+  DEFAULT_PORT,
+  LOOPBACK_HOST,
+  OWNER_CREDENTIAL_FILE_NAME,
+  collectCandidateOwnerCredentialPaths,
+  deriveIsolatedPort,
+  readNonEmptyEnv,
+  resolveCliPaths,
+  type CliPaths,
+} from "./paths.ts";
+import {
+  CliMergedTomlSchema,
+  CliOverrideTomlSchema,
+  buildConfigFailure,
+  mergeConfigRecords,
+  parseTomlLayer,
+  validateTomlSchema,
+} from "./toml-config.ts";
 
-export const DEFAULT_HOST = "127.0.0.1";
-export const DEFAULT_PORT = 47130;
-export const DEFAULT_API_PREFIX = "/api";
+export {
+  CONFIG_FILE_NAME,
+  DEFAULT_API_PREFIX,
+  DEFAULT_PORT,
+  LOOPBACK_HOST,
+  OWNER_CREDENTIAL_FILE_NAME,
+  collectCandidateOwnerCredentialPaths,
+  deriveIsolatedPort,
+  readNonEmptyEnv,
+  resolveCliPaths,
+  type CliPaths,
+};
 
-const ISOLATED_PORT_BASE = 48000;
-const ISOLATED_PORT_SPAN = 10000;
-
-export const CliConfigFileSchema = z.strictObject({
-  host: z.string().min(1).optional(),
-  port: z.number().int().min(1).max(65535).optional(),
-  apiPrefix: z.string().startsWith("/").optional(),
-});
-export type CliConfigFile = z.infer<typeof CliConfigFileSchema>;
-
-export interface CliPaths {
-  readonly configDir: string;
-  readonly dataDir: string;
-  readonly configFilePath: string;
-  readonly ownerTokenPath: string;
-  readonly isolated: boolean;
-}
+const CLI_SRC_DIR = dirname(fileURLToPath(import.meta.url));
+const DEFAULTS_TOML_PATH = join(CLI_SRC_DIR, "defaults.toml");
 
 export interface ResolvedCliConfig {
-  readonly host: string;
+  readonly host: typeof LOOPBACK_HOST;
   readonly port: number;
   readonly apiPrefix: string;
   readonly baseUrl: string;
@@ -43,56 +60,14 @@ export type ResolveCliConfigResult =
   | { readonly ok: true; readonly config: ResolvedCliConfig }
   | { readonly ok: false; readonly failure: CliFailure };
 
-export function readNonEmptyEnv(
-  env: Readonly<Record<string, string | undefined>>,
-  key: string,
-): string | undefined {
-  const raw = env[key];
-  if (raw === undefined) {
-    return undefined;
-  }
-  const trimmed = raw.trim();
-  return trimmed.length > 0 ? trimmed : undefined;
-}
-
-export function deriveIsolatedPort(orcaHome: string): number {
-  const digest = sha256Hex(resolve(orcaHome));
-  const value = Number.parseInt(digest.slice(0, 8), 16);
-  return ISOLATED_PORT_BASE + (value % ISOLATED_PORT_SPAN);
-}
-
-export function resolveCliPaths(
-  env: Readonly<Record<string, string | undefined>>,
-  homeDir: string,
-  orcaHomeOverride?: string,
-): CliPaths {
-  const orcaHome =
-    orcaHomeOverride !== undefined && orcaHomeOverride.trim().length > 0
-      ? orcaHomeOverride.trim()
-      : readNonEmptyEnv(env, "ORCA_HOME");
-  if (orcaHome !== undefined) {
-    const root = resolve(orcaHome);
-    const configDir = join(root, "config");
-    const dataDir = join(root, "data");
-    return {
-      configDir,
-      dataDir,
-      configFilePath: join(configDir, "config.json"),
-      ownerTokenPath: join(dataDir, "owner-token"),
-      isolated: true,
-    };
-  }
-  const xdgConfig = readNonEmptyEnv(env, "XDG_CONFIG_HOME");
-  const xdgData = readNonEmptyEnv(env, "XDG_DATA_HOME");
-  const configDir = join(xdgConfig ?? join(homeDir, ".config"), "orca-board");
-  const dataDir = join(xdgData ?? join(homeDir, ".local", "share"), "orca-board");
-  return {
-    configDir,
-    dataDir,
-    configFilePath: join(configDir, "config.json"),
-    ownerTokenPath: join(dataDir, "owner-token"),
-    isolated: false,
-  };
+export interface ResolveCliConfigOptions {
+  readonly env: Readonly<Record<string, string | undefined>>;
+  readonly homeDir: string;
+  readonly orcaHomeOverride?: string;
+  readonly urlOverride?: string;
+  readonly portOverride?: string;
+  readonly readFileOutcome?: (filePath: string) => Promise<ReadFileOutcome>;
+  readonly translator?: CliTranslator;
 }
 
 function normalizeApiPrefix(prefix: string): string {
@@ -113,10 +88,7 @@ function parsePortString(raw: string): number | null {
 function parseUrlString(raw: string): URL | null {
   try {
     const url = new URL(raw);
-    if (url.protocol !== "http:" && url.protocol !== "https:") {
-      return null;
-    }
-    return url;
+    return url.protocol === "http:" || url.protocol === "https:" ? url : null;
   } catch (err: unknown) {
     if (err instanceof TypeError) {
       return null;
@@ -125,66 +97,103 @@ function parseUrlString(raw: string): URL | null {
   }
 }
 
-async function readOptionalConfigFile(
+function unreadableConfigFailure(
+  fsErrorCode: string,
+  aiHint: "fix_input" | "report_internal_error",
+  translator?: CliTranslator,
+): CliFailure {
+  return buildCliFailure({
+    code: "INVALID_INPUT",
+    params: { fsErrorCode },
+    retryable: false,
+    aiHint,
+    detailKey: CLI_DETAIL_I18N_KEYS.CONFIG_UNREADABLE,
+    ...(translator !== undefined ? { translator } : {}),
+  });
+}
+
+type TomlOverrideResult =
+  | { readonly ok: true; readonly text: string | null; readonly data: Record<string, unknown> | null; readonly filePort: number | null }
+  | { readonly ok: false; readonly failure: CliFailure };
+
+async function loadOverrideTomlLayer(
   configFilePath: string,
-  readFileText: (filePath: string) => Promise<string | null>,
+  readFileOutcome: (filePath: string) => Promise<ReadFileOutcome>,
   translator?: CliTranslator,
-): Promise<
-  | { readonly ok: true; readonly data: CliConfigFile }
-  | { readonly ok: false; readonly failure: CliFailure }
-> {
-  const raw = await readFileText(configFilePath);
-  if (raw === null) {
-    return { ok: true, data: {} };
+): Promise<TomlOverrideResult> {
+  const overrideRead = await readFileOutcome(configFilePath);
+  if (!overrideRead.ok) {
+    return overrideRead.kind === "fs_error"
+      ? { ok: false, failure: unreadableConfigFailure(overrideRead.code, "fix_input", translator) }
+      : { ok: true, text: null, data: null, filePort: null };
   }
-  try {
-    const data = parseJson(raw, CliConfigFileSchema);
-    return { ok: true, data };
-  } catch (err: unknown) {
-    const reason = err instanceof Error ? err.message : String(err);
-    return {
-      ok: false,
-      failure: buildCliFailure({
-        code: "INVALID_INPUT",
-        params: { field: "config", reason },
-        retryable: false,
-        aiHint: "fix_input",
-        detailKey: CLI_DETAIL_I18N_KEYS.INVALID_CONFIG,
-        ...(translator !== undefined ? { translator } : {}),
-      }),
-    };
+  const parsed = parseTomlLayer(CONFIG_FILE_NAME, overrideRead.text, translator);
+  if (!parsed.ok) {
+    return parsed;
   }
-}
-
-export interface ResolveCliConfigOptions {
-  readonly env: Readonly<Record<string, string | undefined>>;
-  readonly homeDir: string;
-  readonly orcaHomeOverride?: string;
-  readonly urlOverride?: string;
-  readonly hostOverride?: string;
-  readonly portOverride?: string;
-  readonly readFileText: (filePath: string) => Promise<string | null>;
-  readonly translator?: CliTranslator;
-}
-
-function invalidConfigField(
-  field: string,
-  translator?: CliTranslator,
-): ResolveCliConfigResult {
+  const validated = validateTomlSchema(
+    CONFIG_FILE_NAME,
+    overrideRead.text,
+    parsed.data,
+    CliOverrideTomlSchema,
+    translator,
+  );
+  if (!validated.ok) {
+    return validated;
+  }
   return {
-    ok: false,
-    failure: buildCliFailure({
-      code: "INVALID_INPUT",
-      params: { field },
-      retryable: false,
-      aiHint: "fix_input",
-      detailKey: CLI_DETAIL_I18N_KEYS.INVALID_CONFIG,
-      ...(translator !== undefined ? { translator } : {}),
-    }),
+    ok: true,
+    text: overrideRead.text,
+    data: parsed.data,
+    filePort: validated.data.server?.port ?? null,
   };
 }
 
-function buildConfigFromUrl(
+async function loadLayeredTomlConfig(
+  paths: CliPaths,
+  readFileOutcome: (filePath: string) => Promise<ReadFileOutcome>,
+  translator?: CliTranslator,
+): Promise<
+  | { readonly ok: true; readonly filePort: number | null; readonly defaultPort: number }
+  | { readonly ok: false; readonly failure: CliFailure }
+> {
+  const defaultsRead = await defaultReadFileOutcome(DEFAULTS_TOML_PATH);
+  if (!defaultsRead.ok) {
+    return {
+      ok: false,
+      failure: unreadableConfigFailure(defaultsRead.code, "report_internal_error", translator),
+    };
+  }
+  const defaultsParsed = parseTomlLayer("defaults.toml", defaultsRead.text, translator);
+  if (!defaultsParsed.ok) {
+    return defaultsParsed;
+  }
+  const override = await loadOverrideTomlLayer(paths.configFilePath, readFileOutcome, translator);
+  if (!override.ok) {
+    return override;
+  }
+  const merged =
+    override.data !== null
+      ? mergeConfigRecords(defaultsParsed.data, override.data)
+      : defaultsParsed.data;
+  const validatedMerged = validateTomlSchema(
+    override.text !== null ? CONFIG_FILE_NAME : "defaults.toml",
+    override.text ?? defaultsRead.text,
+    merged,
+    CliMergedTomlSchema,
+    translator,
+  );
+  if (!validatedMerged.ok) {
+    return validatedMerged;
+  }
+  return {
+    ok: true,
+    filePort: override.filePort,
+    defaultPort: validatedMerged.data.server.port,
+  };
+}
+
+function buildUrlConfig(
   explicitUrl: string,
   apiPrefix: string,
   paths: CliPaths,
@@ -192,7 +201,17 @@ function buildConfigFromUrl(
 ): ResolveCliConfigResult {
   const parsedUrl = parseUrlString(explicitUrl);
   if (parsedUrl === null) {
-    return invalidConfigField("url", translator);
+    return {
+      ok: false,
+      failure: buildConfigFailure({
+        source: "ORCA_URL",
+        line: null,
+        field: "url",
+        reason: "Expected an http:// or https:// URL",
+        hint: "Set ORCA_URL or --url to e.g. http://127.0.0.1:47821.",
+        ...(translator !== undefined ? { translator } : {}),
+      }),
+    };
   }
   const baseUrl = parsedUrl.origin;
   const port =
@@ -204,7 +223,7 @@ function buildConfigFromUrl(
   return {
     ok: true,
     config: {
-      host: parsedUrl.hostname,
+      host: LOOPBACK_HOST,
       port,
       apiPrefix,
       baseUrl,
@@ -214,89 +233,81 @@ function buildConfigFromUrl(
   };
 }
 
-function resolvePort(
+function resolveConfiguredPort(
   options: ResolveCliConfigOptions,
-  fileData: CliConfigFile,
   paths: CliPaths,
+  layered: { readonly filePort: number | null; readonly defaultPort: number },
 ):
   | { readonly ok: true; readonly port: number }
   | { readonly ok: false; readonly failure: CliFailure } {
   const rawPort = options.portOverride ?? readNonEmptyEnv(options.env, "ORCA_PORT");
   if (rawPort !== undefined) {
     const parsed = parsePortString(rawPort);
-    return parsed !== null
-      ? { ok: true, port: parsed }
-      : {
-          ok: false,
-          failure: buildCliFailure({
-            code: "INVALID_INPUT",
-            params: { field: "port" },
-            retryable: false,
-            aiHint: "fix_input",
-            detailKey: CLI_DETAIL_I18N_KEYS.INVALID_CONFIG,
-            ...(options.translator !== undefined
-              ? { translator: options.translator }
-              : {}),
-          }),
-        };
+    if (parsed === null) {
+      return {
+        ok: false,
+        failure: buildConfigFailure({
+          source: options.portOverride !== undefined ? "--port" : "ORCA_PORT",
+          line: null,
+          field: "server.port",
+          reason: `Expected an integer between 1 and 65535, got "${rawPort}"`,
+          hint: "Pass an integer port between 1 and 65535.",
+          ...(options.translator !== undefined ? { translator: options.translator } : {}),
+        }),
+      };
+    }
+    return { ok: true, port: parsed };
   }
-  if (fileData.port !== undefined) {
-    return { ok: true, port: fileData.port };
+  if (layered.filePort !== null) {
+    return { ok: true, port: layered.filePort };
   }
   if (paths.isolated) {
-    const isolatedRoot =
-      options.orcaHomeOverride ?? readNonEmptyEnv(options.env, "ORCA_HOME") ?? "";
-    return { ok: true, port: deriveIsolatedPort(isolatedRoot) };
+    const root = options.orcaHomeOverride ?? readNonEmptyEnv(options.env, "ORCA_HOME") ?? "";
+    return { ok: true, port: deriveIsolatedPort(root) };
   }
-  return { ok: true, port: DEFAULT_PORT };
+  return { ok: true, port: layered.defaultPort };
 }
 
 export async function resolveCliConfig(
   options: ResolveCliConfigOptions,
 ): Promise<ResolveCliConfigResult> {
-  const paths = resolveCliPaths(
-    options.env,
-    options.homeDir,
-    options.orcaHomeOverride,
-  );
-  const fileResult = await readOptionalConfigFile(
-    paths.configFilePath,
-    options.readFileText,
-    options.translator,
-  );
-  if (!fileResult.ok) {
-    return fileResult;
+  const paths = resolveCliPaths(options.env, options.homeDir, options.orcaHomeOverride);
+  const readFileOutcome = options.readFileOutcome ?? defaultReadFileOutcome;
+  const layered = await loadLayeredTomlConfig(paths, readFileOutcome, options.translator);
+  if (!layered.ok) {
+    return layered;
   }
 
-  const rawPrefix =
-    readNonEmptyEnv(options.env, "ORCA_API_PREFIX") ??
-    fileResult.data.apiPrefix ??
-    DEFAULT_API_PREFIX;
+  const rawPrefix = readNonEmptyEnv(options.env, "ORCA_API_PREFIX") ?? DEFAULT_API_PREFIX;
   if (!rawPrefix.startsWith("/")) {
-    return invalidConfigField("apiPrefix", options.translator);
+    return {
+      ok: false,
+      failure: buildConfigFailure({
+        source: "ORCA_API_PREFIX",
+        line: null,
+        field: "apiPrefix",
+        reason: "API prefix must start with '/'",
+        hint: "Set ORCA_API_PREFIX=/api or leave unset.",
+        ...(options.translator !== undefined ? { translator: options.translator } : {}),
+      }),
+    };
   }
   const apiPrefix = normalizeApiPrefix(rawPrefix);
 
   const explicitUrl = options.urlOverride ?? readNonEmptyEnv(options.env, "ORCA_URL");
   if (explicitUrl !== undefined) {
-    return buildConfigFromUrl(explicitUrl, apiPrefix, paths, options.translator);
+    return buildUrlConfig(explicitUrl, apiPrefix, paths, options.translator);
   }
 
-  const host =
-    options.hostOverride ??
-    readNonEmptyEnv(options.env, "ORCA_HOST") ??
-    fileResult.data.host ??
-    DEFAULT_HOST;
-
-  const portResult = resolvePort(options, fileResult.data, paths);
+  const portResult = resolveConfiguredPort(options, paths, layered);
   if (!portResult.ok) {
     return portResult;
   }
-  const baseUrl = `http://${host}:${String(portResult.port)}`;
+  const baseUrl = `http://${LOOPBACK_HOST}:${String(portResult.port)}`;
   return {
     ok: true,
     config: {
-      host,
+      host: LOOPBACK_HOST,
       port: portResult.port,
       apiPrefix,
       baseUrl,

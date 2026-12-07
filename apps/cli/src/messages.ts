@@ -8,35 +8,57 @@ import {
   type ErrorMessageI18nKey,
   type ErrorParams,
 } from "@orca-board/contract";
+import {
+  enMessages,
+  zhCnMessages,
+  type Locale,
+  type MessageKey,
+} from "@orca-board/i18n";
 import { mapErrorCodeToExitCode, type CliExitCode } from "./exit-codes.ts";
 
-/**
- * Explicit CLI i18n keys aligned with #47 (`<feature>.<segment>...`).
- * Until #47 merges, the default translator renders machine keys and params
- * so zero localized copy is hardcoded in source.
- */
 export const CLI_DETAIL_I18N_KEYS = {
   USAGE_HEADER: "cli.help.usage_header",
   COMMANDS_HEADING: "cli.help.commands_heading",
   BUILTIN_COMMANDS_HEADING: "cli.help.builtin_commands_heading",
   GLOBAL_OPTIONS_HEADING: "cli.help.global_options_heading",
   OPTIONS_HEADING: "cli.help.options_heading",
+  ENDPOINT: "cli.help.endpoint",
+  ALLOWED_IDENTITIES: "cli.help.allowed_identities",
+  ALIASES: "cli.help.aliases",
+  ALIAS_INLINE: "cli.help.alias_inline",
+  NO_PROCEDURE_OPTIONS: "cli.help.no_procedure_options",
+  REQUIRED_LABEL: "cli.help.required_label",
+  OPTIONAL_LABEL: "cli.help.optional_label",
+  OPTION_URL: "cli.help.option_url",
+  OPTION_ORCA_HOME: "cli.help.option_orca_home",
+  OPTION_PORT: "cli.help.option_port",
+  OPTION_INPUT_JSON: "cli.help.option_input_json",
+  OPTION_HELP: "cli.help.option_help",
+  OPTION_COMMAND_HELP: "cli.help.option_command_help",
+  OPTION_VERSION: "cli.help.option_version",
   COMMAND_OPEN_SUMMARY: "cli.help.command.open",
   COMMAND_SERVE_SUMMARY: "cli.help.command.serve",
+  COMMAND_AGENTS_LIST_SUMMARY: "cli.help.command.agents.list",
   BACKEND_NOT_RUNNING: "cli.error.backend_not_running",
   CREDENTIAL_MISSING: "cli.error.credential_missing",
   CREDENTIAL_INVALID: "cli.error.credential_invalid",
+  CREDENTIAL_UNREADABLE: "cli.error.credential_unreadable",
   RESTRICTED_TERMINAL_CREDENTIAL_REQUIRED:
     "cli.error.restricted_terminal_credential_required",
   RESTRICTED_TERMINAL_OWNER_FILE_BLOCKED:
     "cli.error.restricted_terminal_owner_file_blocked",
+  RESTRICTED_TERMINAL_OWNER_FORMAT_BLOCKED:
+    "cli.error.restricted_terminal_owner_format_blocked",
+  OPEN_DISALLOWED_IN_TERMINAL: "cli.error.open_disallowed_in_terminal",
   SERVE_DISALLOWED_IN_TERMINAL: "cli.error.serve_disallowed_in_terminal",
   SERVER_ENTRY_NOT_FOUND: "cli.error.server_entry_not_found",
   UNKNOWN_COMMAND: "cli.error.unknown_command",
   INVALID_OPTION: "cli.error.invalid_option",
   INVALID_CONFIG: "cli.error.invalid_config",
+  INVALID_CONFIG_NO_LINE: "cli.error.invalid_config_no_line",
+  CONFIG_UNREADABLE: "cli.error.config_unreadable",
   BROWSER_OPEN_FAILED: "cli.error.browser_open_failed",
-} as const;
+} as const satisfies Readonly<Record<string, MessageKey>>;
 
 export type CliDetailKey =
   (typeof CLI_DETAIL_I18N_KEYS)[keyof typeof CLI_DETAIL_I18N_KEYS];
@@ -51,22 +73,51 @@ export type CliTranslator = (
   params?: ErrorParams,
 ) => string;
 
-export function defaultCliTranslator(
-  key: CliMessageKey,
-  params?: ErrorParams,
-): string {
-  if (params === undefined) {
-    return key;
+export const PROCEDURE_SUMMARY_I18N_KEYS: Readonly<
+  Record<string, CliDetailKey>
+> = {
+  "agents.list": CLI_DETAIL_I18N_KEYS.COMMAND_AGENTS_LIST_SUMMARY,
+};
+
+const PLACEHOLDER_PATTERN = /\{([A-Za-z][A-Za-z0-9_]*)\}/gu;
+
+export function resolveCliLocale(
+  env: Readonly<Record<string, string | undefined>>,
+): Locale {
+  for (const key of ["ORCA_LANG", "LC_ALL", "LC_MESSAGES", "LANG"]) {
+    const raw = env[key]?.trim();
+    if (raw === undefined || raw.length === 0) {
+      continue;
+    }
+    const lower = raw.toLowerCase();
+    if (lower.startsWith("zh")) {
+      return "zh-CN";
+    }
+    if (lower.startsWith("en")) {
+      return "en";
+    }
   }
-  const entries = Object.entries(params).sort(([a], [b]) =>
-    a < b ? -1 : a > b ? 1 : 0,
-  );
-  if (entries.length === 0) {
-    return key;
-  }
-  const rendered = entries.map(([k, v]) => `${k}=${String(v)}`).join(", ");
-  return `${key} (${rendered})`;
+  return "zh-CN";
 }
+
+function formatTemplate(template: string, params?: ErrorParams): string {
+  if (params === undefined) {
+    return template;
+  }
+  return template.replace(PLACEHOLDER_PATTERN, (full, name: string) => {
+    const value = params[name];
+    return value !== undefined ? String(value) : full;
+  });
+}
+
+export function createI18nCliTranslator(locale: Locale): CliTranslator {
+  const dictionary = locale === "zh-CN" ? zhCnMessages : enMessages;
+  return (key: CliMessageKey, params?: ErrorParams): string =>
+    formatTemplate(dictionary[key], params);
+}
+
+export const defaultCliTranslator: CliTranslator =
+  createI18nCliTranslator("zh-CN");
 
 export interface CliErrorEnvelope {
   readonly error: ApiError & {

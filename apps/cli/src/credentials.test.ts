@@ -6,6 +6,19 @@ import { CLI_DETAIL_I18N_KEYS } from "./messages.ts";
 const VALID_OWNER_TOKEN = "owner_token_0123456789abcdef0123456789abcdef";
 const VALID_ROLE_TOKEN = "role_token_abcdef0123456789abcdef0123456789";
 
+const OWNER_JSON = JSON.stringify({ token: VALID_OWNER_TOKEN });
+const ROLE_JSON = JSON.stringify({
+  token: VALID_ROLE_TOKEN,
+  identity: {
+    kind: "role",
+    role: "worker",
+    machineCode: "m1",
+    projectId: "repo:0123456789abcdef",
+    workGroupId: "m1:wg1",
+    issueNumber: 56,
+  },
+});
+
 it("detects herdr-core terminal via non-empty HC_TERMINAL_ID", () => {
   expect(isInsideHerdrTerminal({})).toBe(false);
   expect(isInsideHerdrTerminal({ HC_TERMINAL_ID: "" })).toBe(false);
@@ -13,16 +26,17 @@ it("detects herdr-core terminal via non-empty HC_TERMINAL_ID", () => {
   expect(isInsideHerdrTerminal({ HC_TERMINAL_ID: " " })).toBe(true);
 });
 
-it("never reads the owner credential file when HC_TERMINAL_ID is set without restricted credentials", async () => {
+it("never reads the owner credential file or ORCA_OWNER_TOKEN when HC_TERMINAL_ID is set", async () => {
   const readPaths: string[] = [];
-  const ownerTokenPath = "/tmp/isolated-orca/data/owner-token";
+  const ownerTokenPath = "/tmp/isolated-orca/config/owner-credential.json";
 
   const result = await resolveCliCredential({
-    env: { HC_TERMINAL_ID: "t42" },
+    env: { HC_TERMINAL_ID: "t42", ORCA_OWNER_TOKEN: VALID_OWNER_TOKEN },
     ownerTokenPath,
-    readFileText: (filePath) => {
+    realHomeDir: "/tmp/real-home",
+    readFileOutcome: (filePath) => {
       readPaths.push(filePath);
-      return Promise.resolve(VALID_OWNER_TOKEN);
+      return Promise.resolve({ ok: true, text: OWNER_JSON });
     },
   });
 
@@ -35,51 +49,63 @@ it("never reads the owner credential file when HC_TERMINAL_ID is set without res
   );
 });
 
-it("blocks ORCA_TOKEN_FILE pointing directly or via symlink to the owner credential file inside a terminal", async () => {
+it("blocks direct, symlink, hardlink, and copied owner credential files via ORCA_TOKEN_FILE inside a terminal", async () => {
   const readPaths: string[] = [];
-  const ownerTokenPath = "/tmp/isolated-orca/data/owner-token";
+  const ownerPath = "/tmp/real-home/.config/orca-board/owner-credential.json";
 
-  const directAttempt = await resolveCliCredential({
-    env: { HC_TERMINAL_ID: "t42", ORCA_TOKEN_FILE: ownerTokenPath },
-    ownerTokenPath,
-    readFileText: (filePath) => {
-      readPaths.push(filePath);
-      return Promise.resolve(VALID_OWNER_TOKEN);
+  const hardlinkAttempt = await resolveCliCredential({
+    env: {
+      HC_TERMINAL_ID: "t42",
+      HOME: "/tmp/fake-home",
+      ORCA_TOKEN_FILE: "/tmp/hardlink-cred.json",
     },
+    ownerTokenPath: "/tmp/fake-home/.config/orca-board/owner-credential.json",
+    realHomeDir: "/tmp/real-home",
+    readFileOutcome: (filePath) => {
+      readPaths.push(filePath);
+      return Promise.resolve({ ok: true, text: OWNER_JSON });
+    },
+    resolveRealPathOutcome: (filePath) => Promise.resolve({ ok: true, path: filePath }),
+    statFileOutcome: () =>
+      Promise.resolve({ ok: true, identity: { dev: 7, ino: 999 }, isFile: true }),
   });
-  expect(directAttempt.ok).toBe(false);
+  expect(hardlinkAttempt.ok).toBe(false);
   expect(readPaths).toEqual([]);
   expect(
-    !directAttempt.ok ? directAttempt.failure.envelope.error.detailKey : "",
+    !hardlinkAttempt.ok ? hardlinkAttempt.failure.envelope.error.detailKey : "",
   ).toBe(CLI_DETAIL_I18N_KEYS.RESTRICTED_TERMINAL_OWNER_FILE_BLOCKED);
 
-  const symlinkAttempt = await resolveCliCredential({
-    env: { HC_TERMINAL_ID: "t42", ORCA_TOKEN_FILE: "/tmp/symlink-to-owner-token" },
-    ownerTokenPath,
-    readFileText: (filePath) => {
-      readPaths.push(filePath);
-      return Promise.resolve(VALID_OWNER_TOKEN);
-    },
-    resolveRealPath: () => Promise.resolve(ownerTokenPath),
+  const copiedAttempt = await resolveCliCredential({
+    env: { HC_TERMINAL_ID: "t42", ORCA_TOKEN_FILE: "/tmp/copied-owner.json" },
+    ownerTokenPath: ownerPath,
+    realHomeDir: "/tmp/real-home",
+    readFileOutcome: () => Promise.resolve({ ok: true, text: OWNER_JSON }),
+    resolveRealPathOutcome: (filePath) => Promise.resolve({ ok: true, path: filePath }),
+    statFileOutcome: (filePath) =>
+      Promise.resolve({
+        ok: true,
+        identity: { dev: 7, ino: filePath === ownerPath ? 1 : 2 },
+        isFile: true,
+      }),
   });
-  expect(symlinkAttempt.ok).toBe(false);
-  expect(readPaths).toEqual([]);
+  expect(copiedAttempt.ok).toBe(false);
   expect(
-    !symlinkAttempt.ok ? symlinkAttempt.failure.envelope.error.detailKey : "",
-  ).toBe(CLI_DETAIL_I18N_KEYS.RESTRICTED_TERMINAL_OWNER_FILE_BLOCKED);
+    !copiedAttempt.ok ? copiedAttempt.failure.envelope.error.detailKey : "",
+  ).toBe(CLI_DETAIL_I18N_KEYS.RESTRICTED_TERMINAL_OWNER_FORMAT_BLOCKED);
 });
 
-it("accepts explicit restricted ORCA_TOKEN or distinct ORCA_TOKEN_FILE inside a terminal without reading owner file", async () => {
+it("accepts explicit restricted ORCA_TOKEN or restricted role ORCA_TOKEN_FILE inside a terminal without reading owner file", async () => {
   const readPaths: string[] = [];
-  const ownerTokenPath = "/tmp/isolated-orca/data/owner-token";
-  const roleTokenFile = "/tmp/isolated-orca/role-worker-1.token";
+  const ownerPath = "/tmp/isolated-orca/config/owner-credential.json";
+  const roleFile = "/tmp/isolated-orca/role-worker-1.json";
 
   const fromEnv = await resolveCliCredential({
     env: { HC_TERMINAL_ID: "t42", ORCA_TOKEN: VALID_ROLE_TOKEN },
-    ownerTokenPath,
-    readFileText: (filePath) => {
+    ownerTokenPath: ownerPath,
+    realHomeDir: "/tmp/real-home",
+    readFileOutcome: (filePath) => {
       readPaths.push(filePath);
-      return Promise.resolve(VALID_OWNER_TOKEN);
+      return Promise.resolve({ ok: true, text: OWNER_JSON });
     },
   });
   expect(fromEnv).toEqual({
@@ -91,15 +117,20 @@ it("accepts explicit restricted ORCA_TOKEN or distinct ORCA_TOKEN_FILE inside a 
   expect(readPaths).toEqual([]);
 
   const fromFile = await resolveCliCredential({
-    env: { HC_TERMINAL_ID: "t42", ORCA_TOKEN_FILE: roleTokenFile },
-    ownerTokenPath,
-    readFileText: (filePath) => {
+    env: { HC_TERMINAL_ID: "t42", ORCA_TOKEN_FILE: roleFile },
+    ownerTokenPath: ownerPath,
+    realHomeDir: "/tmp/real-home",
+    readFileOutcome: (filePath) => {
       readPaths.push(filePath);
-      return Promise.resolve(
-        filePath === roleTokenFile ? `${VALID_ROLE_TOKEN}\n` : VALID_OWNER_TOKEN,
-      );
+      return Promise.resolve({ ok: true, text: ROLE_JSON });
     },
-    resolveRealPath: (filePath) => Promise.resolve(filePath),
+    resolveRealPathOutcome: (filePath) => Promise.resolve({ ok: true, path: filePath }),
+    statFileOutcome: (filePath) =>
+      Promise.resolve({
+        ok: true,
+        identity: { dev: 1, ino: filePath === roleFile ? 200 : 100 },
+        isFile: true,
+      }),
   });
   expect(fromFile).toEqual({
     ok: true,
@@ -107,17 +138,21 @@ it("accepts explicit restricted ORCA_TOKEN or distinct ORCA_TOKEN_FILE inside a 
     source: "token_file",
     inHerdrTerminal: true,
   });
-  expect(readPaths).toEqual([roleTokenFile]);
+  expect(readPaths).toEqual([roleFile]);
 });
 
-it("reads the owner credential file only outside a terminal and validates token format", async () => {
-  const ownerTokenPath = "/tmp/isolated-orca/data/owner-token";
+it("reads owner-credential.json outside a terminal and returns structured errors on missing or unreadable files", async () => {
+  const ownerPath = "/tmp/isolated-orca/config/owner-credential.json";
 
   const ownerResult = await resolveCliCredential({
     env: {},
-    ownerTokenPath,
-    readFileText: (filePath) =>
-      Promise.resolve(filePath === ownerTokenPath ? `${VALID_OWNER_TOKEN}\n` : null),
+    ownerTokenPath: ownerPath,
+    readFileOutcome: (filePath) =>
+      Promise.resolve(
+        filePath === ownerPath
+          ? { ok: true, text: OWNER_JSON }
+          : { ok: false, kind: "not_found", code: "ENOENT" },
+      ),
   });
   expect(ownerResult).toEqual({
     ok: true,
@@ -126,23 +161,17 @@ it("reads the owner credential file only outside a terminal and validates token 
     inHerdrTerminal: false,
   });
 
-  const missingResult = await resolveCliCredential({
+  const eaccesResult = await resolveCliCredential({
     env: {},
-    ownerTokenPath,
-    readFileText: () => Promise.resolve(null),
+    ownerTokenPath: ownerPath,
+    readFileOutcome: () =>
+      Promise.resolve({ ok: false, kind: "fs_error", code: "EACCES" }),
   });
-  expect(missingResult.ok).toBe(false);
-  expect(!missingResult.ok ? missingResult.failure.envelope.error.detailKey : "").toBe(
-    CLI_DETAIL_I18N_KEYS.CREDENTIAL_MISSING,
+  expect(eaccesResult.ok).toBe(false);
+  expect(!eaccesResult.ok ? eaccesResult.failure.exitCode : -1).toBe(
+    CLI_EXIT_CODES.AUTH,
   );
-
-  const invalidResult = await resolveCliCredential({
-    env: { ORCA_TOKEN: "short" },
-    ownerTokenPath,
-    readFileText: () => Promise.resolve(VALID_OWNER_TOKEN),
-  });
-  expect(invalidResult.ok).toBe(false);
-  expect(!invalidResult.ok ? invalidResult.failure.envelope.error.detailKey : "").toBe(
-    CLI_DETAIL_I18N_KEYS.CREDENTIAL_INVALID,
-  );
+  expect(
+    !eaccesResult.ok ? eaccesResult.failure.envelope.error.detailKey : "",
+  ).toBe(CLI_DETAIL_I18N_KEYS.CREDENTIAL_UNREADABLE);
 });

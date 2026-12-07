@@ -62,7 +62,7 @@ it("generates only exposeToAiCli=true procedures from contract and excludes hidd
 
   const rootHelp = formatRootHelp(commands, CONTRACT_VERSION);
   expect(rootHelp).toContain("agents list");
-  expect(rootHelp).toContain("aliases: ls");
+  expect(rootHelp).toContain("ls");
   expect(rootHelp).toContain("open");
   expect(rootHelp).toContain("serve");
   expect(rootHelp).not.toContain("mark-read");
@@ -115,8 +115,9 @@ it("introspects rich Zod schemas into typed CLI flags, help text, and validated 
   ]);
 
   const help = cmd !== undefined ? formatCommandHelp(cmd, "v1-test") : "";
-  expect(help).toContain("--issue-number <integer> (required)");
-  expect(help).toContain("--priority <string> (required) [low|high]");
+  expect(help).toContain("--issue-number <integer>");
+  expect(help).toContain("--priority <string>");
+  expect(help).toContain("[low|high]");
   expect(help).toContain("--input-json <json>");
 
   const parsed =

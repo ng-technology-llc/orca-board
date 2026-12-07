@@ -32,8 +32,10 @@ const sampleEn = defineTranslation<typeof sampleZh>()({
 
 it("支持 zh-CN 与 en 两种语言，且默认词典汇总导出可用", () => {
   expect(SUPPORTED_LOCALES).toEqual(["zh-CN", "en"]);
-  expect(zhCnMessages).toEqual({});
-  expect(enMessages).toEqual({});
+  const zhKeys = Object.keys(zhCnMessages).sort();
+  const enKeys = Object.keys(enMessages).sort();
+  expect(zhKeys).toEqual(enKeys);
+  expect(zhKeys.length).toBeGreaterThan(0);
 });
 
 it("extractPlaceholderNames 提取并排序去重占位符", () => {
