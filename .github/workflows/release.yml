@@ -1,0 +1,177 @@
+# 发版打包工作流（ADR 0019 / decisions 第 53 条）：
+# 1. 只认主干上的 vX.Y.Z 标签（悬空或非主干提交拒打）；仓库固定公钥文件缺失时直接拒绝，绝不跳过验签准备。
+# 2. 外部动作全部钉死 40 位提交哈希；装依赖不跑生命周期脚本（--ignore-scripts）；官方 Node 26 经固定公钥环 + gpgv + sha256 核对。
+# 3. 正式标签触发时附 SHA256SUMS.txt 与 GitHub 构建来源证明（artifact attestation），先创建 Draft Release；
+#    交办人在本机非 AI 终端执行 pnpm run release:sign -- --tag vX.Y.Z 盖章上传签名并公开 Release。
+# 4. workflow_dispatch 默认走演练模式（dry_run: true），完整跑打包与冒烟检查但不产生 Release。
+name: release
+
+on:
+  push:
+    tags:
+      - "v[0-9]+.[0-9]+.[0-9]+"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Dry-run mode (build and verify bundles without publishing a Release or attestation)"
+        type: boolean
+        required: false
+        default: true
+      tag:
+        description: "Release tag (e.g. v0.1.0); required when dry_run is false"
+        type: string
+        required: false
+        default: ""
+      release_seq:
+        description: "Optional positive integer release sequence override"
+        type: string
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  preflight:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.preflight.outputs.version }}
+      tag: ${{ steps.preflight.outputs.tag }}
+      commit_sha: ${{ steps.preflight.outputs.commit_sha }}
+      release_seq: ${{ steps.preflight.outputs.release_seq }}
+      node_version: ${{ steps.preflight.outputs.node_version }}
+      public_key_fingerprint: ${{ steps.preflight.outputs.public_key_fingerprint }}
+      dry_run: ${{ steps.preflight.outputs.dry_run }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+      - name: Install dependencies without lifecycle scripts
+        run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Validate pinned public key, main ancestry, and release sequence
+        id: preflight
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_DRY_RUN: ${{ inputs.dry_run }}
+          INPUT_TAG: ${{ inputs.tag }}
+          INPUT_SEQ: ${{ inputs.release_seq }}
+          REPO_NAME: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          args=(--repo "$REPO_NAME")
+          if [ "$EVENT_NAME" = "push" ]; then
+            args+=(--tag "$REF_NAME" --verify-main)
+          else
+            if [ "${INPUT_DRY_RUN:-true}" = "true" ]; then
+              args+=(--dry-run)
+              if [ -n "$INPUT_TAG" ]; then
+                args+=(--tag "$INPUT_TAG" --verify-main)
+              else
+                args+=(--no-verify-main)
+              fi
+            else
+              if [ -z "$INPUT_TAG" ]; then
+                echo "非演练模式必须指定主干上已存在的 tag（如 v0.1.0）。" >&2
+                exit 1
+              fi
+              args+=(--tag "$INPUT_TAG" --verify-main)
+            fi
+            if [ -n "$INPUT_SEQ" ]; then
+              args+=(--seq "$INPUT_SEQ")
+            fi
+          fi
+          node tools/release-preflight.ts "${args[@]}"
+
+  package:
+    needs: preflight
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.preflight.outputs.commit_sha }}
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+      - name: Install dependencies without lifecycle scripts
+        run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Package all 4 targets with GPG-verified official Node 26
+        env:
+          RELEASE_TAG: ${{ needs.preflight.outputs.tag }}
+          RELEASE_COMMIT: ${{ needs.preflight.outputs.commit_sha }}
+          RELEASE_SEQ: ${{ needs.preflight.outputs.release_seq }}
+          NODE_VERSION: ${{ needs.preflight.outputs.node_version }}
+        run: |
+          node tools/release-package.ts \
+            --tag "$RELEASE_TAG" \
+            --commit "$RELEASE_COMMIT" \
+            --seq "$RELEASE_SEQ" \
+            --node-version "$NODE_VERSION" \
+            --out-dir dist-release \
+            --cache-dir "$RUNNER_TEMP/node-dist-cache"
+      - name: Upload release bundle artifacts
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-bundles
+          path: dist-release/
+          retention-days: 7
+          if-no-files-found: error
+
+  publish:
+    needs:
+      - preflight
+      - package
+    if: needs.preflight.outputs.dry_run != 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - name: Download release bundle artifacts
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-bundles
+          path: dist-release
+      - name: Verify SHA256SUMS before attestation and release upload
+        run: |
+          cd dist-release
+          sha256sum -c SHA256SUMS.txt
+      - name: Generate GitHub artifact build provenance attestation
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            dist-release/*.tar.gz
+            dist-release/SHA256SUMS.txt
+      - name: Create Draft GitHub Release awaiting owner stamp
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO_NAME: ${{ github.repository }}
+          RELEASE_TAG: ${{ needs.preflight.outputs.tag }}
+          RELEASE_SEQ: ${{ needs.preflight.outputs.release_seq }}
+          PUBKEY_FP: ${{ needs.preflight.outputs.public_key_fingerprint }}
+        run: |
+          gh release create "$RELEASE_TAG" \
+            --repo "$REPO_NAME" \
+            --draft \
+            --verify-tag \
+            --title "$RELEASE_TAG" \
+            --notes "Draft release ${RELEASE_TAG} (releaseSeq=${RELEASE_SEQ}, pinned public key SHA-256=${PUBKEY_FP}). Stamp and publish locally with: pnpm run release:sign -- --tag ${RELEASE_TAG}" \
+            dist-release/*.tar.gz \
+            dist-release/SHA256SUMS.txt \
+            dist-release/release-manifest.json

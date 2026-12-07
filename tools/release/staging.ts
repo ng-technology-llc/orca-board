@@ -1,0 +1,183 @@
+import { execFile } from "node:child_process";
+import {
+  copyFile,
+  cp,
+  lstat,
+  mkdir,
+  readdir,
+  readlink,
+  realpath,
+  rm,
+  stat,
+} from "node:fs/promises";
+import { dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { promisify } from "node:util";
+import { RELEASE_PUBLIC_KEY_REPO_PATH } from "@orca-board/contract";
+import react from "@vitejs/plugin-react";
+import { build as viteBuild } from "vite";
+
+const execFileAsync = promisify(execFile);
+
+const TEST_OR_FIXTURE_RE =
+  /(?:^|\/)(?:[^/]+\.test\.[^/]+|[^/]+-test-fixture\.[^/]+|[^/]+\.(?:integration|e2e)-helper\.[^/]+)$/u;
+
+const EXCLUDED_DIR_NAMES: ReadonlySet<string> = new Set([
+  "node_modules",
+  "dist",
+  "coverage",
+]);
+
+const WORKSPACE_COPY_DIRS = [
+  "apps/cli",
+  "apps/server",
+  "packages/charters",
+  "packages/contract",
+  "packages/i18n",
+] as const;
+
+export function isExcludedFromReleaseCopy(relPath: string): boolean {
+  const normalized = relPath.replaceAll("\\", "/");
+  const segments = normalized.split("/");
+  if (segments.some((seg) => EXCLUDED_DIR_NAMES.has(seg))) {
+    return true;
+  }
+  return TEST_OR_FIXTURE_RE.test(normalized);
+}
+
+async function buildBoardStaticDist(
+  repoRoot: string,
+  outDir: string,
+): Promise<void> {
+  await rm(outDir, { recursive: true, force: true });
+  await viteBuild({
+    root: resolve(repoRoot, "apps/board"),
+    plugins: [react()],
+    build: {
+      outDir,
+      emptyOutDir: true,
+    },
+    logLevel: "silent",
+  });
+}
+
+async function copyWorkspaceProductionFiles(
+  repoRoot: string,
+  stagingAppDir: string,
+): Promise<void> {
+  await mkdir(stagingAppDir, { recursive: true });
+  for (const rootFile of ["package.json", "pnpm-workspace.yaml", "pnpm-lock.yaml"]) {
+    await copyFile(join(repoRoot, rootFile), join(stagingAppDir, rootFile));
+  }
+  await mkdir(join(stagingAppDir, "apps/board"), { recursive: true });
+  await copyFile(
+    join(repoRoot, "apps/board/package.json"),
+    join(stagingAppDir, "apps/board/package.json"),
+  );
+  for (const relDir of WORKSPACE_COPY_DIRS) {
+    const srcRoot = join(repoRoot, relDir);
+    const destRoot = join(stagingAppDir, relDir);
+    await cp(srcRoot, destRoot, {
+      recursive: true,
+      filter: (sourcePath) => {
+        const rel = relative(srcRoot, sourcePath);
+        return rel.length === 0 || !isExcludedFromReleaseCopy(rel);
+      },
+    });
+  }
+}
+
+async function installProductionDependencies(stagingAppDir: string): Promise<void> {
+  const baseArgs = [
+    "install",
+    "--prod",
+    "--frozen-lockfile",
+    "--ignore-scripts",
+    "--filter",
+    "@orca-board/cli...",
+    "--filter",
+    "@orca-board/server...",
+  ];
+  try {
+    await execFileAsync("pnpm", [...baseArgs, "--offline"], {
+      cwd: stagingAppDir,
+      maxBuffer: 16 * 1024 * 1024,
+    });
+  } catch (err: unknown) {
+    if (!(err instanceof Error)) throw err;
+    await execFileAsync("pnpm", baseArgs, {
+      cwd: stagingAppDir,
+      maxBuffer: 16 * 1024 * 1024,
+    });
+  }
+}
+
+async function validateStagedEntry(
+  rootReal: string,
+  fullPath: string,
+  name: string,
+): Promise<void> {
+  const st = await lstat(fullPath);
+  if (st.isSymbolicLink()) {
+    const linkTarget = await readlink(fullPath);
+    if (isAbsolute(linkTarget)) {
+      throw new Error(`打包产物包含绝对符号链接（${fullPath} -> ${linkTarget}），已拒绝。`);
+    }
+    const resolvedTarget = await realpath(fullPath);
+    const rel = relative(rootReal, resolvedTarget);
+    if (rel.startsWith("..") || isAbsolute(rel)) {
+      throw new Error(`打包产物符号链接越出目录边界（${fullPath} -> ${resolvedTarget}）。`);
+    }
+    return;
+  }
+  if (st.isFile() && name.endsWith(".node")) {
+    throw new Error(`打包产物发现原生扩展 ${fullPath}，跨平台打包必须零原生扩展。`);
+  }
+}
+
+async function validateStagedAppTree(stagingAppDir: string): Promise<void> {
+  const rootReal = await realpath(stagingAppDir);
+  const stack: string[] = [rootReal];
+  while (stack.length > 0) {
+    const dir = stack.pop();
+    if (dir === undefined) continue;
+    const entries = await readdir(dir, { withFileTypes: true });
+    for (const entry of entries) {
+      const fullPath = join(dir, entry.name);
+      await validateStagedEntry(rootReal, fullPath, entry.name);
+      if (entry.isDirectory() && !entry.isSymbolicLink()) {
+        stack.push(fullPath);
+      }
+    }
+  }
+  const requiredFiles = [
+    "apps/cli/src/bin.ts",
+    "apps/cli/src/defaults.toml",
+    RELEASE_PUBLIC_KEY_REPO_PATH,
+    "apps/server/src/index.ts",
+    "apps/server/src/adapters/defaults.toml",
+    "apps/board/dist/index.html",
+  ];
+  for (const rel of requiredFiles) {
+    const target = join(rootReal, rel);
+    if (!(await stat(target)).isFile()) {
+      throw new Error(`打包产物缺少必需文件：${rel}`);
+    }
+  }
+}
+
+export async function prepareStagedReleaseApp(params: {
+  readonly repoRoot: string;
+  readonly stagingAppDir: string;
+  readonly publicKeyPath: string;
+}): Promise<void> {
+  await copyWorkspaceProductionFiles(params.repoRoot, params.stagingAppDir);
+  const pubDest = join(params.stagingAppDir, RELEASE_PUBLIC_KEY_REPO_PATH);
+  await mkdir(dirname(pubDest), { recursive: true });
+  await copyFile(params.publicKeyPath, pubDest);
+  await buildBoardStaticDist(
+    params.repoRoot,
+    join(params.stagingAppDir, "apps/board/dist"),
+  );
+  await installProductionDependencies(params.stagingAppDir);
+  await validateStagedAppTree(params.stagingAppDir);
+}

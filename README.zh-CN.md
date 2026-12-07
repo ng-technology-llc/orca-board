@@ -22,6 +22,38 @@ pnpm run check
 
 本地检查还要求 `PATH` 中有 `gitleaks`（Linux 可直接执行 `bash tools/install-gitleaks.sh` 安装；macOS 可通过 Homebrew 或官方发布包安装）。如果本机没有预装系统 Chrome/Chromium（或希望与 CI 使用同一固定版本的无头浏览器），先执行 `bash tools/install-chromium-headless-shell.sh` 安装经 SHA-256 校验的 Playwright headless shell，或将 `ORCA_PLAYWRIGHT_EXECUTABLE_PATH` 指向本机的 Chromium/Chrome 可执行文件。
 
+## 发版验签与公钥核对
+
+每次正式发版的校验清单（`release-manifest.json`，包含只增不减的发版序号 `releaseSeq` 与四个平台压缩包的 SHA-256）都由仓库交办人在本机离线使用带密码保护的 Ed25519 私钥盖章签名（`release-manifest.sig.json`），同时附带 GitHub 构建来源证明（artifact attestation）。
+
+固定的 Ed25519 公钥存放在仓库的 `apps/cli/src/release/release-signing.pub.pem`。在该公钥文件尚未生成并提交之前，发版工作流与程序内验签都会直接拒绝继续，不会跳过验签。
+
+### 核对公钥指纹
+
+可以用标准 OpenSSL 直接计算该 SPKI 公钥 DER 格式的 SHA-256 指纹（或在仓库根目录执行 `pnpm run release:fingerprint`）：
+
+```bash
+# Linux
+openssl pkey -pubin -in apps/cli/src/release/release-signing.pub.pem -outform DER | sha256sum
+
+# macOS
+openssl pkey -pubin -in apps/cli/src/release/release-signing.pub.pem -outform DER | shasum -a 256
+```
+
+将得到的 64 位十六进制指纹与 `release-manifest.sig.json` 中的 `keyFingerprint` 以及官方 GitHub Releases 页面公布的指纹逐字比对。装了 GitHub CLI（`gh`）的人还可以额外核对构建来源证明：
+
+```bash
+gh attestation verify orca-board-v<version>-<target>.tar.gz --repo ng-technology-llc/orca-board
+```
+
+### 盖章钥匙丢失或泄露怎么办
+
+如果交办人的离线盖章私钥丢失或怀疑泄露：
+
+1. 交办人重新生成新的带密码保护的 Ed25519 钥匙对（`pnpm run release:keygen -- --force`），把新公钥提交到 `apps/cli/src/release/release-signing.pub.pem`，并在新版本发布说明中公示新公钥指纹与换钥说明。
+2. 已经装了旧版 `orca-board` 的机器仍钉着旧公钥，会自动拒绝由新钥匙签出的版本，不会静默接受。
+3. 已经装了的人核对新公钥指纹无误后，手动重装一次换钥后的新版本；之后的 `orca upgrade` 即可继续按新公钥验签。
+
 ## 许可证
 
 orca-board 使用 GNU Affero 通用公共许可证第 3 版（AGPL-3.0-only），全文见 [LICENSE](LICENSE)。

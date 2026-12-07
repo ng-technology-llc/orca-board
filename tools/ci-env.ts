@@ -8,6 +8,9 @@ export const CI_ENV_WRAPPER_PREFIX = "node tools/run-with-ci-env.ts ";
 const NON_WRAPPED_SCRIPTS: ReadonlySet<string> = new Set([
   "prepare",
   "check",
+  "release:keygen",
+  "release:sign",
+  "release:fingerprint",
 ]);
 
 const SINGLE_PNPM_RUN_RE = /^pnpm\s+run\s+([A-Za-z0-9:_-]+)$/u;

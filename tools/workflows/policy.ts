@@ -1,6 +1,7 @@
 import { parseDocument } from "yaml";
 import { z } from "zod";
 import { compareCodeUnitOrder } from "../check-shared.ts";
+import { checkWorkflowActionPinning } from "./action-pinning-policy.ts";
 import {
   ALLOWED_PULL_REQUEST_TARGET_WORKFLOWS,
   checkPullRequestTargetRules,
@@ -86,6 +87,7 @@ export function evaluateWorkflowFilePolicies(
         '工作流必须显式声明顶层 "permissions"（按最小权限原则配置），请补充顶层 permissions 字段。',
     });
   }
+  violations.push(...checkWorkflowActionPinning(file.path, parsed.root));
   const triggers = extractWorkflowTriggerEvents(parsed.root);
   if (triggers.includes("pull_request_target")) {
     violations.push(...checkPullRequestTargetRules(file.path, parsed.root));
