@@ -12,7 +12,7 @@ export interface TrackOutboundMessageInput {
   readonly text: string;
   readonly stagedImagePaths: readonly string[];
   readonly preSendSessionId: ConversationSessionId | null;
-  readonly preSendByteOffset: number;
+  readonly preSendByteOffset: number | null;
   readonly createdAtMs: number;
 }
 
@@ -22,7 +22,7 @@ interface PendingOutboundRecord {
   readonly rawImagePaths: readonly string[];
   readonly scrubbedImagePaths: readonly string[];
   readonly preSendSessionId: ConversationSessionId | null;
-  readonly preSendByteOffset: number;
+  readonly sessionWatermarks: Map<ConversationSessionId, number>;
   readonly createdAtMs: number;
 }
 
@@ -44,29 +44,57 @@ function stripImagePathOccurrences(
   return out;
 }
 
+function countMatchedImagePaths(
+  unwrapped: string,
+  scrubbedUnwrapped: string,
+  rawPaths: readonly string[],
+  scrubbedPaths: readonly string[],
+): number {
+  let matched = 0;
+  for (let i = 0; i < rawPaths.length; i += 1) {
+    const rawPath = rawPaths[i] ?? "";
+    const scrubbedPath = scrubbedPaths[i] ?? rawPath;
+    if (
+      rawPath.length > 0 &&
+      (unwrapped.includes(rawPath) || scrubbedUnwrapped.includes(scrubbedPath))
+    ) {
+      matched += 1;
+    }
+  }
+  return matched;
+}
+
 function matchesPendingRecord(
   record: PendingOutboundRecord,
   sessionId: ConversationSessionId,
   lineStartOffset: number,
   rawOwnerText: string,
+  observedImageCount: number,
   homeDir?: string,
 ): boolean {
-  const afterWatermark =
-    record.preSendSessionId === null ||
-    record.preSendSessionId !== sessionId ||
-    lineStartOffset >= record.preSendByteOffset;
-  if (!afterWatermark) {
+  const minOffset = record.sessionWatermarks.get(sessionId);
+  if (minOffset === undefined || lineStartOffset < minOffset) {
     return false;
   }
   const unwrapped = stripAgyUserWrappers(rawOwnerText);
   const scrubbedUnwrapped = scrubHomePaths(unwrapped, homeDir);
 
-  if (record.normalizedText.length === 0 && record.rawImagePaths.length > 0) {
-    return record.rawImagePaths.every(
-      (rawPath, i) =>
-        unwrapped.includes(rawPath) ||
-        scrubbedUnwrapped.includes(record.scrubbedImagePaths[i] ?? rawPath),
+  if (record.rawImagePaths.length > 0) {
+    const matchedPaths = countMatchedImagePaths(
+      unwrapped,
+      scrubbedUnwrapped,
+      record.rawImagePaths,
+      record.scrubbedImagePaths,
     );
+    const hasRequiredImages =
+      matchedPaths >= record.rawImagePaths.length ||
+      observedImageCount >= record.rawImagePaths.length;
+    if (!hasRequiredImages) {
+      return false;
+    }
+    if (record.normalizedText.length === 0) {
+      return true;
+    }
   }
 
   const strippedRaw = stripImagePathOccurrences(unwrapped, record.rawImagePaths);
@@ -91,13 +119,17 @@ export class DeliveryMatcher {
     const scrubbedPaths = input.stagedImagePaths.map((p) =>
       scrubHomePaths(p, this.homeDir),
     );
+    const sessionWatermarks = new Map<ConversationSessionId, number>();
+    if (input.preSendSessionId !== null && input.preSendByteOffset !== null) {
+      sessionWatermarks.set(input.preSendSessionId, input.preSendByteOffset);
+    }
     const record: PendingOutboundRecord = {
       messageId: input.messageId,
       normalizedText: normalizeCompareText(scrubHomePaths(input.text, this.homeDir)),
       rawImagePaths: [...input.stagedImagePaths],
       scrubbedImagePaths: scrubbedPaths,
       preSendSessionId: input.preSendSessionId,
-      preSendByteOffset: input.preSendByteOffset,
+      sessionWatermarks,
       createdAtMs: input.createdAtMs,
     };
     const list = this.pendingByAgent.get(input.agentId);
@@ -106,6 +138,44 @@ export class DeliveryMatcher {
     } else {
       list.push(record);
     }
+  }
+
+  /**
+   * Anchors pending records that lack a watermark for `sessionId` (either
+   * because pre-send stat failed or because the agent switched to another
+   * session) so pre-existing historical lines in `sessionId` can never trigger
+   * false-positive `read` matches.
+   */
+  anchorSessionWatermark(
+    agentId: AgentId,
+    sessionId: ConversationSessionId,
+    byteOffset: number,
+  ): void {
+    const list = this.pendingByAgent.get(agentId);
+    if (list === undefined) return;
+    for (const record of list) {
+      if (!record.sessionWatermarks.has(sessionId)) {
+        record.sessionWatermarks.set(sessionId, Math.max(0, byteOffset));
+      }
+    }
+  }
+
+  getEarliestPendingOffset(
+    agentId: AgentId,
+    sessionId: ConversationSessionId,
+    nowMs: number,
+  ): number | null {
+    this.pruneExpired(agentId, nowMs);
+    const list = this.pendingByAgent.get(agentId);
+    if (list === undefined || list.length === 0) return null;
+    let earliest: number | null = null;
+    for (const record of list) {
+      const off = record.sessionWatermarks.get(sessionId);
+      if (off !== undefined && (earliest === null || off < earliest)) {
+        earliest = off;
+      }
+    }
+    return earliest;
   }
 
   hasPending(agentId: AgentId, nowMs: number): boolean {
@@ -118,6 +188,7 @@ export class DeliveryMatcher {
     readonly sessionId: ConversationSessionId;
     readonly lineStartOffset: number;
     readonly rawOwnerText: string;
+    readonly observedImageCount?: number;
     readonly nowMs: number;
   }): OutboundMessageId | null {
     this.pruneExpired(params.agentId, params.nowMs);
@@ -125,15 +196,17 @@ export class DeliveryMatcher {
     if (list === undefined || list.length === 0) {
       return null;
     }
+    const imageCount = params.observedImageCount ?? 0;
     for (let i = 0; i < list.length; i += 1) {
-      const record = list[i];
-      if (record === undefined) continue;
+      const candidate = list[i];
       if (
+        candidate !== undefined &&
         matchesPendingRecord(
-          record,
+          candidate,
           params.sessionId,
           params.lineStartOffset,
           params.rawOwnerText,
+          imageCount,
           this.homeDir,
         )
       ) {
@@ -141,13 +214,17 @@ export class DeliveryMatcher {
         if (list.length === 0) {
           this.pendingByAgent.delete(params.agentId);
         }
-        return record.messageId;
+        return candidate.messageId;
       }
     }
     return null;
   }
 
-  pruneExpired(agentId: AgentId, nowMs: number): void {
+  deleteForAgent(agentId: AgentId): void {
+    this.pendingByAgent.delete(agentId);
+  }
+
+  private pruneExpired(agentId: AgentId, nowMs: number): void {
     const list = this.pendingByAgent.get(agentId);
     if (list === undefined) return;
     const kept = list.filter((rec) => nowMs - rec.createdAtMs <= PENDING_DELIVERY_TTL_MS);
@@ -156,9 +233,5 @@ export class DeliveryMatcher {
     } else if (kept.length !== list.length) {
       this.pendingByAgent.set(agentId, kept);
     }
-  }
-
-  deleteForAgent(agentId: AgentId): void {
-    this.pendingByAgent.delete(agentId);
   }
 }

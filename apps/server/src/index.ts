@@ -1,4 +1,5 @@
 import { realpathSync } from "node:fs";
+import { homedir } from "node:os";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { ServerType } from "@hono/node-server";
@@ -81,20 +82,21 @@ export interface RunningServer {
   stop(): Promise<void>;
 }
 
+function resolveEffectiveHomeDir(options?: StartServerOptions): string {
+  return options?.configOptions?.homeDir ?? options?.configOptions?.env?.["HOME"] ?? process.env["HOME"] ?? homedir();
+}
+
 function createDefaultLogger(config: ServerConfig, options?: StartServerOptions): ServerLogger {
-  const homeDir = options?.configOptions?.homeDir ?? options?.configOptions?.env?.["HOME"];
+  const homeDir = resolveEffectiveHomeDir(options);
   const extraSecrets = config.ownerTokenOverride !== null ? [config.ownerTokenOverride] : [];
   return createFileLogger({
     logDir: config.paths.logDir,
-    maxDiagnosticFileBytes: config.logging.max_diagnostic_file_bytes,
-    maxDiagnosticFiles: config.logging.max_diagnostic_files,
-    maxOperationFileBytes: config.logging.max_operation_file_bytes,
-    maxOperationFiles: config.logging.max_operation_files,
-    maxUsageFileBytes: config.logging.max_usage_file_bytes,
-    maxUsageFiles: config.logging.max_usage_files,
+    maxDiagnosticFileBytes: config.logging.max_diagnostic_file_bytes, maxDiagnosticFiles: config.logging.max_diagnostic_files,
+    maxOperationFileBytes: config.logging.max_operation_file_bytes, maxOperationFiles: config.logging.max_operation_files,
+    maxUsageFileBytes: config.logging.max_usage_file_bytes, maxUsageFiles: config.logging.max_usage_files,
     ringBufferSize: config.logging.ring_buffer_size,
     sanitizerContext: buildServerSanitizerContext({
-      ...(homeDir !== undefined ? { homeDir } : {}),
+      homeDir,
       ...(options?.configOptions?.env !== undefined ? { env: options.configOptions.env } : {}),
       ...(extraSecrets.length > 0 ? { extraSecrets } : {}),
     }),
@@ -123,8 +125,8 @@ interface AssembledRuntime {
 
 function assembleRuntime(config: ServerConfig, logger: ServerLogger, options?: StartServerOptions): AssembledRuntime {
   const nowOpt = options?.now !== undefined ? { now: options.now } : {};
-  const homeDir = options?.configOptions?.homeDir ?? options?.configOptions?.env?.["HOME"];
-  const homeOpt = homeDir !== undefined ? { homeDir } : {};
+  const homeDir = resolveEffectiveHomeDir(options);
+  const homeOpt = { homeDir };
   const store = createSqliteStore({ dbFile: config.paths.dbFile, backupsDir: config.paths.backupsDir, ...nowOpt });
   const authService = createAuthService({
     store, logger,

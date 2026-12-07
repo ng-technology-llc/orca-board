@@ -145,6 +145,7 @@ function applyAppendEffect(params: {
       sessionId: params.sessionId,
       lineStartOffset: params.lineStartOffset,
       rawOwnerText: eff.rawOwnerText,
+      observedImageCount: block.imageCount,
       nowMs: params.nowMs,
     });
     if (matchedId !== null) {

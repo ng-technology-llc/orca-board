@@ -1,5 +1,3 @@
-import { lstat, realpath } from "node:fs/promises";
-import { relative, resolve } from "node:path";
 import { ConversationBlockSchema, parseJson } from "@orca-board/contract";
 import { z } from "zod";
 import {
@@ -170,23 +168,15 @@ async function resolveClaudeToolResultFile(
   reader: FileSliceReaderPort,
   homeDir?: string,
 ): Promise<string | null> {
-  try {
-    const linkInfo = await lstat(ref.filePath);
-    if (linkInfo.isSymbolicLink()) return null;
-    const [realRoot, realFile] = await Promise.all([
-      realpath(ref.allowedRootDir),
-      realpath(ref.filePath),
-    ]);
-    const rel = relative(resolve(realRoot), resolve(realFile));
-    if (rel.startsWith("..") || rel.includes("..")) return null;
-  } catch (err: unknown) {
-    if (err instanceof Error && "code" in err && (err.code === "ENOENT" || err.code === "ENOTDIR")) {
-      return null;
-    }
-    throw err;
+  if (reader.readSafeContainedFile === undefined) {
+    return null;
   }
-  const slice = await reader.readRange(ref.filePath, 0, 2 * 1024 * 1024);
-  return slice.exists ? scrubHomePaths(slice.bytes.toString("utf8"), homeDir) : null;
+  const bytes = await reader.readSafeContainedFile(
+    ref.filePath,
+    ref.allowedRootDir,
+    2 * 1024 * 1024,
+  );
+  return bytes !== null ? scrubHomePaths(bytes.toString("utf8"), homeDir) : null;
 }
 
 export function createClaudeConversationReader(): ProviderConversationReader {

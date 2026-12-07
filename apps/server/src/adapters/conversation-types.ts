@@ -19,9 +19,9 @@ export interface LocatedSession {
 }
 
 export type SessionLocateResult =
-  | { readonly kind: "located"; readonly session: LocatedSession }
-  | { readonly kind: "empty" }
-  | { readonly kind: "unsupported" }
+  | { readonly kind: "located"; readonly session: LocatedSession; readonly foregroundAlive?: boolean }
+  | { readonly kind: "empty"; readonly foregroundAlive?: boolean }
+  | { readonly kind: "unsupported"; readonly foregroundAlive?: boolean }
   | { readonly kind: "unreachable" };
 
 export interface SessionLocateTarget {

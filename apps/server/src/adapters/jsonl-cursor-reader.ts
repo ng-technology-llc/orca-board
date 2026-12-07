@@ -1,22 +1,22 @@
 import { createHash } from "node:crypto";
+import {
+  DEFAULT_INCREMENTAL_READ_BYTES,
+  scanWideLineBackward,
+  scanWideLineForward,
+  splitCompleteLinesFromBuffer,
+  type JsonlLineSlice,
+} from "./jsonl-line-scanner.ts";
 import type { FileSliceReaderPort } from "./local-file-slice-reader.ts";
 
+export { splitCompleteLinesFromBuffer, type JsonlLineSlice };
+
 const FINGERPRINT_WINDOW_BYTES = 4096;
-const MAX_JSONL_LINE_BYTES = 8 * 1024 * 1024;
-const DEFAULT_INCREMENTAL_READ_BYTES = 2 * 1024 * 1024;
 
 export interface JsonlTailCursor {
   readonly inode: string;
   readonly byteOffset: number;
   readonly fingerprintHex: string;
   readonly fingerprintLength: number;
-}
-
-export interface JsonlLineSlice {
-  readonly text: string;
-  readonly startOffset: number;
-  readonly endOffset: number;
-  readonly oversized: boolean;
 }
 
 export interface IncrementalJsonlResult {
@@ -36,40 +36,15 @@ export interface BackwardJsonlChunk {
   readonly lines: readonly JsonlLineSlice[];
 }
 
+export interface InitializedTailCursor {
+  readonly exists: boolean;
+  readonly cursor: JsonlTailCursor | null;
+  readonly eofCompleteOffset: number;
+  readonly warmupLines: readonly JsonlLineSlice[];
+}
+
 function sha256BufferHex(buf: Buffer): string {
   return createHash("sha256").update(buf).digest("hex");
-}
-
-function stripTrailingCr(buf: Buffer): Buffer {
-  return buf.length > 0 && buf[buf.length - 1] === 0x0d
-    ? buf.subarray(0, buf.length - 1)
-    : buf;
-}
-
-/**
- * Splits a raw byte buffer strictly on LF (`0x0A`) boundaries so Unicode line
- * separators (U+2028/U+2029) inside JSON strings are never misinterpreted as
- * newlines, and any trailing partial line (without LF) is left unconsumed.
- */
-export function splitCompleteLinesFromBuffer(
-  buf: Buffer,
-  baseOffset: number,
-): { readonly lines: readonly JsonlLineSlice[]; readonly consumedBytes: number } {
-  const lines: JsonlLineSlice[] = [];
-  let lineStart = 0;
-  for (let i = 0; i < buf.length; i += 1) {
-    if (buf[i] !== 0x0a) continue;
-    const rawLine = stripTrailingCr(buf.subarray(lineStart, i));
-    const startOffset = baseOffset + lineStart;
-    const endOffset = baseOffset + i + 1;
-    lines.push(
-      rawLine.length > MAX_JSONL_LINE_BYTES
-        ? { text: "", startOffset, endOffset, oversized: true }
-        : { text: rawLine.toString("utf8"), startOffset, endOffset, oversized: false },
-    );
-    lineStart = i + 1;
-  }
-  return { lines, consumedBytes: lineStart };
 }
 
 async function computeFingerprintAt(
@@ -88,6 +63,85 @@ async function computeFingerprintAt(
   return { hex: sha256BufferHex(slice.bytes), length: winLen };
 }
 
+export async function createTailCursorAtOffset(
+  reader: FileSliceReaderPort,
+  filePath: string,
+  byteOffset: number,
+): Promise<JsonlTailCursor | null> {
+  const info = await reader.statFile(filePath);
+  if (!info.exists) return null;
+  const clamped = Math.max(0, Math.min(info.sizeBytes, Math.floor(byteOffset)));
+  const fp = await computeFingerprintAt(reader, filePath, clamped);
+  return {
+    inode: info.inode,
+    byteOffset: clamped,
+    fingerprintHex: fp?.hex ?? "",
+    fingerprintLength: fp?.length ?? 0,
+  };
+}
+
+/**
+ * Initializes a live tail cursor at the current end-of-file complete-line
+ * boundary in a single tail read, returning trailing complete lines for silent
+ * tool-call index warmup without replaying historical blocks to subscribers.
+ */
+export async function initTailCursorAtEof(
+  reader: FileSliceReaderPort,
+  filePath: string,
+  warmupBytes = 256 * 1024,
+): Promise<InitializedTailCursor> {
+  const tail = await reader.readTail(filePath, warmupBytes);
+  if (!tail.exists) {
+    return { exists: false, cursor: null, eofCompleteOffset: 0, warmupLines: [] };
+  }
+  if (tail.sizeBytes === 0 || tail.bytes.length === 0) {
+    return {
+      exists: true,
+      cursor: { inode: tail.inode, byteOffset: 0, fingerprintHex: "", fingerprintLength: 0 },
+      eofCompleteOffset: 0,
+      warmupLines: [],
+    };
+  }
+  let alignedStart = tail.offsetBytes;
+  let alignedBuf = tail.bytes;
+  if (tail.offsetBytes > 0) {
+    const firstNl = tail.bytes.indexOf(0x0a);
+    if (firstNl < 0) {
+      const lastComplete = await scanWideLineBackward({
+        reader, filePath, clampedEnd: tail.sizeBytes, sliceBytes: DEFAULT_INCREMENTAL_READ_BYTES,
+      });
+      const fp = await computeFingerprintAt(reader, filePath, lastComplete.chunkEndOffset);
+      return {
+        exists: true,
+        cursor: {
+          inode: tail.inode,
+          byteOffset: lastComplete.chunkEndOffset,
+          fingerprintHex: fp?.hex ?? "",
+          fingerprintLength: fp?.length ?? 0,
+        },
+        eofCompleteOffset: lastComplete.chunkEndOffset,
+        warmupLines: lastComplete.lines,
+      };
+    }
+    alignedStart = tail.offsetBytes + firstNl + 1;
+    alignedBuf = tail.bytes.subarray(firstNl + 1);
+  }
+  const { lines, consumedBytes } = splitCompleteLinesFromBuffer(alignedBuf, alignedStart);
+  const eofCompleteOffset = alignedStart + consumedBytes;
+  const fp = await computeFingerprintAt(reader, filePath, eofCompleteOffset);
+  return {
+    exists: true,
+    cursor: {
+      inode: tail.inode,
+      byteOffset: eofCompleteOffset,
+      fingerprintHex: fp?.hex ?? "",
+      fingerprintLength: fp?.length ?? 0,
+    },
+    eofCompleteOffset,
+    warmupLines: lines,
+  };
+}
+
 async function detectRotation(
   reader: FileSliceReaderPort,
   filePath: string,
@@ -95,12 +149,8 @@ async function detectRotation(
   inode: string,
   sizeBytes: number,
 ): Promise<boolean> {
-  if (prev.inode !== inode || sizeBytes < prev.byteOffset) {
-    return true;
-  }
-  if (prev.byteOffset === 0 || prev.fingerprintLength === 0) {
-    return false;
-  }
+  if (prev.inode !== inode || sizeBytes < prev.byteOffset) return true;
+  if (prev.byteOffset === 0 || prev.fingerprintLength === 0) return false;
   const check = await computeFingerprintAt(reader, filePath, prev.byteOffset);
   return check === null || check.hex !== prev.fingerprintHex;
 }
@@ -112,9 +162,7 @@ async function resolveIncrementalStart(
   inode: string,
   sizeBytes: number,
 ): Promise<{ readonly startOffset: number; readonly rotated: boolean }> {
-  if (prevCursor === null) {
-    return { startOffset: 0, rotated: false };
-  }
+  if (prevCursor === null) return { startOffset: 0, rotated: false };
   const rotated = await detectRotation(reader, filePath, prevCursor, inode, sizeBytes);
   return { startOffset: rotated ? 0 : prevCursor.byteOffset, rotated };
 }
@@ -143,8 +191,19 @@ export async function readIncrementalJsonl(
   if (!range.exists) {
     return { exists: false, rotated: true, lines: [], nextCursor: null, fileSizeBytes: 0 };
   }
-  const { lines, consumedBytes } = splitCompleteLinesFromBuffer(range.bytes, range.offsetBytes);
-  const nextOffset = range.offsetBytes + consumedBytes;
+  const split = splitCompleteLinesFromBuffer(range.bytes, range.offsetBytes);
+  let lines: readonly JsonlLineSlice[] = split.lines;
+  let nextOffset = range.offsetBytes + split.consumedBytes;
+  if (split.consumedBytes === 0 && range.offsetBytes + range.bytes.length < range.sizeBytes) {
+    const wide = await scanWideLineForward({
+      reader, filePath, startOffset: range.offsetBytes, initialBytes: range.bytes,
+      fileSizeBytes: range.sizeBytes, sliceBytes: maxBytes,
+    });
+    if (wide !== null) {
+      lines = [wide];
+      nextOffset = wide.endOffset;
+    }
+  }
   const fp = await computeFingerprintAt(reader, filePath, nextOffset);
   return {
     exists: true,
@@ -165,17 +224,10 @@ function alignBackwardChunkBuffer(
   offsetBytes: number,
   bytes: Buffer,
 ): { readonly alignedStart: number; readonly alignedBuf: Buffer } | null {
-  if (rawStart === 0) {
-    return { alignedStart: offsetBytes, alignedBuf: bytes };
-  }
+  if (rawStart === 0) return { alignedStart: offsetBytes, alignedBuf: bytes };
   const firstNl = bytes.indexOf(0x0a);
-  if (firstNl < 0) {
-    return null;
-  }
-  return {
-    alignedStart: offsetBytes + firstNl + 1,
-    alignedBuf: bytes.subarray(firstNl + 1),
-  };
+  if (firstNl < 0) return null;
+  return { alignedStart: offsetBytes + firstNl + 1, alignedBuf: bytes.subarray(firstNl + 1) };
 }
 
 export async function readBackwardJsonlChunk(
@@ -201,17 +253,20 @@ export async function readBackwardJsonlChunk(
     return { exists: false, inode: "", fileSizeBytes: 0, chunkStartOffset: 0, chunkEndOffset: 0, lines: [] };
   }
   const aligned = alignBackwardChunkBuffer(rawStart, range.offsetBytes, range.bytes);
-  if (aligned === null) {
-    return { exists: true, inode: range.inode, fileSizeBytes: range.sizeBytes, chunkStartOffset: rawStart, chunkEndOffset: clampedEnd, lines: [] };
+  const lines = aligned !== null ? splitCompleteLinesFromBuffer(aligned.alignedBuf, aligned.alignedStart).lines : [];
+  if (lines.length === 0 && rawStart > 0) {
+    const wide = await scanWideLineBackward({
+      reader, filePath, clampedEnd, sliceBytes: DEFAULT_INCREMENTAL_READ_BYTES,
+    });
+    return {
+      exists: true, inode: range.inode, fileSizeBytes: range.sizeBytes,
+      chunkStartOffset: wide.chunkStartOffset, chunkEndOffset: wide.chunkEndOffset, lines: wide.lines,
+    };
   }
-  const { lines } = splitCompleteLinesFromBuffer(aligned.alignedBuf, aligned.alignedStart);
-  const actualEnd = lines.length > 0 ? (lines[lines.length - 1]?.endOffset ?? aligned.alignedStart) : aligned.alignedStart;
+  const start = aligned?.alignedStart ?? rawStart;
+  const actualEnd = lines.length > 0 ? (lines[lines.length - 1]?.endOffset ?? start) : start;
   return {
-    exists: true,
-    inode: range.inode,
-    fileSizeBytes: range.sizeBytes,
-    chunkStartOffset: aligned.alignedStart,
-    chunkEndOffset: actualEnd,
-    lines,
+    exists: true, inode: range.inode, fileSizeBytes: range.sizeBytes,
+    chunkStartOffset: start, chunkEndOffset: actualEnd, lines,
   };
 }

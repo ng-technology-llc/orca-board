@@ -11,9 +11,11 @@ import {
   type SendableAgentStatus,
   type WaitingKind,
 } from "@orca-board/contract";
+import type { LocalProcessStatus } from "../adapters/process-tree.ts";
 import { extractHerdrRpcErrorKind } from "../adapters/herdr-actions.ts";
 import { isInteractiveBareShell } from "./agent-recognition.ts";
 import type { AgentRuntimeTarget } from "./board-service.ts";
+import type { PreSendWatermark } from "./conversation-service.ts";
 
 const RETRY_NOT_READY_MS = 1000;
 
@@ -81,6 +83,40 @@ export function checkSendableRuntime(
   }
   if (expectedStatus !== undefined && runtime.summary.status !== expectedStatus) {
     return buildNotSendableError(runtime, expectedStatus);
+  }
+  return null;
+}
+
+export async function verifyLiveAgentProcessBeforeSend(params: {
+  readonly runtime: AgentRuntimeTarget;
+  readonly watermark: PreSendWatermark;
+  readonly expectedStatus: SendableAgentStatus;
+  readonly inspectLocal: (pid: number) => Promise<LocalProcessStatus>;
+}): Promise<AgentActionError | null> {
+  const { runtime, watermark, expectedStatus } = params;
+  if (watermark.liveSessionVanished || watermark.remoteForegroundDead) {
+    return buildNotSendableError(runtime, expectedStatus);
+  }
+  if (runtime.summary.machineCode !== LOCAL_MACHINE_CODE) {
+    return null;
+  }
+  const fgPid = runtime.terminal?.foreground?.pid;
+  if (fgPid !== undefined && fgPid > 0) {
+    const info = await params.inspectLocal(fgPid);
+    if (!info.alive) {
+      return buildNotSendableError(runtime, expectedStatus);
+    }
+    if (info.comm !== null && isInteractiveBareShell(info.comm, info.argv)) {
+      return buildNotSendableError(runtime, expectedStatus);
+    }
+    return null;
+  }
+  const rootPid = runtime.terminal?.pid;
+  if (rootPid !== undefined && rootPid !== null && rootPid > 0) {
+    const info = await params.inspectLocal(rootPid);
+    if (!info.alive) {
+      return buildNotSendableError(runtime, expectedStatus);
+    }
   }
   return null;
 }

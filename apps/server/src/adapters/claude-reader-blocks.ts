@@ -14,8 +14,19 @@ import {
 } from "./block-sanitizer.ts";
 import type { ParseLineContext, ParsedLineEffect } from "./conversation-types.ts";
 
-const LOCAL_COMMAND_WRAPPER_PATTERN =
-  /<(?:local-command-[a-z0-9-]+|command-name|command-message|command-args)>/iu;
+const LOCAL_COMMAND_BLOCK_RE =
+  /^\s*<(local-command-[a-z0-9-]+|command-name|command-message|command-args)\b[^>]*>[\s\S]*<\/\1>\s*$/iu;
+const LOCAL_COMMAND_MULTI_BLOCK_RE =
+  /^(?:\s*<(local-command-[a-z0-9-]+|command-name|command-message|command-args)\b[^>]*>[\s\S]*?<\/\1>\s*)+$/iu;
+const SYSTEM_REMINDER_RE = /<system-reminder\b[^>]*>[\s\S]*?<\/system-reminder>/giu;
+
+function isLocalCommandWrapperBlock(text: string): boolean {
+  return LOCAL_COMMAND_BLOCK_RE.test(text) || LOCAL_COMMAND_MULTI_BLOCK_RE.test(text);
+}
+
+function stripClaudeSystemReminders(text: string): string {
+  return text.replace(SYSTEM_REMINDER_RE, "").trim();
+}
 
 const TOOL_RESULT_FILE_MARKER =
   /tool-results\/([A-Za-z0-9._-]{1,128}\.txt)\b/u;
@@ -100,10 +111,14 @@ export function parseClaudeUserString(
   timestamp: string | null,
   ctx: ParseLineContext,
 ): readonly ParsedLineEffect[] {
-  if (LOCAL_COMMAND_WRAPPER_PATTERN.test(rawText)) {
+  if (isLocalCommandWrapperBlock(rawText)) {
     return [{ kind: "ignore" }];
   }
-  const truncated = truncateConversationText(rawText, ctx);
+  const cleaned = stripClaudeSystemReminders(rawText);
+  if (cleaned.length === 0) {
+    return [{ kind: "ignore" }];
+  }
+  const truncated = truncateConversationText(cleaned, ctx);
   const block = ConversationBlockSchema.parse({
     kind: "owner_message",
     id: makeBlockId("cl_u", ctx.byteOffset, 0),
@@ -114,7 +129,7 @@ export function parseClaudeUserString(
     truncated: truncated.truncated,
     outputId: truncated.outputId,
   });
-  return [{ kind: "append", block, rawOwnerText: rawText }];
+  return [{ kind: "append", block, rawOwnerText: cleaned }];
 }
 
 function collectUserContentItem(
@@ -129,7 +144,10 @@ function collectUserContentItem(
     return 0;
   }
   if (item.type === "text" && item.text !== undefined) {
-    if (!LOCAL_COMMAND_WRAPPER_PATTERN.test(item.text)) textParts.push(item.text);
+    if (!isLocalCommandWrapperBlock(item.text)) {
+      const cleaned = stripClaudeSystemReminders(item.text);
+      if (cleaned.length > 0) textParts.push(cleaned);
+    }
     return 0;
   }
   return item.type === "image" ? 1 : 0;

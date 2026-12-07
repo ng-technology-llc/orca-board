@@ -49,9 +49,25 @@ export class PerMachineSerialQueue {
   }
 }
 
-const REMOTE_READ_PY = [
-  "import os,sys",
-  "p,mode,arg1,arg2=sys.argv[1],sys.argv[2],int(sys.argv[3]),int(sys.argv[4])",
+export const REMOTE_READ_PY = [
+  "import os,stat,sys",
+  "p,mode,arg1,arg2=sys.argv[1],sys.argv[2],sys.argv[3],int(sys.argv[4])",
+  "if mode=='safe_read':",
+  " try:",
+  "  lst=os.lstat(p)",
+  "  if stat.S_ISLNK(lst.st_mode) or not stat.S_ISREG(lst.st_mode):",
+  "   sys.stdout.buffer.write(b'MISSING\\n');sys.exit(0)",
+  "  rr=os.path.realpath(arg1);rf=os.path.realpath(p)",
+  "  if os.path.commonpath([rr,rf])!=rr or rf==rr:",
+  "   sys.stdout.buffer.write(b'MISSING\\n');sys.exit(0)",
+  "  st=os.stat(rf)",
+  " except OSError:",
+  "  sys.stdout.buffer.write(b'MISSING\\n');sys.exit(0)",
+  " sz=st.st_size;ino=f'{st.st_dev}:{st.st_ino}';mt=int(st.st_mtime*1000);cnt=min(arg2,sz)",
+  " sys.stdout.buffer.write(f'OK {ino} {sz} {mt} 0\\n'.encode())",
+  " if cnt>0:",
+  "  with open(rf,'rb') as f: sys.stdout.buffer.write(f.read(cnt))",
+  " sys.exit(0)",
   "try:",
   " st=os.stat(p)",
   "except FileNotFoundError:",
@@ -59,7 +75,7 @@ const REMOTE_READ_PY = [
   "sz=st.st_size;ino=f'{st.st_dev}:{st.st_ino}';mt=int(st.st_mtime*1000)",
   "if mode=='stat':",
   " sys.stdout.buffer.write(f'OK {ino} {sz} {mt} 0\\n'.encode());sys.exit(0)",
-  "off=max(0,sz-arg2) if mode=='tail' else max(0,min(sz,arg1))",
+  "off=max(0,sz-arg2) if mode=='tail' else max(0,min(sz,int(arg1)))",
   "cnt=min(arg2,max(0,sz-off))",
   "sys.stdout.buffer.write(f'OK {ino} {sz} {mt} {off}\\n'.encode())",
   "if cnt>0:",
@@ -72,20 +88,28 @@ const REMOTE_READ_PY = [
   "   sys.stdout.buffer.write(b);rem-=len(b)",
 ].join("\n");
 
-const REMOTE_SHELL_DRIVER = `
+export const REMOTE_SHELL_DRIVER = `
 if command -v python3 >/dev/null 2>&1; then
   exec python3 -c "$1" "$2" "$3" "$4" "$5"
 fi
-if [ ! -e "$2" ]; then
+p="$2"; mode="$3"; off="$4"; maxb="$5"
+if [ "$mode" = "safe_read" ]; then
+  if [ -L "$p" ] || [ ! -f "$p" ]; then printf 'MISSING\\n'; exit 0; fi
+  rr=$(cd -P -- "$off" 2>/dev/null && pwd -P) || { printf 'MISSING\\n'; exit 0; }
+  fd=$(cd -P -- "$(dirname -- "$p")" 2>/dev/null && pwd -P) || { printf 'MISSING\\n'; exit 0; }
+  rf="$fd/$(basename -- "$p")"
+  case "$rf" in "$rr"/*) ;; *) printf 'MISSING\\n'; exit 0;; esac
+  off=0
+fi
+if [ ! -e "$p" ]; then
   printf 'MISSING\\n'
   exit 0
 fi
-if stat -c '%d:%i %s %Y' "$2" >/dev/null 2>&1; then
-  set -- "$(stat -c '%d:%i %s %Y' "$2")" "$2" "$3" "$4" "$5"
+if stat -c '%d:%i %s %Y' "$p" >/dev/null 2>&1; then
+  meta=$(stat -c '%d:%i %s %Y' "$p")
 else
-  set -- "$(stat -f '%d:%i %z %m' "$2")" "$2" "$3" "$4" "$5"
+  meta=$(stat -f '%d:%i %z %m' "$p")
 fi
-meta="$1"; p="$2"; mode="$3"; off="$4"; maxb="$5"
 ino=$(printf '%s' "$meta" | awk '{print $1}')
 sz=$(printf '%s' "$meta" | awk '{print $2}')
 mt=$(( $(printf '%s' "$meta" | awk '{print $3}') * 1000 ))
@@ -164,13 +188,13 @@ export interface RemoteFileSliceReaderOptions {
 
 async function execRemoteSlice(
   options: RemoteFileSliceReaderOptions,
-  mode: "stat" | "range" | "tail",
+  mode: "stat" | "range" | "tail" | "safe_read",
   filePath: string,
-  offsetBytes: number,
+  arg1: string | number,
   maxBytes: number,
 ): Promise<ParsedRemotePayload> {
   const cappedMax = Math.min(REMOTE_SLICE_MAX_BYTES, Math.max(0, Math.floor(maxBytes)));
-  const safeOffset = Math.max(0, Math.floor(offsetBytes));
+  const serializedArg1 = typeof arg1 === "number" ? String(Math.max(0, Math.floor(arg1))) : arg1;
   return options.queue.run(options.machineCode, async () => {
     let res;
     try {
@@ -179,7 +203,7 @@ async function execRemoteSlice(
         machineCode: options.machineCode,
         argv: [
           "sh", "-c", REMOTE_SHELL_DRIVER, "_",
-          REMOTE_READ_PY, filePath, mode, String(safeOffset), String(cappedMax),
+          REMOTE_READ_PY, filePath, mode, serializedArg1, String(cappedMax),
         ],
         timeoutSeconds: options.timeoutSeconds,
       });
@@ -229,6 +253,14 @@ export function createRemoteFileSliceReader(
         offsetBytes: parsed.offsetBytes,
         bytes: parsed.bytes,
       };
+    },
+    async readSafeContainedFile(
+      filePath: string,
+      allowedRootDir: string,
+      maxBytes: number,
+    ): Promise<Buffer | null> {
+      const parsed = await execRemoteSlice(options, "safe_read", filePath, allowedRootDir, maxBytes);
+      return parsed.exists ? parsed.bytes : null;
     },
   };
 }

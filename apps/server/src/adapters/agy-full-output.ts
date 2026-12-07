@@ -1,7 +1,11 @@
 import { parseJson } from "@orca-board/contract";
 import { z } from "zod";
 import type { AgyFullField, OutputSourceRef } from "./conversation-types.ts";
-import { splitCompleteLinesFromBuffer } from "./jsonl-cursor-reader.ts";
+import {
+  DEFAULT_INCREMENTAL_READ_BYTES,
+  scanWideLineForward,
+  splitCompleteLinesFromBuffer,
+} from "./jsonl-line-scanner.ts";
 import type { FileSliceReaderPort } from "./local-file-slice-reader.ts";
 import { scrubHomePaths } from "./path-scrubber.ts";
 
@@ -99,18 +103,27 @@ export async function resolveAgyFullOutput(
   if (!info.exists || info.sizeBytes === 0) {
     return null;
   }
-  const chunkSize = 1024 * 1024;
+  const chunkSize = DEFAULT_INCREMENTAL_READ_BYTES;
   let offset = 0;
   while (offset < info.sizeBytes) {
     const slice = await reader.readRange(ref.fullFilePath, offset, chunkSize);
     if (!slice.exists || slice.bytes.length === 0) break;
-    const { lines, consumedBytes } = splitCompleteLinesFromBuffer(slice.bytes, slice.offsetBytes);
-    const matched = findStepInLines(lines, ref.stepIndex, ref.field, ref.toolCallIndex);
-    if (matched !== null) {
-      return scrubHomePaths(matched, homeDir);
+    const split = splitCompleteLinesFromBuffer(slice.bytes, slice.offsetBytes);
+    if (split.consumedBytes > 0) {
+      const matched = findStepInLines(split.lines, ref.stepIndex, ref.field, ref.toolCallIndex);
+      if (matched !== null) return scrubHomePaths(matched, homeDir);
+      offset = slice.offsetBytes + split.consumedBytes;
+      continue;
     }
-    if (consumedBytes === 0) break;
-    offset = slice.offsetBytes + consumedBytes;
+    if (slice.offsetBytes + slice.bytes.length >= info.sizeBytes) break;
+    const wide = await scanWideLineForward({
+      reader, filePath: ref.fullFilePath, startOffset: slice.offsetBytes,
+      initialBytes: slice.bytes, fileSizeBytes: info.sizeBytes, sliceBytes: chunkSize,
+    });
+    if (wide === null) break;
+    const matched = findStepInLines([wide], ref.stepIndex, ref.field, ref.toolCallIndex);
+    if (matched !== null) return scrubHomePaths(matched, homeDir);
+    offset = wide.endOffset;
   }
   return null;
 }
