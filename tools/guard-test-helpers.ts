@@ -1,19 +1,14 @@
 import { spawn } from "node:child_process";
-import { chmod, mkdir, symlink, writeFile } from "node:fs/promises";
+import { mkdir, symlink, writeFile } from "node:fs/promises";
 import { delimiter, join } from "node:path";
 import { findRealGitBinary } from "./check-git-push.ts";
 import { isExecutableFile } from "./guard-shared.ts";
+import { writeExecutableScript } from "./guard/fs-test-utils.ts";
+
+export { writeExecutableScript };
 
 const DEFAULT_POSIX_TOOLS = ["bash", "env", "dirname", "readlink", "cat"] as const;
 const FALLBACK_SYSTEM_PATH = "/usr/bin:/bin";
-
-export async function writeExecutableScript(
-  filePath: string,
-  content: string,
-): Promise<void> {
-  await writeFile(filePath, content, "utf8");
-  await chmod(filePath, 0o755);
-}
 
 export async function runRealGit(
   realGitPath: string,

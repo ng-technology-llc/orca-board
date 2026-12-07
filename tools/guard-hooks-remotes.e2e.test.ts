@@ -3,7 +3,6 @@ import { join } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { buildFakeGitHubToken, spawnCommand } from "./guard-test-helpers.ts";
 import {
-  E2E_TIMEOUT_MS,
   createHooksTestFixture,
   type HooksTestFixture,
 } from "./guard/hooks-test-fixture.ts";
@@ -85,7 +84,6 @@ it(
       `rebase 后强推不应重扫远端 main 已有提交：${forcePush.stderr}`,
     ).toBe(0);
   },
-  E2E_TIMEOUT_MS,
 );
 
 async function createAnnotatedTag(
@@ -160,5 +158,4 @@ it(
       "直指含密钥 blob 对象的标签应被拦",
     ).not.toBe(0);
   },
-  E2E_TIMEOUT_MS,
 );

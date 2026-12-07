@@ -1,13 +1,52 @@
-import { defineConfig } from "vitest/config";
+import { configDefaults, defineConfig } from "vitest/config";
 
 export default defineConfig({
   test: {
     retry: 0,
     allowOnly: false,
-    include: [
-      "apps/**/*.test.{ts,tsx}",
-      "packages/**/*.test.{ts,tsx}",
-      "tools/**/*.test.ts",
+    slowTestThreshold: 300,
+    projects: [
+      {
+        extends: true,
+        test: {
+          name: "unit",
+          include: [
+            "apps/**/*.test.{ts,tsx}",
+            "packages/**/*.test.{ts,tsx}",
+            "tools/**/*.test.ts",
+          ],
+          exclude: [
+            ...configDefaults.exclude,
+            "**/*.integration.test.{ts,tsx}",
+            "**/*.e2e.test.{ts,tsx}",
+          ],
+          testTimeout: 3_000,
+        },
+      },
+      {
+        extends: true,
+        test: {
+          name: "integration",
+          include: [
+            "apps/**/*.integration.test.{ts,tsx}",
+            "packages/**/*.integration.test.{ts,tsx}",
+            "tools/**/*.integration.test.ts",
+          ],
+          testTimeout: 5_000,
+        },
+      },
+      {
+        extends: true,
+        test: {
+          name: "e2e",
+          include: [
+            "apps/**/*.e2e.test.{ts,tsx}",
+            "packages/**/*.e2e.test.{ts,tsx}",
+            "tools/**/*.e2e.test.ts",
+          ],
+          testTimeout: 20_000,
+        },
+      },
     ],
     coverage: {
       provider: "v8",

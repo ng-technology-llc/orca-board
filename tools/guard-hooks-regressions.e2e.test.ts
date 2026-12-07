@@ -3,7 +3,6 @@ import { join } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { buildFakeGitHubToken, buildFakeStripeKey } from "./guard-test-helpers.ts";
 import {
-  E2E_TIMEOUT_MS,
   createHooksTestFixture,
   type HooksTestFixture,
 } from "./guard/hooks-test-fixture.ts";
@@ -57,7 +56,6 @@ it(
     await fx.git(["reset", "-q", "HEAD", "--", ".gitattributes"]);
     await rm(join(fx.repoDir, ".gitattributes"));
   },
-  E2E_TIMEOUT_MS,
 );
 
 it(
@@ -97,7 +95,6 @@ it(
       "私人词路径规则应生效",
     ).not.toBe(0);
   },
-  E2E_TIMEOUT_MS,
 );
 
 it(
@@ -148,7 +145,6 @@ it(
       "不含任何规则的空私人词配置应被拦下",
     ).not.toBe(0);
   },
-  E2E_TIMEOUT_MS,
 );
 
 it(
@@ -199,5 +195,4 @@ it(
     expect(resStagedIgnore.code, "同提交里暂存 .gitleaksignore 不得放行 s.txt").not.toBe(0);
     expect(resStagedIgnore.stderr).toContain("github-pat");
   },
-  E2E_TIMEOUT_MS,
 );

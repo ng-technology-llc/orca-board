@@ -9,7 +9,7 @@ import {
   runGhWrapper,
   type GuardDeps,
 } from "./check-outbound-github.ts";
-import { writeExecutableScript } from "./guard-test-helpers.ts";
+import { writeExecutableScript } from "./guard/fs-test-utils.ts";
 
 const SCRIPT_PATH = resolve(import.meta.dirname, "check-outbound-github.ts");
 

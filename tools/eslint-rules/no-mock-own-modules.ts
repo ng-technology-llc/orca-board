@@ -1,4 +1,5 @@
 import { AST_NODE_TYPES, type TSESTree } from "@typescript-eslint/utils";
+import { extractStaticString } from "./ast-helpers.ts";
 import { createOrcaRule } from "./rule-creator.ts";
 
 type MessageId = "noMockOwnModule" | "noDynamicMockTarget";
@@ -20,19 +21,6 @@ function isOwnModuleSpecifier(specifier: string): boolean {
     specifier === "@orca-board" ||
     /^(?:apps|packages|tools)(?:\/|$)/u.test(specifier)
   );
-}
-
-function extractStaticString(node: TSESTree.Expression): string | null {
-  if (node.type === AST_NODE_TYPES.Literal && typeof node.value === "string") {
-    return node.value;
-  }
-  if (
-    node.type === AST_NODE_TYPES.TemplateLiteral &&
-    node.expressions.length === 0
-  ) {
-    return node.quasis[0]?.value.cooked ?? null;
-  }
-  return null;
 }
 
 function getMockApiName(callee: TSESTree.Expression): string | null {

@@ -9,7 +9,6 @@ import {
   writeExecutableScript,
 } from "./guard-test-helpers.ts";
 import {
-  E2E_TIMEOUT_MS,
   SECRETS_WORKFLOW,
   createHooksTestFixture,
   extractSecretsScanRunCommand,
@@ -50,7 +49,6 @@ it(
     expect((await fx.runPreCommit()).code).not.toBe(0);
     await rm(join(fx.repoDir, ".gitleaksignore"));
   },
-  E2E_TIMEOUT_MS,
 );
 
 it(
@@ -93,7 +91,6 @@ it(
     const resClean = await fx.runPreCommit();
     expect(resClean.code, resClean.stderr).toBe(0);
   },
-  E2E_TIMEOUT_MS,
 );
 
 it(
@@ -145,7 +142,6 @@ it(
     const cleanRes = await fx.runPrePush({ newSha: shaClean, oldSha: baseSha });
     expect(cleanRes.code, cleanRes.stderr).toBe(0);
   },
-  E2E_TIMEOUT_MS,
 );
 
 it(
@@ -185,5 +181,4 @@ it(
       (await runScan({ ...fx.baseEnv, PATH: [warnDir, fx.toolBinDir].join(delimiter) })).code,
     ).not.toBe(0);
   },
-  E2E_TIMEOUT_MS,
 );

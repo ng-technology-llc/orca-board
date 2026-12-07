@@ -12,7 +12,6 @@ import {
 } from "../guard-test-helpers.ts";
 
 export const OUTBOUND_GH_SCRIPT = resolve(import.meta.dirname, "..", "check-outbound-github.ts");
-export const E2E_TIMEOUT_MS = 30_000;
 
 export function requireDeniedReason(
   decision: Awaited<ReturnType<typeof checkGhInvocation>>,

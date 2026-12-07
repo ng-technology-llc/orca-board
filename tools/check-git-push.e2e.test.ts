@@ -3,7 +3,6 @@ import { afterEach, beforeEach, expect, it } from "vitest";
 import { buildFakeGitHubToken, runRealGit, spawnCommand } from "./guard-test-helpers.ts";
 import {
   CHECK_GIT_PUSH_SCRIPT,
-  E2E_TIMEOUT_MS,
   createGitPushFixture,
   type GitPushFixture,
 } from "./guard/git-push-test-fixture.ts";
@@ -39,7 +38,6 @@ it(
     }
     expect(performance.now() - start).toBeLessThan(1500);
   },
-  E2E_TIMEOUT_MS,
 );
 
 it(
@@ -75,7 +73,6 @@ it(
     });
     expect(delRes.code, delRes.stderr).toBe(0);
   },
-  E2E_TIMEOUT_MS,
 );
 
 it(
@@ -138,7 +135,6 @@ it(
     expect(blockedPrivate.stderr).not.toContain("fake-host-alpha-88");
     expect(await fx.remoteRef()).toBe(remoteBefore);
   },
-  E2E_TIMEOUT_MS,
 );
 
 it(
@@ -171,7 +167,6 @@ it(
     expect(pushDirtyNew.stderr).toContain("fake-private-codename");
     expect(pushDirtyNew.stderr).not.toContain("fake-private-codename-xyz99");
   },
-  E2E_TIMEOUT_MS,
 );
 
 it(
@@ -222,5 +217,4 @@ it(
     expect(pushNoPriv.stderr).toContain("缺本机私人词配置");
     expect(await fx.remoteRef()).toBe(remoteBefore);
   },
-  E2E_TIMEOUT_MS,
 );

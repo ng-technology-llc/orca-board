@@ -1,35 +1,15 @@
 import { AST_NODE_TYPES, type TSESTree } from "@typescript-eslint/utils";
-import { getObjectPropertyName } from "./ast-helpers.ts";
+import {
+  getObjectPropertyName,
+  isTestBlockCallee,
+  isViSetConfigCallee,
+} from "./ast-helpers.ts";
 import { createOrcaRule } from "./rule-creator.ts";
 
 type MessageId = "noTestRetry";
 
-const TEST_ROOT_NAMES = new Set(["it", "test", "describe", "suite"]);
-
 function isZeroLiteral(node: TSESTree.Expression | TSESTree.PrivateIdentifier): boolean {
   return node.type === AST_NODE_TYPES.Literal && node.value === 0;
-}
-
-function isTestCallOrSetConfig(callee: TSESTree.Expression): boolean {
-  if (callee.type === AST_NODE_TYPES.Identifier) {
-    return TEST_ROOT_NAMES.has(callee.name);
-  }
-  if (callee.type === AST_NODE_TYPES.CallExpression) {
-    return isTestCallOrSetConfig(callee.callee);
-  }
-  if (callee.type !== AST_NODE_TYPES.MemberExpression) {
-    return false;
-  }
-  if (
-    callee.object.type === AST_NODE_TYPES.Identifier &&
-    (callee.object.name === "vi" || callee.object.name === "vitest") &&
-    !callee.computed &&
-    callee.property.type === AST_NODE_TYPES.Identifier &&
-    callee.property.name === "setConfig"
-  ) {
-    return true;
-  }
-  return isTestCallOrSetConfig(callee.object);
 }
 
 function checkRetryOptionObject(
@@ -74,7 +54,7 @@ export const noTestRetryRule = createOrcaRule<[], MessageId>({
 
     return {
       CallExpression(node) {
-        if (!isTestCallOrSetConfig(node.callee)) {
+        if (!isTestBlockCallee(node.callee) && !isViSetConfigCallee(node.callee)) {
           return;
         }
         for (const arg of node.arguments) {

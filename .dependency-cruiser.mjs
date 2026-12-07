@@ -156,6 +156,19 @@ export default {
         path: "\\.test\\.tsx?$",
       },
     },
+    {
+      name: "unit-test-no-heavy-test-helpers",
+      severity: "error",
+      comment:
+        "单元测试（*.test.ts）禁止引用会启动子进程或加载完整编译器/检查器的测试辅助模块。纯单元测试应保持纯内存运行（3 秒限时）；确需起子进程或调用真实工具的测试请移入 *.integration.test.ts（5 秒限时）或 *.e2e.test.ts（20 秒限时）（见 Issue #59）。",
+      from: {
+        path: "\\.test\\.tsx?$",
+        pathNot: "\\.(?:integration|e2e)\\.test\\.tsx?$",
+      },
+      to: {
+        path: "(?:^tools/(?:eslint-test-helpers|check-deps-fixture|guard-test-helpers)\\.ts$|^tools/guard/[^/]+-test-fixture\\.ts$|\\.(?:integration|e2e)-helper\\.tsx?$)",
+      },
+    },
   ],
   options: {
     doNotFollow: {

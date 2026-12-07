@@ -1,10 +1,13 @@
 import { noCoverageIgnoreCommentRule } from "./no-coverage-ignore-comment.ts";
 import { noDirectJsonParseRule } from "./no-direct-json-parse.ts";
 import { noFixedSleepInTestRule } from "./no-fixed-sleep-in-test.ts";
+import { noHeavyOpsInUnitTestRule } from "./no-heavy-ops-in-unit-test.ts";
 import { noMockOwnModulesRule } from "./no-mock-own-modules.ts";
 import { noSwallowedErrorRule } from "./no-swallowed-error.ts";
 import { noTestRetryRule } from "./no-test-retry.ts";
+import { noTestTimeoutOverrideRule } from "./no-test-timeout-override.ts";
 import { noTodoCommentRule } from "./no-todo-comment.ts";
+import { noUnboundedTestCompileRule } from "./no-unbounded-test-compile.ts";
 
 /**
  * 与 typescript-eslint 的 CompatiblePlugin 保持一致：
@@ -27,10 +30,13 @@ const localPlugin = {
     "no-coverage-ignore-comment": noCoverageIgnoreCommentRule,
     "no-direct-json-parse": noDirectJsonParseRule,
     "no-fixed-sleep-in-test": noFixedSleepInTestRule,
+    "no-heavy-ops-in-unit-test": noHeavyOpsInUnitTestRule,
     "no-mock-own-modules": noMockOwnModulesRule,
     "no-swallowed-error": noSwallowedErrorRule,
     "no-test-retry": noTestRetryRule,
+    "no-test-timeout-override": noTestTimeoutOverrideRule,
     "no-todo-comment": noTodoCommentRule,
+    "no-unbounded-test-compile": noUnboundedTestCompileRule,
   },
 };
 
