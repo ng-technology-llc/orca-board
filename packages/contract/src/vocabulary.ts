@@ -21,6 +21,8 @@ export const GLOSSARY_TERMS = {
   fastTrack: "fast_track",
   board: "board",
   terminal: "terminal",
+  aiAccount: "ai_account",
+  frontDesk: "front_desk",
   practiceProject: "practice_project",
 } as const;
 
