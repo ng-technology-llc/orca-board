@@ -2,6 +2,13 @@ import type {
   InferContractRouterInputs,
   InferContractRouterOutputs,
 } from "@orpc/contract";
+import {
+  IsolationCheckItemSchema,
+  IsolationStatusOutputSchema,
+  RunIsolationCheckInputSchema,
+  getIsolationStatusProcedure,
+  runIsolationCheckProcedure,
+} from "./isolation.ts";
 import { defineProcedure } from "./procedure.ts";
 import { MACHINE_UNREACHABLE_ERROR } from "./segment3-errors.ts";
 import { BOARD_DEVICE_CREDENTIAL_REQUIRED_ERROR } from "./segment5-errors.ts";
@@ -152,6 +159,10 @@ export const segment6Contract = {
     listBlocked: listFrontGateBlockedProcedure,
     approveBlocked: approveFrontGateBlockedProcedure,
   },
+  isolation: {
+    getStatus: getIsolationStatusProcedure,
+    runCheck: runIsolationCheckProcedure,
+  },
 } as const;
 
 export type Segment6Contract = typeof segment6Contract;
@@ -176,4 +187,7 @@ export const SEGMENT6_COMMON_SCHEMAS = {
   ApproveFrontGateBlockedInput: { schema: ApproveFrontGateBlockedInputSchema },
   ApproveFrontGateBlockedOutput: { schema: ApproveFrontGateBlockedOutputSchema },
   FrontGateChangedEvent: { schema: FrontGateChangedEventSchema },
+  IsolationCheckItem: { schema: IsolationCheckItemSchema },
+  IsolationStatusOutput: { schema: IsolationStatusOutputSchema },
+  RunIsolationCheckInput: { schema: RunIsolationCheckInputSchema },
 } as const;

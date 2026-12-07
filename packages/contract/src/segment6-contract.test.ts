@@ -69,20 +69,28 @@ describe("segment6Contract metadata and access policy", () => {
       "frontGate.listBlocked",
       "frontGate.pushCode",
       "frontGate.researchProxy",
+      "isolation.getStatus",
+      "isolation.runCheck",
     ]);
   });
 
   it("forbids roles from owner-only procedures and forbids standalone_agent from all front-gate procedures", () => {
     const listAccess = getProcedureAccess("frontGate.listBlocked");
     const approveAccess = getProcedureAccess("frontGate.approveBlocked");
+    const isoStatusAccess = getProcedureAccess("isolation.getStatus");
+    const isoCheckAccess = getProcedureAccess("isolation.runCheck");
     const pushAccess = getProcedureAccess("frontGate.pushCode");
     const ghAccess = getProcedureAccess("frontGate.githubProxy");
     const researchAccess = getProcedureAccess("frontGate.researchProxy");
     const standalone = { kind: "standalone_agent", machineCode: "m2", agentId: "m2:t1" } as const;
     expect(canIdentityCallProcedureAccess(SAMPLE_ROLE, listAccess)).toBe(false);
     expect(canIdentityCallProcedureAccess(SAMPLE_ROLE, approveAccess)).toBe(false);
+    expect(canIdentityCallProcedureAccess(SAMPLE_ROLE, isoStatusAccess)).toBe(false);
+    expect(canIdentityCallProcedureAccess(SAMPLE_ROLE, isoCheckAccess)).toBe(false);
     expect(canIdentityCallProcedureAccess({ kind: "owner" }, listAccess)).toBe(true);
     expect(canIdentityCallProcedureAccess({ kind: "owner" }, approveAccess)).toBe(true);
+    expect(canIdentityCallProcedureAccess({ kind: "owner" }, isoStatusAccess)).toBe(true);
+    expect(canIdentityCallProcedureAccess({ kind: "owner" }, isoCheckAccess)).toBe(true);
     expect(canIdentityCallProcedureAccess(standalone, pushAccess)).toBe(false);
     expect(canIdentityCallProcedureAccess(standalone, ghAccess)).toBe(false);
     expect(canIdentityCallProcedureAccess(standalone, researchAccess)).toBe(false);

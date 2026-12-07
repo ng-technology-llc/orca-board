@@ -54,6 +54,7 @@ export interface ServerConfig {
     readonly privateGitleaksConfigPath: string;
     readonly memosToken: string | null;
   };
+  readonly isolation: NonNullable<RawConfig["isolation"]>;
   readonly models: NonNullable<RawConfig["models"]>;
   readonly providers: NonNullable<RawConfig["providers"]>;
   readonly isolation: NonNullable<RawConfig["isolation"]>;
@@ -295,6 +296,7 @@ export function loadServerConfig(options?: LoadConfigOptions): ServerConfig {
         join(paths.configDir, "gitleaks-private.toml"),
       memosToken,
     },
+    isolation: validated.data.isolation ?? {},
     models: validated.data.models ?? [],
     providers: validated.data.providers ?? {},
     isolation: validated.data.isolation ?? {},

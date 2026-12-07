@@ -135,8 +135,13 @@ it("scrubs secrets, revokes hook credential on exit(1), preserves live hooks on 
   cleanups.push(() => server.stop());
   const headers = { [CONTRACT_VERSION_HEADER]: CONTRACT_VERSION, authorization: `Bearer ${server.ownerToken}`, "content-type": "application/json" };
 
-  const crashRes = await fetch(`${server.baseUrl}${API_PREFIX}/agents/launch`, {
+  const blockedRes = await fetch(`${server.baseUrl}${API_PREFIX}/agents/launch`, {
     method: "POST", headers, body: JSON.stringify({ provider: "claude_code", args: ["--permission-mode", "default"], cwd: f.root }),
+  });
+  expect(blockedRes.status).toBe(412);
+
+  const crashRes = await fetch(`${server.baseUrl}${API_PREFIX}/agents/launch`, {
+    method: "POST", headers, body: JSON.stringify({ provider: "claude_code", args: ["--permission-mode", "default"], cwd: f.root, allowUnisolatedFallback: true }),
   });
   expect(crashRes.status).toBe(200);
   expect(parseJson(await crashRes.text(), LaunchAgentOutputSchema).hookInstalled).toBe(true);
@@ -154,14 +159,14 @@ it("scrubs secrets, revokes hook credential on exit(1), preserves live hooks on 
   }, { timeout: 5_000, interval: 50 });
 
   const agyRes = await fetch(`${server.baseUrl}${API_PREFIX}/agents/launch`, {
-    method: "POST", headers, body: JSON.stringify({ provider: "agy", args: ["--model", "Gemini 4 Neon"], cwd: f.root }),
+    method: "POST", headers, body: JSON.stringify({ provider: "agy", args: ["--model", "Gemini 4 Neon"], cwd: f.root, allowUnisolatedFallback: true }),
   });
   expect(agyRes.status).toBe(200);
   const agyCap = parseJson(await waitForFileContent(f.agyOut), z.object({ argv: z.array(z.string()), credFile: z.string(), ssh: z.string() }));
   expect(agyCap).toEqual({ argv: ["--model", "Gemini 4 Neon"], credFile: "", ssh: "" });
 
   const liveRes = await fetch(`${server.baseUrl}${API_PREFIX}/agents/launch`, {
-    method: "POST", headers, body: JSON.stringify({ provider: "claude_code", args: ["--stay-live"], cwd: f.root }),
+    method: "POST", headers, body: JSON.stringify({ provider: "claude_code", args: ["--stay-live"], cwd: f.root, allowUnisolatedFallback: true }),
   });
   expect(liveRes.status).toBe(200);
   const liveCap = parseJson(await waitForFileContent(f.claudeLiveOut), z.object({ credFile: z.string(), pid: z.number() }));

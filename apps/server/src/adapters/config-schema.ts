@@ -69,6 +69,10 @@ const LoggingSectionSchema = z.strictObject({
   ring_buffer_size: z.number().int().min(10).max(5000),
 });
 
+const IsolationSectionSchema = z.strictObject({
+  ai_account_machine: z.string().min(1).max(120).optional(),
+});
+
 const AgentsSectionSchema = z.strictObject({
   known_commands: z.array(KnownCommandRuleSchema).optional(),
 });
@@ -112,6 +116,7 @@ export const RawConfigSchema = z
     logging: LoggingSectionSchema,
     hub: HubSectionSchema,
     front_gate: FrontGateSectionSchema,
+    isolation: IsolationSectionSchema.optional(),
     models: z.array(ModelAssignmentSchema).optional(),
     providers: ProvidersSectionSchema.optional(),
     isolation: IsolationSectionSchema.optional(),
@@ -135,6 +140,7 @@ export const PartialOverrideConfigSchema = z.strictObject({
   logging: LoggingSectionSchema.partial().optional(),
   hub: HubSectionSchema.partial().optional(),
   front_gate: FrontGateSectionSchema.partial().optional(),
+  isolation: IsolationSectionSchema.partial().optional(),
   models: z.array(ModelAssignmentSchema).optional(),
   providers: ProvidersSectionSchema.partial().optional(),
   isolation: IsolationSectionSchema.partial().optional(),
