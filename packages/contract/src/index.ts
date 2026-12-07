@@ -251,6 +251,7 @@ export * from "./conversation-events.ts";
 export * from "./agent-actions.ts";
 export * from "./segment3-contract.ts";
 export * from "./segment5-index.ts";
+export * from "./segment6-index.ts";
 export * from "./segment7-index.ts";
 export * from "./release.ts";
 export * from "./tar-inspect.ts";
