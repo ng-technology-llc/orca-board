@@ -73,6 +73,7 @@ export interface ServiceOpContext {
   readonly baseUrl: string;
   readonly port: number;
   readonly logDir: string;
+  readonly explicitPortOverride: boolean;
   readonly timeoutMs: number;
   readonly adapter: ServicePlatformAdapter;
 }
@@ -111,18 +112,34 @@ export function formatManagerCommandError(
 
 export function buildNotReadyError(
   command: string,
-  timeoutMs: number,
-  forRestart: boolean,
+  reason: string,
 ): ServiceOpError {
   return {
     ok: false,
     errorKind: "not_ready",
     command,
-    detail: forRestart
-      ? `health check did not recover with a new process within ${String(timeoutMs)}ms`
-      : `health check did not become ready within ${String(timeoutMs)}ms`,
+    detail: reason,
     exitCode: null,
   };
+}
+
+export function evaluateServiceHealthOwnership(params: {
+  readonly running: boolean;
+  readonly servicePid: number | null;
+  readonly health: HealthProbeResult;
+}): { readonly healthy: boolean; readonly portConflictPid: number | null } {
+  const matches =
+    params.running &&
+    params.servicePid !== null &&
+    params.health.ok &&
+    !params.health.shuttingDown &&
+    params.health.pid !== null &&
+    params.health.pid === params.servicePid;
+  const portConflictPid =
+    !matches && params.health.reachable && params.health.pid !== null && params.health.pid !== params.servicePid
+      ? params.health.pid
+      : null;
+  return { healthy: matches, portConflictPid };
 }
 
 export function buildMutationOutput(params: {
@@ -130,6 +147,9 @@ export function buildMutationOutput(params: {
   readonly ctx: ServiceOpContext;
   readonly manager: ServiceManagerKind;
   readonly domain: string | null;
+  readonly envFile?: string | null;
+  readonly port?: number;
+  readonly logDir?: string;
   readonly installed: boolean;
   readonly previousPid: number | null;
   readonly health: HealthProbeResult | null;
@@ -143,10 +163,10 @@ export function buildMutationOutput(params: {
     manager: params.manager,
     serviceName: params.ctx.spec.identity.serviceName,
     serviceFile: params.ctx.spec.paths.serviceFile,
-    envFile: params.ctx.spec.paths.envFile,
+    envFile: params.envFile !== undefined ? params.envFile : params.ctx.spec.paths.envFile,
     domain: params.domain,
-    logDir: params.ctx.logDir,
-    port: params.ctx.port,
+    logDir: params.logDir ?? params.ctx.logDir,
+    port: params.port ?? params.ctx.port,
     installed: params.installed,
     running: healthy,
     healthy,

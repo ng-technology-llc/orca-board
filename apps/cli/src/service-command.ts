@@ -2,11 +2,12 @@ import { formatBuiltinCommandHelp, invalidOptionFailure, parseStrictStringFlags 
 import type { ResolvedCliConfig } from "./config.ts";
 import { isInsideHerdrTerminal } from "./credentials.ts";
 import { CLI_DETAIL_I18N_KEYS, buildCliFailure, defaultCliTranslator, type CliFailure, type CliTranslator } from "./messages.ts";
+import { readNonEmptyEnv } from "./paths.ts";
 import { resolveServerEntryPath } from "./serve-command.ts";
 import { installDarwinService, restartDarwinService, statusDarwinService, uninstallDarwinService } from "./service-ops-darwin.ts";
 import { installLinuxService, restartLinuxService, statusLinuxService, uninstallLinuxService } from "./service-ops-linux.ts";
 import type { ServicePlatformAdapter } from "./service-platform.ts";
-import { buildServiceEnvironment, normalizeServicePlatform, resolveServiceFiles, resolveServiceIdentity, type ServiceDefinitionSpec } from "./service-spec.ts";
+import { buildServiceEnvironment, normalizeOptionalValue, normalizeServicePlatform, resolveServiceFiles, resolveServiceIdentity, type ServiceDefinitionSpec } from "./service-spec.ts";
 import type { ServiceAction, ServiceMutationOutput, ServiceOpContext, ServiceOpError, ServiceOpResult, ServiceStatusOutput } from "./service-types.ts";
 
 export const DEFAULT_SERVICE_READY_TIMEOUT_MS = 10_000;
@@ -229,7 +230,9 @@ async function buildServiceSpecForOptions(
       }),
     };
   }
-  const orcaHome = options.orcaHomeOverride ?? options.env["ORCA_HOME"];
+  const orcaHome =
+    normalizeOptionalValue(options.orcaHomeOverride) ??
+    readNonEmptyEnv(options.env, "ORCA_HOME");
   const idRes = resolveServiceIdentity({
     ...(options.nameOverride !== undefined ? { explicitName: options.nameOverride } : {}),
     isolated: options.config.paths.isolated,
@@ -275,6 +278,7 @@ export async function executeServiceCommand(
     baseUrl: options.config.baseUrl,
     port: options.config.port,
     logDir: options.config.paths.logDir,
+    explicitPortOverride: options.portOverride !== undefined,
     timeoutMs: options.timeoutMs,
     adapter: options.adapter,
   });

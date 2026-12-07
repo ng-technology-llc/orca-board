@@ -1,8 +1,10 @@
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
+import { createNoopLogger } from "./adapters/logger.ts";
 import {
+  attachProcessLifecycleHandlers,
   isServiceModeEnv,
   recordStartupFailure,
   sanitizeCliErrorMessage,
@@ -48,4 +50,70 @@ it("sanitizes home paths and tokens in CLI error messages and startup failure lo
   expect(logText).toContain("server_startup_failed");
   expect(logText).not.toContain("/home/alice-example");
   expect(logText).not.toContain("orca_secret_token_1234567890");
+});
+
+it("sanitizes custom non-orca-prefixed ORCA_OWNER_TOKEN in error messages and startup logs", () => {
+  const root = mkdtempSync(join(tmpdir(), "orca-custom-token-test-"));
+  tempDirs.push(root);
+  const customToken = "my-custom-owner-secret-987654321";
+  const env = {
+    HOME: "/home/alice-example",
+    ORCA_HOME: join(root, "home"),
+    ORCA_OWNER_TOKEN: customToken,
+  };
+  const err = new Error(`Rejected custom token ${customToken} during boot`);
+  const sanitized = sanitizeCliErrorMessage(err, env);
+  expect(sanitized).not.toContain(customToken);
+
+  recordStartupFailure(err, env);
+  const diagPath = join(root, "home", "state", "logs", "diagnostic.jsonl");
+  expect(readFileSync(diagPath, "utf8")).not.toContain(customToken);
+});
+
+it("keeps exception handlers active during shutdown drain and forces exit on crash stall", async () => {
+  vi.useFakeTimers();
+  const loggedErrors: string[] = [];
+  const baseLogger = createNoopLogger();
+  const logger = {
+    ...baseLogger,
+    error(event: string): void {
+      loggedErrors.push(event);
+    },
+  };
+  const stopDeferred = Promise.withResolvers<boolean>();
+  const exitCodes: number[] = [];
+  const detach = attachProcessLifecycleHandlers(
+    {
+      baseUrl: "http://127.0.0.1:47821",
+      apiPrefix: "/api",
+      shutdownGraceMs: 50,
+      logger,
+      stop: async () => { await stopDeferred.promise; },
+    },
+    {
+      env: { ORCA_SERVICE_MODE: "1" },
+      crashExitDelayMs: 50,
+      exitProcess: (code) => {
+        exitCodes.push(code);
+      },
+    },
+  );
+
+  try {
+    // 1. Trigger graceful SIGTERM shutdown, then fire uncaughtException while drain is still in flight.
+    process.emit("SIGTERM");
+    process.emit("uncaughtException", new Error("drain_phase_boom"), "uncaughtException");
+    expect(loggedErrors).toContain("server_uncaught_exception");
+    expect(exitCodes).toEqual([]);
+
+    // 2. If stop() stalls after a crash during drain, forced exit fires with code 1.
+    vi.advanceTimersByTime(60);
+    expect(exitCodes).toEqual([1]);
+    stopDeferred.resolve(true);
+    await stopDeferred.promise;
+  } finally {
+    detach();
+    vi.useRealTimers();
+    process.exitCode = undefined;
+  }
 });

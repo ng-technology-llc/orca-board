@@ -62,6 +62,12 @@ export function validateServiceName(raw: string): string | null {
   return trimmed;
 }
 
+export function normalizeOptionalValue(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined;
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : undefined;
+}
+
 export function resolveServiceIdentity(params: {
   readonly explicitName?: string;
   readonly isolated: boolean;
@@ -69,38 +75,28 @@ export function resolveServiceIdentity(params: {
 }): { readonly ok: true; readonly identity: ServiceIdentity } | { readonly ok: false; readonly invalidName: string } {
   if (params.explicitName !== undefined) {
     const valid = validateServiceName(params.explicitName);
-    if (valid === null) {
-      return { ok: false, invalidName: params.explicitName };
-    }
-    const darwinLabel = valid.includes(".") ? valid : `io.orca-board.${valid}`;
+    if (valid === null) return { ok: false, invalidName: params.explicitName };
     return {
       ok: true,
       identity: {
         serviceName: valid,
         systemdUnit: `${valid}.service`,
-        darwinLabel,
+        darwinLabel: valid.includes(".") ? valid : `io.orca-board.${valid}`,
       },
     };
   }
-  if (params.isolated && params.orcaHome !== undefined) {
-    const suffix = sha256Hex(`orca-home-service:${resolve(params.orcaHome)}`).slice(0, 8);
+  const normalizedHome = normalizeOptionalValue(params.orcaHome);
+  if (params.isolated && normalizedHome !== undefined) {
+    const suffix = sha256Hex(`orca-home-service:${resolve(normalizedHome)}`).slice(0, 8);
     const isolatedName = `${DEFAULT_SERVICE_NAME}-${suffix}`;
     return {
       ok: true,
-      identity: {
-        serviceName: isolatedName,
-        systemdUnit: `${isolatedName}.service`,
-        darwinLabel: `io.orca-board.s-${suffix}`,
-      },
+      identity: { serviceName: isolatedName, systemdUnit: `${isolatedName}.service`, darwinLabel: `io.orca-board.s-${suffix}` },
     };
   }
   return {
     ok: true,
-    identity: {
-      serviceName: DEFAULT_SERVICE_NAME,
-      systemdUnit: `${DEFAULT_SERVICE_NAME}.service`,
-      darwinLabel: DEFAULT_DARWIN_LABEL,
-    },
+    identity: { serviceName: DEFAULT_SERVICE_NAME, systemdUnit: `${DEFAULT_SERVICE_NAME}.service`, darwinLabel: DEFAULT_DARWIN_LABEL },
   };
 }
 
@@ -185,7 +181,9 @@ export function buildServiceEnvironment(params: {
     }),
     ORCA_SERVICE_MODE: "1",
   };
-  const orcaHome = params.orcaHome ?? readNonEmptyEnv(params.env, "ORCA_HOME");
+  const orcaHome =
+    normalizeOptionalValue(params.orcaHome) ??
+    readNonEmptyEnv(params.env, "ORCA_HOME");
   if (orcaHome !== undefined) {
     out["ORCA_HOME"] = resolve(orcaHome);
   }
@@ -265,12 +263,7 @@ export function renderSystemdUnit(spec: ServiceDefinitionSpec): string {
 }
 
 function escapeXml(value: string): string {
-  return value
-    .replaceAll("&", "&amp;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;")
-    .replaceAll('"', "&quot;")
-    .replaceAll("'", "&apos;");
+  return value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;").replaceAll("'", "&apos;");
 }
 
 export function renderLaunchdPlist(spec: ServiceDefinitionSpec): string {

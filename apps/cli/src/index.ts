@@ -121,23 +121,33 @@ export {
   type ServiceCommandArgsResult,
 } from "./service-command.ts";
 export {
-  createDefaultServicePlatformAdapter,
+  inspectInstalledServiceRuntime,
   parseLaunchctlPrintOutput,
+  parseLaunchdPlistEnvironment,
   parseLingerOutput,
   parseSystemctlShowOutput,
+  parseSystemdEnvFile,
+  parseSystemdUnitEnvironmentFile,
+  type InstalledServiceRuntime,
+  type ParsedLaunchctlPrint,
+  type ParsedSystemdShow,
+} from "./service-installed.ts";
+export {
+  createDefaultServicePlatformAdapter,
   probeServerHealth,
   waitForServiceReady,
   type CommandExecResult,
   type HealthProbeResult,
-  type ParsedLaunchctlPrint,
-  type ParsedSystemdShow,
+  type ManagerRuntimeSnapshot,
   type ServicePlatformAdapter,
+  type ServiceReadyOutcome,
 } from "./service-platform.ts";
 export {
   DEFAULT_DARWIN_LABEL,
   DEFAULT_SERVICE_NAME,
   buildServiceEnvironment,
   buildServicePath,
+  normalizeOptionalValue,
   normalizeServicePlatform,
   renderLaunchdPlist,
   renderSystemdEnvFile,

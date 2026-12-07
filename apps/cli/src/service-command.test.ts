@@ -38,6 +38,9 @@ function createFakeServiceHarness(params: {
       files.set(filePath, { content, mode });
       return Promise.resolve();
     },
+    readFileIfExists(filePath) {
+      return Promise.resolve(files.get(filePath)?.content ?? null);
+    },
     removeFileIfExists(filePath) {
       return Promise.resolve(files.delete(filePath));
     },
@@ -196,8 +199,11 @@ it("manages macOS launchd service lifecycle with user-domain fallback and kickst
       if (sub === "print" && target === "gui/501") return { exitCode: 113, stdout: "", stderr: "Could not find domain", timedOut: false, spawnErrorCode: null };
       if (sub === "print" && target === "user/501") return { exitCode: 0, stdout: "domain ok\n", stderr: "", timedOut: false, spawnErrorCode: null };
       if (sub === "print") return loaded ? { exitCode: 0, stdout: `\tstate = running\n\tpid = ${String(currentPid)}\n`, stderr: "", timedOut: false, spawnErrorCode: null } : { exitCode: 113, stdout: "", stderr: "not found", timedOut: false, spawnErrorCode: null };
-      if (sub === "bootstrap") { loaded = true; harness.setHealth({ ok: true, shuttingDown: false, pid: currentPid, startedAt: "2026-12-06T10:00:00.000Z" }); }
-      if (sub === "kickstart") { loaded = true; currentPid += 1; harness.setHealth({ ok: true, shuttingDown: false, pid: currentPid, startedAt: "2026-12-06T10:02:00.000Z" }); }
+      if (sub === "bootstrap") {
+        loaded = true;
+        currentPid += 1;
+        harness.setHealth({ ok: true, shuttingDown: false, pid: currentPid, startedAt: "2026-12-06T10:00:00.000Z" });
+      }
       if (sub === "bootout") { loaded = false; harness.setHealth(null); }
       return { exitCode: 0, stdout: "", stderr: "", timedOut: false, spawnErrorCode: null };
     },
@@ -207,13 +213,14 @@ it("manages macOS launchd service lifecycle with user-domain fallback and kickst
   const installRun = createMemoryCliDeps({ env, homeDir: "/Users/alice", adapter: harness.adapter });
   expect(await runOrcaCli(["service", "install", "--name", "orca-mac-tmp"], installRun.deps)).toBe(CLI_EXIT_CODES.OK);
   const installed = parseJson(installRun.getStdout(), z.object({ domain: z.string(), hints: z.array(z.string()), pid: z.number(), serviceFile: z.string() }));
-  expect(installed).toMatchObject({ domain: "user/501", hints: ["launchd-user-domain-fallback"], pid: 2001 });
+  expect(installed).toMatchObject({ domain: "user/501", hints: ["launchd-user-domain-fallback"], pid: 2002 });
   expect(harness.files.get(installed.serviceFile)?.mode).toBe(0o600);
 
   const restartRun = createMemoryCliDeps({ env, homeDir: "/Users/alice", adapter: harness.adapter });
   expect(await runOrcaCli(["service", "restart", "--name", "orca-mac-tmp"], restartRun.deps)).toBe(CLI_EXIT_CODES.OK);
-  expect(parseJson(restartRun.getStdout(), z.object({ previousPid: z.number(), pid: z.number() }))).toEqual({ previousPid: 2001, pid: 2002 });
-  expect(harness.commands.some((c) => c.startsWith("launchctl kickstart -k user/501/"))).toBe(true);
+  expect(parseJson(restartRun.getStdout(), z.object({ previousPid: z.number(), pid: z.number() }))).toEqual({ previousPid: 2002, pid: 2003 });
+  expect(harness.commands.some((c) => c.startsWith("launchctl bootout user/501/"))).toBe(true);
+  expect(harness.commands.some((c) => c.startsWith("launchctl bootstrap user/501 "))).toBe(true);
 
   const uninstallRun = createMemoryCliDeps({ env, homeDir: "/Users/alice", adapter: harness.adapter });
   expect(await runOrcaCli(["service", "uninstall", "--name", "orca-mac-tmp"], uninstallRun.deps)).toBe(CLI_EXIT_CODES.OK);
