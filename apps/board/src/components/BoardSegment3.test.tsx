@@ -1,0 +1,207 @@
+// @vitest-environment happy-dom
+import {
+  ConversationEventSchema,
+  type ConversationEvent,
+  type Segment3BoardEvent,
+} from "@orca-board/contract";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { userEvent } from "@testing-library/user-event";
+import { afterEach, expect, it } from "vitest";
+import { createBoardApiClient } from "../api-client.ts";
+import { createBrowserCredentialStore } from "../auth.ts";
+import type { ConversationStreamAdapter } from "../conversation-stream.ts";
+import type { EventStreamAdapter } from "../event-stream.ts";
+import { BoardApp } from "./BoardApp.tsx";
+import {
+  QueueStream,
+  createFakeSeg3Fetch,
+  createMemoryStorage,
+  makeSeg3BoardSnapshot,
+  type FakeSeg3State,
+} from "./board-seg3-test-fixture.ts";
+
+function setupBoard(fakeState: FakeSeg3State) {
+  const credentialStore = createBrowserCredentialStore(createMemoryStorage());
+  credentialStore.write("tok-owner");
+  const boardStream = new QueueStream<Segment3BoardEvent>();
+  const convStream = new QueueStream<ConversationEvent>();
+  const apiBundle = createBoardApiClient({
+    baseUrl: "http://127.0.0.1:47130",
+    getToken: () => credentialStore.read(),
+    fetch: createFakeSeg3Fetch(fakeState, convStream),
+  });
+  const eventAdapter: EventStreamAdapter = {
+    subscribeEvents: (...args) => Promise.resolve(boardStream.toIterable(args[1].signal)),
+  };
+  const convAdapter: ConversationStreamAdapter = {
+    subscribeConversation: (...args) => Promise.resolve(convStream.toIterable(args[1].signal)),
+  };
+  render(
+    <BoardApp
+      apiBundle={apiBundle}
+      eventStreamAdapter={eventAdapter}
+      conversationStreamAdapter={convAdapter}
+      credentialStore={credentialStore}
+      initialLocale="zh-CN"
+      now={() => Date.parse("2026-12-07T10:10:00.000Z")}
+      locationHistory={{
+        location: { pathname: "/", search: "", hash: "" },
+        history: { replaceState: () => undefined },
+      }}
+    />,
+  );
+  boardStream.push(makeSeg3BoardSnapshot());
+  return { boardStream, convStream };
+}
+
+afterEach(() => {
+  cleanup();
+});
+
+it("keeps plain terminals collapsed by default and opens read-only terminal screen with incomplete banner", async () => {
+  const user = userEvent.setup();
+  const fakeState: FakeSeg3State = { sendAttempts: 0, interruptCalls: 0, markReadCalls: 0, uploadedImages: 0 };
+  setupBoard(fakeState);
+
+  await waitFor(() => {
+    expect(screen.getByTestId("project-list")).toBeTruthy();
+  });
+
+  const toggle = screen.getByTestId("plain-terminals-toggle-repo:1111111111111111");
+  expect(toggle.getAttribute("aria-expanded")).toBe("false");
+  expect(screen.queryByTestId("plain-terminal-row-m1:t9")).toBeNull();
+
+  await user.click(toggle);
+  expect(toggle.getAttribute("aria-expanded")).toBe("true");
+  await user.click(screen.getByRole("button", { name: "查看终端 dev-shell 的画面" }));
+
+  await waitFor(() => {
+    expect(screen.getByTestId("terminal-screen-content").textContent).toContain("101 dev htop");
+  });
+  expect(screen.getByTestId("terminal-incomplete-banner").textContent).toContain("终端正在运行");
+});
+
+it("renders collapsed thinking/tools, shows line diff, loads truncated output, paginates older, and switches sessions", async () => {
+  const user = userEvent.setup();
+  const fakeState: FakeSeg3State = { sendAttempts: 0, interruptCalls: 0, markReadCalls: 0, uploadedImages: 0 };
+  setupBoard(fakeState);
+
+  await waitFor(() => {
+    expect(screen.getByTestId("agent-open-m1:t1")).toBeTruthy();
+  });
+  await user.click(screen.getByTestId("agent-open-m1:t1"));
+  await waitFor(() => {
+    expect(screen.getByText("All done!")).toBeTruthy();
+  });
+  expect(fakeState.markReadCalls).toBe(1);
+  expect(screen.queryByText("Hidden chain of thought")).toBeNull();
+  expect(screen.queryByTestId("file-diff-view")).toBeNull();
+
+  await user.click(screen.getByTestId("thinking-toggle-b-think"));
+  expect(screen.getByText("Hidden chain of thought")).toBeTruthy();
+
+  await user.click(screen.getByTestId("tool-toggle-b-tool"));
+  expect(screen.getByTestId("file-diff-view").textContent).toContain("-const v = 1;");
+  expect(screen.getByTestId("file-diff-view").textContent).toContain("+const v = 2;");
+
+  await user.click(screen.getByTestId("load-full-output-button"));
+  await waitFor(() => {
+    expect(screen.getByTestId("loaded-full-output").textContent).toBe("FULL_TRUNCATED_TOOL_OUTPUT_TEXT");
+  });
+
+  await user.click(screen.getByTestId("load-older-button"));
+  await waitFor(() => {
+    expect(screen.getByText("Earlier message loaded on scroll up")).toBeTruthy();
+  });
+
+  await user.click(screen.getByTestId("sessions-toggle-button"));
+  await waitFor(() => {
+    expect(screen.getByTestId("session-item-sess-old")).toBeTruthy();
+  });
+  await user.click(screen.getByTestId("session-item-sess-old"));
+  await waitFor(() => {
+    expect(screen.getByText("Previous session answer")).toBeTruthy();
+  });
+  expect(screen.getByTestId("composer-textarea").hasAttribute("disabled")).toBe(true);
+
+  await user.click(screen.getByTestId("back-to-current-session-button"));
+  await waitFor(() => {
+    expect(screen.getByText("All done!")).toBeTruthy();
+  });
+});
+
+it("uploads image, retries 503 send, updates delivery state to read, and enforces two-step stop", async () => {
+  const user = userEvent.setup();
+  const fakeState: FakeSeg3State = { sendAttempts: 0, interruptCalls: 0, markReadCalls: 0, uploadedImages: 0 };
+  const { convStream } = setupBoard(fakeState);
+
+  await waitFor(() => {
+    expect(screen.getByTestId("agent-open-m1:t1")).toBeTruthy();
+  });
+  await user.click(screen.getByTestId("agent-open-m1:t1"));
+  await waitFor(() => {
+    expect(screen.getByText("All done!")).toBeTruthy();
+  });
+
+  const pngFile = new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47])], "shot.png", { type: "image/png" });
+  fireEvent.change(screen.getByTestId("composer-image-input"), { target: { files: [pngFile] } });
+  await waitFor(() => {
+    expect(fakeState.uploadedImages).toBe(1);
+    expect(screen.getByText("shot.png")).toBeTruthy();
+  });
+
+  await user.type(screen.getByTestId("composer-textarea"), "Ship it");
+  await user.click(screen.getByTestId("composer-send-button"));
+  await waitFor(() => {
+    expect(screen.getByTestId("composer-retry-button")).toBeTruthy();
+  });
+  expect(fakeState.uploadedImages).toBe(1);
+
+  await user.click(screen.getByTestId("composer-retry-button"));
+  await waitFor(() => {
+    expect(screen.getByTestId("delivery-badge-msg:001122334455").textContent).toBe("已送达");
+  });
+
+  convStream.push(ConversationEventSchema.parse({
+    kind: "conversation_delivery_updated", seq: 3, serverTime: "2026-12-07T10:11:05.000Z",
+    agentId: "m1:t1", messageId: "msg:001122334455", deliveryState: "read", matchedBlockId: "b-sent",
+  }));
+  await waitFor(() => {
+    expect(screen.getByTestId("delivery-badge-b-sent").textContent).toBe("它读到了");
+  });
+
+  await user.click(screen.getByTestId("stop-agent-button"));
+  expect(fakeState.interruptCalls).toBe(0);
+  await user.click(screen.getByTestId("stop-cancel-button"));
+  expect(fakeState.interruptCalls).toBe(0);
+
+  await user.click(screen.getByTestId("stop-agent-button"));
+  await user.click(screen.getByTestId("stop-confirm-button"));
+  await waitFor(() => {
+    expect(fakeState.interruptCalls).toBe(1);
+    expect(screen.getByTestId("stop-outcome").textContent).toContain("已发送叫停按键");
+  });
+});
+
+it("locks composer with guidance for waiting and unreported agents", async () => {
+  const user = userEvent.setup();
+  const fakeState: FakeSeg3State = { sendAttempts: 0, interruptCalls: 0, markReadCalls: 0, uploadedImages: 0 };
+  setupBoard(fakeState);
+
+  await waitFor(() => {
+    expect(screen.getByTestId("agent-open-m1:t2")).toBeTruthy();
+  });
+  await user.click(screen.getByTestId("agent-open-m1:t2"));
+  await waitFor(() => {
+    expect(screen.getByTestId("conversation-empty")).toBeTruthy();
+  });
+  expect(screen.getByTestId("composer-lock-banner").textContent).toContain("等你批准");
+  expect(screen.getByTestId("composer-lock-banner").textContent).toContain("Approve rm -rf tmp");
+  expect(screen.getByTestId("composer-textarea").hasAttribute("disabled")).toBe(true);
+
+  await user.click(screen.getByTestId("agent-open-m1:t3"));
+  await waitFor(() => {
+    expect(screen.getByTestId("composer-lock-banner").textContent).toContain("不报状态");
+  });
+  expect(screen.getByTestId("composer-textarea").hasAttribute("disabled")).toBe(true);
+});

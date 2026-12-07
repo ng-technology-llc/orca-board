@@ -1,6 +1,6 @@
 import {
-  BoardEventSchema,
-  type BoardEvent,
+  Segment3BoardEventSchema,
+  type Segment3BoardEvent,
   type SubscribeEventsInput,
 } from "@orca-board/contract";
 import {
@@ -14,7 +14,7 @@ export interface EventStreamAdapter {
   subscribeEvents(
     input: SubscribeEventsInput,
     options: { readonly signal: AbortSignal; readonly lastEventId?: string },
-  ): Promise<AsyncIterable<BoardEvent>>;
+  ): Promise<AsyncIterable<Segment3BoardEvent>>;
 }
 
 export interface BoardEventStreamOptions {
@@ -59,7 +59,7 @@ export function createOrpcEventStreamAdapter(
   };
 }
 
-function defaultWaitForReconnect(
+export function waitForReconnectDelay(
   delayMs: number,
   signal: AbortSignal,
 ): Promise<void> {
@@ -79,7 +79,7 @@ function defaultWaitForReconnect(
   });
 }
 
-function computeBackoffMs(
+export function computeReconnectBackoffMs(
   attempt: number,
   initialMs: number,
   maxMs: number,
@@ -123,7 +123,7 @@ async function consumeStreamOnce(
       if (isSignalAborted(outerSignal)) {
         return { connected: true, resyncRequested: false };
       }
-      const parsed = BoardEventSchema.parse(rawEvent);
+      const parsed = Segment3BoardEventSchema.parse(rawEvent);
       const status = store.applyEvent(parsed, now());
       if (status === "resync_required") {
         store.resetCursorForResync();
@@ -183,6 +183,18 @@ async function runSingleAttempt(
   }
 }
 
+export function createAbortableStreamHandle(
+  controller: AbortController,
+  done: Promise<void>,
+): { readonly stop: () => void; readonly done: Promise<void> } {
+  return {
+    stop(): void {
+      controller.abort();
+    },
+    done,
+  };
+}
+
 export function startBoardEventStream(options: BoardEventStreamOptions): {
   readonly stop: () => void;
   readonly done: Promise<void>;
@@ -190,7 +202,7 @@ export function startBoardEventStream(options: BoardEventStreamOptions): {
   const controller = new AbortController();
   const initialMs = options.initialBackoffMs ?? DEFAULT_INITIAL_BACKOFF_MS;
   const maxMs = options.maxBackoffMs ?? DEFAULT_MAX_BACKOFF_MS;
-  const waitFn = options.waitForReconnect ?? defaultWaitForReconnect;
+  const waitFn = options.waitForReconnect ?? waitForReconnectDelay;
   const now = options.now ?? Date.now;
 
   const done = (async (): Promise<void> => {
@@ -211,7 +223,7 @@ export function startBoardEventStream(options: BoardEventStreamOptions): {
         attempt = consecutiveResyncs;
         if (consecutiveResyncs > 1) {
           await waitFn(
-            computeBackoffMs(consecutiveResyncs - 2, initialMs, maxMs),
+            computeReconnectBackoffMs(consecutiveResyncs - 2, initialMs, maxMs),
             controller.signal,
           );
         }
@@ -219,15 +231,12 @@ export function startBoardEventStream(options: BoardEventStreamOptions): {
       }
       consecutiveResyncs = 0;
       attempt = outcome.resetBackoff ? 1 : attempt + 1;
-      const delayMs = computeBackoffMs(Math.max(0, attempt - 1), initialMs, maxMs);
-      await waitFn(delayMs, controller.signal);
+      await waitFn(
+        computeReconnectBackoffMs(Math.max(0, attempt - 1), initialMs, maxMs),
+        controller.signal,
+      );
     }
   })();
 
-  return {
-    stop(): void {
-      controller.abort();
-    },
-    done,
-  };
+  return createAbortableStreamHandle(controller, done);
 }

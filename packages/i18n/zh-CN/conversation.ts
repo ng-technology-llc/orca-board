@@ -1,0 +1,112 @@
+/**
+ * 中文对话、发话、叫停与终端画面文案（按功能模块拆分的 conversation 词典）。
+ * 键名统一以 `conversation.` 开头，使用 `lower_snake_case`。
+ */
+export const zhCnConversation = {
+  "conversation.loading": "正在读取对话...",
+  "conversation.empty_title": "还没有对话内容",
+  "conversation.empty_body":
+    "这个 AI 刚启动还没说过话，开始对话后会实时显示在这里。",
+  "conversation.agent_exited_notice": "这个 AI 已退出。",
+  "conversation.load_older": "加载更早的对话",
+  "conversation.loading_older": "正在加载更早内容...",
+  "conversation.jump_to_latest": "有新消息",
+  "conversation.view_terminal_screen": "看终端画面",
+  "conversation.back_to_chat": "返回对话",
+  "conversation.previous_sessions": "历史会话",
+  "conversation.sessions_title": "这个 AI 的会话列表",
+  "conversation.sessions_loading": "正在读取会话列表...",
+  "conversation.sessions_empty": "暂无已记录的会话",
+  "conversation.session_item_label": "第 {order} 次会话",
+  "conversation.session_current_badge": "当前",
+  "conversation.viewing_previous_banner": "正在查看之前的会话（只读）。",
+  "conversation.back_to_current_session": "回到当前会话",
+  "conversation.fallback_unreadable":
+    "这段对话格式当前看不懂，已退回只读终端画面。",
+  "conversation.fallback_unsupported":
+    "这类 AI 暂不支持解析对话文件，已退回只读终端画面。",
+  "conversation.fallback_unavailable":
+    "对话文件当前不可用，已退回只读终端画面。",
+  "conversation.role_owner": "你",
+  "conversation.role_assistant": "AI",
+  "conversation.raw_text": "{text}",
+  "conversation.owner_image_count": { other: "附 {count} 张图片" },
+  "conversation.delivery_delivered": "已送达",
+  "conversation.delivery_read": "它读到了",
+  "conversation.delivery_queued": "排队中",
+  "conversation.thinking_toggle": "思考",
+  "conversation.tool_status_running": "运行中",
+  "conversation.tool_status_succeeded": "完成",
+  "conversation.tool_status_failed": "失败",
+  "conversation.tool_input_label": "参数",
+  "conversation.tool_output_label": "输出",
+  "conversation.tool_output_bytes": "{size}",
+  "conversation.truncated_badge": "已截断",
+  "conversation.load_full_content": "加载完整内容",
+  "conversation.load_more_content": "继续加载",
+  "conversation.loading_full_content": "加载中...",
+  "conversation.diff_summary": "+{added} / -{removed}",
+  "conversation.diff_path": "{path}",
+  "conversation.diff_line_number": "{line}",
+  "conversation.divider_compacted": "以上内容已压缩",
+  "conversation.divider_session_switched": "已切换到新会话",
+  "conversation.view_previous_session": "查看上一会话",
+  "conversation.unreadable_notice": { other: "有 {count} 段看不懂，去终端看" },
+  "conversation.composer_placeholder": "给 {name} 发话...",
+  "conversation.composer_aria": "输入要发给 {name} 的话",
+  "conversation.composer_working_hint": "AI 正在干活，发出的话会直接送进终端。",
+  "conversation.composer_send": "发送",
+  "conversation.composer_sending": "发送中...",
+  "conversation.composer_retry_send": "重试发送",
+  "conversation.composer_add_image": "加图片",
+  "conversation.composer_add_image_aria": "选择要附带的图片",
+  "conversation.composer_remove_image_aria": "移除图片 {name}",
+  "conversation.composer_image_uploading": "上传中...",
+  "conversation.composer_image_failed": "上传失败",
+  "conversation.composer_image_alt": "待发送图片：{name}",
+  "conversation.lock_waiting_approval":
+    "AI 正在等你批准，发话框已锁住以免误按。请前往问题处理或回到终端操作。",
+  "conversation.lock_waiting_answer":
+    "AI 正在等你回答问题，发话框已锁住。请前往问题处理或回到终端回答。",
+  "conversation.lock_waiting_login":
+    "AI 正在等你登录，发话框已锁住，请回到终端完成登录。",
+  "conversation.lock_unreported":
+    "这个 AI 当前不报状态，看不出它是不是在等你，发话框已锁住。请去终端发话，或重开这个 AI 恢复报状态。",
+  "conversation.lock_error": "这个 AI 已出错或退出，不能再发话。",
+  "conversation.lock_unreachable": "这个 AI 所在的电脑当前连不上，暂时不能发话。",
+  "conversation.lock_previous_session":
+    "正在查看之前的会话，切回当前会话后才能发话。",
+  "conversation.stop_button": "叫停",
+  "conversation.stop_confirm_title": "确认叫停 {name}？",
+  "conversation.stop_confirm_body": "这会向终端发送停止按键，不会杀掉进程。",
+  "conversation.stop_confirm_action": "确认叫停",
+  "conversation.stop_cancel_action": "取消",
+  "conversation.stop_stopping": "叫停中...",
+  "conversation.stop_outcome_interrupted": "已发送叫停按键。",
+  "conversation.stop_outcome_already_idle": "这个 AI 已经停下来了。",
+  "conversation.stop_outcome_timed_out": "已发送叫停按键，等待响应超时。",
+  "conversation.terminal_readonly_badge": "只读画面",
+  "conversation.terminal_dimensions": "{cols} × {rows}",
+  "conversation.terminal_refresh": "刷新画面",
+  "conversation.terminal_loading": "正在读取终端画面...",
+  "conversation.terminal_empty": "（画面为空）",
+  "conversation.terminal_exited": "这个终端已退出。",
+  "conversation.terminal_incomplete_working":
+    "当前仅显示可见画面（终端正在运行）。",
+  "conversation.terminal_incomplete_blocked":
+    "当前仅显示可见画面（终端正在等你）。",
+  "conversation.terminal_incomplete_error":
+    "当前仅显示可见画面（终端出错）。",
+  "conversation.terminal_incomplete_truncated":
+    "画面内容过长，仅显示最近部分。",
+  "conversation.error_terminal_not_ready":
+    "终端刚启动还没稳住，请稍后重试发送。",
+  "conversation.error_status_not_sendable":
+    "AI 状态已变化，当前不允许发话或传图。",
+  "conversation.error_agent_not_running": "这个 AI 已经退出，无法叫停。",
+  "conversation.error_image_too_large": "单张图片不能超过 8 MB。",
+  "conversation.error_image_type": "仅支持 PNG、JPEG、WebP 或 GIF 图片。",
+  "conversation.error_image_expired": "附带的图片已过期，请移除后重新选择。",
+  "conversation.error_machine_unreachable": "目标电脑当前连不上，请稍后重试。",
+  "conversation.error_not_found": "找不到对应内容，可能已更新或已退出。",
+} as const;

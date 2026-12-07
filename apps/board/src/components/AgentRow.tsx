@@ -12,7 +12,9 @@ export interface AgentRowProps {
   readonly agent: AgentSummary;
   readonly referenceNowMs: number;
   readonly isMarkingRead: boolean;
+  readonly isSelected: boolean;
   readonly onMarkRead: (agent: AgentSummary) => void;
+  readonly onSelectAgent: (agent: AgentSummary) => void;
 }
 
 function getRowActivityText(
@@ -35,8 +37,6 @@ function getStatusClassName(agent: AgentSummary): string {
 function AgentActivityCell(props: {
   readonly locale: Locale;
   readonly agent: AgentSummary;
-  readonly isMarkingRead: boolean;
-  readonly canMarkRead: boolean;
 }): ReactElement {
   const activityText = getRowActivityText(props.locale, props.agent);
   return (
@@ -53,13 +53,6 @@ function AgentActivityCell(props: {
           </span>
         ) : null}
       </span>
-      {props.canMarkRead ? (
-        <span className="agent-read-hint">
-          {props.isMarkingRead
-            ? t(props.locale, "board.marking_read")
-            : t(props.locale, "board.mark_read_hint")}
-        </span>
-      ) : null}
     </span>
   );
 }
@@ -68,10 +61,8 @@ function AgentRowCells(props: {
   readonly locale: Locale;
   readonly agent: AgentSummary;
   readonly referenceNowMs: number;
-  readonly isMarkingRead: boolean;
-  readonly canMarkRead: boolean;
 }): ReactElement {
-  const { locale, agent, referenceNowMs, isMarkingRead, canMarkRead } = props;
+  const { locale, agent, referenceNowMs } = props;
   const machineReachable = isAgentMachineReachable(agent);
 
   return (
@@ -102,52 +93,63 @@ function AgentRowCells(props: {
       <span className="agent-cell agent-cell--duration">
         {formatStatusDuration(locale, agent.statusSince, referenceNowMs)}
       </span>
-      <AgentActivityCell
-        locale={locale}
-        agent={agent}
-        isMarkingRead={isMarkingRead}
-        canMarkRead={canMarkRead}
-      />
+      <AgentActivityCell locale={locale} agent={agent} />
     </>
   );
 }
 
 function AgentRowView(props: AgentRowProps): ReactElement {
-  const { locale, agent, referenceNowMs, isMarkingRead, onMarkRead } = props;
+  const {
+    locale,
+    agent,
+    referenceNowMs,
+    isMarkingRead,
+    isSelected,
+    onMarkRead,
+    onSelectAgent,
+  } = props;
   const canMarkRead = agent.status === "new_reply";
-  const cells = (
-    <AgentRowCells
-      locale={locale}
-      agent={agent}
-      referenceNowMs={referenceNowMs}
-      isMarkingRead={isMarkingRead}
-      canMarkRead={canMarkRead}
-    />
-  );
 
   return (
     <li
-      className="agent-row-item"
+      className={`agent-row-item${isSelected ? " agent-row-item--selected" : ""}`}
       data-testid={`agent-row-${agent.id}`}
       data-agent-status={agent.status}
     >
-      {canMarkRead ? (
+      <div className="agent-row-container">
         <button
           type="button"
           className="agent-row agent-row--actionable"
-          disabled={isMarkingRead}
-          aria-label={t(locale, "board.mark_read_aria", { name: agent.name })}
+          data-testid={`agent-open-${agent.id}`}
+          aria-label={t(locale, "board.open_conversation_aria", {
+            name: agent.name,
+          })}
           onClick={() => {
-            onMarkRead(agent);
+            onSelectAgent(agent);
           }}
         >
-          {cells}
+          <AgentRowCells
+            locale={locale}
+            agent={agent}
+            referenceNowMs={referenceNowMs}
+          />
         </button>
-      ) : (
-        <div className="agent-row" data-slot="agent-row-entry">
-          {cells}
-        </div>
-      )}
+        {canMarkRead ? (
+          <button
+            type="button"
+            className="agent-read-hint"
+            disabled={isMarkingRead}
+            aria-label={t(locale, "board.mark_read_aria", { name: agent.name })}
+            onClick={() => {
+              onMarkRead(agent);
+            }}
+          >
+            {isMarkingRead
+              ? t(locale, "board.marking_read")
+              : t(locale, "board.mark_read_hint")}
+          </button>
+        ) : null}
+      </div>
     </li>
   );
 }

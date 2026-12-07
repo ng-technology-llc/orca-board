@@ -15,6 +15,10 @@ import {
 } from "./auth.ts";
 import { createBoardStore, type BoardStore } from "./board-store.ts";
 import {
+  createOrpcConversationStreamAdapter,
+  type ConversationStreamAdapter,
+} from "./conversation-stream.ts";
+import {
   createOrpcEventStreamAdapter,
   type EventStreamAdapter,
 } from "./event-stream.ts";
@@ -23,6 +27,7 @@ export interface BoardSessionOptions {
   readonly baseUrl?: string;
   readonly apiBundle?: BoardApiClientBundle;
   readonly eventStreamAdapter?: EventStreamAdapter;
+  readonly conversationStreamAdapter?: ConversationStreamAdapter;
   readonly credentialStore?: CredentialStore;
   readonly boardStore?: BoardStore;
   readonly queryClient?: QueryClient;
@@ -45,6 +50,7 @@ export interface BoardSessionSetup {
   readonly queryClient: QueryClient;
   readonly apiBundle: BoardApiClientBundle;
   readonly eventStreamAdapter: EventStreamAdapter;
+  readonly conversationStreamAdapter: ConversationStreamAdapter;
   readonly tokenHolder: TokenHolder;
   readonly locationTarget: LocationHistoryLike | undefined;
   readonly initialAttempt: PendingCodeAttempt | null;
@@ -101,6 +107,9 @@ export function initBoardSession(
   const eventStreamAdapter =
     options.eventStreamAdapter ??
     createOrpcEventStreamAdapter(apiBundle.client);
+  const conversationStreamAdapter =
+    options.conversationStreamAdapter ??
+    createOrpcConversationStreamAdapter(apiBundle.client);
 
   return {
     credentialStore,
@@ -108,6 +117,7 @@ export function initBoardSession(
     queryClient,
     apiBundle,
     eventStreamAdapter,
+    conversationStreamAdapter,
     tokenHolder,
     locationTarget,
     initialAttempt:

@@ -1,9 +1,26 @@
-import type { AgentId, AgentSummary } from "@orca-board/contract";
+import type {
+  AgentId,
+  AgentSummary,
+  PlainTerminalSummary,
+  ProjectGroup,
+  TerminalId,
+} from "@orca-board/contract";
 import { t, type Locale, type LocalizedText } from "@orca-board/i18n";
 import type { ReactElement } from "react";
-import { getErrorMessageKey, type BoardApiErrorCode } from "../api-client.ts";
+import type {
+  BoardApiClientBundle,
+  BoardApiErrorCode,
+} from "../api-client.ts";
 import type { BoardStoreSnapshot } from "../board-store.ts";
+import type { ConversationStreamAdapter } from "../conversation-stream.ts";
+import { formatBoardApiError } from "../labels.ts";
+import { ConversationView } from "./ConversationView.tsx";
 import { ProjectSection } from "./ProjectSection.tsx";
+import { PlainTerminalDetailView } from "./TerminalScreenView.tsx";
+
+export type BoardSelection =
+  | { readonly kind: "agent"; readonly agentId: AgentId }
+  | { readonly kind: "terminal"; readonly terminalId: TerminalId };
 
 export interface BoardAlertsProps {
   readonly locale: Locale;
@@ -20,16 +37,14 @@ export function BoardAlerts(props: BoardAlertsProps): ReactElement | null {
       </div>
     );
   }
-  if (props.activeError === null) {
-    return null;
-  }
+  if (props.activeError === null) return null;
   return (
     <div
       className="alert-banner alert-banner--error"
       role="alert"
       data-testid="error-banner"
     >
-      <span>{t(props.locale, getErrorMessageKey(props.activeError))}</span>
+      <span>{formatBoardApiError(props.locale, props.activeError)}</span>
       <button
         type="button"
         className="alert-dismiss-button"
@@ -60,15 +75,110 @@ function StateCard(props: {
   );
 }
 
+function findAgentInProjects(
+  projects: readonly ProjectGroup[],
+  agentId: AgentId,
+): AgentSummary | null {
+  for (const group of projects) {
+    for (const agent of group.agents) {
+      if (agent.id === agentId) return agent;
+    }
+  }
+  return null;
+}
+
+function findTerminalInProjects(
+  projects: readonly ProjectGroup[],
+  terminalId: TerminalId,
+): PlainTerminalSummary | null {
+  for (const group of projects) {
+    for (const terminal of group.terminals ?? []) {
+      if (terminal.id === terminalId) return terminal;
+    }
+  }
+  return null;
+}
+
 export interface BoardMainViewProps {
   readonly locale: Locale;
+  readonly apiBundle: BoardApiClientBundle;
+  readonly conversationStreamAdapter: ConversationStreamAdapter;
   readonly isExchanging: boolean;
   readonly isAuthenticated: boolean;
   readonly versionMismatch: boolean;
   readonly snapshot: BoardStoreSnapshot;
   readonly referenceNowMs: number;
   readonly markingAgentIds: ReadonlySet<AgentId>;
+  readonly selection: BoardSelection | null;
   readonly onMarkRead: (agent: AgentSummary) => void;
+  readonly onSelectAgent: (agent: AgentSummary) => void;
+  readonly onSelectTerminal: (terminal: PlainTerminalSummary) => void;
+  readonly onClearSelection: () => void;
+  readonly onUnauthorized: () => void;
+  readonly onVersionMismatch: () => void;
+}
+
+function BoardProjectList(props: BoardMainViewProps): ReactElement {
+  const selectedAgentId =
+    props.selection?.kind === "agent" ? props.selection.agentId : null;
+  const selectedTerminalId =
+    props.selection?.kind === "terminal" ? props.selection.terminalId : null;
+
+  return (
+    <div className="project-grid" data-testid="project-list">
+      {props.snapshot.projects.map((group) => (
+        <ProjectSection
+          key={group.id}
+          locale={props.locale}
+          group={group}
+          referenceNowMs={props.referenceNowMs}
+          markingAgentIds={props.markingAgentIds}
+          selectedAgentId={selectedAgentId}
+          selectedTerminalId={selectedTerminalId}
+          onMarkRead={props.onMarkRead}
+          onSelectAgent={props.onSelectAgent}
+          onSelectTerminal={props.onSelectTerminal}
+        />
+      ))}
+    </div>
+  );
+}
+
+function BoardDetailStage(props: {
+  readonly main: BoardMainViewProps;
+  readonly selection: BoardSelection;
+}): ReactElement {
+  const { main, selection } = props;
+  if (selection.kind === "agent") {
+    return (
+      <ConversationView
+        key={selection.agentId}
+        locale={main.locale}
+        apiBundle={main.apiBundle}
+        conversationStreamAdapter={main.conversationStreamAdapter}
+        agentId={selection.agentId}
+        agent={findAgentInProjects(main.snapshot.projects, selection.agentId)}
+        onBack={main.onClearSelection}
+        onUnauthorized={main.onUnauthorized}
+        onVersionMismatch={main.onVersionMismatch}
+      />
+    );
+  }
+  return (
+    <PlainTerminalDetailView
+      key={selection.terminalId}
+      locale={main.locale}
+      apiBundle={main.apiBundle}
+      terminalId={selection.terminalId}
+      terminal={findTerminalInProjects(
+        main.snapshot.projects,
+        selection.terminalId,
+      )}
+      onBack={main.onClearSelection}
+      onUnauthorized={main.onUnauthorized}
+      onVersionMismatch={main.onVersionMismatch}
+    />
+  );
 }
 
 export function BoardMainView(props: BoardMainViewProps): ReactElement {
@@ -99,7 +209,7 @@ export function BoardMainView(props: BoardMainViewProps): ReactElement {
       />
     );
   }
-  if (props.snapshot.projects.length === 0) {
+  if (props.snapshot.projects.length === 0 && props.selection === null) {
     return (
       <StateCard
         testId="board-empty"
@@ -108,18 +218,17 @@ export function BoardMainView(props: BoardMainViewProps): ReactElement {
       />
     );
   }
+  if (props.selection === null) {
+    return <BoardProjectList {...props} />;
+  }
   return (
-    <div className="project-grid" data-testid="project-list">
-      {props.snapshot.projects.map((group) => (
-        <ProjectSection
-          key={group.id}
-          locale={props.locale}
-          group={group}
-          referenceNowMs={props.referenceNowMs}
-          markingAgentIds={props.markingAgentIds}
-          onMarkRead={props.onMarkRead}
-        />
-      ))}
+    <div className="board-workspace" data-testid="board-workspace">
+      <aside className="board-sidebar">
+        <BoardProjectList {...props} />
+      </aside>
+      <div className="board-detail-stage">
+        <BoardDetailStage main={props} selection={props.selection} />
+      </div>
     </div>
   );
 }
