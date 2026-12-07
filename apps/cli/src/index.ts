@@ -13,6 +13,7 @@ export {
   createOrcaOpenApiLink,
   normalizeTransportError,
   resolveSegment2Router,
+  resolveSegment5Router,
   type CliFetchFn,
   type OrcaClientOptions,
   type RpcCallResult,
@@ -138,6 +139,14 @@ export {
   runOrcaCli,
   type CliRuntimeDeps,
 } from "./runner.ts";
+export {
+  checkRunTerminalGuard,
+  executeRunCommand,
+  formatRunHelp,
+  parseRunCommandArgs,
+  type ExecuteRunCommandOptions,
+  type RunCommandArgsResult,
+} from "./run-command.ts";
 export {
   checkServeTerminalGuard,
   createDefaultServerLauncher,

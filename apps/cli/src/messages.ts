@@ -35,6 +35,11 @@ export const CLI_DETAIL_I18N_KEYS = {
   OPTION_TIMEOUT_MS: "cli.help.option_timeout_ms",
   OPTION_DEVICE_NAME: "cli.help.option_device_name",
   OPTION_DEVICE_ID: "cli.help.option_device_id",
+  OPTION_RUN_ON: "cli.help.option_run_on",
+  OPTION_RUN_CWD: "cli.help.option_run_cwd",
+  OPTION_RUN_NAME: "cli.help.option_run_name",
+  OPTION_RUN_HOOK_URL: "cli.help.option_run_hook_url",
+  OPTION_RUN_WORKER: "cli.help.option_run_worker",
   OPTION_INPUT_JSON: "cli.help.option_input_json",
   OPTION_HELP: "cli.help.option_help",
   OPTION_COMMAND_HELP: "cli.help.option_command_help",
@@ -48,7 +53,11 @@ export const CLI_DETAIL_I18N_KEYS = {
   COMMAND_DEVICE_REVOKE_SUMMARY: "cli.help.command.device.revoke",
   COMMAND_TAILSCALE_SUMMARY: "cli.help.command.tailscale",
   COMMAND_TAILSCALE_CHECK_SUMMARY: "cli.help.command.tailscale.check",
+  COMMAND_RUN_SUMMARY: "cli.help.command.run",
   COMMAND_AGENTS_LIST_SUMMARY: "cli.help.command.agents.list",
+  COMMAND_QUESTIONS_REGISTER_SUMMARY: "cli.help.command.questions.register",
+  COMMAND_QUESTIONS_WAIT_SUMMARY: "cli.help.command.questions.wait",
+  COMMAND_QUESTIONS_CANCEL_SUMMARY: "cli.help.command.questions.cancel",
   BACKEND_NOT_RUNNING: "cli.error.backend_not_running",
   CREDENTIAL_MISSING: "cli.error.credential_missing",
   CREDENTIAL_INVALID: "cli.error.credential_invalid",
@@ -71,6 +80,7 @@ export const CLI_DETAIL_I18N_KEYS = {
   PAIR_REQUIRES_TTY: "cli.error.pair_requires_tty",
   DEVICE_DISALLOWED_IN_TERMINAL: "cli.error.device_disallowed_in_terminal",
   TAILSCALE_DISALLOWED_IN_TERMINAL: "cli.error.tailscale_disallowed_in_terminal",
+  RUN_DISALLOWED_IN_TERMINAL: "cli.error.run_disallowed_in_terminal",
   TAILSCALE_NOT_READY: "cli.error.tailscale_not_ready",
   SERVER_ENTRY_NOT_FOUND: "cli.error.server_entry_not_found",
   UNKNOWN_COMMAND: "cli.error.unknown_command",
@@ -135,6 +145,9 @@ export const PROCEDURE_SUMMARY_I18N_KEYS: Readonly<
   Record<string, CliDetailKey>
 > = {
   "agents.list": CLI_DETAIL_I18N_KEYS.COMMAND_AGENTS_LIST_SUMMARY,
+  "questions.register": CLI_DETAIL_I18N_KEYS.COMMAND_QUESTIONS_REGISTER_SUMMARY,
+  "questions.wait": CLI_DETAIL_I18N_KEYS.COMMAND_QUESTIONS_WAIT_SUMMARY,
+  "questions.cancel": CLI_DETAIL_I18N_KEYS.COMMAND_QUESTIONS_CANCEL_SUMMARY,
 };
 
 const PLACEHOLDER_PATTERN = /\{([A-Za-z][A-Za-z0-9_]*)\}/gu;

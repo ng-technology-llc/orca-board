@@ -173,13 +173,7 @@ export function generateCliCommands(
   const aliasMap = options?.aliases ?? {};
   const commands: GeneratedCommandSpec[] = [];
   const seenPaths = new Set<string>([
-    "open",
-    "serve",
-    "service",
-    "pair",
-    "device",
-    "tailscale",
-    "help",
+    "open", "serve", "service", "pair", "device", "tailscale", "run", "help",
   ]);
 
   for (const entry of listContractProcedures(router)) {
@@ -263,6 +257,7 @@ export function formatRootHelp(
     `  pair       ${translator(CLI_DETAIL_I18N_KEYS.COMMAND_PAIR_SUMMARY)}`,
     `  device     ${translator(CLI_DETAIL_I18N_KEYS.COMMAND_DEVICE_SUMMARY)}`,
     `  tailscale  ${translator(CLI_DETAIL_I18N_KEYS.COMMAND_TAILSCALE_SUMMARY)}`,
+    `  run        ${translator(CLI_DETAIL_I18N_KEYS.COMMAND_RUN_SUMMARY)}`,
     "",
     `${translator(CLI_DETAIL_I18N_KEYS.GLOBAL_OPTIONS_HEADING)}:`,
     `  --url <url>          ${translator(CLI_DETAIL_I18N_KEYS.OPTION_URL)}`,

@@ -1,4 +1,4 @@
-import { CONTRACT_VERSION, computeContractVersion, contract, type AnyContractRouter, type BearerToken } from "@orca-board/contract";
+import { CONTRACT_VERSION, computeContractVersion, contract, segment5Contract, type AnyContractRouter, type BearerToken } from "@orca-board/contract";
 import { parseGeneratedCommandArgs } from "./arg-input.ts";
 import { routeCliArgv, type GlobalCliFlags } from "./arg-router.ts";
 import {
@@ -10,7 +10,7 @@ import {
   handleTailscaleCommand,
   type BuiltinHandlerContext,
 } from "./builtin-handlers.ts";
-import { callContractProcedure, type CliFetchFn } from "./client.ts";
+import { callContractProcedure, resolveSegment5Router, type CliFetchFn } from "./client.ts";
 import { resolveCliConfig, type ResolvedCliConfig } from "./config.ts";
 import { resolveCliCredential } from "./credentials.ts";
 import { CLI_EXIT_CODES, type CliExitCode } from "./exit-codes.ts";
@@ -19,6 +19,7 @@ import { DEFAULT_CLI_ALIASES, formatCommandHelp, formatRootHelp, generateCliComm
 import { buildCliFailure, createI18nCliTranslator, resolveCliLocale, type CliFailure, type CliTranslator } from "./messages.ts";
 import { createDefaultBrowserOpener, type BrowserOpener } from "./open-command.ts";
 import { createDefaultPairingScreenSession, type PairingScreenSession } from "./qr.ts";
+import { checkRunTerminalGuard, executeRunCommand, formatRunHelp, parseRunCommandArgs } from "./run-command.ts";
 import { createDefaultServerLauncher, type ServerLauncher } from "./serve-command.ts";
 import { createDefaultServicePlatformAdapter, type ServicePlatformAdapter } from "./service-platform.ts";
 import { createDefaultTailscaleRunner, type TailscaleCommandRunner } from "./tailscale.ts";
@@ -42,6 +43,7 @@ export interface CliRuntimeDeps {
   readonly runTailscaleCommand: TailscaleCommandRunner;
   readonly pairingScreen: PairingScreenSession;
   readonly translator: CliTranslator;
+  readonly cwd?: string;
 }
 
 export function createDefaultCliDeps(overrides?: Partial<CliRuntimeDeps>): CliRuntimeDeps {
@@ -73,6 +75,7 @@ export function createDefaultCliDeps(overrides?: Partial<CliRuntimeDeps>): CliRu
     pairingScreen:
       overrides?.pairingScreen ?? createDefaultPairingScreenSession(),
     translator: overrides?.translator ?? createI18nCliTranslator(resolveCliLocale(env)),
+    ...(overrides?.cwd !== undefined ? { cwd: overrides.cwd } : {}),
   };
 }
 
@@ -171,8 +174,40 @@ function buildBuiltinContext(deps: CliRuntimeDeps): BuiltinHandlerContext {
   };
 }
 
+async function handleRunBuiltin(
+  args: readonly string[],
+  globals: GlobalCliFlags,
+  contractVersion: string,
+  deps: CliRuntimeDeps,
+  ctx: BuiltinHandlerContext,
+): Promise<CliExitCode> {
+  const parsed = parseRunCommandArgs(args, ctx.translator);
+  if (!parsed.ok) return ctx.emitFailure(parsed.failure);
+  if (parsed.help || globals.help) {
+    ctx.writeStdout(formatRunHelp(contractVersion, ctx.translator));
+    return CLI_EXIT_CODES.OK;
+  }
+  const blocked = checkRunTerminalGuard(ctx.env, ctx.translator);
+  if (blocked !== null) return ctx.emitFailure(blocked);
+  return ctx.runAuthenticated(globals, parsed, contractVersion, async (opts) => {
+    const out = await executeRunCommand({
+      ...opts,
+      env: ctx.env,
+      defaultCwd: deps.cwd ?? process.cwd(),
+      provider: parsed.provider,
+      providerArgs: parsed.providerArgs,
+      isWorkerRole: parsed.isWorkerRole,
+      ...(parsed.machine !== undefined ? { machine: parsed.machine } : {}),
+      ...(parsed.cwd !== undefined ? { cwd: parsed.cwd } : {}),
+      ...(parsed.name !== undefined ? { name: parsed.name } : {}),
+      ...(parsed.hookBackendUrl !== undefined ? { hookBackendUrl: parsed.hookBackendUrl } : {}),
+    });
+    return out.ok ? { ok: true, data: out.output } : out;
+  });
+}
+
 function dispatchBuiltinCommand(
-  name: "open" | "serve" | "service" | "pair" | "device" | "tailscale",
+  name: "open" | "serve" | "service" | "pair" | "device" | "tailscale" | "run",
   args: readonly string[],
   globals: GlobalCliFlags,
   contractVersion: string,
@@ -180,18 +215,13 @@ function dispatchBuiltinCommand(
 ): Promise<CliExitCode> {
   const ctx = buildBuiltinContext(deps);
   switch (name) {
-    case "open":
-      return handleOpenCommand(args, globals, contractVersion, ctx);
-    case "serve":
-      return handleServeCommand(args, globals, contractVersion, ctx);
-    case "service":
-      return handleServiceCommand(args, globals, contractVersion, ctx);
-    case "pair":
-      return handlePairCommand(args, globals, contractVersion, ctx);
-    case "device":
-      return handleDeviceCommand(args, globals, contractVersion, ctx);
-    case "tailscale":
-      return handleTailscaleCommand(args, globals, contractVersion, ctx);
+    case "open": return handleOpenCommand(args, globals, contractVersion, ctx);
+    case "serve": return handleServeCommand(args, globals, contractVersion, ctx);
+    case "service": return handleServiceCommand(args, globals, contractVersion, ctx);
+    case "pair": return handlePairCommand(args, globals, contractVersion, ctx);
+    case "device": return handleDeviceCommand(args, globals, contractVersion, ctx);
+    case "tailscale": return handleTailscaleCommand(args, globals, contractVersion, ctx);
+    case "run": return handleRunBuiltin(args, globals, contractVersion, deps, ctx);
   }
 }
 
@@ -208,14 +238,22 @@ async function handleGeneratedCommand(
     deps.writeStdout(formatCommandHelp(command, contractVersion, deps.translator));
     return CLI_EXIT_CODES.OK;
   }
-  return runAuthenticatedAction(deps, globals, parsed, contractVersion, (opts) =>
-    callContractProcedure(opts, command.pathSegments, parsed.input),
-  );
+  return runAuthenticatedAction(deps, globals, parsed, contractVersion, (opts) => {
+    const targetRouter =
+      command.pathSegments[0] === "questions"
+        ? resolveSegment5Router(opts.router, "questions")
+        : opts.router;
+    return callContractProcedure({ ...opts, router: targetRouter }, command.pathSegments, parsed.input);
+  });
 }
 
 async function dispatchCli(argv: readonly string[], deps: CliRuntimeDeps): Promise<CliExitCode> {
   const ver = deps.router === contract ? CONTRACT_VERSION : computeContractVersion(deps.router);
-  const commands = generateCliCommands(deps.router, { aliases: deps.aliases });
+  const effectiveRouter: AnyContractRouter =
+    deps.router === contract ? { ...contract, questions: segment5Contract.questions } : deps.router;
+  const effectiveAliases: Readonly<Record<string, readonly (readonly string[])[]>> =
+    deps.router === contract ? { "questions.register": [["ask"]], ...deps.aliases } : deps.aliases;
+  const commands = generateCliCommands(effectiveRouter, { aliases: effectiveAliases });
   const routed = routeCliArgv(argv, commands, deps.translator);
   if (!routed.ok) return emitFailure(deps, routed.failure);
   switch (routed.match.kind) {
