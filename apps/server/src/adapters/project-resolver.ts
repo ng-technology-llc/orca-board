@@ -28,7 +28,8 @@ export interface ProjectResolverPort {
 
 type GitCommandOutcome =
   | { readonly ok: true; readonly stdout: string }
-  | { readonly ok: false; readonly reason: string };
+  | { readonly ok: false; readonly kind: "git_exit"; readonly reason: string }
+  | { readonly ok: false; readonly kind: "transient"; readonly reason: string };
 
 export interface ProjectResolverOptions {
   readonly herdrClient: HerdrClientPort;
@@ -52,9 +53,7 @@ interface UncachedOutcome {
 
 function normalizeDisplayName(dirPath: string): string {
   const trimmed = dirPath.replace(/[\\/]+$/u, "");
-  if (trimmed.length === 0) {
-    return "root";
-  }
+  if (trimmed.length === 0) return "root";
   const base = posix.basename(trimmed.replaceAll("\\", "/"));
   return base.length > 0 ? base.slice(0, 200) : basename(trimmed).slice(0, 200);
 }
@@ -79,12 +78,7 @@ export function buildProjectSummaryFromGit(params: {
     if (params.originUrl !== null) {
       const remoteId = deriveRemoteProjectId(params.originUrl);
       if (remoteId !== null) {
-        return {
-          kind: "remote_repo",
-          id: remoteId,
-          machineCode: null,
-          name: repoName,
-        };
+        return { kind: "remote_repo", id: remoteId, machineCode: null, name: repoName };
       }
     }
     return {
@@ -114,7 +108,12 @@ async function defaultRunLocalGit(
     return { ok: true, stdout: stdout.trim() };
   } catch (err: unknown) {
     const reason = err instanceof Error ? err.message : String(err);
-    return { ok: false, reason };
+    const isGitExit =
+      err instanceof Error &&
+      "code" in err &&
+      typeof err.code === "number" &&
+      err.code > 0;
+    return { ok: false, kind: isGitExit ? "git_exit" : "transient", reason };
   }
 }
 
@@ -143,10 +142,7 @@ const ORIGIN_ARGS: readonly string[] = ["remote", "get-url", "origin"];
 class ProjectResolverImpl implements ProjectResolverPort {
   private readonly options: ProjectResolverOptions;
   private readonly now: () => number;
-  private readonly runLocalGit: (
-    cwd: string,
-    args: readonly string[],
-  ) => Promise<GitCommandOutcome>;
+  private readonly runLocalGit: (cwd: string, args: readonly string[]) => Promise<GitCommandOutcome>;
   private readonly resolveLocalRealpath: (cwd: string) => Promise<string>;
   private readonly cache = new Map<string, CacheEntry>();
   private readonly inflight = new Map<string, Promise<ProjectSummary>>();
@@ -155,11 +151,11 @@ class ProjectResolverImpl implements ProjectResolverPort {
     this.options = options;
     this.now = options.now ?? (() => Date.now());
     this.runLocalGit = options.runLocalGit ?? defaultRunLocalGit;
-    this.resolveLocalRealpath =
-      options.resolveLocalRealpath ?? defaultResolveLocalRealpath;
+    this.resolveLocalRealpath = options.resolveLocalRealpath ?? defaultResolveLocalRealpath;
   }
 
   private async runRemoteGit(
+    machineCode: MachineCode,
     hcMachineName: string,
     cwd: string,
     args: readonly string[],
@@ -167,24 +163,25 @@ class ProjectResolverImpl implements ProjectResolverPort {
     try {
       const result = await this.options.herdrClient.execOnMachine({
         machineName: hcMachineName,
+        machineCode,
         cwd,
         argv: ["git", ...args],
         timeoutSeconds: this.options.remoteExecTimeoutSeconds,
       });
       if (result.timed_out) {
-        return { ok: false, reason: "remote_git_timeout" };
+        return { ok: false, kind: "transient", reason: "remote_git_timeout" };
+      }
+      if (result.code === null || result.code === undefined) {
+        return { ok: false, kind: "transient", reason: "remote_git_signaled" };
       }
       if (result.code !== 0) {
-        return { ok: false, reason: `remote_git_exit_${String(result.code)}` };
+        return { ok: false, kind: "git_exit", reason: `remote_git_exit_${String(result.code)}` };
       }
       return { ok: true, stdout: decodeBase64Utf8(result.stdout) };
     } catch (err: unknown) {
       const reason = err instanceof Error ? err.message : String(err);
-      this.options.logger.debug("remote_git_exec_failed", {
-        machine: hcMachineName,
-        error: err,
-      });
-      return { ok: false, reason };
+      this.options.logger.debug("remote_git_exec_failed", { machineCode, error: err });
+      return { ok: false, kind: "transient", reason };
     }
   }
 
@@ -199,7 +196,7 @@ class ProjectResolverImpl implements ProjectResolverPort {
           gitCommonDir: null,
           originUrl: null,
         }),
-        cacheable: true,
+        cacheable: !commonDirRes.ok ? commonDirRes.kind === "git_exit" : true,
       };
     }
     const originRes = await this.runLocalGit(canonicalCwd, ORIGIN_ARGS);
@@ -210,7 +207,7 @@ class ProjectResolverImpl implements ProjectResolverPort {
         gitCommonDir: commonDirRes.stdout,
         originUrl: originRes.ok && originRes.stdout.length > 0 ? originRes.stdout : null,
       }),
-      cacheable: true,
+      cacheable: originRes.ok || originRes.kind === "git_exit",
     };
   }
 
@@ -230,6 +227,7 @@ class ProjectResolverImpl implements ProjectResolverPort {
       };
     }
     const commonDirRes = await this.runRemoteGit(
+      input.machineCode,
       hcMachineName,
       input.cwd,
       COMMON_DIR_ARGS,
@@ -242,10 +240,15 @@ class ProjectResolverImpl implements ProjectResolverPort {
           gitCommonDir: null,
           originUrl: null,
         }),
-        cacheable: !commonDirRes.ok ? commonDirRes.reason !== "remote_git_timeout" : true,
+        cacheable: !commonDirRes.ok ? commonDirRes.kind === "git_exit" : true,
       };
     }
-    const originRes = await this.runRemoteGit(hcMachineName, input.cwd, ORIGIN_ARGS);
+    const originRes = await this.runRemoteGit(
+      input.machineCode,
+      hcMachineName,
+      input.cwd,
+      ORIGIN_ARGS,
+    );
     return {
       project: buildProjectSummaryFromGit({
         machineCode: input.machineCode,
@@ -253,7 +256,7 @@ class ProjectResolverImpl implements ProjectResolverPort {
         gitCommonDir: commonDirRes.stdout,
         originUrl: originRes.ok && originRes.stdout.length > 0 ? originRes.stdout : null,
       }),
-      cacheable: true,
+      cacheable: originRes.ok || originRes.kind === "git_exit",
     };
   }
 
@@ -264,9 +267,8 @@ class ProjectResolverImpl implements ProjectResolverPort {
       return cached.project;
     }
     const pending = this.inflight.get(key);
-    if (pending !== undefined) {
-      return pending;
-    }
+    if (pending !== undefined) return pending;
+
     const run =
       input.machineCode === LOCAL_MACHINE_CODE || input.hcMachineName === null
         ? this.resolveLocal(input)

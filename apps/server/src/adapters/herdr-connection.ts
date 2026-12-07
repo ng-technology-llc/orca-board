@@ -135,6 +135,13 @@ class HerdrConnectionImpl implements HerdrConnection {
         });
       }
     });
+    this.child.stdin.on("error", (err) => {
+      this.options.logger.debug("herdr_connect_stdin_error", {
+        label: this.options.label,
+        error: err,
+      });
+      this.markClosed(err.message);
+    });
     this.child.on("error", (err) => {
       this.options.logger.warn("herdr_connect_spawn_error", {
         label: this.options.label,

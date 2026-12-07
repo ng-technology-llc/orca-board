@@ -72,6 +72,22 @@ it("emits initial snapshot, replays in-window events + live activities, and resy
   ]);
   expect(replayed[2]).toMatchObject({ kind: "agent_activity", activity: "Live step 2" });
 
+  // In-window replay must ALSO emit agent_activity with activity: null when live activity was cleared (review #6)
+  const clearedActivities = new Map<AgentId, string | null>([
+    [AgentIdSchema.parse("m1:t2"), null],
+  ]);
+  const clearedSource = { getSnapshotProjects: () => [], getLiveActivities: () => clearedActivities };
+  const acCleared = new AbortController();
+  const clearedIter = bus.subscribe(3, clearedSource, acCleared.signal);
+  const clearedFrame = await clearedIter.next();
+  acCleared.abort();
+  expect(clearedFrame.value).toMatchObject({
+    kind: "agent_activity",
+    seq: 3,
+    agentId: "m1:t2",
+    activity: null,
+  });
+
   const ac3 = new AbortController();
   const resync = await bus.subscribe(0, source, ac3.signal).next();
   ac3.abort();

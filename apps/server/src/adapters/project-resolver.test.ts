@@ -92,3 +92,55 @@ it("skips remote machine.exec when machine is disconnected and caches successful
   expect(online1.kind).toBe("remote_repo");
   expect(execCalls).toBe(2);
 });
+
+it("does not cache fallback local project when remote machine.exec throws RPC error or times out (review #3)", async () => {
+  let attempt = 0;
+  const flakyClient: HerdrClientPort = {
+    start: () => Promise.resolve(),
+    listTerminals: () => Promise.resolve({ terminals: [], hidden_finished: 0, machines: [] }),
+    listMachines: () => Promise.resolve([]),
+    execOnMachine: (params) => {
+      attempt += 1;
+      if (attempt === 1) {
+        return Promise.reject(new Error("herdr RPC timeout after 8000ms"));
+      }
+      const isCommonDir = params.argv.includes("--git-common-dir");
+      const out = isCommonDir ? "/remote/repo/.git" : "git@github.com:org/repo.git";
+      return Promise.resolve({
+        code: 0,
+        signal: null,
+        stdout: Buffer.from(out).toString("base64"),
+        stderr: "",
+        truncated: false,
+        timed_out: false,
+        ms: 12,
+      });
+    },
+    isConnected: () => true,
+    close: () => Promise.resolve(),
+  };
+
+  const resolver = createProjectResolver({
+    herdrClient: flakyClient,
+    cacheTtlMs: 300_000,
+    remoteExecTimeoutSeconds: 5,
+    logger: createNoopLogger(),
+  });
+
+  const first = await resolver.resolveProject({
+    machineCode: "m2",
+    hcMachineName: "box",
+    cwd: "/remote/repo",
+    machineConnected: true,
+  });
+  expect(first.kind).toBe("local");
+
+  // Second call immediately after transient RPC failure MUST retry and resolve remote_repo
+  const second = await resolver.resolveProject({
+    machineCode: "m2",
+    hcMachineName: "box",
+    cwd: "/remote/repo",
+    machineConnected: true,
+  });
+  expect(second.kind).toBe("remote_repo");
+});

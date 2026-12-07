@@ -185,15 +185,13 @@ class BoardEventBusImpl implements BoardEventBus {
     const frames: BoardEvent[] = [...replayed];
     const activities = source.getLiveActivities();
     for (const [agentId, activity] of activities.entries()) {
-      if (activity !== null) {
-        frames.push({
-          kind: "agent_activity",
-          seq: bounds.latestSeq,
-          serverTime,
-          agentId,
-          activity,
-        });
-      }
+      frames.push({
+        kind: "agent_activity",
+        seq: bounds.latestSeq,
+        serverTime,
+        agentId,
+        activity,
+      });
     }
     return { frames, watermarkSeq: bounds.latestSeq };
   }

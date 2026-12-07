@@ -1,23 +1,35 @@
 import { homedir, hostname } from "node:os";
 
+export interface RemoteMachineSanitizerEntry {
+  readonly machineCode: string;
+  readonly name: string;
+  readonly host: string;
+  readonly target: string;
+}
+
 export interface SanitizerContext {
   readonly homeDir: string;
   readonly hostName: string;
   readonly extraSecrets?: readonly string[];
+  readonly remoteMachines?: readonly RemoteMachineSanitizerEntry[];
 }
 
 const MAX_FIELD_STRING_LEN = 1024;
 const MAX_OBJECT_DEPTH = 4;
 
 /**
- * Keys whose values must never enter logs under ADR 0013 (status descriptions
- * and credentials).
+ * Keys whose values must never enter logs under ADR 0013 (status descriptions,
+ * raw herdr status msg/title, and credentials).
  */
 const OMITTED_LOG_KEYS: ReadonlySet<string> = new Set([
   "activity",
+  "msg",
+  "title",
   "statusmsg",
   "status_msg",
   "statusmessage",
+  "statustitle",
+  "status_title",
   "authorization",
   "token",
   "bearertoken",
@@ -42,45 +54,74 @@ const SECRET_PATTERNS: readonly RegExp[] = [
   /([?&](?:token|key|sig|signature|secret|password|auth)=)([^&\s]+)/giu,
 ];
 
+const GENERIC_HOME_PATTERNS: readonly RegExp[] = [
+  /file:\/\/\/(?:home|Users)\/[^/\s"'`]+/gu,
+  /(?<![A-Za-z0-9._-])\/(?:home|Users)\/[^/\s"'`]+/gu,
+  /[A-Za-z]:\\Users\\[^\\\s"'`]+/giu,
+];
+
 function escapeRegExp(literal: string): string {
   return literal.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
 }
 
 function replaceLiteral(text: string, target: string, replacement: string): string {
-  if (target.length === 0) {
-    return text;
-  }
+  if (target.length === 0) return text;
   return text.split(target).join(replacement);
 }
 
 function scrubHomeVariants(text: string, homeDir: string): string {
-  if (homeDir.length <= 1) {
-    return text;
+  let out = text;
+  if (homeDir.length > 1) {
+    const normalized = homeDir.replace(/[\\/]+$/u, "");
+    if (normalized.length > 1) {
+      out = replaceLiteral(out, `file://${normalized}`, "file://~");
+      out = replaceLiteral(out, normalized, "~");
+      const backslashVariant = normalized.replaceAll("/", "\\");
+      if (backslashVariant !== normalized) {
+        out = replaceLiteral(out, backslashVariant, "~");
+      }
+    }
   }
-  const normalized = homeDir.replace(/[\\/]+$/u, "");
-  if (normalized.length <= 1) {
-    return text;
-  }
-  let out = replaceLiteral(text, `file://${normalized}`, "file://~");
-  out = replaceLiteral(out, normalized, "~");
-  const backslashVariant = normalized.replaceAll("/", "\\");
-  if (backslashVariant !== normalized) {
-    out = replaceLiteral(out, backslashVariant, "~");
+  for (const pattern of GENERIC_HOME_PATTERNS) {
+    out = out.replace(pattern, (match) =>
+      match.startsWith("file://") ? "file://~" : "~",
+    );
   }
   return out;
 }
 
-function scrubHostname(text: string, hostName: string): string {
-  const trimmed = hostName.trim();
-  if (trimmed.length < 4) {
-    return text;
-  }
+function scrubTokenWord(text: string, rawToken: string, replacement: string): string {
+  const trimmed = rawToken.trim();
+  if (trimmed.length < 4) return text;
   const lower = trimmed.toLowerCase();
-  if (lower === "localhost" || lower === "127.0.0.1") {
-    return text;
+  if (lower === "localhost" || lower === "127.0.0.1") return text;
+  const pattern = new RegExp(
+    `(?<![A-Za-z0-9_-])${escapeRegExp(trimmed)}(?![A-Za-z0-9_-])`,
+    "giu",
+  );
+  return text.replace(pattern, replacement);
+}
+
+function scrubMachineNames(text: string, context: SanitizerContext): string {
+  let out = scrubTokenWord(text, context.hostName, "m1");
+  const remotes = context.remoteMachines;
+  if (remotes === undefined || remotes.length === 0) {
+    return out;
   }
-  const pattern = new RegExp(`(?<![A-Za-z0-9_-])${escapeRegExp(trimmed)}(?![A-Za-z0-9_-])`, "giu");
-  return text.replace(pattern, "m1");
+  const pairs: { readonly literal: string; readonly code: string }[] = [];
+  for (const entry of remotes) {
+    for (const candidate of [entry.target, entry.host, entry.name]) {
+      const trimmed = candidate.trim();
+      if (trimmed.length >= 3) {
+        pairs.push({ literal: trimmed, code: entry.machineCode });
+      }
+    }
+  }
+  pairs.sort((a, b) => b.literal.length - a.literal.length);
+  for (const pair of pairs) {
+    out = scrubTokenWord(out, pair.literal, pair.code);
+  }
+  return out;
 }
 
 function scrubSecrets(text: string, extraSecrets?: readonly string[]): string {
@@ -90,23 +131,16 @@ function scrubSecrets(text: string, extraSecrets?: readonly string[]): string {
   }
   for (const pattern of SECRET_PATTERNS) {
     out = out.replace(pattern, (match, g1?: string, g2?: string, g3?: string) => {
-      if (g1 !== undefined && g3 !== undefined) {
-        return `${g1}[redacted]${g3}`;
-      }
-      if (g1 !== undefined && g2 !== undefined) {
-        return `${g1}[redacted]`;
-      }
-      if (match.toLowerCase().startsWith("bearer ")) {
-        return "Bearer [redacted]";
-      }
-      return "[redacted]";
+      if (g1 !== undefined && g3 !== undefined) return `${g1}[redacted]${g3}`;
+      if (g1 !== undefined && g2 !== undefined) return `${g1}[redacted]`;
+      return match.toLowerCase().startsWith("bearer ")
+        ? "Bearer [redacted]"
+        : "[redacted]";
     });
   }
   if (extraSecrets !== undefined) {
     for (const secret of extraSecrets) {
-      if (secret.length >= 8) {
-        out = replaceLiteral(out, secret, "[redacted]");
-      }
+      if (secret.length >= 8) out = replaceLiteral(out, secret, "[redacted]");
     }
   }
   return out;
@@ -118,11 +152,9 @@ export function sanitizeLogString(
 ): string {
   let out = scrubSecrets(raw, context.extraSecrets);
   out = scrubHomeVariants(out, context.homeDir);
-  out = scrubHostname(out, context.hostName);
+  out = scrubMachineNames(out, context);
   if (out.length > MAX_FIELD_STRING_LEN) {
-    const head = out.slice(0, 480);
-    const tail = out.slice(-480);
-    return `${head} ...[truncated]... ${tail}`;
+    return `${out.slice(0, 480)} ...[truncated]... ${out.slice(-480)}`;
   }
   return out;
 }
@@ -137,9 +169,8 @@ function sanitizeErrorObject(
     message: sanitizeLogString(err.message, context),
   };
   if ("code" in err && (typeof err.code === "string" || typeof err.code === "number")) {
-    out["code"] = typeof err.code === "string"
-      ? sanitizeLogString(err.code, context)
-      : err.code;
+    out["code"] =
+      typeof err.code === "string" ? sanitizeLogString(err.code, context) : err.code;
   }
   if (err.stack !== undefined) {
     out["stack"] = sanitizeLogString(err.stack, context);
@@ -155,32 +186,20 @@ function sanitizeValue(
   context: SanitizerContext,
   depth: number,
 ): unknown {
-  if (value === null || value === undefined) {
-    return value;
-  }
-  if (typeof value === "string") {
-    return sanitizeLogString(value, context);
-  }
-  if (typeof value === "number" || typeof value === "boolean") {
-    return value;
-  }
-  if (value instanceof Error) {
-    return sanitizeErrorObject(value, context, depth);
-  }
-  if (depth >= MAX_OBJECT_DEPTH) {
-    return "[max-depth]";
-  }
+  if (value === null || value === undefined) return value;
+  if (typeof value === "string") return sanitizeLogString(value, context);
+  if (typeof value === "number" || typeof value === "boolean") return value;
+  if (value instanceof Error) return sanitizeErrorObject(value, context, depth);
+  if (depth >= MAX_OBJECT_DEPTH) return "[max-depth]";
   if (Array.isArray(value)) {
     return value.slice(0, 50).map((item) => sanitizeValue(item, context, depth + 1));
   }
   if (typeof value === "object") {
     const clean: Record<string, unknown> = {};
     for (const [key, item] of Object.entries(value)) {
-      if (OMITTED_LOG_KEYS.has(key.toLowerCase())) {
-        clean[key] = "[omitted]";
-      } else {
-        clean[key] = sanitizeValue(item, context, depth + 1);
-      }
+      clean[key] = OMITTED_LOG_KEYS.has(key.toLowerCase())
+        ? "[omitted]"
+        : sanitizeValue(item, context, depth + 1);
     }
     return clean;
   }
@@ -193,9 +212,8 @@ export function createDefaultSanitizerContext(
   return {
     homeDir: overrides?.homeDir ?? homedir(),
     hostName: overrides?.hostName ?? hostname(),
-    ...(overrides?.extraSecrets !== undefined
-      ? { extraSecrets: overrides.extraSecrets }
-      : {}),
+    ...(overrides?.extraSecrets !== undefined ? { extraSecrets: overrides.extraSecrets } : {}),
+    ...(overrides?.remoteMachines !== undefined ? { remoteMachines: overrides.remoteMachines } : {}),
   };
 }
 
@@ -205,11 +223,9 @@ export function sanitizeLogFields(
 ): Record<string, unknown> {
   const clean: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(fields)) {
-    if (OMITTED_LOG_KEYS.has(key.toLowerCase())) {
-      clean[key] = "[omitted]";
-    } else {
-      clean[key] = sanitizeValue(value, context, 0);
-    }
+    clean[key] = OMITTED_LOG_KEYS.has(key.toLowerCase())
+      ? "[omitted]"
+      : sanitizeValue(value, context, 0);
   }
   return clean;
 }

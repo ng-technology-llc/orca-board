@@ -58,9 +58,16 @@ export function isLocalMachineCode(code: MachineCode): boolean {
 function applyStatusPatch(existing: HerdrTerminal, data: unknown): HerdrTerminal {
   const parsed = HerdrStatusEventDataSchema.safeParse(data);
   if (!parsed.success) return existing;
+  const nextStatus = parsed.data.status ?? null;
+  // herdr-core emits status(done) 0-1ms before turn(turn+1) when leaving working.
+  // Advance effective turn immediately to avoid a transient false idle frame.
+  const leavingWorkingToDone =
+    existing.status?.state === "working" && nextStatus?.state === "done";
+  const nextTurn = leavingWorkingToDone ? existing.turn + 1 : existing.turn;
   return {
     ...existing,
-    status: parsed.data.status ?? null,
+    turn: nextTurn,
+    status: nextStatus,
     records: parsed.data.records ?? existing.records,
     reported: parsed.data.reported ?? existing.reported,
     status_ms: parsed.data.status_ms ?? existing.status_ms,

@@ -15,6 +15,7 @@ import {
   type HerdrClientHandlers,
   type HerdrClientPort,
   type HerdrExecResult,
+  type HerdrFactEvent,
   type HerdrListResult,
   type HerdrMachineView,
   type RemoteExecParams,
@@ -43,6 +44,9 @@ class HerdrClientImpl implements HerdrClientPort {
   private stopped = false;
   private connected = false;
   private hasSyncedOnce = false;
+  private syncingInitial = false;
+  private bufferedSyncEvents: HerdrFactEvent[] = [];
+  private dispatchTail: Promise<void> = Promise.resolve();
   private reconnectTimer: NodeJS.Timeout | null = null;
   private heartbeatTimer: NodeJS.Timeout | null = null;
   private backoffMs: number;
@@ -56,6 +60,22 @@ class HerdrClientImpl implements HerdrClientPort {
 
   private isStale(gen: number): boolean {
     return this.stopped || gen !== this.generation;
+  }
+
+  private enqueueDispatch(gen: number, label: string, work: () => Promise<void> | void): Promise<void> {
+    const next = this.dispatchTail.then(async () => {
+      if (!this.isStale(gen)) await work();
+    });
+    this.dispatchTail = next.catch((err: unknown) => {
+      this.options.logger.error("herdr_dispatch_failed", { label, error: err });
+    });
+    return this.dispatchTail;
+  }
+
+  private scheduleDispatch(gen: number, label: string, work: () => Promise<void> | void): void {
+    this.enqueueDispatch(gen, label, work).catch((err: unknown) => {
+      this.options.logger.error("herdr_dispatch_unhandled", { label, error: err });
+    });
   }
 
   private setConnected(next: boolean): void {
@@ -77,32 +97,13 @@ class HerdrClientImpl implements HerdrClientPort {
   }
 
   private resetHeartbeatWatchdog(gen: number): void {
-    if (this.heartbeatTimer !== null) {
-      clearTimeout(this.heartbeatTimer);
-    }
+    if (this.heartbeatTimer !== null) clearTimeout(this.heartbeatTimer);
     this.heartbeatTimer = setTimeout(() => {
       if (!this.isStale(gen)) {
         this.options.logger.warn("herdr_events_heartbeat_timeout", { timeoutMs: this.options.heartbeatTimeoutMs });
         this.scheduleReconnect("heartbeat_timeout");
       }
     }, this.options.heartbeatTimeoutMs);
-  }
-
-  private async emitMissedSnapshot(params: unknown, gen: number): Promise<void> {
-    const parsed = HerdrMissedNotificationParamsSchema.safeParse(params);
-    if (!parsed.success) {
-      this.options.logger.warn("herdr_missed_invalid", { error: parsed.error.message });
-      return;
-    }
-    let machines: readonly HerdrMachineView[] = [];
-    try {
-      machines = await this.listMachines();
-    } catch (err: unknown) {
-      this.options.logger.warn("herdr_missed_machine_list_failed", { error: err });
-    }
-    if (!this.isStale(gen)) {
-      await this.handlers?.onSnapshot({ source: "missed", seq: parsed.data.seq, terminals: parsed.data.terminals, machines });
-    }
   }
 
   private handleNotification(notification: HerdrNotification, gen: number): void {
@@ -113,8 +114,21 @@ class HerdrClientImpl implements HerdrClientPort {
       return;
     }
     if (notification.method === "missed") {
-      void this.emitMissedSnapshot(notification.params, gen).catch((err: unknown) => {
-        this.options.logger.error("herdr_missed_handler_failed", { error: err });
+      const parsed = HerdrMissedNotificationParamsSchema.safeParse(notification.params);
+      if (!parsed.success) {
+        this.options.logger.warn("herdr_missed_invalid", { error: parsed.error.message });
+        return;
+      }
+      this.scheduleDispatch(gen, "missed", async () => {
+        let machines: readonly HerdrMachineView[] = [];
+        try {
+          machines = await this.listMachines();
+        } catch (err: unknown) {
+          this.options.logger.warn("herdr_missed_machine_list_failed", { error: err });
+        }
+        if (!this.isStale(gen)) {
+          await this.handlers?.onSnapshot({ source: "missed", seq: parsed.data.seq, terminals: parsed.data.terminals, machines });
+        }
       });
       return;
     }
@@ -124,16 +138,17 @@ class HerdrClientImpl implements HerdrClientPort {
       this.options.logger.warn("herdr_event_invalid", { error: parsed.error.message });
       return;
     }
-    void Promise.resolve(
-      this.handlers?.onEvent({
-        seq: parsed.data.seq,
-        type: parsed.data.type,
-        terminal: parsed.data.terminal ?? null,
-        data: parsed.data.data,
-      }),
-    ).catch((err: unknown) => {
-      this.options.logger.error("herdr_event_handler_failed", { type: parsed.data.type, error: err });
-    });
+    const fact: HerdrFactEvent = {
+      seq: parsed.data.seq,
+      type: parsed.data.type,
+      terminal: parsed.data.terminal ?? null,
+      data: parsed.data.data,
+    };
+    if (this.syncingInitial) {
+      this.bufferedSyncEvents.push(fact);
+      return;
+    }
+    this.scheduleDispatch(gen, fact.type, () => this.handlers?.onEvent(fact));
   }
 
   private openLabeledConnection(
@@ -161,13 +176,14 @@ class HerdrClientImpl implements HerdrClientPort {
     return created;
   }
 
-  private ensureRemoteExecConnection(machineName: string): HerdrConnection {
+  private ensureRemoteExecConnection(machineName: string, machineCode?: string): HerdrConnection {
     const existing = this.remoteExecConns.get(machineName);
     if (existing !== undefined && !existing.isClosed()) return existing;
-    const created = this.openLabeledConnection(`exec:${machineName}`, {
+    const logLabel = machineCode ?? "remote";
+    const created = this.openLabeledConnection(`exec:${logLabel}`, {
       onClose: (reason) => {
         if (this.remoteExecConns.get(machineName) === created) this.remoteExecConns.delete(machineName);
-        if (!this.stopped) this.options.logger.debug("herdr_exec_connection_closed", { machine: machineName, reason });
+        if (!this.stopped) this.options.logger.debug("herdr_exec_connection_closed", { machineCode: logLabel, reason });
       },
     });
     this.remoteExecConns.set(machineName, created);
@@ -180,6 +196,8 @@ class HerdrClientImpl implements HerdrClientPort {
       this.eventsConn = null;
       await prev.close();
     }
+    this.syncingInitial = true;
+    this.bufferedSyncEvents = [];
     const created = this.openLabeledConnection("events", {
       onNotification: (notification) => {
         this.handleNotification(notification, gen);
@@ -196,24 +214,33 @@ class HerdrClientImpl implements HerdrClientPort {
     const subResult = await created.call("events.subscribe", {}, HerdrSubscribeResultSchema, RPC_CALL_TIMEOUT_MS);
     if (this.isStale(gen)) return;
     this.resetHeartbeatWatchdog(gen);
+
+    const listStartMs = Date.now();
     const listResult = await this.listTerminals(true);
+    const listDurationMs = Date.now() - listStartMs;
     if (this.isStale(gen)) return;
 
     const source = this.hasSyncedOnce ? "reconnect" : "initial";
     this.hasSyncedOnce = true;
     this.backoffMs = this.options.reconnectInitialMs;
     this.setConnected(true);
-    this.options.logger.info("herdr_connected", {
-      source,
-      seq: subResult.seq,
-      terminalCount: listResult.terminals.length,
-      machineCount: listResult.machines.length,
+    this.options.logger.info("herdr_connected", { source, seq: subResult.seq, terminalCount: listResult.terminals.length, machineCount: listResult.machines.length, listDurationMs });
+    const pending = this.bufferedSyncEvents;
+    this.bufferedSyncEvents = [];
+    this.syncingInitial = false;
+    await this.enqueueDispatch(gen, source, async () => {
+      await this.handlers?.onSnapshot({ source, seq: subResult.seq, terminals: listResult.terminals, machines: listResult.machines, listDurationMs });
+      for (const buffered of pending) {
+        if (this.isStale(gen)) return;
+        if (buffered.seq > subResult.seq) await this.handlers?.onEvent(buffered);
+      }
     });
-    await this.handlers?.onSnapshot({ source, seq: subResult.seq, terminals: listResult.terminals, machines: listResult.machines });
   }
 
   private scheduleReconnect(reason: string): void {
     if (this.stopped) return;
+    this.syncingInitial = false;
+    this.bufferedSyncEvents = [];
     this.setConnected(false);
     this.clearTimers();
     this.generation += 1;
@@ -254,7 +281,7 @@ class HerdrClientImpl implements HerdrClientPort {
   }
 
   async execOnMachine(params: RemoteExecParams): Promise<HerdrExecResult> {
-    const conn = this.ensureRemoteExecConnection(params.machineName);
+    const conn = this.ensureRemoteExecConnection(params.machineName, params.machineCode);
     try {
       return await conn.call(
         "machine.exec",
@@ -280,17 +307,12 @@ class HerdrClientImpl implements HerdrClientPort {
     this.generation += 1;
     this.clearTimers();
     this.setConnected(false);
-    const closings: Promise<void>[] = [];
-    if (this.eventsConn !== null) {
-      closings.push(this.eventsConn.close());
-      this.eventsConn = null;
-    }
-    if (this.rpcConn !== null) {
-      closings.push(this.rpcConn.close());
-      this.rpcConn = null;
-    }
-    for (const conn of this.remoteExecConns.values()) closings.push(conn.close());
+    const closings: Promise<void>[] = [...this.remoteExecConns.values()].map((c) => c.close());
     this.remoteExecConns.clear();
+    if (this.eventsConn !== null) closings.push(this.eventsConn.close());
+    if (this.rpcConn !== null) closings.push(this.rpcConn.close());
+    this.eventsConn = null;
+    this.rpcConn = null;
     await Promise.all(closings);
   }
 }

@@ -89,6 +89,42 @@ it("redacts secrets, home paths, hostnames, and strips status activity fields", 
   expect(content).toContain("[omitted]");
 });
 
+it("redacts remote machine name/host/target, remote home paths, and herdr msg/title keys (review #5)", () => {
+  const logDir = join(makeTempDir("orca-redact-remote-"), "logs");
+  const logger = createFileLogger({
+    logDir,
+    maxDiagnosticFileBytes: 16384,
+    maxDiagnosticFiles: 2,
+    maxOperationFileBytes: 16384,
+    maxOperationFiles: 2,
+    maxUsageFileBytes: 16384,
+    maxUsageFiles: 2,
+    ringBufferSize: 10,
+    sanitizerContext: {
+      homeDir: "/home/alice",
+      hostName: "local-box",
+      remoteMachines: [
+        { machineCode: "m2", name: "remote-laptop", host: "corp-laptop.local", target: "user@corp-laptop.local" },
+      ],
+    },
+  });
+
+  logger.error("remote_exec_failed", {
+    detail: "ssh user@corp-laptop.local on remote-laptop failed at /Users/bob/project and /home/carol/work",
+    msg: "secret OSC 7501 message",
+    title: "secret OSC 7501 title",
+  });
+
+  const content = readFileSync(join(logDir, "diagnostic.jsonl"), "utf8");
+  expect(content).not.toContain("remote-laptop");
+  expect(content).not.toContain("corp-laptop.local");
+  expect(content).not.toContain("/Users/bob");
+  expect(content).not.toContain("/home/carol");
+  expect(content).not.toContain("secret OSC 7501 message");
+  expect(content).not.toContain("secret OSC 7501 title");
+  expect(content).toContain("m2");
+});
+
 it("enforces file size and file count rotation cap", () => {
   const logDir = join(makeTempDir("orca-rotate-"), "logs");
   const logger = createFileLogger({

@@ -141,6 +141,7 @@ export interface HerdrSnapshotPayload {
   readonly seq: number;
   readonly terminals: readonly HerdrTerminal[];
   readonly machines: readonly HerdrMachineView[];
+  readonly listDurationMs?: number;
 }
 
 export interface HerdrFactEvent {
@@ -158,6 +159,7 @@ export interface HerdrClientHandlers {
 
 export interface RemoteExecParams {
   readonly machineName: string;
+  readonly machineCode?: string;
   readonly argv: readonly string[];
   readonly cwd?: string;
   readonly timeoutSeconds: number;

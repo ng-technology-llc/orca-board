@@ -12,6 +12,7 @@ import {
   createDefaultSanitizerContext,
   sanitizeLogFields,
   sanitizeLogString,
+  type RemoteMachineSanitizerEntry,
   type SanitizerContext,
 } from "./log-sanitizer.ts";
 
@@ -24,6 +25,7 @@ export interface ServerLogger {
   info(event: string, fields?: Readonly<Record<string, unknown>>): void;
   warn(event: string, fields?: Readonly<Record<string, unknown>>): void;
   error(event: string, fields?: Readonly<Record<string, unknown>>): void;
+  registerRemoteMachines(entries: readonly RemoteMachineSanitizerEntry[]): void;
   getDroppedCount(): number;
 }
 
@@ -127,7 +129,7 @@ function tryEnsureLogDir(logDir: string): WriteOutcome {
 }
 
 class FileServerLogger implements ServerLogger {
-  private readonly sanitizer: SanitizerContext;
+  private sanitizer: SanitizerContext;
   private readonly now: () => Date;
   private readonly writer: RotatingLineWriter;
   private readonly options: FileLoggerOptions;
@@ -258,6 +260,13 @@ class FileServerLogger implements ServerLogger {
     );
   }
 
+  registerRemoteMachines(entries: readonly RemoteMachineSanitizerEntry[]): void {
+    this.sanitizer = {
+      ...this.sanitizer,
+      remoteMachines: [...entries],
+    };
+  }
+
   getDroppedCount(): number {
     return this.droppedCount;
   }
@@ -285,6 +294,9 @@ export function createNoopLogger(): ServerLogger {
       // No-op logger for unit tests that do not inspect log files.
     },
     error(): void {
+      // No-op logger for unit tests that do not inspect log files.
+    },
+    registerRemoteMachines(): void {
       // No-op logger for unit tests that do not inspect log files.
     },
     getDroppedCount(): number {

@@ -6,7 +6,7 @@ import {
 import type { KnownCommandRule } from "../adapters/config-schema.ts";
 import type { HerdrTerminal } from "../adapters/herdr-types.ts";
 
-const INTERACTIVE_SHELL_NAMES: ReadonlySet<string> = new Set([
+const SHELL_EXECUTABLES: ReadonlySet<string> = new Set([
   "sh",
   "bash",
   "zsh",
@@ -25,21 +25,43 @@ const INTERACTIVE_SHELL_NAMES: ReadonlySet<string> = new Set([
   "cmd.exe",
 ]);
 
+const RUNNER_EXECUTABLES: ReadonlySet<string> = new Set([
+  "env",
+  "node",
+  "nodejs",
+  "npx",
+  "pnpm",
+  "pnpx",
+  "npm",
+  "bun",
+  "bunx",
+  "deno",
+  "tsx",
+  "ts-node",
+  "python",
+  "python3",
+  "uv",
+  "uvx",
+  "timeout",
+  "nice",
+  "nohup",
+]);
+
 const DEFAULT_KNOWN_COMMANDS: readonly KnownCommandRule[] = [
   {
     provider: "claude_code",
     names: ["claude", "claude-code"],
-    argv_patterns: ["claude-code", "/claude", "claude"],
+    argv_patterns: ["@anthropic-ai/claude-code", "claude-code", "claude"],
   },
   {
     provider: "agy",
     names: ["agy", "antigravity", "agy-swap"],
-    argv_patterns: ["antigravity", "agy-swap", "/agy", "agy"],
+    argv_patterns: ["antigravity", "antigravity-cli", "agy-swap", "agy"],
   },
   {
     provider: "codex",
     names: ["codex"],
-    argv_patterns: ["codex"],
+    argv_patterns: ["@openai/codex", "codex"],
   },
 ];
 
@@ -55,42 +77,109 @@ const APP_TO_PROVIDER: Readonly<Record<string, AgentProvider>> = {
 
 function normalizeExecutableName(raw: string): string {
   const trimmed = raw.trim();
-  if (trimmed.length === 0) {
-    return "";
-  }
+  if (trimmed.length === 0) return "";
   const withoutLoginDash = trimmed.startsWith("-") ? trimmed.slice(1) : trimmed;
   return basename(withoutLoginDash.replaceAll("\\", "/")).toLowerCase();
 }
 
-function isPlainShellName(processName: string): boolean {
-  const normalized = normalizeExecutableName(processName);
-  return INTERACTIVE_SHELL_NAMES.has(normalized);
+function isShellCommandFlag(arg: string): boolean {
+  return /^-[A-Za-z]*c[A-Za-z]*$/u.test(arg) || arg === "/c" || arg === "/C";
 }
 
-function mapStatusAppToProvider(
-  app: string | undefined,
-): AgentProvider | null {
-  if (app === undefined) {
-    return null;
+function isInteractiveBareShell(
+  processName: string,
+  argv: readonly string[],
+): boolean {
+  if (!SHELL_EXECUTABLES.has(normalizeExecutableName(processName))) {
+    return false;
   }
+  const rest = argv.slice(1);
+  if (rest.length === 0) return true;
+  for (const arg of rest) {
+    if (isShellCommandFlag(arg)) return false;
+    // A positional non-flag argument to a shell is a script file, not a bare interactive shell
+    if (!arg.startsWith("-")) return false;
+  }
+  return true;
+}
+
+function mapStatusAppToProvider(app: string | undefined): AgentProvider | null {
+  if (app === undefined) return null;
   const key = app.trim().toLowerCase();
-  if (key.length === 0) {
-    return null;
-  }
-  return APP_TO_PROVIDER[key] ?? null;
+  return key.length > 0 ? (APP_TO_PROVIDER[key] ?? null) : null;
 }
 
-function matchArgvToken(token: string, pattern: string): boolean {
-  const lowerToken = token.toLowerCase();
-  const lowerPattern = pattern.toLowerCase();
-  if (lowerPattern.startsWith("/")) {
-    return (
-      lowerToken.endsWith(lowerPattern) ||
-      lowerToken.includes(`${lowerPattern}/`)
-    );
+function matchExactCommandToken(
+  token: string,
+  rules: readonly KnownCommandRule[],
+): AgentProvider | null {
+  const cleaned = token.trim().replace(/^['"]|['"]$/gu, "");
+  if (cleaned.length === 0) return null;
+  const lower = cleaned.toLowerCase();
+  const base = normalizeExecutableName(cleaned);
+  for (const rule of rules) {
+    if (rule.names.some((name) => name.toLowerCase() === base)) {
+      return rule.provider;
+    }
+    const patterns = rule.argv_patterns ?? rule.names;
+    for (const pattern of patterns) {
+      const lp = pattern.toLowerCase();
+      if (base === lp || lower === lp || lower.endsWith(`/${lp}`)) {
+        return rule.provider;
+      }
+    }
   }
-  const base = normalizeExecutableName(token);
-  return base === lowerPattern || lowerToken.includes(lowerPattern);
+  return null;
+}
+
+function extractFirstCommandFromShellLine(commandLine: string): string | null {
+  const tokens = commandLine.trim().split(/\s+/u);
+  for (const raw of tokens) {
+    const tok = raw.replace(/^['"]|['"]$/gu, "");
+    if (tok.length === 0) continue;
+    if (tok === "exec" || /^[A-Za-z_][A-Za-z0-9_]*=.*$/u.test(tok)) continue;
+    return tok;
+  }
+  return null;
+}
+
+function matchShellWrapperArgv(
+  argv: readonly string[],
+  rules: readonly KnownCommandRule[],
+): AgentProvider | null {
+  for (let i = 1; i < argv.length; i += 1) {
+    const arg = argv[i];
+    if (arg === undefined) continue;
+    if (isShellCommandFlag(arg)) {
+      const cmdLine = argv[i + 1];
+      if (cmdLine === undefined) return null;
+      const firstCmd = extractFirstCommandFromShellLine(cmdLine);
+      return firstCmd !== null ? matchExactCommandToken(firstCmd, rules) : null;
+    }
+    if (!arg.startsWith("-")) {
+      return matchExactCommandToken(arg, rules);
+    }
+  }
+  return null;
+}
+
+function matchRunnerArgv(
+  argv: readonly string[],
+  rules: readonly KnownCommandRule[],
+): AgentProvider | null {
+  for (let i = 1; i < argv.length; i += 1) {
+    const arg = argv[i];
+    if (arg === undefined || arg.length === 0) continue;
+    if (arg === "--" || arg.startsWith("-")) continue;
+    if (/^[A-Za-z_][A-Za-z0-9_]*=.*$/u.test(arg)) continue;
+    if (arg === "exec" || arg === "run" || arg === "dlx") continue;
+    const matched = matchExactCommandToken(arg, rules);
+    if (matched !== null) return matched;
+    // Stop at first resolved program token so ordinary arguments (e.g. filenames) are never scanned
+    const base = normalizeExecutableName(arg);
+    if (!RUNNER_EXECUTABLES.has(base)) return null;
+  }
+  return null;
 }
 
 function matchCommandRules(
@@ -98,21 +187,21 @@ function matchCommandRules(
   argv: readonly string[],
   rules: readonly KnownCommandRule[],
 ): AgentProvider | null {
-  const normalizedName =
-    processName !== null ? normalizeExecutableName(processName) : "";
-  for (const rule of rules) {
-    if (
-      normalizedName.length > 0 &&
-      rule.names.some((name) => name.toLowerCase() === normalizedName)
-    ) {
-      return rule.provider;
-    }
-    const patterns = rule.argv_patterns ?? rule.names;
-    for (const token of argv) {
-      if (patterns.some((pattern) => matchArgvToken(token, pattern))) {
-        return rule.provider;
-      }
-    }
+  if (processName !== null) {
+    const directName = matchExactCommandToken(processName, rules);
+    if (directName !== null) return directName;
+  }
+  const head = argv[0];
+  if (head === undefined) return null;
+  const directHead = matchExactCommandToken(head, rules);
+  if (directHead !== null) return directHead;
+
+  const headName = normalizeExecutableName(head);
+  if (SHELL_EXECUTABLES.has(headName)) {
+    return matchShellWrapperArgv(argv, rules);
+  }
+  if (RUNNER_EXECUTABLES.has(headName)) {
+    return matchRunnerArgv(argv, rules);
   }
   return null;
 }
@@ -123,15 +212,9 @@ function recognizeFromLabels(
   const explicitProvider = labels["orca.provider"];
   if (explicitProvider !== undefined) {
     const parsed = AgentProviderSchema.safeParse(explicitProvider);
-    if (parsed.success) {
-      return parsed.data;
-    }
-    return "other";
+    return parsed.success ? parsed.data : "other";
   }
-  if (
-    labels["orca.role"] !== undefined ||
-    labels["orca.agent"] !== undefined
-  ) {
+  if (labels["orca.role"] !== undefined || labels["orca.agent"] !== undefined) {
     return "other";
   }
   return null;
@@ -148,11 +231,11 @@ function recognizeFinishedProvider(
   persistedProvider: AgentProvider | null,
   rules: readonly KnownCommandRule[],
 ): AgentProvider | null {
-  if (persistedProvider !== null) {
-    return persistedProvider;
-  }
-  const fromLabels = recognizeFromLabels(terminal.labels);
-  return fromLabels ?? matchCommandRules(null, terminal.argv, rules);
+  if (persistedProvider !== null) return persistedProvider;
+  return (
+    recognizeFromLabels(terminal.labels) ??
+    matchCommandRules(terminal.template ?? null, terminal.argv, rules)
+  );
 }
 
 function recognizeLiveProvider(
@@ -161,29 +244,28 @@ function recognizeLiveProvider(
   rules: readonly KnownCommandRule[],
 ): AgentProvider | null {
   const fromStatusApp = mapStatusAppToProvider(terminal.status?.app);
-  if (fromStatusApp !== null) {
-    return fromStatusApp;
+  if (fromStatusApp !== null) return fromStatusApp;
+
+  if (
+    terminal.foreground !== null &&
+    terminal.foreground !== undefined &&
+    isInteractiveBareShell(terminal.foreground.name, terminal.foreground.argv)
+  ) {
+    return null;
   }
-  // Live terminal that has returned to an interactive shell is no longer an active AI.
-  if (terminal.foreground !== null && terminal.foreground !== undefined) {
-    if (isPlainShellName(terminal.foreground.name)) {
-      return null;
-    }
-  }
+
   const fromLabels = recognizeFromLabels(terminal.labels);
-  if (fromLabels !== null) {
-    return fromLabels;
-  }
+  if (fromLabels !== null) return fromLabels;
+
   if (terminal.foreground !== null && terminal.foreground !== undefined) {
     const fromForeground = matchCommandRules(
       terminal.foreground.name,
       terminal.foreground.argv,
       rules,
     );
-    if (fromForeground !== null) {
-      return fromForeground;
-    }
+    if (fromForeground !== null) return fromForeground;
   }
+
   const fromLaunch = matchCommandRules(
     terminal.template ?? null,
     terminal.argv,

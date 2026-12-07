@@ -49,7 +49,7 @@ async function setupHttpFixture() {
   const authService = createAuthService({
     store,
     logger,
-    credentialsFile: null,
+    credentialFileStore: null,
     ownerTokenOverride: null,
     oneTimeCodeTtlSeconds: 60,
   });

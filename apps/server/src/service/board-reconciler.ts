@@ -50,15 +50,19 @@ function computeStatusSinceIso(params: {
   ) {
     return new Date(terminal.finished_ms).toISOString();
   }
-  if (terminal.status_ms !== null && terminal.status_ms !== undefined) {
-    return new Date(terminal.status_ms).toISOString();
-  }
-  if (
+  const sameStatus =
     prev !== undefined &&
     prev.status === params.nextStatus &&
-    prev.waitingKind === params.nextWaitingKind
-  ) {
+    prev.waitingKind === params.nextWaitingKind;
+  if (sameStatus) {
+    if (terminal.status_ms !== null && terminal.status_ms !== undefined) {
+      const reportedIso = new Date(terminal.status_ms).toISOString();
+      return reportedIso > prev.statusSince ? reportedIso : prev.statusSince;
+    }
     return prev.statusSince;
+  }
+  if (terminal.status_ms !== null && terminal.status_ms !== undefined) {
+    return new Date(terminal.status_ms).toISOString();
   }
   return new Date(terminal.created_ms).toISOString();
 }

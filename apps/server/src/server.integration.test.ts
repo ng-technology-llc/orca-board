@@ -78,11 +78,13 @@ function buildFakeTerminals(mainRepo: string, worktreeDir: string) {
   ];
 }
 
-function writeFakeHcWithAgents(dir: string, mainRepo: string, worktreeDir: string): string {
+function writeFakeHcWithAgents(dir: string, mainRepo: string, worktreeDir: string, envDumpFile: string): string {
   const binPath = join(dir, "fake-hc");
   const script = [
     "#!/usr/bin/env node",
+    'import { writeFileSync } from "node:fs";',
     'import { createInterface } from "node:readline";',
+    `writeFileSync(${JSON.stringify(envDumpFile)}, process.env.HC_SESSION ?? "", "utf8");`,
     `const terminals = ${JSON.stringify(buildFakeTerminals(mainRepo, worktreeDir))};`,
     "const rl = createInterface({ input: process.stdin });",
     "rl.on('line', (line) => {",
@@ -158,12 +160,14 @@ afterEach(() => {
 it("groups worktrees, enforces exclusive lock, streams SSE replay, and keeps activity/tokens off disk", async () => {
   const rootDir = makeTempDir("orca-srv-int-");
   const orcaHome = join(rootDir, "orca-home");
+  const envDumpFile = join(rootDir, "hc-session.txt");
   const { mainRepo, worktreeDir } = createRepoWithWorktree(rootDir);
-  const fakeHc = writeFakeHcWithAgents(rootDir, mainRepo, worktreeDir);
-  const env = { ORCA_HOME: orcaHome, ORCA_PORT: "0", ORCA_HC_BIN: fakeHc };
+  const fakeHc = writeFakeHcWithAgents(rootDir, mainRepo, worktreeDir, envDumpFile);
+  const env = { ORCA_HOME: orcaHome, ORCA_PORT: "0", ORCA_HC_BIN: fakeHc, HC_SESSION: "isolated-review-session-55" };
 
   const server = await startServer({ configOptions: { env } });
   try {
+    expect(readFileSync(envDumpFile, "utf8")).toBe("isolated-review-session-55");
     await expect(startServer({ configOptions: { env } })).rejects.toThrow(ServerAlreadyRunningError);
     const token = await exchangeBrowserToken(server);
 
@@ -175,39 +179,22 @@ it("groups worktrees, enforces exclusive lock, streams SSE replay, and keeps act
       await agentsRes.text(),
       z.object({
         latestSeq: z.number(),
-        projects: z.array(
-          z.object({
-            kind: z.string(),
-            name: z.string(),
-            agents: z.array(z.object({ id: z.string(), status: z.string() })),
-          }),
-        ),
+        projects: z.array(z.object({ kind: z.string(), name: z.string(), agents: z.array(z.object({ id: z.string(), status: z.string() })) })),
       }),
     );
     expect(list.projects).toHaveLength(1);
     expect(list.projects[0]?.kind).toBe("remote_repo");
     expect(list.projects[0]?.name).toBe("sample-project");
-    expect(list.projects[0]?.agents.map((a) => `${a.id}:${a.status}`)).toEqual([
-      "m1:t2:waiting",
-      "m1:t1:new_reply",
-    ]);
+    expect(list.projects[0]?.agents.map((a) => `${a.id}:${a.status}`)).toEqual(["m1:t2:waiting", "m1:t1:new_reply"]);
 
     const markRes = await fetch(`${server.baseUrl}/api/agents/m1:t1/read`, {
       method: "POST",
-      headers: {
-        [CONTRACT_VERSION_HEADER]: CONTRACT_VERSION,
-        authorization: `Bearer ${token}`,
-        "content-type": "application/json",
-      },
+      headers: { [CONTRACT_VERSION_HEADER]: CONTRACT_VERSION, authorization: `Bearer ${token}`, "content-type": "application/json" },
       body: JSON.stringify({}),
     });
     expect(markRes.status).toBe(200);
 
-    const ssePayload = await readSseUntil(
-      `${server.baseUrl}/api/events?afterSeq=${String(list.latestSeq)}`,
-      token,
-      '"kind":"agent_activity"',
-    );
+    const ssePayload = await readSseUntil(`${server.baseUrl}/api/events?afterSeq=${String(list.latestSeq)}`, token, '"kind":"agent_activity"');
     expect(ssePayload).toContain('"kind":"agent_upserted"');
     expect(ssePayload).toContain('"status":"idle"');
     expect(ssePayload).toContain("EPHEMERAL_ACTIVITY_NEVER_ON_DISK");

@@ -108,3 +108,59 @@ it("classifies normal exits vs crashes and extracts bounded activity text", () =
   expect(extractAgentActivity(makeTerminal({ title: "Terminal title only" }))).toBe("Terminal title only");
   expect(extractAgentActivity(makeTerminal({ state: "finished", title: "Ignored" }))).toBeNull();
 });
+
+it("does not misclassify ordinary commands mentioning claude/agy/codex and recognizes labeled/wrapped silent AI (review #4)", () => {
+  expect(
+    recognizeAgentProvider({
+      terminal: makeTerminal({
+        argv: ["nvim", "CLAUDE.md"],
+        foreground: { pid: 10, name: "nvim", argv: ["nvim", "CLAUDE.md"], cwd: "/tmp/demo" },
+      }),
+      persistedProvider: null,
+    }),
+  ).toBeNull();
+
+  expect(
+    recognizeAgentProvider({
+      terminal: makeTerminal({
+        argv: ["git", "log", "origin/research/agy-side"],
+        foreground: { pid: 11, name: "git", argv: ["git", "log", "origin/research/agy-side"], cwd: "/tmp/demo" },
+      }),
+      persistedProvider: null,
+    }),
+  ).toBeNull();
+
+  expect(
+    recognizeAgentProvider({
+      terminal: makeTerminal({
+        state: "finished",
+        exit_code: 1,
+        argv: ["git", "grep", "foo", "CLAUDE.md"],
+      }),
+      persistedProvider: null,
+    }),
+  ).toBeNull();
+
+  // Shell wrapper (bash -lc "claude") with orca.* labels must be recognized even before OSC 7501 arrives
+  expect(
+    recognizeAgentProvider({
+      terminal: makeTerminal({
+        labels: { "orca.provider": "claude_code", "orca.role": "worker" },
+        argv: ["bash", "-lc", "claude"],
+        foreground: { pid: 12, name: "bash", argv: ["bash", "-lc", "claude"], cwd: "/tmp/demo" },
+      }),
+      persistedProvider: null,
+    }),
+  ).toBe("claude_code");
+
+  // Wrapper script via sh without labels must also be recognized
+  expect(
+    recognizeAgentProvider({
+      terminal: makeTerminal({
+        argv: ["sh", "/usr/local/bin/agy-swap", "run"],
+        foreground: { pid: 13, name: "sh", argv: ["sh", "/usr/local/bin/agy-swap", "run"], cwd: "/tmp/demo" },
+      }),
+      persistedProvider: null,
+    }),
+  ).toBe("agy");
+});

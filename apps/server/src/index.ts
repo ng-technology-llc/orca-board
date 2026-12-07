@@ -2,24 +2,14 @@ import { realpathSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { serve, type ServerType } from "@hono/node-server";
-import {
-  ConfigValidationError,
-  loadServerConfig,
-  type LoadConfigOptions,
-  type ServerConfig,
-} from "./adapters/config.ts";
+import { ConfigValidationError, loadServerConfig, type LoadConfigOptions, type ServerConfig } from "./adapters/config.ts";
+import { createOwnerCredentialFileStore } from "./adapters/credential-file.ts";
 import { createHerdrClient } from "./adapters/herdr-client.ts";
 import type { HerdrClientPort } from "./adapters/herdr-types.ts";
-import {
-  ServerAlreadyRunningError,
-  acquireExclusiveLock,
-  type ExclusiveFileLock,
-} from "./adapters/lock.ts";
+import { ServerAlreadyRunningError, acquireExclusiveLock, type ExclusiveFileLock } from "./adapters/lock.ts";
+import { createDefaultSanitizerContext } from "./adapters/log-sanitizer.ts";
 import { createFileLogger, type ServerLogger } from "./adapters/logger.ts";
-import {
-  createProjectResolver,
-  type ProjectResolverPort,
-} from "./adapters/project-resolver.ts";
+import { createProjectResolver, type ProjectResolverPort } from "./adapters/project-resolver.ts";
 import { createSqliteStore, type StoragePort } from "./adapters/sqlite-store.ts";
 import { API_PREFIX, createHttpApp } from "./api/http-app.ts";
 import { createAuthService, type AuthService } from "./service/auth-service.ts";
@@ -88,16 +78,18 @@ function listenHttpServer(
 function closeHttpServer(server: ServerType): Promise<void> {
   return new Promise((resolveClose, rejectClose) => {
     server.close((err) => {
-      if (err !== undefined) {
-        rejectClose(err);
-        return;
-      }
-      resolveClose();
+      if (err !== undefined) rejectClose(err);
+      else resolveClose();
     });
   });
 }
 
-function createDefaultLogger(config: ServerConfig, now?: () => Date): ServerLogger {
+function createDefaultLogger(
+  config: ServerConfig,
+  options?: StartServerOptions,
+): ServerLogger {
+  const homeDir =
+    options?.configOptions?.homeDir ?? options?.configOptions?.env?.["HOME"];
   return createFileLogger({
     logDir: config.paths.logDir,
     maxDiagnosticFileBytes: config.logging.max_diagnostic_file_bytes,
@@ -107,7 +99,10 @@ function createDefaultLogger(config: ServerConfig, now?: () => Date): ServerLogg
     maxUsageFileBytes: config.logging.max_usage_file_bytes,
     maxUsageFiles: config.logging.max_usage_files,
     ringBufferSize: config.logging.ring_buffer_size,
-    ...(now !== undefined ? { now } : {}),
+    sanitizerContext: createDefaultSanitizerContext(
+      homeDir !== undefined && homeDir.length > 0 ? { homeDir } : undefined,
+    ),
+    ...(options?.now !== undefined ? { now: options.now } : {}),
   });
 }
 
@@ -123,25 +118,28 @@ function assembleRuntime(
   logger: ServerLogger,
   options?: StartServerOptions,
 ): AssembledRuntime {
-  const now = options?.now;
-  const store = createSqliteStore({
-    dbFile: config.paths.dbFile,
-    backupsDir: config.paths.backupsDir,
-    ...(now !== undefined ? { now } : {}),
-  });
+  const nowOpt = options?.now !== undefined ? { now: options.now } : {};
+  const store = createSqliteStore({ dbFile: config.paths.dbFile, backupsDir: config.paths.backupsDir, ...nowOpt });
   const authService = createAuthService({
     store,
     logger,
-    credentialsFile: config.paths.credentialsFile,
+    credentialFileStore: createOwnerCredentialFileStore(config.paths.credentialsFile),
     ownerTokenOverride: config.ownerTokenOverride,
     oneTimeCodeTtlSeconds: config.server.one_time_code_ttl_seconds,
-    ...(now !== undefined ? { now } : {}),
+    ...nowOpt,
   });
-  const ownerToken = authService.ensureOwnerToken();
+  const rawHerdrEnv = options?.configOptions?.env;
+  const herdrEnv =
+    rawHerdrEnv !== undefined
+      ? !("PATH" in rawHerdrEnv) && process.env["PATH"] !== undefined
+        ? { PATH: process.env["PATH"], ...rawHerdrEnv }
+        : rawHerdrEnv
+      : undefined;
   const herdrClient =
     options?.herdrClient ??
     createHerdrClient({
       bin: config.herdr.bin,
+      ...(herdrEnv !== undefined ? { env: herdrEnv } : {}),
       reconnectInitialMs: config.herdr.reconnect_initial_ms,
       reconnectMaxMs: config.herdr.reconnect_max_ms,
       heartbeatTimeoutMs: config.herdr.heartbeat_timeout_ms,
@@ -159,7 +157,7 @@ function assembleRuntime(
     store,
     retentionMaxEvents: config.server.sse_retention_max_events,
     retentionMaxHours: config.server.sse_retention_max_hours,
-    ...(now !== undefined ? { now } : {}),
+    ...nowOpt,
   });
   const boardService = createBoardService({
     herdrClient,
@@ -171,9 +169,9 @@ function assembleRuntime(
     crashedAgentRetentionHours: config.server.crashed_agent_retention_hours,
     machinePollIntervalMs: config.herdr.machine_poll_interval_ms,
     extraKnownCommands: config.agents.known_commands,
-    ...(now !== undefined ? { now } : {}),
+    ...nowOpt,
   });
-  return { store, authService, ownerToken, boardService };
+  return { store, authService, ownerToken: authService.ensureOwnerToken(), boardService };
 }
 
 function createRunningServerHandle(params: {
@@ -211,7 +209,7 @@ export async function startServer(
   options?: StartServerOptions,
 ): Promise<RunningServer> {
   const config = options?.config ?? loadServerConfig(options?.configOptions);
-  const logger = options?.logger ?? createDefaultLogger(config, options?.now);
+  const logger = options?.logger ?? createDefaultLogger(config, options);
   const lock: ExclusiveFileLock = acquireExclusiveLock({
     lockFile: config.paths.lockFile,
     port: config.server.port,
