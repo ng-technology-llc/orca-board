@@ -83,6 +83,8 @@ jobs:
         run: pnpm run check:layout
       - name: Check module boundaries
         run: pnpm run check:deps
+      - name: Check hub capability boundary
+        run: pnpm run check:hub-boundary
       - name: Check duplicate code
         run: pnpm run check:dup
       - name: Check unused code and dependencies

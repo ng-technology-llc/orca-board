@@ -4,6 +4,8 @@ import { noDirectJsonParseRule } from "./no-direct-json-parse.ts";
 import { noFixedSleepInTestRule } from "./no-fixed-sleep-in-test.ts";
 import { noHardcodedJsxTextRule } from "./no-hardcoded-jsx-text.ts";
 import { noHeavyOpsInUnitTestRule } from "./no-heavy-ops-in-unit-test.ts";
+import { noHubStateSqlBypassRule } from "./no-hub-state-sql-bypass.ts";
+import { noHubTimerDispatchRule } from "./no-hub-timer-dispatch.ts";
 import { noMockOwnModulesRule } from "./no-mock-own-modules.ts";
 import { noSwallowedErrorRule } from "./no-swallowed-error.ts";
 import { noTestRetryRule } from "./no-test-retry.ts";
@@ -35,6 +37,8 @@ const localPlugin = {
     "no-fixed-sleep-in-test": noFixedSleepInTestRule,
     "no-hardcoded-jsx-text": noHardcodedJsxTextRule,
     "no-heavy-ops-in-unit-test": noHeavyOpsInUnitTestRule,
+    "no-hub-state-sql-bypass": noHubStateSqlBypassRule,
+    "no-hub-timer-dispatch": noHubTimerDispatchRule,
     "no-mock-own-modules": noMockOwnModulesRule,
     "no-swallowed-error": noSwallowedErrorRule,
     "no-test-retry": noTestRetryRule,
