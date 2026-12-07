@@ -162,3 +162,44 @@ it("审计 #3 复现：CLI 拒绝未知参数，且工作流目录中的软链�
     ".github/workflows/nul.yml",
   );
 });
+
+it("二次审计集成复现：真实 actionlint 1.7.12 放行的 '}}' 表达式截断与 git clone/引号子命令组合绕过必须被 checkWorkflows 拦下", async () => {
+  const actionlintBin = await resolveActionlintBinary({ cwd: REPO_ROOT });
+  const dir = await mkdtemp(join(tmpdir(), "orca-wf-audit2-"));
+  tempDirs.push(dir);
+  const workflowsDir = join(dir, ".github", "workflows");
+  await mkdir(workflowsDir, { recursive: true });
+
+  const bypassWorkflow = [
+    "name: guard",
+    "on:",
+    "  pull_request_target:",
+    "    types: [opened]",
+    "permissions:",
+    "  contents: read",
+    "jobs:",
+    "  guard:",
+    "    runs-on: ubuntu-24.04",
+    "    steps:",
+    "      - env:",
+    "          ADMIN_TOKEN: ${{ '}}' != '' && secrets.ADMIN_PAT || '' }}",
+    "        run: |",
+    "          git clone https://github.com/ng-technology-llc/orca-board.git pr-src",
+    '          git -C pr-src "fetch" origin pull/${{ github.event.pull_request.number }}/head',
+    '          git -C pr-src "checkout" FETCH_HEAD',
+    "          bash pr-src/run-untrusted.sh",
+    "",
+  ].join("\n");
+  const relPath = ".github/workflows/pr-policy-guard.yml";
+  await writeFile(join(dir, relPath), bypassWorkflow, "utf8");
+
+  const result = await checkWorkflows({
+    cwd: dir,
+    actionlintBin,
+    workflowFiles: [{ path: relPath, content: bypassWorkflow }],
+  });
+  expect(result.ok).toBe(false);
+  const rules = result.violations.map((v) => v.rule);
+  expect(rules).toContain("pull-request-target-disallowed-secret");
+  expect(rules).toContain("pull-request-target-disallowed-run-command");
+});
