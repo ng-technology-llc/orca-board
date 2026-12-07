@@ -214,7 +214,9 @@ it("accepts turn(state:null), keeps status-clear grace window across turn, and a
     await herdr.handlers?.onEvent({ seq: 6, type: "status", terminal: "t2", data: { status: null, reported: true, status_ms: nowMs + 20 } });
     await herdr.handlers?.onEvent({ seq: 7, type: "turn", terminal: "t2", data: { state: null, turn: 1 } });
     expect(store.listBoardEventsAfter(seqBeforeClear)).toHaveLength(0);
-    await vi.advanceTimersByTimeAsync(60);
+    await vi.advanceTimersByTimeAsync(600);
+    expect(store.listBoardEventsAfter(seqBeforeClear)).toHaveLength(0);
+    await vi.advanceTimersByTimeAsync(450);
     const liveIdleEvents = store
       .listBoardEventsAfter(seqBeforeClear)
       .filter((ev) => ev.kind === "agent_upserted")

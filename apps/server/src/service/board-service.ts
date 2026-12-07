@@ -6,14 +6,15 @@ import type { ProjectResolverPort } from "../adapters/project-resolver.ts";
 import type { StoragePort } from "../adapters/sqlite-store.ts";
 import { createActivityThrottler, type ActivityThrottler } from "./activity-throttler.ts";
 import { recognizeAgentProvider } from "./agent-recognition.ts";
-import { applyFactEventToTerminal, buildScopedIds, durableSummaryEquals, filterProjectGroupsForIdentity, isLocalMachineCode, parseHerdrAddress, projectSummaryEquals, shouldDeferDuringStatusClear } from "./board-helpers.ts";
+import { applyFactEventToTerminal, buildScopedIds, durableSummaryEquals, filterProjectGroupsForIdentity, isLocalMachineCode, parseHerdrAddress, projectSummaryEquals } from "./board-helpers.ts";
 import { MachineRegistry, loadActiveCrashEntries, type MachineRuntimeInfo, type PublishedEntry } from "./board-machine-registry.ts";
 import { projectFinishedTerminal, projectLiveTerminal } from "./board-reconciler.ts";
 import type { BoardEventBus } from "./event-bus.ts";
+import { createStatusClearTracker, type StatusClearTracker } from "./status-clear-tracker.ts";
 import { groupAndSortAgents } from "./status-calculator.ts";
 
 const REMOTE_LIST_SAFE_DURATION_MS = 2500;
-const DEFAULT_STATUS_CLEAR_GRACE_MS = 50;
+const DEFAULT_STATUS_CLEAR_GRACE_MS = 1000;
 
 interface BoardServiceOptions {
   readonly herdrClient: HerdrClientPort;
@@ -45,8 +46,8 @@ export interface BoardService {
 class BoardServiceImpl implements BoardService {
   private readonly options: BoardServiceOptions;
   private readonly now: () => Date;
-  private readonly statusClearGraceMs: number;
   private readonly throttler: ActivityThrottler;
+  private readonly statusClearTracker: StatusClearTracker;
   private readonly machines: MachineRegistry;
   private readonly terminalsByAddress = new Map<string, HerdrTerminal>();
   private readonly addressByAgentId = new Map<AgentId, string>();
@@ -54,7 +55,6 @@ class BoardServiceImpl implements BoardService {
   private readonly activitiesByAgentId = new Map<AgentId, string | null>();
   private readonly projectsById = new Map<string, ProjectSummary>();
   private readonly preRestartAgentIds = new Set<AgentId>();
-  private readonly statusClearTimers = new Map<string, NodeJS.Timeout>();
   private workQueue: Promise<void> = Promise.resolve();
   private machinePollTimer: NodeJS.Timeout | null = null;
   private crashPruneTimer: NodeJS.Timeout | null = null;
@@ -62,8 +62,16 @@ class BoardServiceImpl implements BoardService {
   constructor(options: BoardServiceOptions) {
     this.options = options;
     this.now = options.now ?? (() => new Date());
-    this.statusClearGraceMs = options.statusClearGraceMs ?? DEFAULT_STATUS_CLEAR_GRACE_MS;
     this.machines = new MachineRegistry(options.store);
+    this.statusClearTracker = createStatusClearTracker({
+      graceMs: options.statusClearGraceMs ?? DEFAULT_STATUS_CLEAR_GRACE_MS,
+      onExpire: (addr) => {
+        this.scheduleWork(async () => {
+          const latest = this.terminalsByAddress.get(addr);
+          if (!this.statusClearTracker.isClosed() && latest !== undefined && latest.state === "live" && latest.status === null) await this.reconcileTerminal(latest);
+        });
+      },
+    });
     this.throttler = createActivityThrottler({
       throttleMs: options.activityThrottleMs,
       now: () => this.now().getTime(),
@@ -86,9 +94,18 @@ class BoardServiceImpl implements BoardService {
     this.enqueueWork(work).catch((err: unknown) => { this.options.logger.error("board_work_queue_unhandled", { error: err }); });
   }
 
-  private cancelStatusClearTimer(address: string): void {
-    const timer = this.statusClearTimers.get(address);
-    if (timer !== undefined) { clearTimeout(timer); this.statusClearTimers.delete(address); }
+  private recognizeProviderFor(terminal: HerdrTerminal, agentId: AgentId) {
+    return recognizeAgentProvider({
+      terminal,
+      persistedProvider: this.options.store.getAgentRecord(agentId)?.provider ?? null,
+      ...(this.options.extraKnownCommands !== undefined ? { extraCommands: this.options.extraKnownCommands } : {}),
+    });
+  }
+
+  private isRecognizedAgentTerminal(terminal: HerdrTerminal): boolean {
+    const info = this.machines.resolveForAddress(terminal.address);
+    if (info === null) return false;
+    return this.recognizeProviderFor(terminal, buildScopedIds(info.machineCode, parseHerdrAddress(terminal.address).rawLocalId).agentId) !== null;
   }
 
   private removeAgentsForMachine(machineCode: MachineCode): void {
@@ -104,7 +121,7 @@ class BoardServiceImpl implements BoardService {
     this.preRestartAgentIds.delete(agentId);
     const addr = this.addressByAgentId.get(agentId);
     if (addr !== undefined) {
-      this.cancelStatusClearTimer(addr);
+      this.statusClearTracker.cancel(addr);
       if (dropTerminal) { this.addressByAgentId.delete(agentId); this.terminalsByAddress.delete(addr); }
     }
     const existing = this.publishedByAgentId.get(agentId);
@@ -127,17 +144,13 @@ class BoardServiceImpl implements BoardService {
     const { agentId, terminalId } = buildScopedIds(machineInfo.machineCode, parseHerdrAddress(terminal.address).rawLocalId);
     const prevAddr = this.addressByAgentId.get(agentId);
     if (prevAddr !== undefined && prevAddr !== terminal.address) {
-      this.cancelStatusClearTimer(prevAddr);
+      this.statusClearTracker.cancel(prevAddr);
       this.terminalsByAddress.delete(prevAddr);
     }
     this.terminalsByAddress.set(terminal.address, terminal);
     this.addressByAgentId.set(agentId, terminal.address);
     this.preRestartAgentIds.delete(agentId);
-    const provider = recognizeAgentProvider({
-      terminal,
-      persistedProvider: this.options.store.getAgentRecord(agentId)?.provider ?? null,
-      ...(this.options.extraKnownCommands !== undefined ? { extraCommands: this.options.extraKnownCommands } : {}),
-    });
+    const provider = this.recognizeProviderFor(terminal, agentId);
     if (provider === null) { this.removeByAgentId(agentId, true, false); return agentId; }
     const nowDate = this.now();
     const shared = { terminal, machineInfo, agentId, terminalId, provider, projectResolver: this.options.projectResolver, store: this.options.store };
@@ -199,12 +212,18 @@ class BoardServiceImpl implements BoardService {
     const seenAgentIds = new Set<AgentId>();
     const seenMachines = new Set<MachineCode>();
     for (const terminal of snapshot.terminals) {
-      this.cancelStatusClearTimer(terminal.address);
+      const info = this.machines.resolveForAddress(terminal.address);
+      if (info !== null && this.statusClearTracker.shouldDeferSnapshot(terminal, () => this.isRecognizedAgentTerminal(terminal))) {
+        this.terminalsByAddress.set(terminal.address, terminal);
+        seenAgentIds.add(buildScopedIds(info.machineCode, parseHerdrAddress(terminal.address).rawLocalId).agentId);
+        seenMachines.add(info.machineCode);
+        continue;
+      }
       const agentId = await this.reconcileTerminal(terminal);
       if (agentId === null) continue;
       seenAgentIds.add(agentId);
-      const info = this.machines.resolveForAddress(terminal.address);
-      if (info !== null) seenMachines.add(info.machineCode);
+      const resolved = info ?? this.machines.resolveForAddress(terminal.address);
+      if (resolved !== null) seenMachines.add(resolved.machineCode);
     }
     this.pruneMissingAfterSnapshot(snapshot, seenAgentIds, seenMachines);
     this.preRestartAgentIds.clear();
@@ -214,7 +233,7 @@ class BoardServiceImpl implements BoardService {
   private async applyEventInternal(event: HerdrFactEvent): Promise<void> {
     if (event.terminal === null) return;
     if (event.type === "removed") {
-      this.cancelStatusClearTimer(event.terminal);
+      this.statusClearTracker.cancel(event.terminal);
       const info = this.machines.resolveForAddress(event.terminal);
       if (info !== null) this.removeByAgentId(buildScopedIds(info.machineCode, parseHerdrAddress(event.terminal).rawLocalId).agentId, true, true);
       this.terminalsByAddress.delete(event.terminal);
@@ -222,23 +241,10 @@ class BoardServiceImpl implements BoardService {
     }
     const updated = applyFactEventToTerminal(this.terminalsByAddress.get(event.terminal), event);
     if (updated === null) return;
-    if (event.type === "status" && updated.state === "live" && updated.reported && updated.status === null && this.statusClearGraceMs > 0) {
+    if (this.statusClearTracker.tryDeferEvent(event.type, updated, () => this.isRecognizedAgentTerminal(updated))) {
       this.terminalsByAddress.set(event.terminal, updated);
-      this.cancelStatusClearTimer(event.terminal);
-      const addr = event.terminal;
-      this.statusClearTimers.set(addr, setTimeout(() => {
-        this.statusClearTimers.delete(addr);
-        this.scheduleWork(async () => {
-          const latest = this.terminalsByAddress.get(addr);
-          if (latest !== undefined && latest.state === "live" && latest.status === null) await this.reconcileTerminal(latest);
-        });
-      }, this.statusClearGraceMs));
       return;
     }
-    if (this.statusClearTimers.has(event.terminal) && shouldDeferDuringStatusClear(event.type, updated)) {
-      this.terminalsByAddress.set(event.terminal, updated); return;
-    }
-    this.cancelStatusClearTimer(event.terminal);
     await this.reconcileTerminal(updated);
   }
 
@@ -264,10 +270,10 @@ class BoardServiceImpl implements BoardService {
   async stop(): Promise<void> {
     if (this.machinePollTimer !== null) { clearInterval(this.machinePollTimer); this.machinePollTimer = null; }
     if (this.crashPruneTimer !== null) { clearInterval(this.crashPruneTimer); this.crashPruneTimer = null; }
-    for (const timer of this.statusClearTimers.values()) clearTimeout(timer);
-    this.statusClearTimers.clear();
+    this.statusClearTracker.close();
     await this.options.herdrClient.close();
     await this.workQueue;
+    this.statusClearTracker.close();
     this.throttler.close();
     this.options.eventBus.closeAllSubscribers();
   }

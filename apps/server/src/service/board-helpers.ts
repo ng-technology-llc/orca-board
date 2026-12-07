@@ -113,10 +113,10 @@ function applyFinishPatch(
   return {
     ...existing,
     state: isFinished ? "finished" : existing.state,
-    reason: parsed.data.reason ?? existing.reason,
-    exit_code: parsed.data.exit_code ?? existing.exit_code,
-    signal: parsed.data.signal ?? existing.signal,
-    finished_ms: parsed.data.finished_ms ?? existing.finished_ms,
+    reason: parsed.data.reason !== undefined ? parsed.data.reason : existing.reason,
+    exit_code: parsed.data.exit_code !== undefined ? parsed.data.exit_code : existing.exit_code,
+    signal: parsed.data.signal !== undefined ? parsed.data.signal : existing.signal,
+    finished_ms: parsed.data.finished_ms !== undefined ? parsed.data.finished_ms : existing.finished_ms,
     status: isFinished ? null : existing.status,
     foreground: isFinished ? null : existing.foreground,
   };

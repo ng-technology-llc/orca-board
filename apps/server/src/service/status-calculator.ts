@@ -8,7 +8,12 @@ import {
 } from "@orca-board/contract";
 import type { HerdrStatus, HerdrTerminal } from "../adapters/herdr-types.ts";
 
+const POSIX_SIGNAL_EXIT_OFFSET = 128;
 const NORMAL_SHUTDOWN_SIGNALS: ReadonlySet<number> = new Set([1, 2, 15]);
+const NORMAL_SHUTDOWN_EXIT_CODES: ReadonlySet<number> = new Set([
+  0,
+  ...[...NORMAL_SHUTDOWN_SIGNALS].map((sig) => POSIX_SIGNAL_EXIT_OFFSET + sig),
+]);
 const NORMAL_SHUTDOWN_REASONS: ReadonlySet<string> = new Set([
   "server_stop",
   "host_shutdown",
@@ -29,7 +34,7 @@ export function classifyTerminalExit(terminal: {
   }
   const exitCode = terminal.exit_code ?? null;
   if (exitCode !== null) {
-    return exitCode === 0 ? "normal" : "crashed";
+    return NORMAL_SHUTDOWN_EXIT_CODES.has(exitCode) ? "normal" : "crashed";
   }
   const reason = terminal.reason ?? null;
   if (reason !== null && NORMAL_SHUTDOWN_REASONS.has(reason)) {
