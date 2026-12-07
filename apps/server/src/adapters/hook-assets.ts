@@ -194,6 +194,37 @@ export async function stageHookAssetsRemote(options: {
   };
 }
 
+/**
+ * Explicit empty overrides passed to `terminal.run` so key sockets and owner
+ * tokens inherited by an already-running `herdr-core` daemon never leak into
+ * spawned AI terminals.
+ */
+const SANITIZED_LAUNCH_ENV_OVERRIDES: Readonly<Record<string, string>> = {
+  SSH_AUTH_SOCK: "",
+  SSH_AGENT_PID: "",
+  GPG_AGENT_INFO: "",
+  DBUS_SESSION_BUS_ADDRESS: "",
+  GNOME_KEYRING_CONTROL: "",
+  ORCA_OWNER_TOKEN: "",
+  ORCA_TOKEN: "",
+  ORCA_TOKEN_FILE: "",
+  ORCA_HOOK_CREDENTIAL_FILE: "",
+  GITHUB_TOKEN: "",
+  GH_TOKEN: "",
+};
+
+export function buildLaunchTerminalEnv(
+  staged: StagedHookAssets | null,
+): Record<string, string> {
+  if (staged === null) {
+    return { ...SANITIZED_LAUNCH_ENV_OVERRIDES };
+  }
+  return {
+    ...SANITIZED_LAUNCH_ENV_OVERRIDES,
+    ORCA_HOOK_CREDENTIAL_FILE: staged.credentialFilePath,
+  };
+}
+
 export async function cleanupHookAssets(
   assets: StagedHookAssets,
   herdrClient: HerdrClientPort,

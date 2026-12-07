@@ -71,7 +71,7 @@ function makeLaunchFixture(opts?: { readonly failRun?: boolean }) {
     readTerminalScreen: (terminalId) => Promise.resolve({ ok: false, code: "TERMINAL_NOT_FOUND", terminalId }),
   };
   const service = createAgentLaunchService({
-    authService, boardService, herdrClient, logger,
+    authService, boardService, herdrClient, store, logger,
     getLocalApiBaseUrl: () => "http://127.0.0.1:47821/api",
     remoteExecTimeoutSeconds: 10,
   });
@@ -113,10 +113,11 @@ it("launches claude locally with 0600 credential file, --settings timeout=604800
   expect(settings.hooks.PermissionRequest[0]?.hooks[0]?.timeout).toBe(CLAUDE_HOOK_TIMEOUT_SECONDS);
   expect(settings.hooks.PermissionRequest[0]?.hooks[0]?.command).not.toContain(cred.token);
 
-  expect(f.authService.authenticateBearerHeaderWithMeta(`Bearer ${cred.token}`)).toEqual({
+  expect(f.authService.authenticateBearerHeaderWithMeta(`Bearer ${cred.token}`)).toMatchObject({
     identity: { kind: "standalone_agent", machineCode: "m1", agentId: "m1:t7" },
     origin: "restricted_hook",
     boundAgentId: "m1:t7",
+    isWorkerRole: true,
   });
 
   f.emitLifecycle({ kind: "removed", agentId: "m1:t7" });
@@ -133,7 +134,8 @@ it("launches agy without hooks, forwards args verbatim, and stages remote claude
   });
   expect(agyRes).toMatchObject({ ok: true, output: { hookInstalled: false, provider: "agy" } });
   expect(f.runCalls[0]?.argv).toEqual(["agy", "--model", "Gemini 4 Neon"]);
-  expect(f.runCalls[0]?.env).toBeUndefined();
+  expect(f.runCalls[0]?.env?.["ORCA_HOOK_CREDENTIAL_FILE"]).toBe("");
+  expect(f.runCalls[0]?.env?.["SSH_AUTH_SOCK"]).toBe("");
 
   const remoteNoUrl = await f.service.launchAgent({
     provider: "claude_code", args: [], machine: "remote-box", isWorkerRole: false,

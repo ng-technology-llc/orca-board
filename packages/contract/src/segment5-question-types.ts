@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { hasUnscrubbedHomePath } from "./segment3-identifiers.ts";
 import {
   MAX_ASK_USER_ITEMS,
   MAX_ASK_USER_OPTIONS,
@@ -6,6 +7,21 @@ import {
   PermissionRuleBehaviorSchema,
   PermissionSuggestionDestinationSchema,
 } from "./segment5-identifiers.ts";
+
+const URL_SCHEME_PATTERN = /\b[a-z][a-z0-9+.-]{1,15}:\/\//iu;
+const SAFE_PERMISSION_DESTINATIONS: ReadonlySet<string> = new Set([
+  "session",
+  "localSettings",
+]);
+
+function isSafeUpdatedPermission(
+  suggestion: { readonly destination?: string | undefined },
+): boolean {
+  return (
+    suggestion.destination === undefined ||
+    SAFE_PERMISSION_DESTINATIONS.has(suggestion.destination)
+  );
+}
 
 export const PermissionRuleEntrySchema = z.strictObject({
   toolName: z.string().min(1).max(120),
@@ -87,7 +103,15 @@ export type AskUserQuestionDetail = z.infer<typeof AskUserQuestionDetailSchema>;
 
 export const LoginQuestionDetailSchema = z.strictObject({
   scope: z.enum(["agent", "machine"]),
-  reason: z.string().min(1).max(400).nullable(),
+  reason: z
+    .string()
+    .min(1)
+    .max(400)
+    .refine(
+      (val) => !URL_SCHEME_PATTERN.test(val) && !hasUnscrubbedHomePath(val),
+      "login reason must not contain URLs or unscrubbed home directory paths",
+    )
+    .nullable(),
 });
 export type LoginQuestionDetail = z.infer<typeof LoginQuestionDetailSchema>;
 
@@ -138,7 +162,12 @@ export const ResolvedQuestionAnswerSchema = z.discriminatedUnion("kind", [
     kind: z.literal("approval"),
     decision: z.enum(["allow", "deny"]),
     updatedPermissions: z
-      .array(PermissionSuggestionPayloadSchema)
+      .array(
+        PermissionSuggestionPayloadSchema.refine(
+          isSafeUpdatedPermission,
+          "updatedPermissions destination must be session or localSettings",
+        ),
+      )
       .max(MAX_PERMISSION_SUGGESTIONS),
     message: z.string().min(1).max(2000).nullable(),
     answeredAt: z.iso.datetime({ offset: true }),
@@ -157,7 +186,12 @@ export type ResolvedQuestionAnswer = z.infer<
 const ClaudeAllowDecisionSchema = z.strictObject({
   behavior: z.literal("allow"),
   updatedPermissions: z
-    .array(PermissionSuggestionPayloadSchema)
+    .array(
+      PermissionSuggestionPayloadSchema.refine(
+        isSafeUpdatedPermission,
+        "updatedPermissions destination must be session or localSettings",
+      ),
+    )
     .max(MAX_PERMISSION_SUGGESTIONS)
     .optional(),
   updatedInput: z

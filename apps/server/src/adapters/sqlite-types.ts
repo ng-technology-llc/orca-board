@@ -40,6 +40,8 @@ export interface AuthenticatedCredential {
   readonly identity: Identity;
   readonly origin: CredentialOrigin;
   readonly boundAgentId: AgentId | null;
+  readonly isWorkerRole?: boolean;
+  readonly tokenHash?: string;
 }
 
 export interface SaveCredentialInput {
@@ -47,8 +49,17 @@ export interface SaveCredentialInput {
   readonly identity: Identity;
   readonly origin?: CredentialOrigin;
   readonly boundAgentId?: AgentId | null;
+  readonly isWorkerRole?: boolean;
   readonly createdAt: string;
   readonly expiresAt: string | null;
+}
+
+export interface StoredStagedHookAssets {
+  readonly agentId: AgentId;
+  readonly location: "local" | "remote";
+  readonly machineName: string | null;
+  readonly dirPath: string;
+  readonly createdAt: string;
 }
 
 export interface StoredMachine {
@@ -163,6 +174,10 @@ export interface StoragePort {
     nowIso: string,
   ): AuthenticatedCredential | null;
   revokeCredentialsForAgent(agentId: AgentId, nowIso: string): number;
+  saveStagedHookAssets(record: StoredStagedHookAssets): void;
+  getStagedHookAssets(agentId: AgentId): StoredStagedHookAssets | null;
+  listStagedHookAssets(): readonly StoredStagedHookAssets[];
+  deleteStagedHookAssets(agentId: AgentId): void;
   saveOneTimeCode(params: {
     readonly codeHash: string;
     readonly createdAt: string;
@@ -209,6 +224,15 @@ export const CredentialRowSchema = z.object({
   identity_json: z.string(),
   origin: CredentialOriginSchema,
   bound_agent_id: AgentIdSchema.nullable(),
+  is_worker_role: z.number().int().min(0).max(1),
+});
+
+export const StagedHookAssetsRowSchema = z.object({
+  agent_id: AgentIdSchema,
+  location: z.enum(["local", "remote"]),
+  machine_name: z.string().nullable(),
+  dir_path: z.string().min(1),
+  created_at: z.string(),
 });
 
 export const BoardEventRowSchema = z.object({

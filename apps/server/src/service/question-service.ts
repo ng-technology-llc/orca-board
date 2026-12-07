@@ -5,7 +5,6 @@ import {
   type AnswerQuestionInput,
   type CancelQuestionInput,
   type ClaudePermissionHookOutput,
-  type Identity,
   type ListQuestionsOutput,
   type PendingQuestion,
   type QuestionCancelReason,
@@ -17,38 +16,25 @@ import {
 } from "@orca-board/contract";
 import type { AuthenticatedCredential } from "./auth-service.ts";
 import {
-  resolveQuestionCallerMetadata,
-  type AnswerQuestionResult,
-  type CancelQuestionResult,
-  type QuestionService,
-  type QuestionServiceError,
-  type QuestionServiceOptions,
-  type RegisterQuestionResult,
-  type WaitQuestionResult,
+  canAuthAccessOwnedQuestion, normalizeQuestionCaller, resolveQuestionCallerMetadata, shouldCancelHookOnNonWaiting,
+  type AnswerQuestionResult, type CancelQuestionResult, type QuestionCaller, type QuestionService,
+  type QuestionServiceError, type QuestionServiceOptions, type RegisterQuestionResult, type WaitQuestionResult,
 } from "./question-caller-meta.ts";
-import {
-  compareQuestionsOldestFirst,
-  groupQuestionsByProject,
-  validateAndBuildQuestionAnswer,
-} from "./question-helpers.ts";
-import {
-  collectObservedQuestions,
-  type ObservedReadOnlyReason,
-} from "./question-observed-builder.ts";
+import { compareQuestionsOldestFirst, groupQuestionsByProject, normalizeApprovalDetailForRole, validateAndBuildQuestionAnswer } from "./question-helpers.ts";
+import { collectObservedQuestions, type ObservedReadOnlyReason } from "./question-observed-builder.ts";
 
-export type {
-  QuestionService,
-  QuestionServiceError,
-  QuestionServiceOptions,
-};
+export type { QuestionService, QuestionServiceError, QuestionServiceOptions };
 
 interface InternalQuestionRecord {
   readonly question: PendingQuestion;
-  readonly ownerIdentity: Identity;
+  readonly ownerAuth: AuthenticatedCredential;
   readonly clientRequestId: string | null;
   readonly rawClaudeQuestions: readonly Readonly<Record<string, unknown>>[] | undefined;
   readonly registeredAtMs: number;
+  readonly registeredTurnSeq: number | null;
   sawWaiting: boolean;
+  sawWaitingFromLiveEvent: boolean;
+  sawWaitingSinceMs: number | null;
   status: "pending" | "answered" | "cancelled";
   answer: ResolvedQuestionAnswer | null;
   claudeHookOutput: ClaudePermissionHookOutput | undefined;
@@ -59,18 +45,13 @@ interface InternalQuestionRecord {
   readonly listeners: Set<() => void>;
 }
 
-const DEFAULT_HOOK_IDLE_GRACE_MS = 65_000;
+/**
+ * Strictly shorter than the hook's 30s disconnect grace so the backend stops
+ * accepting board answers BEFORE a disconnected hook exits to the terminal.
+ */
+const DEFAULT_HOOK_IDLE_GRACE_MS = 15_000;
 const DEFAULT_RESOLVED_RETENTION_MS = 60_000;
-const DEFAULT_SWEEP_INTERVAL_MS = 10_000;
-const CLOCK_SKEW_TOLERANCE_MS = 2_000;
-
-function canCallerAccessRecord(identity: Identity, record: InternalQuestionRecord): boolean {
-  if (identity.kind === "standalone_agent") return record.question.agentId === identity.agentId;
-  if (identity.kind === "role") {
-    return record.ownerIdentity.kind === "role" && record.ownerIdentity.projectId === identity.projectId && record.ownerIdentity.role === identity.role;
-  }
-  return false;
-}
+const DEFAULT_SWEEP_INTERVAL_MS = 5_000;
 
 class QuestionServiceImpl implements QuestionService {
   private readonly options: QuestionServiceOptions;
@@ -79,6 +60,7 @@ class QuestionServiceImpl implements QuestionService {
   private readonly resolvedRetentionMs: number;
   private readonly records = new Map<QuestionId, InternalQuestionRecord>();
   private readonly observedReadOnlyIds = new Map<QuestionId, ObservedReadOnlyReason>();
+  private readonly lastResolvedWaitingSinceByAgent = new Map<AgentId, string>();
   private readonly unsubscribeLifecycle: () => void;
   private sweepTimer: NodeJS.Timeout | null = null;
   private nextQuestionNumber = 1;
@@ -89,8 +71,11 @@ class QuestionServiceImpl implements QuestionService {
     this.hookIdleGraceMs = options.hookIdleGraceMs ?? DEFAULT_HOOK_IDLE_GRACE_MS;
     this.resolvedRetentionMs = options.resolvedRetentionMs ?? DEFAULT_RESOLVED_RETENTION_MS;
     this.unsubscribeLifecycle = options.boardService.onAgentLifecycleChange((ev) => {
-      if (ev.kind === "removed") this.cancelHookQuestionsForAgent(ev.agentId, "agent_removed");
-      else this.handleAgentStatusUpdate(ev.agentId, ev.status, ev.statusSince);
+      if (ev.kind === "removed" || ev.kind === "terminal_finished" || (ev.kind === "updated" && ev.status === "error")) {
+        this.cancelHookQuestionsForAgent(ev.agentId, "agent_removed");
+        return;
+      }
+      if (ev.kind === "updated") this.handleAgentStatusUpdate(ev.agentId, ev.status, ev.statusSince, ev.turnSeq);
     });
     this.sweepTimer = setInterval(() => { this.sweepStaleQuestionsOnce(); }, options.sweepIntervalMs ?? DEFAULT_SWEEP_INTERVAL_MS);
     this.sweepTimer.unref();
@@ -107,11 +92,24 @@ class QuestionServiceImpl implements QuestionService {
     record.listeners.clear();
   }
 
+  private rememberResolvedHookWaitingState(record: InternalQuestionRecord): void {
+    if (record.question.source !== "hook" || record.question.agentId === null) return;
+    const rt = this.options.boardService.getAgentRuntime(record.question.agentId);
+    if (rt !== null && rt.summary.status === "waiting") {
+      this.lastResolvedWaitingSinceByAgent.set(record.question.agentId, rt.summary.statusSince);
+    }
+  }
+
+  private isHookIdleExpired(record: InternalQuestionRecord, nowMs: number): boolean {
+    return record.status === "pending" && record.question.source === "hook" && record.activeWaiters === 0 && nowMs - record.lastTouchMs >= this.hookIdleGraceMs;
+  }
+
   private cancelRecord(record: InternalQuestionRecord, reason: QuestionCancelReason): void {
     if (record.status !== "pending") return;
     record.status = "cancelled";
     record.cancelReason = reason;
     record.resolvedAtMs = this.now().getTime();
+    this.rememberResolvedHookWaitingState(record);
     this.wakeListeners(record);
     this.options.boardService.notifyQuestionsChanged?.("cancelled", record.question.id, this.countPendingInMemory());
     this.options.logger.operation("question_cancelled", { questionId: record.question.id, reason });
@@ -125,22 +123,34 @@ class QuestionServiceImpl implements QuestionService {
     }
   }
 
-  private handleAgentStatusUpdate(agentId: AgentId, status: string, statusSince: string | undefined): void {
+  private handleAgentStatusUpdate(
+    agentId: AgentId,
+    status: string,
+    statusSince: string | undefined,
+    turnSeq: number,
+  ): void {
     const statusSinceMs = statusSince !== undefined ? Date.parse(statusSince) : Number.NaN;
+    const staleWaitingSince = this.lastResolvedWaitingSinceByAgent.get(agentId);
     for (const rec of this.records.values()) {
       if (rec.status !== "pending" || rec.question.source !== "hook" || rec.question.agentId !== agentId) continue;
-      if (status === "waiting") { rec.sawWaiting = true; continue; }
-      const leftAfterRegister = Number.isFinite(statusSinceMs) && statusSinceMs > rec.registeredAtMs + CLOCK_SKEW_TOLERANCE_MS;
-      if (rec.sawWaiting || leftAfterRegister) this.cancelRecord(rec, "agent_left_waiting");
+      if (status === "waiting") {
+        if (statusSince !== undefined && statusSince === staleWaitingSince) continue;
+        rec.sawWaiting = true;
+        rec.sawWaitingFromLiveEvent = true;
+        rec.sawWaitingSinceMs = Number.isFinite(statusSinceMs) ? statusSinceMs : null;
+        continue;
+      }
+      if (shouldCancelHookOnNonWaiting(rec, statusSinceMs, turnSeq)) this.cancelRecord(rec, "agent_left_waiting");
     }
   }
 
-  registerQuestion(identity: Identity, input: RegisterQuestionInput): RegisterQuestionResult {
-    const meta = resolveQuestionCallerMetadata(identity, input, this.options.boardService, this.options.store);
+  registerQuestion(caller: QuestionCaller, input: RegisterQuestionInput): RegisterQuestionResult {
+    const auth = normalizeQuestionCaller(caller);
+    const meta = resolveQuestionCallerMetadata(auth, input, this.options.boardService, this.options.store);
     if (!meta.ok) return meta;
     if (input.clientRequestId !== undefined) {
       for (const existing of this.records.values()) {
-        if (existing.status === "pending" && existing.clientRequestId === input.clientRequestId && canCallerAccessRecord(identity, existing)) {
+        if (existing.status === "pending" && existing.clientRequestId === input.clientRequestId && canAuthAccessOwnedQuestion(auth, existing.ownerAuth, existing.question.agentId)) {
           existing.lastTouchMs = this.now().getTime();
           return { ok: true, output: { question: existing.question, deduplicated: true } };
         }
@@ -148,19 +158,25 @@ class QuestionServiceImpl implements QuestionService {
     }
     const nowDate = this.now();
     const id = QuestionIdSchema.parse(`q:${randomBytes(12).toString("hex")}`);
+    const normalizedApproval = input.approval !== undefined ? normalizeApprovalDetailForRole(input.approval, meta.isWorkerRole) : undefined;
     const question: PendingQuestion = {
       id, questionNumber: this.nextQuestionNumber, source: input.source, answerableOnBoard: true,
       kind: input.kind, agentId: meta.agentId, agentName: meta.agentName, provider: meta.provider,
       machineCode: meta.machineCode, machineLabel: meta.machineLabel, projectId: meta.projectId,
       projectName: meta.projectName, isWorkerRole: meta.isWorkerRole, askedAt: nowDate.toISOString(),
-      ...(input.approval !== undefined ? { approval: input.approval } : {}),
+      ...(normalizedApproval !== undefined ? { approval: normalizedApproval } : {}),
       ...(input.askUser !== undefined ? { askUser: input.askUser } : {}),
     };
+    const staleWaiting = meta.agentId !== null ? this.lastResolvedWaitingSinceByAgent.get(meta.agentId) : undefined;
+    const initialSawWaiting = meta.runtimeIsWaiting && (meta.runtimeStatusSince === null || meta.runtimeStatusSince !== staleWaiting);
     this.nextQuestionNumber += 1;
     this.records.set(id, {
-      question, ownerIdentity: identity, clientRequestId: input.clientRequestId ?? null,
+      question, ownerAuth: auth, clientRequestId: input.clientRequestId ?? null,
       rawClaudeQuestions: input.rawClaudeQuestions, registeredAtMs: nowDate.getTime(),
-      sawWaiting: meta.sawWaiting, status: "pending", answer: null, claudeHookOutput: undefined,
+      registeredTurnSeq: meta.runtimeTurnSeq, sawWaiting: initialSawWaiting,
+      sawWaitingFromLiveEvent: false,
+      sawWaitingSinceMs: initialSawWaiting && meta.runtimeStatusSince !== null ? Date.parse(meta.runtimeStatusSince) : null,
+      status: "pending", answer: null, claudeHookOutput: undefined,
       cancelReason: null, resolvedAtMs: null, activeWaiters: 0, lastTouchMs: nowDate.getTime(), listeners: new Set(),
     });
     this.options.boardService.notifyQuestionsChanged?.("registered", id, this.countPendingInMemory());
@@ -171,21 +187,19 @@ class QuestionServiceImpl implements QuestionService {
   private buildWaitOutput(record: InternalQuestionRecord): WaitQuestionOutput {
     const serverTime = this.now().toISOString();
     if (record.status === "answered" && record.answer !== null) {
-      return {
-        status: "answered", questionId: record.question.id, serverTime, answer: record.answer,
-        ...(record.claudeHookOutput !== undefined ? { claudeHookOutput: record.claudeHookOutput } : {}),
-      };
+      return { status: "answered", questionId: record.question.id, serverTime, answer: record.answer, ...(record.claudeHookOutput !== undefined ? { claudeHookOutput: record.claudeHookOutput } : {}) };
     }
-    if (record.status === "cancelled") {
-      return { status: "cancelled", questionId: record.question.id, serverTime, reason: record.cancelReason ?? "caller_cancelled" };
-    }
+    if (record.status === "cancelled") return { status: "cancelled", questionId: record.question.id, serverTime, reason: record.cancelReason ?? "caller_cancelled" };
     return { status: "pending", questionId: record.question.id, serverTime };
   }
 
-  async waitQuestion(identity: Identity, input: WaitQuestionInput, signal?: AbortSignal): Promise<WaitQuestionResult> {
+  async waitQuestion(caller: QuestionCaller, input: WaitQuestionInput, signal?: AbortSignal): Promise<WaitQuestionResult> {
+    const auth = normalizeQuestionCaller(caller);
     const record = this.records.get(input.questionId);
     if (record === undefined) return { ok: false, code: "QUESTION_NOT_FOUND", questionId: input.questionId };
-    if (!canCallerAccessRecord(identity, record)) return { ok: false, code: "FORBIDDEN", identity: identity.kind, procedure: "questions.wait" };
+    if (!canAuthAccessOwnedQuestion(auth, record.ownerAuth, record.question.agentId)) {
+      return { ok: false, code: "FORBIDDEN", identity: auth.identity.kind, procedure: "questions.wait" };
+    }
     record.lastTouchMs = this.now().getTime();
     if (record.status !== "pending") return { ok: true, output: this.buildWaitOutput(record) };
     record.activeWaiters += 1;
@@ -210,10 +224,13 @@ class QuestionServiceImpl implements QuestionService {
     return { ok: true, output: this.buildWaitOutput(record) };
   }
 
-  cancelQuestion(identity: Identity, input: CancelQuestionInput): CancelQuestionResult {
+  cancelQuestion(caller: QuestionCaller, input: CancelQuestionInput): CancelQuestionResult {
+    const auth = normalizeQuestionCaller(caller);
     const record = this.records.get(input.questionId);
     if (record === undefined) return { ok: false, code: "QUESTION_NOT_FOUND", questionId: input.questionId };
-    if (!canCallerAccessRecord(identity, record)) return { ok: false, code: "FORBIDDEN", identity: identity.kind, procedure: "questions.cancel" };
+    if (!canAuthAccessOwnedQuestion(auth, record.ownerAuth, record.question.agentId)) {
+      return { ok: false, code: "FORBIDDEN", identity: auth.identity.kind, procedure: "questions.cancel" };
+    }
     if (record.status === "answered") return { ok: true, output: { questionId: input.questionId, cancelled: false, status: "answered" } };
     const wasPending = record.status === "pending";
     if (wasPending) this.cancelRecord(record, input.reason);
@@ -252,8 +269,11 @@ class QuestionServiceImpl implements QuestionService {
     }
     const record = this.records.get(input.questionId);
     if (record === undefined) return { ok: false, code: "QUESTION_NOT_FOUND", questionId: input.questionId };
-    if (record.status !== "pending") return { ok: false, code: "QUESTION_ALREADY_RESOLVED", questionId: input.questionId, status: record.status };
     const nowDate = this.now();
+    if (this.isHookIdleExpired(record, nowDate.getTime())) {
+      this.cancelRecord(record, "hook_disconnected");
+    }
+    if (record.status !== "pending") return { ok: false, code: "QUESTION_ALREADY_RESOLVED", questionId: input.questionId, status: record.status };
     const answeredAt = nowDate.toISOString();
     const built = validateAndBuildQuestionAnswer({
       question: record.question, payload: input.answer,
@@ -265,6 +285,7 @@ class QuestionServiceImpl implements QuestionService {
     record.answer = built.resolved;
     record.claudeHookOutput = built.claudeHookOutput;
     record.resolvedAtMs = nowDate.getTime();
+    this.rememberResolvedHookWaitingState(record);
     this.wakeListeners(record);
     this.options.boardService.notifyQuestionsChanged?.("answered", input.questionId, this.countPendingInMemory());
     this.options.logger.operation("question_answered", { questionId: input.questionId, kind: record.question.kind });
@@ -275,9 +296,7 @@ class QuestionServiceImpl implements QuestionService {
     const nowMs = this.now().getTime();
     for (const [id, rec] of [...this.records.entries()]) {
       if (rec.status === "pending") {
-        if (rec.question.source === "hook" && rec.activeWaiters === 0 && nowMs - rec.lastTouchMs >= this.hookIdleGraceMs) {
-          this.cancelRecord(rec, "hook_disconnected");
-        }
+        if (this.isHookIdleExpired(rec, nowMs)) this.cancelRecord(rec, "hook_disconnected");
         continue;
       }
       if (rec.resolvedAtMs !== null && nowMs - rec.resolvedAtMs >= this.resolvedRetentionMs) this.records.delete(id);

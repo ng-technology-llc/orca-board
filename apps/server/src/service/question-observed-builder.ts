@@ -1,7 +1,10 @@
 import {
   MAX_OBSERVED_SCREEN_CHARS,
+  hasUnscrubbedHomePath,
   type AgentId,
   type AgentSummary,
+  type ConversationBlock,
+  type ConversationSessionId,
   type PendingQuestion,
   type QuestionId,
 } from "@orca-board/contract";
@@ -29,10 +32,71 @@ export interface CollectedObservedQuestions {
   readonly readOnlyIds: ReadonlyMap<QuestionId, ObservedReadOnlyReason>;
 }
 
+const URL_OR_TOKEN_PATTERN = /\b[a-z][a-z0-9+.-]{1,15}:\/\/|\b(?:token|code|secret|state|nonce)=[^\s&]+/iu;
+const MAX_FULL_TOOL_INPUT_BYTES = 128 * 1024;
+const MAX_FULL_TOOL_INPUT_PAGES = 4;
+
+function sanitizeLoginReason(raw: string | null, homeDir?: string): string | null {
+  if (raw === null) return null;
+  if (URL_OR_TOKEN_PATTERN.test(raw)) return null;
+  const cleaned = scrubHomePaths(raw, homeDir).replace(/\s+/gu, " ").trim();
+  if (cleaned.length === 0 || hasUnscrubbedHomePath(cleaned)) return null;
+  return cleaned.slice(0, 200);
+}
+
+async function readFullToolInput(
+  conversationService: ConversationService,
+  agentId: AgentId,
+  sessionId: ConversationSessionId | null,
+  outputId: string,
+): Promise<string | null> {
+  let cursor: string | undefined;
+  let combined = "";
+  for (let page = 0; page < MAX_FULL_TOOL_INPUT_PAGES; page += 1) {
+    const res = await conversationService.getOutput(
+      { kind: "owner" },
+      {
+        agentId,
+        outputId,
+        ...(sessionId !== null ? { sessionId } : {}),
+        ...(cursor !== undefined ? { cursor } : {}),
+        maxBytes: MAX_FULL_TOOL_INPUT_BYTES,
+      },
+    );
+    if (!res.ok) return null;
+    combined += res.output.content;
+    if (!res.output.hasMore || res.output.nextCursor === null || combined.length >= MAX_FULL_TOOL_INPUT_BYTES) {
+      break;
+    }
+    cursor = res.output.nextCursor;
+  }
+  return combined.length > 0 ? combined : null;
+}
+
+async function resolveTruncatedRunningInput(
+  conversationService: ConversationService,
+  agentId: AgentId,
+  sessionId: ConversationSessionId | null,
+  blocks: readonly ConversationBlock[],
+): Promise<ReadonlyMap<string, string>> {
+  const resolved = new Map<string, string>();
+  for (let i = blocks.length - 1; i >= 0; i -= 1) {
+    const block = blocks[i];
+    if (block === undefined || block.kind !== "tool_call" || block.status !== "running") continue;
+    if (block.inputTruncated && block.inputOutputId !== null) {
+      const full = await readFullToolInput(conversationService, agentId, sessionId, block.inputOutputId);
+      if (full !== null) resolved.set(block.inputOutputId, full);
+    }
+    break;
+  }
+  return resolved;
+}
+
 function buildObservedLoginQuestion(
   agent: AgentSummary,
   projectName: string,
   questionNumber: number,
+  homeDir: string | undefined,
   readOnlyIds: Map<QuestionId, ObservedReadOnlyReason>,
 ): PendingQuestion {
   const id = makeObservedQuestionId("login", agent.id);
@@ -42,7 +106,8 @@ function buildObservedLoginQuestion(
     agentId: agent.id, agentName: agent.name, provider: agent.provider,
     machineCode: agent.machineCode, machineLabel: agent.machineLabel,
     projectId: agent.projectId, projectName, isWorkerRole: false,
-    askedAt: agent.statusSince, login: { scope: "agent", reason: agent.activity },
+    askedAt: agent.statusSince,
+    login: { scope: "agent", reason: sanitizeLoginReason(agent.activity, homeDir) },
   };
 }
 
@@ -57,14 +122,25 @@ async function buildObservedAgentQuestion(params: {
 }): Promise<PendingQuestion> {
   const { agent, projectName, questionNumber } = params;
   if (agent.waitingKind === "login") {
-    return buildObservedLoginQuestion(agent, projectName, questionNumber, params.readOnlyIds);
+    return buildObservedLoginQuestion(agent, projectName, questionNumber, params.homeDir, params.readOnlyIds);
   }
   const id = makeObservedQuestionId("obs", agent.id);
   params.readOnlyIds.set(id, "observed_terminal_only");
   let extracted = null;
   if (params.conversationService !== undefined) {
     const conv = await params.conversationService.getConversation({ kind: "owner" }, { agentId: agent.id, limit: 20 });
-    if (conv.ok && conv.output.mode === "conversation") extracted = extractObservedQuestionFromBlocks(conv.output.blocks);
+    if (conv.ok && conv.output.mode === "conversation") {
+      const fullInputs = await resolveTruncatedRunningInput(
+        params.conversationService,
+        agent.id,
+        conv.output.sessionId,
+        conv.output.blocks,
+      );
+      extracted = extractObservedQuestionFromBlocks(
+        conv.output.blocks,
+        (outputId) => fullInputs.get(outputId) ?? null,
+      );
+    }
   }
   let fallbackScreen: string | null = null;
   if (extracted === null) {

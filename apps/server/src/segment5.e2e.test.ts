@@ -1,6 +1,9 @@
+import { existsSync } from "node:fs";
 import { chmod, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { createServer, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { createInterface } from "node:readline";
 import {
   CONTRACT_VERSION,
   CONTRACT_VERSION_HEADER,
@@ -33,35 +36,63 @@ function waitForFileContent(filePath: string): Promise<string> {
   }, { timeout: 8_000, interval: 50 });
 }
 
-async function writeFakeHcForLaunch(root: string, sessionDumpFile: string): Promise<string> {
+async function startEventRelay(): Promise<number> {
+  const subscribers = new Set<Socket>();
+  const server = createServer((socket) => {
+    subscribers.add(socket);
+    socket.on("close", () => { subscribers.delete(socket); });
+    createInterface({ input: socket }).on("line", (line) => {
+      for (const peer of subscribers) if (peer !== socket) peer.write(`${line}\n`);
+    });
+  });
+  await new Promise<void>((res, rej) => {
+    server.once("error", rej);
+    server.listen(0, "127.0.0.1", () => { server.off("error", rej); res(); });
+  });
+  cleanups.push(() => new Promise<void>((res) => { for (const s of subscribers) s.destroy(); server.close(() => { res(); }); }));
+  const addr = server.address();
+  if (addr === null || typeof addr === "string") throw new Error("relay did not bind");
+  return addr.port;
+}
+
+async function writeFakeHcForLaunch(root: string, sessionDumpFile: string, relayPort: number): Promise<string> {
   const binPath = join(root, "fake-hc");
   const script = [
     "#!/usr/bin/env node",
     'import { spawn } from "node:child_process";',
     'import { writeFileSync } from "node:fs";',
+    'import { createConnection } from "node:net";',
     'import { createInterface } from "node:readline";',
-    `writeFileSync(${JSON.stringify(sessionDumpFile)}, process.env.HC_SESSION ?? "", "utf8");`,
-    "let nextId = 1;",
-    "const terminals = [];",
+    `const relayPort = ${String(relayPort)};`,
+    `writeFileSync(${JSON.stringify(sessionDumpFile)}, JSON.stringify({ session: process.env.HC_SESSION ?? "", ssh: process.env.SSH_AUTH_SOCK ?? null, dbus: process.env.DBUS_SESSION_BUS_ADDRESS ?? null, gh: process.env.GITHUB_TOKEN ?? null }), "utf8");`,
+    "let seq = 2;",
     "const writeMsg = (obj) => process.stdout.write(JSON.stringify(obj) + '\\n');",
+    "const pushRelay = (obj, done) => { const s = createConnection({ host: '127.0.0.1', port: relayPort }, () => { s.end(JSON.stringify(obj) + '\\n', done); }); };",
     "createInterface({ input: process.stdin }).on('line', (line) => {",
     "  if (!line.trim()) return;",
     "  const { id, method, params } = JSON.parse(line);",
-    "  if (method === 'events.subscribe') { writeMsg({ jsonrpc: '2.0', id, result: { seq: 1, terminals } }); return; }",
-    "  if (method === 'terminal.list') { writeMsg({ jsonrpc: '2.0', id, result: { terminals, hidden_finished: 0, machines: [] } }); return; }",
+    "  if (method === 'events.subscribe') {",
+    "    const sub = createConnection({ host: '127.0.0.1', port: relayPort });",
+    "    createInterface({ input: sub }).on('line', (evLine) => {",
+    "      if (!evLine.trim()) return;",
+    "      const msg = JSON.parse(evLine);",
+    "      if (msg.kind === 'spawn') {",
+    "        const { term, env } = msg;",
+    "        writeMsg({ jsonrpc: '2.0', method: 'event', params: { seq: seq++, type: 'created', terminal: term.address, data: term } });",
+    "        const child = spawn(term.argv[0], term.argv.slice(1), { cwd: term.cwd || process.cwd(), env: { ...process.env, SSH_AUTH_SOCK: '/inherited/daemon.sock', ...env, HC_TERMINAL_ADDR: term.address }, stdio: 'ignore' });",
+    "        child.once('exit', (code) => { writeMsg({ jsonrpc: '2.0', method: 'event', params: { seq: seq++, type: 'finished', terminal: term.address, data: { exit_code: code ?? 1, finished_ms: Date.now() } } }); });",
+    "      }",
+    "    });",
+    "    writeMsg({ jsonrpc: '2.0', id, result: { seq: 1, terminals: [] } });",
+    "    return;",
+    "  }",
+    "  if (method === 'terminal.list') { writeMsg({ jsonrpc: '2.0', id, result: { terminals: [], hidden_finished: 0, machines: [] } }); return; }",
     "  if (method === 'machine.list') { writeMsg({ jsonrpc: '2.0', id, result: { machines: [] } }); return; }",
     "  if (method === 'terminal.run') {",
-    "    const address = 't' + String(nextId++);",
+    "    const address = 't' + String(Date.now() % 100000) + String(Math.floor(Math.random() * 90 + 10));",
     "    const argv = Array.isArray(params?.argv) ? params.argv : [];",
-    "    const child = spawn(argv[0], argv.slice(1), {",
-    "      cwd: params?.cwd || process.cwd(),",
-    "      env: { ...process.env, ...(params?.env ?? {}), HC_TERMINAL_ADDR: address },",
-    "      stdio: 'ignore',",
-    "    });",
-    "    child.unref();",
     "    const term = { address, name: params?.name ?? address, labels: params?.labels ?? {}, argv, cwd: params?.cwd ?? '', state: 'live', created_ms: Date.now(), title: '', turn: 0, reported: false, status: null, status_ms: 0, foreground: null };",
-    "    terminals.push(term);",
-    "    writeMsg({ jsonrpc: '2.0', id, result: term });",
+    "    pushRelay({ kind: 'spawn', term, env: params?.env ?? {} }, () => { writeMsg({ jsonrpc: '2.0', id, result: term }); });",
     "  }",
     "});",
   ].join("\n");
@@ -73,76 +104,68 @@ async function prepareIsolatedLaunchEnv() {
   const root = await mkdtemp(join(tmpdir(), "orca-seg5-e2e-"));
   cleanups.push(() => rm(root, { recursive: true, force: true }));
   const sessionName = `orca-seg5-e2e-${String(process.pid)}-${Date.now().toString(36)}`;
-  const sessionDumpFile = join(root, "hc-session.txt");
-  const fakeHc = await writeFakeHcForLaunch(root, sessionDumpFile);
+  const sessionDumpFile = join(root, "hc-session.json");
+  const relayPort = await startEventRelay();
+  const fakeHc = await writeFakeHcForLaunch(root, sessionDumpFile, relayPort);
   const hcEnv: Record<string, string | undefined> = {
-    PATH: process.env["PATH"],
-    HOME: root,
-    ORCA_HOME: join(root, "orca-home"),
-    ORCA_PORT: "0",
-    ORCA_HC_BIN: fakeHc,
-    HC_SESSION: sessionName,
-    XDG_CONFIG_HOME: join(root, "xdg-config"),
-    XDG_DATA_HOME: join(root, "xdg-data"),
-    XDG_STATE_HOME: join(root, "xdg-state"),
-    XDG_RUNTIME_DIR: join(root, "xdg-runtime"),
+    PATH: process.env["PATH"], HOME: root, ORCA_HOME: join(root, "orca-home"),
+    ORCA_PORT: "0", ORCA_HC_BIN: fakeHc, HC_SESSION: sessionName,
+    SSH_AUTH_SOCK: "/tmp/owner-ssh.sock", DBUS_SESSION_BUS_ADDRESS: "unix:path=/tmp/owner-dbus",
+    GITHUB_TOKEN: "ghp_owner_secret",
   };
-  const claudeOut = join(root, "claude-out.json");
+  const claudeCrashOut = join(root, "claude-crash.json");
+  const claudeLiveOut = join(root, "claude-live.json");
   const agyOut = join(root, "agy-out.json");
   const claudeStub = join(root, "fake-claude.mjs");
   const agyStub = join(root, "fake-agy.mjs");
-  const stubBody = (outPath: string) =>
-    `#!/usr/bin/env node\nimport { writeFileSync } from "node:fs";\nwriteFileSync(${JSON.stringify(outPath)}, JSON.stringify({ argv: process.argv.slice(2), credFile: process.env.ORCA_HOOK_CREDENTIAL_FILE ?? null }));\n`;
-  await writeExecutableStub(claudeStub, stubBody(claudeOut));
-  await writeExecutableStub(agyStub, stubBody(agyOut));
-  return { root, hcEnv, sessionName, sessionDumpFile, claudeOut, agyOut, claudeStub, agyStub };
+  await writeExecutableStub(
+    claudeStub,
+    `#!/usr/bin/env node\nimport { readFileSync, writeFileSync } from "node:fs";\nconst stay = process.argv.includes("--stay-live");\nconst out = stay ? ${JSON.stringify(claudeLiveOut)} : ${JSON.stringify(claudeCrashOut)};\nconst credFile = process.env.ORCA_HOOK_CREDENTIAL_FILE ?? "";\nconst cred = credFile ? JSON.parse(readFileSync(credFile, "utf8")) : null;\nwriteFileSync(out, JSON.stringify({ argv: process.argv.slice(2), credFile, token: cred?.token ?? null, ssh: process.env.SSH_AUTH_SOCK ?? null, dbus: process.env.DBUS_SESSION_BUS_ADDRESS ?? null, gh: process.env.GITHUB_TOKEN ?? null, pid: process.pid }));\nif (stay) { setInterval(() => {}, 10000); } else { process.exit(1); }\n`,
+  );
+  await writeExecutableStub(
+    agyStub,
+    `#!/usr/bin/env node\nimport { writeFileSync } from "node:fs";\nwriteFileSync(${JSON.stringify(agyOut)}, JSON.stringify({ argv: process.argv.slice(2), credFile: process.env.ORCA_HOOK_CREDENTIAL_FILE ?? null, ssh: process.env.SSH_AUTH_SOCK ?? null }));\n`,
+  );
+  return { root, hcEnv, sessionName, sessionDumpFile, claudeCrashOut, claudeLiveOut, agyOut, claudeStub, agyStub };
 }
 
-it("launches claude and agy stubs inside an isolated HC_SESSION via POST /api/agents/launch", async () => {
-  const envFixture = await prepareIsolatedLaunchEnv();
-  const server = await startServer({
-    configOptions: { env: envFixture.hcEnv, homeDir: envFixture.root },
-    claudeBin: envFixture.claudeStub,
-    agyBin: envFixture.agyStub,
-    boardDistDir: "",
-  });
+it("scrubs secrets, revokes hook credential on exit(1), preserves live hooks on server stop, and launches agy without hooks", async () => {
+  const f = await prepareIsolatedLaunchEnv();
+  const server = await startServer({ configOptions: { env: f.hcEnv, homeDir: f.root }, claudeBin: f.claudeStub, agyBin: f.agyStub, boardDistDir: "" });
   cleanups.push(() => server.stop());
+  const headers = { [CONTRACT_VERSION_HEADER]: CONTRACT_VERSION, authorization: `Bearer ${server.ownerToken}`, "content-type": "application/json" };
 
-  const headers = {
-    [CONTRACT_VERSION_HEADER]: CONTRACT_VERSION,
-    authorization: `Bearer ${server.ownerToken}`,
-    "content-type": "application/json",
-  };
-
-  const claudeRes = await fetch(`${server.baseUrl}${API_PREFIX}/agents/launch`, {
-    method: "POST",
-    headers,
-    body: JSON.stringify({ provider: "claude_code", args: ["--permission-mode", "default"], cwd: envFixture.root }),
+  const crashRes = await fetch(`${server.baseUrl}${API_PREFIX}/agents/launch`, {
+    method: "POST", headers, body: JSON.stringify({ provider: "claude_code", args: ["--permission-mode", "default"], cwd: f.root }),
   });
-  expect(claudeRes.status).toBe(200);
-  const launchedClaude = parseJson(await claudeRes.text(), LaunchAgentOutputSchema);
-  expect(launchedClaude.hookInstalled).toBe(true);
-  expect(await waitForFileContent(envFixture.sessionDumpFile)).toBe(envFixture.sessionName);
+  expect(crashRes.status).toBe(200);
+  expect(parseJson(await crashRes.text(), LaunchAgentOutputSchema).hookInstalled).toBe(true);
 
-  const claudeCapture = parseJson(
-    await waitForFileContent(envFixture.claudeOut),
-    z.object({ argv: z.array(z.string()), credFile: z.string() }),
-  );
-  expect(claudeCapture.argv[0]).toBe("--settings");
-  expect(claudeCapture.argv.slice(2)).toEqual(["--permission-mode", "default"]);
+  const hcDump = parseJson(await waitForFileContent(f.sessionDumpFile), z.object({ session: z.string(), ssh: z.null(), dbus: z.null(), gh: z.null() }));
+  expect(hcDump.session).toBe(f.sessionName);
+
+  const crashCap = parseJson(await waitForFileContent(f.claudeCrashOut), z.object({ argv: z.array(z.string()), credFile: z.string(), token: z.string(), ssh: z.string(), dbus: z.string(), gh: z.string() }));
+  expect(crashCap.argv[0]).toBe("--settings");
+  expect(crashCap.argv.slice(2)).toEqual(["--permission-mode", "default"]);
+  expect([crashCap.ssh, crashCap.dbus, crashCap.gh]).toEqual(["", "", ""]);
+  await vi.waitFor(() => {
+    expect(existsSync(crashCap.credFile)).toBe(false);
+    expect(server.authService.authenticateBearerHeaderWithMeta(`Bearer ${crashCap.token}`)).toBeNull();
+  }, { timeout: 5_000, interval: 50 });
 
   const agyRes = await fetch(`${server.baseUrl}${API_PREFIX}/agents/launch`, {
-    method: "POST",
-    headers,
-    body: JSON.stringify({ provider: "agy", args: ["--model", "Gemini 4 Neon"], cwd: envFixture.root }),
+    method: "POST", headers, body: JSON.stringify({ provider: "agy", args: ["--model", "Gemini 4 Neon"], cwd: f.root }),
   });
   expect(agyRes.status).toBe(200);
-  const launchedAgy = parseJson(await agyRes.text(), LaunchAgentOutputSchema);
-  expect(launchedAgy.hookInstalled).toBe(false);
+  const agyCap = parseJson(await waitForFileContent(f.agyOut), z.object({ argv: z.array(z.string()), credFile: z.string(), ssh: z.string() }));
+  expect(agyCap).toEqual({ argv: ["--model", "Gemini 4 Neon"], credFile: "", ssh: "" });
 
-  const agyCapture = parseJson(
-    await waitForFileContent(envFixture.agyOut),
-    z.object({ argv: z.array(z.string()), credFile: z.null() }),
-  );
-  expect(agyCapture.argv).toEqual(["--model", "Gemini 4 Neon"]);
+  const liveRes = await fetch(`${server.baseUrl}${API_PREFIX}/agents/launch`, {
+    method: "POST", headers, body: JSON.stringify({ provider: "claude_code", args: ["--stay-live"], cwd: f.root }),
+  });
+  expect(liveRes.status).toBe(200);
+  const liveCap = parseJson(await waitForFileContent(f.claudeLiveOut), z.object({ credFile: z.string(), pid: z.number() }));
+  cleanups.push(() => { try { process.kill(liveCap.pid, "SIGKILL"); } catch (err: unknown) { if (!(err instanceof Error)) throw err; } return Promise.resolve(); });
+  await server.stop();
+  expect(existsSync(liveCap.credFile)).toBe(true);
 });

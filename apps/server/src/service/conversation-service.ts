@@ -85,7 +85,7 @@ class ConversationServiceImpl implements ConversationService {
     ]);
     this.unsubscribeLifecycle = options.boardService.onAgentLifecycleChange((ev) => {
       if (ev.kind === "removed") { this.disposeAgentState(ev.agentId); return; }
-      this.activeTails.get(ev.agentId)?.nudge(true);
+      if (ev.kind === "updated") this.activeTails.get(ev.agentId)?.nudge(true);
     });
   }
 
