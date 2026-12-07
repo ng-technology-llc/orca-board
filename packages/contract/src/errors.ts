@@ -10,20 +10,18 @@ import {
   SEGMENT5_ERROR_EXIT_CATEGORIES, SEGMENT5_ERROR_MESSAGE_I18N_KEYS,
 } from "./segment5-errors.ts";
 import {
+  SEGMENT6_AI_HINT_CODES, SEGMENT6_AI_HINT_I18N_KEYS, SEGMENT6_ERROR_CODES,
+  SEGMENT6_ERROR_EXIT_CATEGORIES, SEGMENT6_ERROR_MESSAGE_I18N_KEYS,
+} from "./segment6-errors.ts";
+import {
   SEGMENT7_AI_HINT_CODES, SEGMENT7_AI_HINT_I18N_KEYS, SEGMENT7_ERROR_CODES,
   SEGMENT7_ERROR_EXIT_CATEGORIES, SEGMENT7_ERROR_MESSAGE_I18N_KEYS,
 } from "./segment7-errors-catalog.ts";
 import { IdentityKindSchema } from "./vocabulary.ts";
 
 export const ERROR_CODES = [
-  "UNAUTHORIZED",
-  "FORBIDDEN",
-  "CONTRACT_VERSION_MISMATCH",
-  "INVALID_INPUT",
-  "AGENT_NOT_FOUND",
-  "INVALID_ONE_TIME_CODE",
-  "BACKEND_UNAVAILABLE",
-  "INTERNAL_ERROR",
+  "UNAUTHORIZED", "FORBIDDEN", "CONTRACT_VERSION_MISMATCH", "INVALID_INPUT",
+  "AGENT_NOT_FOUND", "INVALID_ONE_TIME_CODE", "BACKEND_UNAVAILABLE", "INTERNAL_ERROR",
 ] as const;
 
 export const ErrorCodeSchema = z.enum(ERROR_CODES);
@@ -39,6 +37,7 @@ export const ALL_ERROR_CODES = [
   ...SEGMENT2_ERROR_CODES,
   ...SEGMENT3_ERROR_CODES,
   ...SEGMENT5_ERROR_CODES,
+  ...SEGMENT6_ERROR_CODES,
   ...SEGMENT7_ERROR_CODES,
 ] as const;
 
@@ -46,14 +45,8 @@ export const AllErrorCodeSchema = z.enum(ALL_ERROR_CODES);
 export type AllErrorCode = z.infer<typeof AllErrorCodeSchema>;
 
 export const AI_HINT_CODES = [
-  "check_credentials",
-  "request_owner_action",
-  "restart_cli",
-  "fix_input",
-  "verify_agent_id",
-  "refresh_one_time_code",
-  "retry_with_backoff",
-  "report_internal_error",
+  "check_credentials", "request_owner_action", "restart_cli", "fix_input",
+  "verify_agent_id", "refresh_one_time_code", "retry_with_backoff", "report_internal_error",
 ] as const;
 
 export const AiHintCodeSchema = z.enum(AI_HINT_CODES);
@@ -66,6 +59,7 @@ export const ALL_AI_HINT_CODES = [
   ...SEGMENT2_AI_HINT_CODES,
   ...SEGMENT3_AI_HINT_CODES,
   ...SEGMENT5_AI_HINT_CODES,
+  ...SEGMENT6_AI_HINT_CODES,
   ...SEGMENT7_AI_HINT_CODES,
 ] as const;
 
@@ -103,6 +97,7 @@ export const ALL_ERROR_MESSAGE_I18N_KEYS = {
   ...SEGMENT2_ERROR_MESSAGE_I18N_KEYS,
   ...SEGMENT3_ERROR_MESSAGE_I18N_KEYS,
   ...SEGMENT5_ERROR_MESSAGE_I18N_KEYS,
+  ...SEGMENT6_ERROR_MESSAGE_I18N_KEYS,
   ...SEGMENT7_ERROR_MESSAGE_I18N_KEYS,
 } as const satisfies Readonly<Record<AllErrorCode, `errors.message.${string}`>>;
 
@@ -137,6 +132,7 @@ export const ALL_AI_HINT_I18N_KEYS = {
   ...SEGMENT2_AI_HINT_I18N_KEYS,
   ...SEGMENT3_AI_HINT_I18N_KEYS,
   ...SEGMENT5_AI_HINT_I18N_KEYS,
+  ...SEGMENT6_AI_HINT_I18N_KEYS,
   ...SEGMENT7_AI_HINT_I18N_KEYS,
 } as const satisfies Readonly<Record<AllAiHintCode, `errors.hint.${string}`>>;
 
@@ -170,6 +166,7 @@ export const ERROR_EXIT_CATEGORIES = {
   INTERNAL_ERROR: "backend_error",
   ...SEGMENT3_ERROR_EXIT_CATEGORIES,
   ...SEGMENT5_ERROR_EXIT_CATEGORIES,
+  ...SEGMENT6_ERROR_EXIT_CATEGORIES,
   ...SEGMENT7_ERROR_EXIT_CATEGORIES,
 } as const satisfies Readonly<Record<AllErrorCode, ErrorExitCategory>>;
 
