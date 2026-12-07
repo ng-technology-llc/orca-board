@@ -196,7 +196,7 @@ it("handles withdrawn 409/404 and 403 board-device errors gracefully and refresh
   expect(screen.queryByTestId("question-card-q:approval111111")).toBeNull();
 });
 
-it("resyncs pending questions list after SSE reconnect and supports jump from composer lock banner", async () => {
+it("resyncs pending questions list on incremental SSE reconnect without snapshot and supports jump from composer lock banner", async () => {
   const user = userEvent.setup();
   const initialQuestions = makeDefaultSeg5Questions();
   const state: FakeSeg5ServerState = {
@@ -219,7 +219,10 @@ it("resyncs pending questions list after SSE reconnect and supports jump from co
   await waitFor(() => {
     expect(reconnectStream.subscribeCount).toBeGreaterThanOrEqual(2);
   });
-  reconnectStream.streams[1]?.push(makeSeg5BoardSnapshot());
+  expect(reconnectStream.calls[1]).toEqual({
+    input: { afterSeq: 1 },
+    lastEventId: "1",
+  });
 
   await waitFor(() => {
     expect(screen.queryByTestId("question-card-q:approval111111")).toBeNull();

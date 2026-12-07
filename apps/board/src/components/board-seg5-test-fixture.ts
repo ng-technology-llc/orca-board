@@ -7,6 +7,7 @@ import {
   type Segment5BoardEvent,
 } from "@orca-board/contract";
 import { z } from "zod";
+import type { SubscribeEventsInput } from "@orca-board/contract";
 import type { EventStreamAdapter } from "../event-stream.ts";
 import { QueueStream } from "./board-seg3-test-fixture.ts";
 
@@ -234,17 +235,24 @@ export function createFakeSeg5Fetch(
   };
 }
 
+export interface RecordedSubscribeCall {
+  readonly input: SubscribeEventsInput;
+  readonly lastEventId: string | undefined;
+}
+
 export class ReconnectableBoardStream {
   public streams: Array<QueueStream<Segment5BoardEvent>> = [];
+  public calls: RecordedSubscribeCall[] = [];
   public subscribeCount = 0;
 
   createAdapter(): EventStreamAdapter {
     return {
-      subscribeEvents: (...args: readonly [unknown, { readonly signal: AbortSignal }]) => {
+      subscribeEvents: (input, options) => {
         this.subscribeCount += 1;
+        this.calls.push({ input, lastEventId: options.lastEventId });
         const stream = new QueueStream<Segment5BoardEvent>();
         this.streams.push(stream);
-        return Promise.resolve(stream.toIterable(args[1].signal));
+        return Promise.resolve(stream.toIterable(options.signal));
       },
     };
   }
