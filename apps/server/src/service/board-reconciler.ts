@@ -1,0 +1,252 @@
+import type {
+  AgentId,
+  AgentProvider,
+  AgentSummary,
+  MachineCode,
+  ProjectSummary,
+  TerminalId,
+} from "@orca-board/contract";
+import type { HerdrTerminal } from "../adapters/herdr-types.ts";
+import type { ProjectResolverPort } from "../adapters/project-resolver.ts";
+import type { StoragePort, StoredAgentRecord } from "../adapters/sqlite-store.ts";
+import {
+  classifyTerminalExit,
+  computeLiveAgentStatus,
+  extractAgentActivity,
+  extractAgentDisplayName,
+} from "./status-calculator.ts";
+
+export interface ResolvedMachineTarget {
+  readonly machineCode: MachineCode;
+  readonly hcMachineName: string | null;
+  readonly machineConnected: boolean;
+}
+
+export type ReconcileOutcome =
+  | { readonly action: "remove"; readonly deletePersisted: boolean }
+  | {
+      readonly action: "publish";
+      readonly summary: AgentSummary;
+      readonly project: ProjectSummary;
+      readonly activity: string | null;
+    };
+
+function getEffectiveCwd(terminal: HerdrTerminal): string {
+  const fgCwd = terminal.foreground?.cwd;
+  return fgCwd !== undefined && fgCwd.length > 0 ? fgCwd : terminal.cwd;
+}
+
+function computeStatusSinceIso(params: {
+  readonly terminal: HerdrTerminal;
+  readonly nextStatus: AgentSummary["status"];
+  readonly nextWaitingKind: AgentSummary["waitingKind"];
+  readonly prev: AgentSummary | undefined;
+}): string {
+  const { terminal, prev } = params;
+  if (
+    terminal.state === "finished" &&
+    terminal.finished_ms !== null &&
+    terminal.finished_ms !== undefined
+  ) {
+    return new Date(terminal.finished_ms).toISOString();
+  }
+  const sameStatus =
+    prev !== undefined &&
+    prev.status === params.nextStatus &&
+    prev.waitingKind === params.nextWaitingKind;
+  if (sameStatus) {
+    if (terminal.status_ms !== null && terminal.status_ms !== undefined) {
+      const reportedIso = new Date(terminal.status_ms).toISOString();
+      return reportedIso > prev.statusSince ? reportedIso : prev.statusSince;
+    }
+    return prev.statusSince;
+  }
+  if (terminal.status_ms !== null && terminal.status_ms !== undefined) {
+    return new Date(terminal.status_ms).toISOString();
+  }
+  return new Date(terminal.created_ms).toISOString();
+}
+
+export function buildRestoredProject(
+  record: StoredAgentRecord,
+): ProjectSummary | null {
+  if (
+    record.lastProjectId === null ||
+    record.lastProjectKind === null ||
+    record.lastProjectName === null
+  ) {
+    return null;
+  }
+  if (
+    record.lastProjectKind === "remote_repo" &&
+    record.lastProjectId.startsWith("repo:")
+  ) {
+    return {
+      kind: "remote_repo",
+      id: record.lastProjectId,
+      machineCode: null,
+      name: record.lastProjectName,
+    };
+  }
+  if (
+    record.lastProjectKind === "local" &&
+    record.lastProjectId.startsWith("local:")
+  ) {
+    return {
+      kind: "local",
+      id: record.lastProjectId,
+      machineCode: record.machineCode,
+      name: record.lastProjectName,
+    };
+  }
+  return null;
+}
+
+export async function projectFinishedTerminal(params: {
+  readonly terminal: HerdrTerminal;
+  readonly machineInfo: ResolvedMachineTarget;
+  readonly agentId: AgentId;
+  readonly terminalId: TerminalId;
+  readonly provider: AgentProvider;
+  readonly nowDate: Date;
+  readonly crashedAgentRetentionHours: number;
+  readonly projectResolver: ProjectResolverPort;
+  readonly store: StoragePort;
+}): Promise<ReconcileOutcome> {
+  if (classifyTerminalExit(params.terminal) === "normal") {
+    return { action: "remove", deletePersisted: true };
+  }
+  const crashMs = params.terminal.finished_ms ?? params.nowDate.getTime();
+  const nowIso = params.nowDate.toISOString();
+  const expiresAtIso = new Date(
+    crashMs + params.crashedAgentRetentionHours * 3600 * 1000,
+  ).toISOString();
+  if (expiresAtIso <= nowIso) {
+    return { action: "remove", deletePersisted: true };
+  }
+
+  const project = await params.projectResolver.resolveProject({
+    machineCode: params.machineInfo.machineCode,
+    hcMachineName: params.machineInfo.hcMachineName,
+    cwd: getEffectiveCwd(params.terminal),
+    machineConnected: params.machineInfo.machineConnected,
+  });
+  const crashedAtIso = new Date(crashMs).toISOString();
+  const displayName = extractAgentDisplayName(params.terminal);
+  params.store.upsertAgentRecord({
+    agentId: params.agentId,
+    terminalId: params.terminalId,
+    machineCode: params.machineInfo.machineCode,
+    provider: params.provider,
+    crashedAt: crashedAtIso,
+    crashExpiresAt: expiresAtIso,
+    lastProjectId: project.id,
+    lastProjectKind: project.kind,
+    lastProjectName: project.name,
+    lastName: displayName,
+    updatedAt: nowIso,
+  });
+  const summary: AgentSummary = {
+    id: params.agentId,
+    terminalId: params.terminalId,
+    machineCode: params.machineInfo.machineCode,
+    machineLabel: params.machineInfo.hcMachineName,
+    projectId: project.id,
+    name: displayName,
+    provider: params.provider,
+    status: "error",
+    waitingKind: null,
+    statusSince: crashedAtIso,
+    activity: null,
+    turnSeq: params.terminal.turn,
+  };
+  return { action: "publish", summary, project, activity: null };
+}
+
+function buildLiveSummary(params: {
+  readonly agentId: AgentId;
+  readonly terminalId: TerminalId;
+  readonly machineInfo: ResolvedMachineTarget;
+  readonly project: ProjectSummary;
+  readonly displayName: string;
+  readonly provider: AgentProvider;
+  readonly computed: ReturnType<typeof computeLiveAgentStatus>;
+  readonly statusSince: string;
+  readonly activity: string | null;
+  readonly turnSeq: number;
+}): AgentSummary {
+  const base = {
+    id: params.agentId,
+    terminalId: params.terminalId,
+    machineCode: params.machineInfo.machineCode,
+    machineLabel: params.machineInfo.hcMachineName,
+    projectId: params.project.id,
+    name: params.displayName,
+    provider: params.provider,
+    statusSince: params.statusSince,
+    activity: params.activity,
+    turnSeq: params.turnSeq,
+  };
+  return params.computed.status === "waiting"
+    ? { ...base, status: "waiting", waitingKind: params.computed.waitingKind }
+    : { ...base, status: params.computed.status, waitingKind: null };
+}
+
+export async function projectLiveTerminal(params: {
+  readonly terminal: HerdrTerminal;
+  readonly machineInfo: ResolvedMachineTarget;
+  readonly agentId: AgentId;
+  readonly terminalId: TerminalId;
+  readonly provider: AgentProvider;
+  readonly prevSummary: AgentSummary | undefined;
+  readonly nowIso: string;
+  readonly projectResolver: ProjectResolverPort;
+  readonly store: StoragePort;
+}): Promise<ReconcileOutcome> {
+  const project = await params.projectResolver.resolveProject({
+    machineCode: params.machineInfo.machineCode,
+    hcMachineName: params.machineInfo.hcMachineName,
+    cwd: getEffectiveCwd(params.terminal),
+    machineConnected: params.machineInfo.machineConnected,
+  });
+  const displayName = extractAgentDisplayName(params.terminal);
+  const saved = params.store.upsertAgentRecord({
+    agentId: params.agentId,
+    terminalId: params.terminalId,
+    machineCode: params.machineInfo.machineCode,
+    provider: params.provider,
+    crashedAt: null,
+    crashExpiresAt: null,
+    lastProjectId: project.id,
+    lastProjectKind: project.kind,
+    lastProjectName: project.name,
+    lastName: displayName,
+    updatedAt: params.nowIso,
+  });
+  const computed = computeLiveAgentStatus({
+    status: params.terminal.status,
+    reported: params.terminal.reported,
+    turn: params.terminal.turn,
+    readUpToTurn: saved.readUpToTurn,
+  });
+  const statusSince = computeStatusSinceIso({
+    terminal: params.terminal,
+    nextStatus: computed.status,
+    nextWaitingKind: computed.waitingKind,
+    prev: params.prevSummary,
+  });
+  const activity = extractAgentActivity(params.terminal);
+  const summary = buildLiveSummary({
+    agentId: params.agentId,
+    terminalId: params.terminalId,
+    machineInfo: params.machineInfo,
+    project,
+    displayName,
+    provider: params.provider,
+    computed,
+    statusSince,
+    activity,
+    turnSeq: params.terminal.turn,
+  });
+  return { action: "publish", summary, project, activity };
+}

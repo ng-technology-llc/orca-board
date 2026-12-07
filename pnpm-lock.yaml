@@ -179,10 +179,19 @@ catalogs:
     '@eslint/js':
       specifier: 10.0.1
       version: 10.0.1
+    '@hono/node-server':
+      specifier: 2.1.11
+      version: 2.1.11
     '@orpc/contract':
       specifier: 1.16.4
       version: 1.16.4
+    '@orpc/json-schema':
+      specifier: 1.16.4
+      version: 1.16.4
     '@orpc/openapi':
+      specifier: 1.16.4
+      version: 1.16.4
+    '@orpc/server':
       specifier: 1.16.4
       version: 1.16.4
     '@orpc/zod':
@@ -215,6 +224,9 @@ catalogs:
     eslint-plugin-sonarjs:
       specifier: 4.2.2
       version: 4.2.2
+    hono:
+      specifier: 4.13.20
+      version: 4.13.20
     jiti:
       specifier: 2.7.0
       version: 2.7.0
@@ -224,6 +236,9 @@ catalogs:
     knip:
       specifier: 6.48.0
       version: 6.48.0
+    smol-toml:
+      specifier: 1.9.1
+      version: 1.9.1
     typescript:
       specifier: 6.0.3
       version: 6.0.3
@@ -310,7 +325,35 @@ importers:
 
   apps/cli: {}
 
-  apps/server: {}
+  apps/server:
+    dependencies:
+      '@hono/node-server':
+        specifier: 'catalog:'
+        version: 2.1.11(hono@4.13.20)
+      '@orca-board/contract':
+        specifier: workspace:*
+        version: link:../../packages/contract
+      '@orpc/json-schema':
+        specifier: 'catalog:'
+        version: 1.16.4
+      '@orpc/openapi':
+        specifier: 'catalog:'
+        version: 1.16.4
+      '@orpc/server':
+        specifier: 'catalog:'
+        version: 1.16.4
+      '@orpc/zod':
+        specifier: 'catalog:'
+        version: 1.16.4(@orpc/contract@1.16.4)(@orpc/server@1.16.4)(zod@4.6.7)
+      hono:
+        specifier: 'catalog:'
+        version: 4.13.20
+      smol-toml:
+        specifier: 'catalog:'
+        version: 1.9.1
+      zod:
+        specifier: 'catalog:'
+        version: 4.6.7
 
   packages/charters: {}
 
@@ -530,6 +573,12 @@ packages:
   '@eslint/plugin-kit@0.7.3':
     resolution: {integrity: sha512-IkO+/KEUvwbVpiURZg+P7zF74z5Jxe0UgJxVni+RtoHQ6IZieXaO02kmadomap/q+l6bc/jdPGGqTjhuZnuz1Q==}
     engines: {node: ^20.19.0 || ^22.13.0 || >=24}
+
+  '@hono/node-server@2.1.11':
+    resolution: {integrity: sha512-KzKz9vl4vvr1vgLHamj+g5uonbrj5NwAdO3yzOS6cd2HjALVeOgTgeZOyAzNxejbkfOOPIcvuf/Tg8l1pEFLog==}
+    engines: {node: '>=20'}
+    peerDependencies:
+      hono: ^4 || ^5.0.0-0
 
   '@humanfs/core@0.19.2':
     resolution: {integrity: sha512-UhXNm+CFMWcbChXywFwkmhqjs3PRCmcSa/hfBgLIb7oQ5HNb1wS0icWsGtSAUNgefHeI+eBrA8I1fxmbHsGdvA==}
@@ -1486,6 +1535,10 @@ packages:
   hermes-parser@0.25.1:
     resolution: {integrity: sha512-6pEjquH3rqaI6cYAXYPcz9MS4rY6R4ngRgrgfDshRptUZIc3lw0MCIJIGDj9++mfySOuPTHB4nrSW99BCvOPIA==}
 
+  hono@4.13.20:
+    resolution: {integrity: sha512-xo6gecEJQ+CjTtOUUbcLHE8CdRKMeF4qITe+DT+OhFnSUmZR/ZBa9XavAfiGh4HlukmlaHFdaK4dz5tkTYFNmA==}
+    engines: {node: '>=16.9.0'}
+
   hookified@1.15.1:
     resolution: {integrity: sha512-MvG/clsADq1GPM2KGo2nyfaWVyn9naPiXrqIe4jYjXNZQt238kWyOGrsyc/DmRAQ+Re6yeo6yX/yoNCG5KAEVg==}
 
@@ -2403,6 +2456,10 @@ snapshots:
     dependencies:
       '@eslint/core': 1.2.1
       levn: 0.4.1
+
+  '@hono/node-server@2.1.11(hono@4.13.20)':
+    dependencies:
+      hono: 4.13.20
 
   '@humanfs/core@0.19.2':
     dependencies:
@@ -3381,6 +3438,8 @@ snapshots:
   hermes-parser@0.25.1:
     dependencies:
       hermes-estree: 0.25.1
+
+  hono@4.13.20: {}
 
   hookified@1.15.1: {}
 
