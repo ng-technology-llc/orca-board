@@ -1,9 +1,11 @@
+import { createHash } from "node:crypto";
 import { z } from "zod";
 
 export const DEFAULT_GITLEAKS_CONFIG_TOML = "[extend]\nuseDefault = true\n";
 export const GITLEAKS_LEAK_EXIT_CODE = 2;
 export const DEFAULT_GITLEAKS_TIMEOUT_MS = 20_000;
 export const DEFAULT_GIT_GITLEAKS_TIMEOUT_MS = 60_000;
+export const DEFAULT_GIT_COMMAND_TIMEOUT_MS = 30_000;
 
 const IGNORABLE_FS_CODES: ReadonlySet<string> = new Set([
   "ENOENT",
@@ -76,6 +78,18 @@ export type LeakScanResult =
       readonly category?: LeakCategory;
       readonly message: string;
     };
+
+export function shortContentHash(text: string): string {
+  return createHash("sha256").update(text, "utf8").digest("hex").slice(0, 12);
+}
+
+export function formatPathToken(relPath: string): string {
+  return `path[sha256:${shortContentHash(relPath)}]`;
+}
+
+export function formatRefToken(refName: string): string {
+  return `ref[sha256:${shortContentHash(refName)}]`;
+}
 
 export function compareCodeUnitOrder(a: string, b: string): number {
   return a < b ? -1 : a > b ? 1 : 0;

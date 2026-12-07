@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { formatUnknownError } from "./types.ts";
+import { DEFAULT_GIT_COMMAND_TIMEOUT_MS, formatUnknownError } from "./types.ts";
 
 const ALLOWED_READONLY_GIT_SUBCOMMANDS: ReadonlySet<string> = new Set([
   "--version",
@@ -13,35 +13,128 @@ const ALLOWED_READONLY_GIT_SUBCOMMANDS: ReadonlySet<string> = new Set([
   "rev-parse",
 ]);
 
-function findGitSubcommand(args: readonly string[]): {
-  readonly subcommand: string | null;
+const DIFF_CAPABLE_SUBCOMMANDS: ReadonlySet<string> = new Set([
+  "diff",
+  "diff-tree",
+  "log",
+]);
+
+const ALLOWED_CALLER_GIT_CONFIG_KEYS: ReadonlySet<string> = new Set([
+  "core.quotepath",
+  "diff.noprefix",
+]);
+
+const HARDENED_GIT_CONFIG_ARGS: readonly string[] = [
+  "-c",
+  "core.hooksPath=/dev/null",
+  "-c",
+  "core.fsmonitor=false",
+  "-c",
+  "core.pager=cat",
+  "-c",
+  "core.sshCommand=false",
+  "-c",
+  "credential.helper=",
+];
+
+const STRIPPED_GIT_ENV_VARS: readonly string[] = [
+  "GIT_EXTERNAL_DIFF",
+  "GIT_SSH",
+  "GIT_SSH_COMMAND",
+  "GIT_PAGER",
+  "GIT_EDITOR",
+];
+
+interface ParsedGitArgs {
+  readonly globalArgs: readonly string[];
+  readonly subcommand: string;
   readonly rest: readonly string[];
-} {
+}
+
+function validateCallerConfigSpec(spec: string | undefined): void {
+  if (spec === undefined || spec.length === 0) {
+    throw new Error("Disallowed git -c flag without value in leak-scan");
+  }
+  const eqIdx = spec.indexOf("=");
+  const key = (eqIdx === -1 ? spec : spec.slice(0, eqIdx)).trim().toLowerCase();
+  if (!ALLOWED_CALLER_GIT_CONFIG_KEYS.has(key)) {
+    throw new Error(`Disallowed git -c config key in leak-scan: ${key}`);
+  }
+}
+
+function parseReadOnlyGitArgs(args: readonly string[]): ParsedGitArgs {
+  const globalArgs: string[] = [];
   for (let i = 0; i < args.length; ) {
     const arg = args[i] ?? "";
-    if (arg === "-c" || arg === "-C" || arg === "--git-dir" || arg === "--work-tree") {
+    if (arg === "--version") {
+      return { globalArgs, subcommand: arg, rest: args.slice(i + 1) };
+    }
+    if (arg === "-c") {
+      const spec = args[i + 1];
+      validateCallerConfigSpec(spec);
+      globalArgs.push(arg, spec ?? "");
+      i += 2;
+      continue;
+    }
+    if (arg === "-C" || arg === "--git-dir" || arg === "--work-tree") {
+      const value = args[i + 1];
+      if (value === undefined) {
+        throw new Error(`Missing value for git global flag: ${arg}`);
+      }
+      globalArgs.push(arg, value);
       i += 2;
       continue;
     }
     if (arg.startsWith("--git-dir=") || arg.startsWith("--work-tree=")) {
+      globalArgs.push(arg);
       i += 1;
       continue;
     }
-    return { subcommand: arg, rest: args.slice(i + 1) };
+    if (arg.startsWith("-")) {
+      throw new Error(`Disallowed git global option in leak-scan: ${arg}`);
+    }
+    return { globalArgs, subcommand: arg, rest: args.slice(i + 1) };
   }
-  return { subcommand: null, rest: [] };
+  throw new Error("Disallowed git subcommand in leak-scan: (none)");
 }
 
-export function assertReadOnlyGitArgs(args: readonly string[]): void {
-  const { subcommand, rest } = findGitSubcommand(args);
-  if (subcommand === null || !ALLOWED_READONLY_GIT_SUBCOMMANDS.has(subcommand)) {
-    throw new Error(
-      `Disallowed git subcommand in leak-scan: ${subcommand ?? "(none)"}`,
-    );
+export function assertReadOnlyGitArgs(args: readonly string[]): ParsedGitArgs {
+  const parsed = parseReadOnlyGitArgs(args);
+  if (!ALLOWED_READONLY_GIT_SUBCOMMANDS.has(parsed.subcommand)) {
+    throw new Error(`Disallowed git subcommand in leak-scan: ${parsed.subcommand}`);
   }
-  if (subcommand === "config" && !rest.includes("--get")) {
+  if (parsed.subcommand === "config" && !parsed.rest.includes("--get")) {
     throw new Error("Disallowed git config operation in leak-scan: only --get is permitted");
   }
+  return parsed;
+}
+
+function buildHardenedGitArgs(parsed: ParsedGitArgs): readonly string[] {
+  if (parsed.subcommand === "--version") {
+    return ["--version", ...parsed.rest];
+  }
+  const subcommandFlags: string[] = [];
+  if (DIFF_CAPABLE_SUBCOMMANDS.has(parsed.subcommand)) {
+    if (!parsed.rest.includes("--no-ext-diff")) subcommandFlags.push("--no-ext-diff");
+    if (!parsed.rest.includes("--no-textconv")) subcommandFlags.push("--no-textconv");
+  }
+  return [
+    ...parsed.globalArgs,
+    ...HARDENED_GIT_CONFIG_ARGS,
+    parsed.subcommand,
+    ...subcommandFlags,
+    ...parsed.rest,
+  ];
+}
+
+function sanitizeGitEnv(
+  env: Readonly<Record<string, string | undefined>>,
+): Record<string, string | undefined> {
+  const cleaned: Record<string, string | undefined> = { ...env };
+  for (const key of STRIPPED_GIT_ENV_VARS) {
+    Reflect.deleteProperty(cleaned, key);
+  }
+  return cleaned;
 }
 
 export interface GitCommandBufferResult {
@@ -61,33 +154,46 @@ export function captureReadOnlyGitBuffer(
   args: readonly string[],
   cwd: string,
   env: Readonly<Record<string, string | undefined>>,
+  options?: { readonly timeoutMs?: number },
 ): Promise<GitCommandBufferResult> {
-  assertReadOnlyGitArgs(args);
-  const { subcommand } = findGitSubcommand(args);
-  const hardenedArgs =
-    subcommand === "--version"
-      ? [...args]
-      : ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", ...args];
+  const parsed = assertReadOnlyGitArgs(args);
+  const finalArgs = buildHardenedGitArgs(parsed);
+  const childEnv = sanitizeGitEnv(env);
+  const timeoutMs = options?.timeoutMs ?? DEFAULT_GIT_COMMAND_TIMEOUT_MS;
 
   return new Promise((resolvePromise) => {
-    const child = spawn(gitBin, hardenedArgs, {
+    let settled = false;
+    const finish = (res: GitCommandBufferResult): void => {
+      if (!settled) {
+        settled = true;
+        resolvePromise(res);
+      }
+    };
+    const child = spawn(gitBin, finalArgs, {
       cwd,
-      env,
+      env: childEnv,
       stdio: ["ignore", "pipe", "pipe"],
     });
     const stdoutChunks: Buffer[] = [];
     const stderrChunks: Buffer[] = [];
+    const timer = setTimeout(() => {
+      child.kill("SIGKILL");
+      finish({
+        exitCode: 124,
+        stdout: Buffer.alloc(0),
+        stderr: `git ${parsed.subcommand} timed out after ${String(timeoutMs / 1000)}s`,
+      });
+    }, timeoutMs);
+
     child.stdout.on("data", (c: Buffer) => stdoutChunks.push(c));
     child.stderr.on("data", (c: Buffer) => stderrChunks.push(c));
     child.on("error", (err: unknown) => {
-      resolvePromise({
-        exitCode: 1,
-        stdout: Buffer.alloc(0),
-        stderr: formatUnknownError(err),
-      });
+      clearTimeout(timer);
+      finish({ exitCode: 1, stdout: Buffer.alloc(0), stderr: formatUnknownError(err) });
     });
     child.on("close", (code) => {
-      resolvePromise({
+      clearTimeout(timer);
+      finish({
         exitCode: code ?? 1,
         stdout: Buffer.concat(stdoutChunks),
         stderr: Buffer.concat(stderrChunks).toString("utf8"),
@@ -101,8 +207,9 @@ export async function captureReadOnlyGitText(
   args: readonly string[],
   cwd: string,
   env: Readonly<Record<string, string | undefined>>,
+  options?: { readonly timeoutMs?: number },
 ): Promise<GitCommandTextResult> {
-  const res = await captureReadOnlyGitBuffer(gitBin, args, cwd, env);
+  const res = await captureReadOnlyGitBuffer(gitBin, args, cwd, env, options);
   return {
     exitCode: res.exitCode,
     stdout: res.stdout.toString("utf8"),

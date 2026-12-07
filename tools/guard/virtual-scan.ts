@@ -1,24 +1,27 @@
 import {
-  extractGitCommitFiles as extractGitCommitFilesCore,
-  extractGitStagedFiles as extractGitStagedFilesCore,
-  extractPrePushFiles as extractPrePushFilesCore,
+  extractGitCommitFiles,
+  extractGitStagedFiles,
+  extractPrePushFiles,
   parseDiffAddedLines as parseDiffAddedLinesCore,
   parseDiffEntries as parseDiffEntriesCore,
   scanLines,
   scanVirtualFiles,
   type DiffLocationFormatter,
   type ExtractFilesOutcome,
-  type GitExecContext,
   type LeakCategory,
   type LeakFinding,
   type LeakScanResult,
-  type PrePushUpdate,
   type ScanSourceLine,
   type ScanVirtualFile,
 } from "@orca-board/leak-scan";
 import type { LinesScanResult } from "./types.ts";
 
-export type { ExtractFilesOutcome };
+export {
+  extractGitCommitFiles,
+  extractGitStagedFiles,
+  extractPrePushFiles,
+  type ExtractFilesOutcome,
+};
 
 const ZH_DIFF_FORMATTER: DiffLocationFormatter = {
   filePrefix: (prefix, filePath) => `${prefix}文件 ${filePath}`,
@@ -38,26 +41,6 @@ export function parseDiffAddedLines(
   locationPrefix: string,
 ): readonly ScanSourceLine[] {
   return parseDiffAddedLinesCore(diffText, locationPrefix, ZH_DIFF_FORMATTER);
-}
-
-export function extractGitStagedFiles(params: GitExecContext): Promise<ExtractFilesOutcome> {
-  return extractGitStagedFilesCore({ ...params, diffFormatter: ZH_DIFF_FORMATTER });
-}
-
-export function extractGitCommitFiles(
-  params: GitExecContext & { readonly revArgs: readonly string[] },
-): Promise<ExtractFilesOutcome> {
-  return extractGitCommitFilesCore({ ...params, diffFormatter: ZH_DIFF_FORMATTER });
-}
-
-export function extractPrePushFiles(params: {
-  readonly updates: readonly PrePushUpdate[];
-  readonly remoteName?: string;
-  readonly gitBin: string;
-  readonly cwd: string;
-  readonly env: Readonly<Record<string, string | undefined>>;
-}): Promise<ExtractFilesOutcome> {
-  return extractPrePushFilesCore({ ...params, diffFormatter: ZH_DIFF_FORMATTER });
 }
 
 function categoryToZhLabel(category: LeakCategory | undefined): string {

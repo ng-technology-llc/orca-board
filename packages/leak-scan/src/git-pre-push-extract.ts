@@ -1,5 +1,4 @@
 import { decodeBytesToScanLines } from "./binary-text.ts";
-import type { DiffLocationFormatter } from "./diff-parser.ts";
 import {
   captureReadOnlyGitBuffer,
   captureReadOnlyGitText,
@@ -12,7 +11,10 @@ import {
   type ExtractFilesOutcome,
   type GitExecContext,
 } from "./git-extract.ts";
+import { parseTagTargetSha } from "./git-range-tags.ts";
 import {
+  formatPathToken,
+  formatRefToken,
   isZeroSha,
   type PrePushUpdate,
   type ScanSourceLine,
@@ -26,9 +28,37 @@ function makeLineEntries(prefix: string, stdout: string): readonly ScanSourceLin
   }));
 }
 
+function appendPushRefNames(
+  update: PrePushUpdate,
+  updateIndex: number,
+  seenRefs: Set<string>,
+  files: ScanVirtualFile[],
+): void {
+  const lines: ScanSourceLine[] = [];
+  for (const [label, refName] of [
+    ["localRef", update.localRef],
+    ["remoteRef", update.remoteRef],
+  ] as const) {
+    if (refName.length === 0 || seenRefs.has(refName)) continue;
+    seenRefs.add(refName);
+    lines.push({
+      location: `push #${String(updateIndex)} ${label} (${formatRefToken(refName)}) name`,
+      text: refName,
+      isPath: true,
+    });
+  }
+  if (lines.length > 0) {
+    files.push({
+      locationPrefix: `push #${String(updateIndex)} ref names`,
+      safeLocationPrefix: `push #${String(updateIndex)} ref names`,
+      lines,
+    });
+  }
+}
+
 async function peelAnnotatedTags(
   ctx: GitExecContext,
-  localRef: string,
+  refToken: string,
   initialSha: string,
   seenObjects: Set<string>,
   files: ScanVirtualFile[],
@@ -41,23 +71,20 @@ async function peelAnnotatedTags(
   if (!typeRes.ok) return typeRes;
 
   while (typeRes.stdout.trim() === "tag") {
+    const tagRes = await runGitTextOrError(ctx, ["cat-file", "tag", targetSha], "git cat-file tag");
+    if (!tagRes.ok) return tagRes;
     if (!seenObjects.has(targetSha)) {
       seenObjects.add(targetSha);
-      const tagRes = await runGitTextOrError(ctx, ["cat-file", "tag", targetSha], "git cat-file tag");
-      if (!tagRes.ok) return tagRes;
       const shortSha = targetSha.slice(0, 8);
-      const prefix = `tag ${localRef} (${shortSha})`;
+      const prefix = `tag (${shortSha}, ${refToken})`;
       files.push({
-        relPath: localRef,
         locationPrefix: prefix,
-        safeLocationPrefix: `tag ${shortSha}`,
+        safeLocationPrefix: prefix,
         lines: makeLineEntries(prefix, tagRes.stdout),
       });
     }
-    const peelRes = await runGitTextOrError(ctx, ["rev-parse", `${targetSha}^{}`], "git rev-parse");
-    if (!peelRes.ok) return peelRes;
-    const nextSha = peelRes.stdout.trim();
-    if (nextSha === targetSha) break;
+    const nextSha = parseTagTargetSha(tagRes.stdout);
+    if (nextSha === null || nextSha === targetSha) break;
     targetSha = nextSha;
     typeRes = await runGitTextOrError(ctx, ["cat-file", "-t", targetSha], "git cat-file -t");
     if (!typeRes.ok) return typeRes;
@@ -67,13 +94,15 @@ async function peelAnnotatedTags(
 
 async function extractTreeFiles(
   ctx: GitExecContext,
-  localRef: string,
+  refToken: string,
   treeSha: string,
   files: ScanVirtualFile[],
 ): Promise<string | null> {
   const lsRes = await runGitTextOrError(ctx, ["ls-tree", "-r", "-z", treeSha], "git ls-tree");
   if (!lsRes.ok) return lsRes.message;
 
+  const treeScope = `tree (${treeSha.slice(0, 8)}, ${refToken})`;
+  let fileIndex = 0;
   for (const entry of lsRes.stdout.split("\0")) {
     const tabIdx = entry.indexOf("\t");
     if (entry.length === 0 || tabIdx === -1) continue;
@@ -82,6 +111,7 @@ async function extractTreeFiles(
     const relPath = entry.slice(tabIdx + 1);
     if (metaParts[1] !== "blob" || blobSha === undefined) continue;
 
+    fileIndex += 1;
     const blobRes = await captureReadOnlyGitBuffer(
       ctx.gitBin,
       ["cat-file", "blob", blobSha],
@@ -91,11 +121,12 @@ async function extractTreeFiles(
     if (blobRes.exitCode !== 0) {
       return formatGitFailure("git cat-file blob", blobRes.exitCode, blobRes.stderr);
     }
-    const prefix = `tree ${localRef}, file ${relPath}`;
+    const safeScope = `${treeScope}, file #${String(fileIndex)}`;
+    const prefix = `${safeScope} (${formatPathToken(relPath)})`;
     files.push({
       relPath,
       locationPrefix: prefix,
-      safeLocationPrefix: `tree ${treeSha.slice(0, 8)}`,
+      safeLocationPrefix: safeScope,
       lines: decodeBytesToScanLines(blobRes.stdout, prefix),
     });
   }
@@ -110,7 +141,6 @@ async function extractUpdateCommitRange(params: {
   readonly isConfiguredRemote: boolean;
   readonly seenRanges: Set<string>;
   readonly files: ScanVirtualFile[];
-  readonly diffFormatter?: DiffLocationFormatter;
 }): Promise<string | null> {
   const { ctx, update, targetSha } = params;
   const hasRemoteCommit =
@@ -134,11 +164,7 @@ async function extractUpdateCommitRange(params: {
   if (params.seenRanges.has(key)) return null;
   params.seenRanges.add(key);
 
-  const extracted = await extractGitCommitFiles({
-    ...ctx,
-    revArgs,
-    ...(params.diffFormatter !== undefined ? { diffFormatter: params.diffFormatter } : {}),
-  });
+  const extracted = await extractGitCommitFiles({ ...ctx, revArgs });
   if (!extracted.ok) return extracted.message;
   params.files.push(...extracted.files);
   return null;
@@ -147,17 +173,20 @@ async function extractUpdateCommitRange(params: {
 async function extractSinglePrePushUpdate(params: {
   readonly ctx: GitExecContext;
   readonly update: PrePushUpdate;
+  readonly updateIndex: number;
   readonly remoteName: string;
   readonly isConfiguredRemote: boolean;
   readonly seenRanges: Set<string>;
   readonly seenObjects: Set<string>;
+  readonly seenRefs: Set<string>;
   readonly files: ScanVirtualFile[];
-  readonly diffFormatter?: DiffLocationFormatter;
 }): Promise<string | null> {
-  const { ctx, update, seenObjects, files } = params;
+  const { ctx, update, updateIndex, seenObjects, seenRefs, files } = params;
   if (isZeroSha(update.localSha)) return null;
 
-  const peeled = await peelAnnotatedTags(ctx, update.localRef, update.localSha, seenObjects, files);
+  appendPushRefNames(update, updateIndex, seenRefs, files);
+  const refToken = formatRefToken(update.localRef);
+  const peeled = await peelAnnotatedTags(ctx, refToken, update.localSha, seenObjects, files);
   if (!peeled.ok) return peeled.message;
 
   if (peeled.finalType === "blob") {
@@ -172,11 +201,10 @@ async function extractSinglePrePushUpdate(params: {
     if (blobRes.exitCode !== 0) {
       return formatGitFailure("git cat-file blob", blobRes.exitCode, blobRes.stderr);
     }
-    const shortSha = peeled.targetSha.slice(0, 8);
-    const prefix = `blob ${update.localRef} (${shortSha})`;
+    const prefix = `blob (${peeled.targetSha.slice(0, 8)}, ${refToken})`;
     files.push({
       locationPrefix: prefix,
-      safeLocationPrefix: `blob ${shortSha}`,
+      safeLocationPrefix: prefix,
       lines: decodeBytesToScanLines(blobRes.stdout, prefix),
     });
     return null;
@@ -184,7 +212,7 @@ async function extractSinglePrePushUpdate(params: {
   if (peeled.finalType === "tree") {
     if (seenObjects.has(peeled.targetSha)) return null;
     seenObjects.add(peeled.targetSha);
-    return extractTreeFiles(ctx, update.localRef, peeled.targetSha, files);
+    return extractTreeFiles(ctx, refToken, peeled.targetSha, files);
   }
   if (peeled.finalType !== "commit") {
     return `unrecognized git object type: ${peeled.finalType}`;
@@ -197,7 +225,6 @@ async function extractSinglePrePushUpdate(params: {
     isConfiguredRemote: params.isConfiguredRemote,
     seenRanges: params.seenRanges,
     files,
-    ...(params.diffFormatter !== undefined ? { diffFormatter: params.diffFormatter } : {}),
   });
 }
 
@@ -207,7 +234,6 @@ export async function extractPrePushFiles(params: {
   readonly gitBin: string;
   readonly cwd: string;
   readonly env: Readonly<Record<string, string | undefined>>;
-  readonly diffFormatter?: DiffLocationFormatter;
 }): Promise<ExtractFilesOutcome> {
   const gitErr = await verifyGitBinary(params.gitBin, params.cwd, params.env);
   if (gitErr !== null) return { ok: false, message: gitErr };
@@ -227,17 +253,19 @@ export async function extractPrePushFiles(params: {
   const files: ScanVirtualFile[] = [];
   const seenRanges = new Set<string>();
   const seenObjects = new Set<string>();
+  const seenRefs = new Set<string>();
 
-  for (const update of params.updates) {
+  for (const [idx, update] of params.updates.entries()) {
     const err = await extractSinglePrePushUpdate({
       ctx: params,
       update,
+      updateIndex: idx + 1,
       remoteName,
       isConfiguredRemote,
       seenRanges,
       seenObjects,
+      seenRefs,
       files,
-      ...(params.diffFormatter !== undefined ? { diffFormatter: params.diffFormatter } : {}),
     });
     if (err !== null) return { ok: false, message: err };
   }

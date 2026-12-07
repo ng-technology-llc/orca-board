@@ -5,13 +5,14 @@ import { decodeBytesToScanLines } from "./binary-text.ts";
 import { hasExecutableCommand } from "./fs-utils.ts";
 import { spawnGitleaksProcess } from "./gitleaks-runner.ts";
 import { buildScanPayload } from "./payload.ts";
-import type {
-  GitleaksScanOutcome,
-  LeakCategory,
-  LeakFinding,
-  LeakScanResult,
-  ScanSourceLine,
-  ScanVirtualFile,
+import {
+  formatPathToken,
+  type GitleaksScanOutcome,
+  type LeakCategory,
+  type LeakFinding,
+  type LeakScanResult,
+  type ScanSourceLine,
+  type ScanVirtualFile,
 } from "./types.ts";
 import {
   collectBatchResults,
@@ -20,7 +21,6 @@ import {
   partitionIntoBatches,
   type MappedFileMeta,
   type MaterializedFile,
-  type PathMatchTracker,
 } from "./virtual-scan-helpers.ts";
 
 export interface ScanContentItem {
@@ -40,7 +40,6 @@ async function scanSingleBatch(params: {
   readonly defaultConfigPath?: string;
   readonly privateConfigPath?: string;
   readonly timeoutMs?: number;
-  readonly tracker: PathMatchTracker;
   readonly findings: LeakFinding[];
 }): Promise<LeakScanResult | null> {
   await mkdir(params.batchDir, { recursive: true, mode: 0o700 });
@@ -55,7 +54,6 @@ async function scanSingleBatch(params: {
     await mkdir(dirname(targetPath), { recursive: true, mode: 0o700 });
     await writeFile(targetPath, payload.buffer, { mode: 0o600 });
     fileMap.set(item.safeRel, {
-      ...(item.originalRelPath !== undefined ? { originalRelPath: item.originalRelPath } : {}),
       safePathLocation: item.safePathLocation,
       locateMeta: payload.locateMeta,
     });
@@ -86,7 +84,7 @@ async function scanSingleBatch(params: {
       }).then((outcome) => ({ category: "private_word" as const, outcome })),
     );
   }
-  return collectBatchResults(await Promise.all(tasks), fileMap, params.tracker, params.findings);
+  return collectBatchResults(await Promise.all(tasks), fileMap, params.findings);
 }
 
 async function probeEmptyScanDir(params: {
@@ -134,11 +132,7 @@ export async function scanVirtualFiles(params: {
   };
 
   try {
-    const tracker: PathMatchTracker = {
-      pathTokenBySafeLocation: new Map(),
-      hitRelPaths: new Map(),
-    };
-    const allFiles = groupMaterializedFiles(params.files, tracker);
+    const { files: allFiles, relPathTokens } = groupMaterializedFiles(params.files);
     if (allFiles.length === 0) {
       return await probeEmptyScanDir({ scanRoot, ...sharedOpts });
     }
@@ -149,19 +143,23 @@ export async function scanVirtualFiles(params: {
         batchDir: join(scanRoot, `b${String(batchIdx)}`),
         items: batch.items,
         ...sharedOpts,
-        tracker,
         findings: rawFindings,
       });
       if (failure !== null) return failure;
     }
-    const redacted = finalizeRedactedFindings(rawFindings, tracker.hitRelPaths);
+    const redacted = finalizeRedactedFindings(rawFindings, relPathTokens);
     return redacted.length > 0 ? { kind: "leaks", findings: redacted } : { kind: "clean" };
   } finally {
     await rm(scanRoot, { recursive: true, force: true });
   }
 }
 
-function contentItemToVirtualFile(item: ScanContentItem): ScanVirtualFile {
+function contentItemToVirtualFile(item: ScanContentItem, index: number): ScanVirtualFile {
+  const safeBase =
+    item.safeLocationPrefix?.trim() ??
+    (item.relPath !== undefined
+      ? `item #${String(index + 1)} (${formatPathToken(item.relPath)})`
+      : item.locationPrefix);
   const lines: ScanSourceLine[] = [];
   if (item.lines !== undefined) {
     lines.push(...item.lines);
@@ -169,18 +167,17 @@ function contentItemToVirtualFile(item: ScanContentItem): ScanVirtualFile {
   if (item.text !== undefined && item.text.length > 0) {
     const trimmed = item.text.endsWith("\n") ? item.text.slice(0, -1) : item.text;
     for (const [idx, text] of trimmed.split("\n").entries()) {
-      lines.push({ location: `${item.locationPrefix} line ${String(idx + 1)}`, text });
+      lines.push({ location: `${safeBase} line ${String(idx + 1)}`, text });
     }
   }
   if (item.bytes !== undefined && item.bytes.length > 0) {
-    lines.push(...decodeBytesToScanLines(item.bytes, item.locationPrefix));
+    lines.push(...decodeBytesToScanLines(item.bytes, safeBase));
   }
   return {
     ...(item.relPath !== undefined ? { relPath: item.relPath } : {}),
-    locationPrefix: item.locationPrefix,
-    ...(item.safeLocationPrefix !== undefined
-      ? { safeLocationPrefix: item.safeLocationPrefix }
-      : {}),
+    locationPrefix: safeBase,
+    safeLocationPrefix:
+      item.safeLocationPrefix ?? `item #${String(index + 1)}`,
     lines,
   };
 }

@@ -119,7 +119,7 @@ export default {
         pathNot: "\\.test\\.ts$",
       },
       to: {
-        path: "^(?:node:)?(?:http|https|http2|net|tls|dgram|dns)$",
+        path: "^(?:node:)?(?:http|https|http2|net|tls|dgram|dns)(?:/|$)",
       },
     },
     {

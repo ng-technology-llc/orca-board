@@ -4,7 +4,12 @@ import {
   captureReadOnlyGitText,
   formatGitFailure,
 } from "./git-command.ts";
-import { isZeroSha, type ScanSourceLine, type ScanVirtualFile } from "./types.ts";
+import {
+  formatPathToken,
+  isZeroSha,
+  type ScanSourceLine,
+  type ScanVirtualFile,
+} from "./types.ts";
 
 export interface GitRangeLimits {
   readonly maxCommits?: number;
@@ -117,34 +122,34 @@ export function parseRawDiffTreeZ(output: string): readonly RawDiffEntry[] {
   return entries;
 }
 
-export function buildCommitMetaVirtualFile(commit: ExtractedGitCommit): ScanVirtualFile | null {
+export function buildCommitMetaVirtualFile(
+  commit: ExtractedGitCommit,
+  commitIndex: number,
+): ScanVirtualFile | null {
+  const scope = `commit #${String(commitIndex)} (${commit.shortSha})`;
   const lines: ScanSourceLine[] = [];
   if (commit.authorName.length > 0 || commit.authorEmail.length > 0) {
     lines.push({
-      location: `commit ${commit.shortSha}, author`,
+      location: `${scope}, author`,
       text: `${commit.authorName} <${commit.authorEmail}>`,
     });
   }
   if (commit.committerName.length > 0 || commit.committerEmail.length > 0) {
     lines.push({
-      location: `commit ${commit.shortSha}, committer`,
+      location: `${scope}, committer`,
       text: `${commit.committerName} <${commit.committerEmail}>`,
     });
   }
   for (const [idx, line] of commit.message.split("\n").entries()) {
     if (line.trim().length > 0) {
       lines.push({
-        location: `commit ${commit.shortSha}, message line ${String(idx + 1)}`,
+        location: `${scope}, message line ${String(idx + 1)}`,
         text: line,
       });
     }
   }
   return lines.length > 0
-    ? {
-        locationPrefix: `commit ${commit.shortSha} metadata`,
-        safeLocationPrefix: `commit ${commit.shortSha} metadata`,
-        lines,
-      }
+    ? { locationPrefix: `${scope} metadata`, safeLocationPrefix: `${scope} metadata`, lines }
     : null;
 }
 
@@ -181,41 +186,55 @@ function checkBlobLimits(
   return null;
 }
 
+function pushOldRenamePathVirtualFile(
+  scopePrefix: string,
+  fileIndex: number,
+  entry: RawDiffEntry,
+  virtualFiles: ScanVirtualFile[],
+): void {
+  if (entry.oldPath === undefined || entry.oldPath === entry.path) return;
+  const safeScope = `${scopePrefix}, file #${String(fileIndex)} renamed-from`;
+  virtualFiles.push({
+    relPath: entry.oldPath,
+    locationPrefix: `${safeScope} (${formatPathToken(entry.oldPath)})`,
+    safeLocationPrefix: safeScope,
+    lines: [],
+  });
+}
+
 function pushBlobVirtualFiles(
-  shortSha: string,
+  scopePrefix: string,
+  fileIndex: number,
   entry: RawDiffEntry,
   bytes: Buffer,
   virtualFiles: ScanVirtualFile[],
 ): void {
-  const filePrefix = `commit ${shortSha}, file ${entry.path}`;
+  const safeScope = `${scopePrefix}, file #${String(fileIndex)}`;
+  const filePrefix = `${safeScope} (${formatPathToken(entry.path)})`;
   virtualFiles.push({
     relPath: entry.path,
     locationPrefix: filePrefix,
-    safeLocationPrefix: `commit ${shortSha}`,
+    safeLocationPrefix: safeScope,
     lines: decodeBytesToScanLines(bytes, filePrefix),
   });
-  if (entry.oldPath !== undefined && entry.oldPath !== entry.path) {
-    virtualFiles.push({
-      relPath: entry.oldPath,
-      locationPrefix: `commit ${shortSha}, renamed-from ${entry.oldPath}`,
-      safeLocationPrefix: `commit ${shortSha}`,
-      lines: [],
-    });
-  }
+  pushOldRenamePathVirtualFile(scopePrefix, fileIndex, entry, virtualFiles);
 }
 
 function buildMetadataOnlyChangedFile(
-  shortSha: string,
+  scopePrefix: string,
+  fileIndex: number,
   entry: RawDiffEntry,
   virtualFiles: ScanVirtualFile[],
 ): ExtractedGitChangedFile {
   if (entry.status !== "D") {
+    const safeScope = `${scopePrefix}, file #${String(fileIndex)}`;
     virtualFiles.push({
       relPath: entry.path,
-      locationPrefix: `commit ${shortSha}, file ${entry.path}`,
-      safeLocationPrefix: `commit ${shortSha}`,
+      locationPrefix: `${safeScope} (${formatPathToken(entry.path)})`,
+      safeLocationPrefix: safeScope,
       lines: [],
     });
+    pushOldRenamePathVirtualFile(scopePrefix, fileIndex, entry, virtualFiles);
   }
   return {
     status: entry.status,
@@ -226,37 +245,16 @@ function buildMetadataOnlyChangedFile(
   };
 }
 
-export async function extractSingleChangedEntry(params: {
-  readonly ctx: GitRangeCtx;
-  readonly shortSha: string;
-  readonly entry: RawDiffEntry;
-  readonly limits: GitRangeLimits;
-  readonly totalBytesRef: { value: number };
-  readonly virtualFiles: ScanVirtualFile[];
-}): Promise<
-  | { readonly ok: true; readonly file: ExtractedGitChangedFile }
-  | GitRangeExtractFailure
-> {
-  const { ctx, shortSha, entry, limits, totalBytesRef, virtualFiles } = params;
-  const isReadableBlob =
-    entry.status !== "D" &&
-    entry.newMode !== "160000" &&
-    !isZeroSha(entry.newSha) &&
-    entry.newSha.length >= 40;
-  if (!isReadableBlob) {
-    return { ok: true, file: buildMetadataOnlyChangedFile(shortSha, entry, virtualFiles) };
-  }
-
-  const sizeBytes = await readBlobSize(ctx, entry.newSha);
-  if (sizeBytes === null) {
-    return { ok: false, code: "git_error", message: `failed to read size of blob ${entry.newSha}` };
-  }
-  const limitErr = checkBlobLimits(entry.newSha, sizeBytes, limits, totalBytesRef);
-  if (limitErr !== null) return limitErr;
-
+async function readCachedBlob(
+  ctx: GitRangeCtx,
+  blobSha: string,
+  blobCache: Map<string, Buffer> | undefined,
+): Promise<{ readonly ok: true; readonly bytes: Buffer } | GitRangeExtractFailure> {
+  const cached = blobCache?.get(blobSha);
+  if (cached !== undefined) return { ok: true, bytes: cached };
   const blobRes = await captureReadOnlyGitBuffer(
     ctx.gitBin,
-    ["cat-file", "blob", entry.newSha],
+    ["cat-file", "blob", blobSha],
     ctx.cwd,
     ctx.env,
   );
@@ -267,7 +265,45 @@ export async function extractSingleChangedEntry(params: {
       message: formatGitFailure("git cat-file blob", blobRes.exitCode, blobRes.stderr),
     };
   }
-  pushBlobVirtualFiles(shortSha, entry, blobRes.stdout, virtualFiles);
+  blobCache?.set(blobSha, blobRes.stdout);
+  return { ok: true, bytes: blobRes.stdout };
+}
+
+export async function extractSingleChangedEntry(params: {
+  readonly ctx: GitRangeCtx;
+  readonly scopePrefix: string;
+  readonly fileIndex: number;
+  readonly entry: RawDiffEntry;
+  readonly limits: GitRangeLimits;
+  readonly totalBytesRef: { value: number };
+  readonly virtualFiles: ScanVirtualFile[];
+  readonly blobCache?: Map<string, Buffer>;
+}): Promise<
+  | { readonly ok: true; readonly file: ExtractedGitChangedFile }
+  | GitRangeExtractFailure
+> {
+  const { ctx, scopePrefix, fileIndex, entry, limits, totalBytesRef, virtualFiles } = params;
+  const isReadableBlob =
+    entry.status !== "D" &&
+    entry.newMode !== "160000" &&
+    !isZeroSha(entry.newSha) &&
+    entry.newSha.length >= 40;
+  if (!isReadableBlob) {
+    return { ok: true, file: buildMetadataOnlyChangedFile(scopePrefix, fileIndex, entry, virtualFiles) };
+  }
+
+  const cachedBytes = params.blobCache?.get(entry.newSha);
+  const sizeBytes =
+    cachedBytes !== undefined ? cachedBytes.length : await readBlobSize(ctx, entry.newSha);
+  if (sizeBytes === null) {
+    return { ok: false, code: "git_error", message: `failed to read size of blob ${entry.newSha}` };
+  }
+  const limitErr = checkBlobLimits(entry.newSha, sizeBytes, limits, totalBytesRef);
+  if (limitErr !== null) return limitErr;
+
+  const blobRes = await readCachedBlob(ctx, entry.newSha, params.blobCache);
+  if (!blobRes.ok) return blobRes;
+  pushBlobVirtualFiles(scopePrefix, fileIndex, entry, blobRes.bytes, virtualFiles);
   return {
     ok: true,
     file: {
@@ -278,8 +314,8 @@ export async function extractSingleChangedEntry(params: {
       newMode: entry.newMode,
       blobSha: entry.newSha,
       sizeBytes,
-      isBinary: detectBinaryBytes(blobRes.stdout),
-      bytes: blobRes.stdout,
+      isBinary: detectBinaryBytes(blobRes.bytes),
+      bytes: blobRes.bytes,
     },
   };
 }

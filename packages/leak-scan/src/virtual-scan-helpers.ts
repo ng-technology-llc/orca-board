@@ -1,20 +1,24 @@
-import { createHash } from "node:crypto";
 import { BLOCK_SEPARATOR_LINES, type ScanPayloadLocation } from "./payload.ts";
-import type {
-  GitleaksFinding,
-  GitleaksScanOutcome,
-  LeakCategory,
-  LeakFinding,
-  LeakScanResult,
-  ScanSourceLine,
-  ScanVirtualFile,
+import {
+  formatPathToken,
+  type GitleaksFinding,
+  type GitleaksScanOutcome,
+  type LeakCategory,
+  type LeakFinding,
+  type LeakScanResult,
+  type ScanSourceLine,
+  type ScanVirtualFile,
 } from "./types.ts";
+
+const GITLEAKS_CONTROL_BASENAMES: ReadonlySet<string> = new Set([
+  ".gitleaksignore",
+  ".gitleaks.toml",
+  "gitleaks.toml",
+]);
 
 export interface MaterializedFile {
   readonly safeRel: string;
-  readonly originalRelPath?: string;
   readonly safePathLocation: string;
-  readonly locationPrefix: string;
   readonly lines: ScanSourceLine[];
 }
 
@@ -24,28 +28,19 @@ export interface ScanBatch {
 }
 
 export interface MappedFileMeta {
-  readonly originalRelPath?: string;
   readonly safePathLocation: string;
   readonly locateMeta: (line: number | undefined) => ScanPayloadLocation;
 }
 
-export interface PathMatchTracker {
-  readonly pathTokenBySafeLocation: Map<string, { readonly relPath: string; readonly token: string }>;
-  readonly hitRelPaths: Map<string, string>;
-}
-
-function shortPathHash(relPath: string): string {
-  return createHash("sha256").update(relPath, "utf8").digest("hex").slice(0, 12);
-}
-
-function formatRedactedPathToken(relPath: string): string {
-  return `[redacted-path:${shortPathHash(relPath)}]`;
+export interface MaterializeResult {
+  readonly files: readonly MaterializedFile[];
+  readonly relPathTokens: ReadonlyMap<string, string>;
 }
 
 function buildSafePathLocation(entry: ScanVirtualFile, relPath: string): string {
-  const token = formatRedactedPathToken(relPath);
+  const token = formatPathToken(relPath);
   const safePrefix = entry.safeLocationPrefix?.trim() ?? "";
-  return safePrefix.length > 0 ? `${safePrefix} ${token}` : `file path ${token}`;
+  return safePrefix.length > 0 ? `${safePrefix} ${token} path` : `${token} path`;
 }
 
 function toSafeRelPath(relPath: string): string {
@@ -53,9 +48,13 @@ function toSafeRelPath(relPath: string): string {
   return parts.length > 0 ? parts.join("/") : "__unnamed__";
 }
 
-function isGitleaksControlRelPath(safeRel: string): boolean {
-  const base = safeRel.split("/").at(-1);
-  return safeRel === ".gitleaksignore" || safeRel === ".gitleaks.toml" || base === ".gitleaksignore";
+/**
+ * Isolates gitleaks control files at root or any subdirectory so untrusted content
+ * cannot inject .gitleaksignore, .gitleaks.toml, or gitleaks.toml into gitleaks dir.
+ */
+export function isGitleaksControlRelPath(safeRel: string): boolean {
+  const base = safeRel.split("/").at(-1)?.toLowerCase() ?? "";
+  return GITLEAKS_CONTROL_BASENAMES.has(base);
 }
 
 function hasPathConflict(existing: ReadonlySet<string>, candidate: string): boolean {
@@ -79,67 +78,67 @@ function appendGroupedLines(
   existing.lines.push(...incoming);
 }
 
-function registerMaterializedEntry(
-  entry: ScanVirtualFile,
-  groupedByRel: Map<string, MaterializedFile>,
-  metaFiles: MaterializedFile[],
-  pathMetaLines: ScanSourceLine[],
-  tracker: PathMatchTracker,
+function addOrMergeByRel(
+  map: Map<string, MaterializedFile>,
+  safeRel: string,
+  safePathLocation: string,
+  lines: readonly ScanSourceLine[],
 ): void {
-  const safePathLocation =
-    entry.relPath !== undefined
-      ? buildSafePathLocation(entry, entry.relPath)
-      : entry.safeLocationPrefix ?? entry.locationPrefix;
-  if (entry.relPath !== undefined) {
-    const token = formatRedactedPathToken(entry.relPath);
-    tracker.pathTokenBySafeLocation.set(safePathLocation, { relPath: entry.relPath, token });
-    pathMetaLines.push({ location: safePathLocation, text: entry.relPath, isPath: true });
-  }
-  const rawSafeRel = entry.relPath !== undefined ? toSafeRelPath(entry.relPath) : null;
-  if (rawSafeRel === null || isGitleaksControlRelPath(rawSafeRel)) {
-    metaFiles.push({
-      safeRel: `__orca_meta__/m-${String(metaFiles.length)}.txt`,
-      ...(entry.relPath !== undefined ? { originalRelPath: entry.relPath } : {}),
-      safePathLocation,
-      locationPrefix: entry.locationPrefix,
-      lines: [...entry.lines],
-    });
-    return;
-  }
-  const existing = groupedByRel.get(rawSafeRel);
+  const existing = map.get(safeRel);
   if (existing === undefined) {
-    groupedByRel.set(rawSafeRel, {
-      safeRel: rawSafeRel,
-      ...(entry.relPath !== undefined ? { originalRelPath: entry.relPath } : {}),
-      safePathLocation,
-      locationPrefix: entry.locationPrefix,
-      lines: [...entry.lines],
-    });
+    map.set(safeRel, { safeRel, safePathLocation, lines: [...lines] });
   } else {
-    appendGroupedLines(existing, entry.lines);
+    appendGroupedLines(existing, lines);
   }
 }
 
+/**
+ * Materializes virtual files for gitleaks dir:
+ * 1) Every file with content is always written to a neutral __orca_content__/c-*.txt path
+ *    so gitleaks built-in global [allowlist] paths (.bin, .png, .pdf, lockfiles, etc.)
+ *    never skip scanning file contents.
+ * 2) Non-control files with relPath are also written at their safe relative path so
+ *    path-based rules (e.g. pkcs12-file, nuget-config-password, custom path rules) still apply.
+ * 3) Every relPath itself is scanned as text lines with path-separator/dot/underscore splitting.
+ */
 export function groupMaterializedFiles(
   files: readonly ScanVirtualFile[],
-  tracker: PathMatchTracker,
-): readonly MaterializedFile[] {
+): MaterializeResult {
   const groupedByRel = new Map<string, MaterializedFile>();
-  const metaFiles: MaterializedFile[] = [];
+  const neutralFiles: MaterializedFile[] = [];
   const pathMetaLines: ScanSourceLine[] = [];
+  const relPathTokens = new Map<string, string>();
 
   for (const entry of files) {
-    registerMaterializedEntry(entry, groupedByRel, metaFiles, pathMetaLines, tracker);
+    const safePathLocation =
+      entry.relPath !== undefined
+        ? buildSafePathLocation(entry, entry.relPath)
+        : entry.safeLocationPrefix ?? entry.locationPrefix;
+    if (entry.relPath !== undefined) {
+      relPathTokens.set(entry.relPath, formatPathToken(entry.relPath));
+      pathMetaLines.push({ location: safePathLocation, text: entry.relPath, isPath: true });
+    }
+    if (entry.lines.length > 0) {
+      neutralFiles.push({
+        safeRel: `__orca_content__/c-${String(neutralFiles.length)}.txt`,
+        safePathLocation,
+        lines: [...entry.lines],
+      });
+    }
+    const rawSafeRel = entry.relPath !== undefined ? toSafeRelPath(entry.relPath) : null;
+    if (rawSafeRel !== null && !isGitleaksControlRelPath(rawSafeRel)) {
+      addOrMergeByRel(groupedByRel, rawSafeRel, safePathLocation, entry.lines);
+    }
   }
+
   if (pathMetaLines.length > 0) {
-    metaFiles.push({
-      safeRel: `__orca_meta__/paths-${String(metaFiles.length)}.txt`,
-      safePathLocation: "file paths",
-      locationPrefix: "file paths",
+    neutralFiles.push({
+      safeRel: `__orca_meta__/paths-${String(neutralFiles.length)}.txt`,
+      safePathLocation: "paths",
       lines: pathMetaLines,
     });
   }
-  return [...groupedByRel.values(), ...metaFiles];
+  return { files: [...neutralFiles, ...groupedByRel.values()], relPathTokens };
 }
 
 export function partitionIntoBatches(allFiles: readonly MaterializedFile[]): readonly ScanBatch[] {
@@ -159,26 +158,13 @@ export function partitionIntoBatches(allFiles: readonly MaterializedFile[]): rea
 function resolveFindingLocation(
   finding: GitleaksFinding,
   mapped: MappedFileMeta | undefined,
-  tracker: PathMatchTracker,
 ): { readonly location: string; readonly isPathMatch: boolean } {
   if (mapped === undefined) {
     return { location: "unknown", isPathMatch: false };
   }
   if (finding.StartLine !== undefined && finding.StartLine > 0) {
     const meta = mapped.locateMeta(finding.StartLine);
-    if (meta.isPath) {
-      const hitPath = tracker.pathTokenBySafeLocation.get(meta.location);
-      if (hitPath !== undefined) {
-        tracker.hitRelPaths.set(hitPath.relPath, hitPath.token);
-      }
-    }
     return { location: meta.location, isPathMatch: meta.isPath };
-  }
-  if (mapped.originalRelPath !== undefined) {
-    tracker.hitRelPaths.set(
-      mapped.originalRelPath,
-      formatRedactedPathToken(mapped.originalRelPath),
-    );
   }
   return { location: mapped.safePathLocation, isPathMatch: true };
 }
@@ -187,12 +173,11 @@ function toLeakFinding(
   category: LeakCategory,
   finding: GitleaksFinding,
   fileMap: ReadonlyMap<string, MappedFileMeta>,
-  tracker: PathMatchTracker,
 ): LeakFinding {
   const trimmedDesc = finding.Description?.trim() ?? "";
   const normFile = finding.File !== undefined ? finding.File.replace(/^\.\//, "") : undefined;
   const mapped = normFile !== undefined ? fileMap.get(normFile) : undefined;
-  const resolved = resolveFindingLocation(finding, mapped, tracker);
+  const resolved = resolveFindingLocation(finding, mapped);
   return {
     category,
     ruleId: finding.RuleID,
@@ -205,7 +190,6 @@ function toLeakFinding(
 export function collectBatchResults(
   results: ReadonlyArray<{ readonly category: LeakCategory; readonly outcome: GitleaksScanOutcome }>,
   fileMap: ReadonlyMap<string, MappedFileMeta>,
-  tracker: PathMatchTracker,
   findings: LeakFinding[],
 ): LeakScanResult | null {
   for (const { category, outcome } of results) {
@@ -215,23 +199,27 @@ export function collectBatchResults(
       return { kind: "error", category, message: outcome.message };
     }
     for (const rawFinding of outcome.findings) {
-      findings.push(toLeakFinding(category, rawFinding, fileMap, tracker));
+      findings.push(toLeakFinding(category, rawFinding, fileMap));
     }
   }
   return null;
 }
 
+/**
+ * Unconditionally redacts every known relPath from all finding locations (even when
+ * the path itself did not trigger a rule) and deduplicates identical findings.
+ */
 export function finalizeRedactedFindings(
   findings: readonly LeakFinding[],
-  hitRelPaths: ReadonlyMap<string, string>,
+  relPathTokens: ReadonlyMap<string, string>,
 ): readonly LeakFinding[] {
-  const entries = [...hitRelPaths.entries()].sort((a, b) => b[0].length - a[0].length);
+  const entries = [...relPathTokens.entries()].sort((a, b) => b[0].length - a[0].length);
   const seen = new Set<string>();
   const out: LeakFinding[] = [];
   for (const item of findings) {
     let location = item.location;
     for (const [relPath, token] of entries) {
-      if (location.includes(relPath)) {
+      if (relPath.length > 0 && location.includes(relPath)) {
         location = location.replaceAll(relPath, token);
       }
     }

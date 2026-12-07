@@ -13,6 +13,15 @@ export interface BuiltScanPayload {
   readonly locateMeta: (line: number | undefined) => ScanPayloadLocation;
 }
 
+interface PayloadBlocks {
+  readonly rawBlock: ScanSourceLine[];
+  readonly normBlock: ScanSourceLine[];
+  readonly pathBlock: ScanSourceLine[];
+  readonly underscoreBlock: ScanSourceLine[];
+  readonly nulStrippedBlock: ScanSourceLine[];
+  hasNormDiff: boolean;
+}
+
 /**
  * Adds spaces around common punctuation and ASCII/non-ASCII boundaries so
  * gitleaks rules are not defeated by trailing periods, quotes, or CJK text.
@@ -34,6 +43,14 @@ export function normalizeUnderscoreBoundary(line: string): string {
   return normalizeLineForScan(line).replace(/_/g, " _ ");
 }
 
+/**
+ * Splits path separators and extension dots (/, \, .) while preserving underscores
+ * so secrets embedded in filenames like docs/<stripe-key>.txt are isolated cleanly.
+ */
+export function normalizePathForScan(line: string): string {
+  return normalizeLineForScan(line.replace(/[/\\.]/g, " "));
+}
+
 function appendPayloadBlock(
   block: readonly ScanSourceLine[],
   outLines: string[],
@@ -50,6 +67,23 @@ function appendPayloadBlock(
   for (const item of block) {
     outLines.push(item.text);
     locations.push({ location: item.location, isPath: item.isPath === true });
+  }
+}
+
+function pushPathVariants(
+  safeRaw: string,
+  location: string,
+  pathBlock: ScanSourceLine[],
+): void {
+  const pathSplit = normalizePathForScan(safeRaw);
+  if (pathSplit !== safeRaw) {
+    pathBlock.push({ text: pathSplit, location, isPath: true });
+  }
+  if (safeRaw.includes("_")) {
+    const pathUnderscore = normalizeUnderscoreBoundary(safeRaw.replace(/[/\\.]/g, " "));
+    if (pathUnderscore !== pathSplit) {
+      pathBlock.push({ text: pathUnderscore, location, isPath: true });
+    }
   }
 }
 
@@ -73,12 +107,38 @@ function pushNulVariants(
   }
 }
 
+function collectLineIntoBlocks(entry: ScanSourceLine, blocks: PayloadBlocks): void {
+  const clean = entry.text.endsWith("\r") ? entry.text.slice(0, -1) : entry.text;
+  const isPath = entry.isPath === true;
+  const safeRaw = clean.includes("\0") ? clean.replace(/\0/g, " ") : clean;
+  blocks.rawBlock.push({ text: safeRaw, location: entry.location, isPath });
+
+  const norm = normalizeLineForScan(safeRaw);
+  if (norm !== safeRaw) blocks.hasNormDiff = true;
+  blocks.normBlock.push({ text: norm, location: entry.location, isPath });
+
+  if (isPath) {
+    pushPathVariants(safeRaw, entry.location, blocks.pathBlock);
+  }
+  if (safeRaw.includes("_")) {
+    blocks.underscoreBlock.push({
+      text: normalizeUnderscoreBoundary(safeRaw),
+      location: entry.location,
+      isPath,
+    });
+  }
+  if (clean.includes("\0")) {
+    pushNulVariants(clean, entry.location, isPath, blocks.nulStrippedBlock);
+  }
+}
+
 /**
  * Builds a gitleaks scan buffer with contiguous blocks in order:
  * 1) contiguous raw lines (preserving line offsets for multi-line rules)
  * 2) punctuation/CJK normalized copy
- * 3) underscore-boundary normalized copy (for \b private word rules)
- * 4) NUL-stripped copies (for binary/NUL-injected payloads)
+ * 3) path-separator/extension-dot normalized copy (for path & ref lines)
+ * 4) underscore-boundary normalized copy (for \b private word rules)
+ * 5) NUL-stripped copies (for binary/NUL-injected payloads)
  */
 export function buildScanPayload(
   lines: readonly ScanSourceLine[],
@@ -90,43 +150,27 @@ export function buildScanPayload(
   const unknownLabel = options?.unknownLocationLabel ?? "unknown";
   const formatFallbackLine =
     options?.formatFallbackLine ?? ((line: number) => `line ${String(line)}`);
-
-  const rawBlock: ScanSourceLine[] = [];
-  const normBlock: ScanSourceLine[] = [];
-  const underscoreBlock: ScanSourceLine[] = [];
-  const nulStrippedBlock: ScanSourceLine[] = [];
-  let hasNormDiff = false;
+  const blocks: PayloadBlocks = {
+    rawBlock: [],
+    normBlock: [],
+    pathBlock: [],
+    underscoreBlock: [],
+    nulStrippedBlock: [],
+    hasNormDiff: false,
+  };
 
   for (const entry of lines) {
-    const clean = entry.text.endsWith("\r") ? entry.text.slice(0, -1) : entry.text;
-    const isPath = entry.isPath === true;
-    const safeRaw = clean.includes("\0") ? clean.replace(/\0/g, " ") : clean;
-    rawBlock.push({ text: safeRaw, location: entry.location, isPath });
-
-    const norm = normalizeLineForScan(safeRaw);
-    if (norm !== safeRaw) hasNormDiff = true;
-    normBlock.push({ text: norm, location: entry.location, isPath });
-
-    if (safeRaw.includes("_")) {
-      underscoreBlock.push({
-        text: normalizeUnderscoreBoundary(safeRaw),
-        location: entry.location,
-        isPath,
-      });
-    }
-
-    if (clean.includes("\0")) {
-      pushNulVariants(clean, entry.location, isPath, nulStrippedBlock);
-    }
+    collectLineIntoBlocks(entry, blocks);
   }
 
   const outLines: string[] = [];
   const locations: ScanPayloadLocation[] = [];
-  if (rawBlock.some((item) => item.text.length > 0)) {
-    appendPayloadBlock(rawBlock, outLines, locations, unknownLabel);
-    if (hasNormDiff) appendPayloadBlock(normBlock, outLines, locations, unknownLabel);
-    appendPayloadBlock(underscoreBlock, outLines, locations, unknownLabel);
-    appendPayloadBlock(nulStrippedBlock, outLines, locations, unknownLabel);
+  if (blocks.rawBlock.some((item) => item.text.length > 0)) {
+    appendPayloadBlock(blocks.rawBlock, outLines, locations, unknownLabel);
+    if (blocks.hasNormDiff) appendPayloadBlock(blocks.normBlock, outLines, locations, unknownLabel);
+    appendPayloadBlock(blocks.pathBlock, outLines, locations, unknownLabel);
+    appendPayloadBlock(blocks.underscoreBlock, outLines, locations, unknownLabel);
+    appendPayloadBlock(blocks.nulStrippedBlock, outLines, locations, unknownLabel);
   }
 
   const locateMeta = (line: number | undefined): ScanPayloadLocation => {
