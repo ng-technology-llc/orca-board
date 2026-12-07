@@ -8,8 +8,12 @@ const IMAGE_ATTACHMENT_ID_PATTERN = /^img:[A-Za-z0-9][A-Za-z0-9_-]{7,63}$/u;
 const OUTBOUND_MESSAGE_ID_PATTERN = /^msg:[A-Za-z0-9][A-Za-z0-9_-]{7,63}$/u;
 const EXECUTABLE_NAME_PATTERN = /^[A-Za-z0-9._+-][A-Za-z0-9._+@:-]{0,119}$/u;
 const CONTROL_OR_FORMAT_CHAR_PATTERN = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u;
-const UNSCRUBBED_HOME_PATH_PATTERN =
-  /(?:^|[\s"'`([:=])(?:\/home\/[^/\s"'`)\]]+(?:\/|$)|\/Users\/[^/\s"'`)\]]+(?:\/|$)|\/root(?:\/|$)|[A-Za-z]:[\\/]Users[\\/][^\\/\s"'`)\]]+(?:[\\/]|$))/u;
+const FILE_URI_HOME_PATH_PATTERN =
+  /file:\/\/[^/\s"'`<>)}\],;]*\/+(?:(?:home|Users)\/+[^/\s"'`<>)}\],;]+|root(?:\/|[\s"'`<>)}\],;]|$)|[A-Za-z]:[\\/]+Users[\\/]+[^\\/\s"'`<>)}\],;]+)/iu;
+const POSIX_HOME_PATH_PATTERN =
+  /(?:^|[^A-Za-z0-9_.~/-])\/+(?:(?:home|Users)\/+[^/\s"'`<>)}\],;]+(?:\/|[\s"'`<>)}\],;]|$)|root(?:\/|[\s"'`<>)}\],;]|$))/u;
+const WINDOWS_HOME_PATH_PATTERN =
+  /(?:^|[^A-Za-z0-9_.~\\/-])[A-Za-z]:[\\/]+Users[\\/]+[^\\/\s"'`<>)}\],;]+/iu;
 
 function createOpaqueRefSchema(kind: string): z.ZodString {
   return z
@@ -31,7 +35,11 @@ export function hasControlOrFormatChars(value: string): boolean {
 }
 
 export function hasUnscrubbedHomePath(value: string): boolean {
-  return UNSCRUBBED_HOME_PATH_PATTERN.test(value);
+  return (
+    FILE_URI_HOME_PATH_PATTERN.test(value) ||
+    POSIX_HOME_PATH_PATTERN.test(value) ||
+    WINDOWS_HOME_PATH_PATTERN.test(value)
+  );
 }
 
 /**
