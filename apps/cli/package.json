@@ -3,7 +3,22 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
+  "bin": {
+    "orca": "./src/bin.ts"
+  },
   "exports": {
     ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@orca-board/contract": "workspace:*",
+    "@orca-board/i18n": "workspace:*",
+    "@orpc/client": "catalog:",
+    "@orpc/openapi-client": "catalog:",
+    "smol-toml": "catalog:",
+    "zod": "catalog:"
+  },
+  "devDependencies": {
+    "@orpc/openapi": "catalog:",
+    "@orpc/server": "catalog:"
   }
 }

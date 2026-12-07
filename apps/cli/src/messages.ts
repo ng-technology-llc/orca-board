@@ -1,0 +1,189 @@
+import {
+  AI_HINT_I18N_KEYS,
+  ERROR_MESSAGE_I18N_KEYS,
+  type AiHintCode,
+  type AiHintI18nKey,
+  type ApiError,
+  type ErrorCode,
+  type ErrorMessageI18nKey,
+  type ErrorParams,
+} from "@orca-board/contract";
+import {
+  enMessages,
+  zhCnMessages,
+  type Locale,
+  type MessageKey,
+} from "@orca-board/i18n";
+import { mapErrorCodeToExitCode, type CliExitCode } from "./exit-codes.ts";
+
+export const CLI_DETAIL_I18N_KEYS = {
+  USAGE_HEADER: "cli.help.usage_header",
+  COMMANDS_HEADING: "cli.help.commands_heading",
+  BUILTIN_COMMANDS_HEADING: "cli.help.builtin_commands_heading",
+  GLOBAL_OPTIONS_HEADING: "cli.help.global_options_heading",
+  OPTIONS_HEADING: "cli.help.options_heading",
+  ENDPOINT: "cli.help.endpoint",
+  ALLOWED_IDENTITIES: "cli.help.allowed_identities",
+  ALIASES: "cli.help.aliases",
+  ALIAS_INLINE: "cli.help.alias_inline",
+  NO_PROCEDURE_OPTIONS: "cli.help.no_procedure_options",
+  REQUIRED_LABEL: "cli.help.required_label",
+  OPTIONAL_LABEL: "cli.help.optional_label",
+  OPTION_URL: "cli.help.option_url",
+  OPTION_ORCA_HOME: "cli.help.option_orca_home",
+  OPTION_PORT: "cli.help.option_port",
+  OPTION_INPUT_JSON: "cli.help.option_input_json",
+  OPTION_HELP: "cli.help.option_help",
+  OPTION_COMMAND_HELP: "cli.help.option_command_help",
+  OPTION_VERSION: "cli.help.option_version",
+  COMMAND_OPEN_SUMMARY: "cli.help.command.open",
+  COMMAND_SERVE_SUMMARY: "cli.help.command.serve",
+  COMMAND_AGENTS_LIST_SUMMARY: "cli.help.command.agents.list",
+  BACKEND_NOT_RUNNING: "cli.error.backend_not_running",
+  CREDENTIAL_MISSING: "cli.error.credential_missing",
+  CREDENTIAL_INVALID: "cli.error.credential_invalid",
+  CREDENTIAL_UNREADABLE: "cli.error.credential_unreadable",
+  RESTRICTED_TERMINAL_CREDENTIAL_REQUIRED:
+    "cli.error.restricted_terminal_credential_required",
+  RESTRICTED_TERMINAL_OWNER_FILE_BLOCKED:
+    "cli.error.restricted_terminal_owner_file_blocked",
+  RESTRICTED_TERMINAL_OWNER_FORMAT_BLOCKED:
+    "cli.error.restricted_terminal_owner_format_blocked",
+  OPEN_DISALLOWED_IN_TERMINAL: "cli.error.open_disallowed_in_terminal",
+  SERVE_DISALLOWED_IN_TERMINAL: "cli.error.serve_disallowed_in_terminal",
+  SERVER_ENTRY_NOT_FOUND: "cli.error.server_entry_not_found",
+  UNKNOWN_COMMAND: "cli.error.unknown_command",
+  INVALID_OPTION: "cli.error.invalid_option",
+  INVALID_CONFIG: "cli.error.invalid_config",
+  INVALID_CONFIG_NO_LINE: "cli.error.invalid_config_no_line",
+  CONFIG_UNREADABLE: "cli.error.config_unreadable",
+  BROWSER_OPEN_FAILED: "cli.error.browser_open_failed",
+  CONFIG_REASON_TOML_SYNTAX: "cli.config.reason.toml_syntax",
+  CONFIG_REASON_TOML_PARSE_FAILED: "cli.config.reason.toml_parse_failed",
+  CONFIG_REASON_INVALID_HOST: "cli.config.reason.invalid_host",
+  CONFIG_REASON_INVALID_PORT: "cli.config.reason.invalid_port",
+  CONFIG_REASON_INVALID_PORT_VALUE: "cli.config.reason.invalid_port_value",
+  CONFIG_REASON_INVALID_URL: "cli.config.reason.invalid_url",
+  CONFIG_REASON_INVALID_API_PREFIX: "cli.config.reason.invalid_api_prefix",
+  CONFIG_REASON_UNRECOGNIZED_KEYS: "cli.config.reason.unrecognized_keys",
+  CONFIG_REASON_SCHEMA_VALIDATION: "cli.config.reason.schema_validation",
+  CONFIG_HINT_TOML_SYNTAX: "cli.config.hint.toml_syntax",
+  CONFIG_HINT_TOML_UTF8: "cli.config.hint.toml_utf8",
+  CONFIG_HINT_SERVER_HOST: "cli.config.hint.server_host",
+  CONFIG_HINT_SERVER_PORT: "cli.config.hint.server_port",
+  CONFIG_HINT_INVALID_URL: "cli.config.hint.invalid_url",
+  CONFIG_HINT_INVALID_API_PREFIX: "cli.config.hint.invalid_api_prefix",
+  CONFIG_HINT_UNRECOGNIZED_KEYS: "cli.config.hint.unrecognized_keys",
+  CONFIG_HINT_CHECK_DEFAULTS: "cli.config.hint.check_defaults",
+} as const satisfies Readonly<Record<string, MessageKey>>;
+
+export type CliDetailKey =
+  (typeof CLI_DETAIL_I18N_KEYS)[keyof typeof CLI_DETAIL_I18N_KEYS];
+
+export type CliMessageKey =
+  | ErrorMessageI18nKey
+  | AiHintI18nKey
+  | CliDetailKey;
+
+export type CliTranslator = (
+  key: CliMessageKey,
+  params?: ErrorParams,
+) => string;
+
+export const PROCEDURE_SUMMARY_I18N_KEYS: Readonly<
+  Record<string, CliDetailKey>
+> = {
+  "agents.list": CLI_DETAIL_I18N_KEYS.COMMAND_AGENTS_LIST_SUMMARY,
+};
+
+const PLACEHOLDER_PATTERN = /\{([A-Za-z][A-Za-z0-9_]*)\}/gu;
+
+export function resolveCliLocale(
+  env: Readonly<Record<string, string | undefined>>,
+): Locale {
+  for (const key of ["ORCA_LANG", "LC_ALL", "LC_MESSAGES", "LANG"]) {
+    const raw = env[key]?.trim();
+    if (raw === undefined || raw.length === 0) {
+      continue;
+    }
+    const lower = raw.toLowerCase();
+    if (lower.startsWith("zh")) {
+      return "zh-CN";
+    }
+    if (lower.startsWith("en")) {
+      return "en";
+    }
+  }
+  return "zh-CN";
+}
+
+function formatTemplate(template: string, params?: ErrorParams): string {
+  if (params === undefined) {
+    return template;
+  }
+  return template.replace(PLACEHOLDER_PATTERN, (full, name: string) => {
+    const value = params[name];
+    return value !== undefined ? String(value) : full;
+  });
+}
+
+export function createI18nCliTranslator(locale: Locale): CliTranslator {
+  const dictionary = locale === "zh-CN" ? zhCnMessages : enMessages;
+  return (key: CliMessageKey, params?: ErrorParams): string =>
+    formatTemplate(dictionary[key], params);
+}
+
+export const defaultCliTranslator: CliTranslator =
+  createI18nCliTranslator("zh-CN");
+
+export interface CliErrorEnvelope {
+  readonly error: ApiError & {
+    readonly messageKey: ErrorMessageI18nKey;
+    readonly message: string;
+    readonly aiHintKey: AiHintI18nKey;
+    readonly aiHintText: string;
+    readonly detailKey?: CliDetailKey;
+    readonly detail?: string;
+  };
+}
+
+export interface CliFailure {
+  readonly exitCode: CliExitCode;
+  readonly envelope: CliErrorEnvelope;
+}
+
+export interface BuildCliFailureOptions {
+  readonly code: ErrorCode;
+  readonly params: ErrorParams;
+  readonly retryable: boolean;
+  readonly aiHint: AiHintCode;
+  readonly detailKey?: CliDetailKey;
+  readonly translator?: CliTranslator;
+}
+
+export function buildCliFailure(options: BuildCliFailureOptions): CliFailure {
+  const translate = options.translator ?? defaultCliTranslator;
+  const messageKey = ERROR_MESSAGE_I18N_KEYS[options.code];
+  const aiHintKey = AI_HINT_I18N_KEYS[options.aiHint];
+  return {
+    exitCode: mapErrorCodeToExitCode(options.code),
+    envelope: {
+      error: {
+        code: options.code,
+        messageKey,
+        message: translate(messageKey, options.params),
+        params: options.params,
+        retryable: options.retryable,
+        aiHint: options.aiHint,
+        aiHintKey,
+        aiHintText: translate(aiHintKey, options.params),
+        ...(options.detailKey !== undefined
+          ? {
+              detailKey: options.detailKey,
+              detail: translate(options.detailKey, options.params),
+            }
+          : {}),
+      },
+    },
+  };
+}

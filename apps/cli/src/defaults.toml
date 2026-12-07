@@ -1,0 +1,6 @@
+# Default configuration bundled with @orca-board/cli.
+# Never edit this file in place; override values in ~/.config/orca-board/config.toml.
+
+[server]
+host = "127.0.0.1"
+port = 47821
