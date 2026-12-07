@@ -15,6 +15,7 @@ export const ALLOWED_ROOT_FILES: ReadonlySet<string> = new Set([
   "AGENTS.md",
   "CLAUDE.md",
   "GLOSSARY.md",
+  "LICENSE",
   "README.md",
   "README.zh-CN.md",
   "eslint.config.ts",
@@ -88,7 +89,7 @@ export function suggestDestinationForRootFile(fileName: string): string {
     return "根目录不放未登记源码或脚本：可运行代码请放到 apps/server、apps/board 或 apps/cli，共用模块请放到 packages/contract、packages/i18n 或 packages/charters，仓库检查脚本请放到 tools/（见 docs/adr/0012-code-standards-layout-docs.md）。";
   }
   if (/\.md$/iu.test(fileName)) {
-    return "根目录只放已登记的说明文件（AGENTS.md、CLAUDE.md、GLOSSARY.md、README.md、README.zh-CN.md）；其他文档请移到 docs/（ADR 放 docs/adr/，对外指南放 docs/guide/，调研放 docs/research/）。";
+    return "根目录只放已登记的说明文件（AGENTS.md、CLAUDE.md、GLOSSARY.md、LICENSE、README.md、README.zh-CN.md）；其他文档请移到 docs/（ADR 放 docs/adr/，对外指南放 docs/guide/，调研放 docs/research/）。";
   }
   if (/\.sh$/iu.test(fileName)) {
     return "根目录不放 shell 脚本；仓库自用检查或维护脚本请移到 tools/。";

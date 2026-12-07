@@ -18,3 +18,9 @@
 pnpm install
 pnpm run check
 ```
+
+## 许可证
+
+orca-board 使用 GNU Affero 通用公共许可证第 3 版（AGPL-3.0-only），全文见 [LICENSE](LICENSE)。
+
+欢迎在 GitHub 上提问题、报 bug、提建议；不接收外部贡献者的代码合并请求（PR）。

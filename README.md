@@ -18,3 +18,9 @@ A tool for directing multiple AI coding assistants on your own machine, built on
 pnpm install
 pnpm run check
 ```
+
+## License
+
+orca-board is licensed under the GNU Affero General Public License v3.0 only (AGPL-3.0-only). See [LICENSE](LICENSE).
+
+Bug reports and suggestions are welcome as GitHub issues. Pull requests from outside contributors are not accepted.
