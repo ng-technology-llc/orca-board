@@ -109,6 +109,100 @@ export const PanelDivergenceItemSchema = z
   });
 export type PanelDivergenceItem = z.infer<typeof PanelDivergenceItemSchema>;
 
+const NON_TERMINAL_PANEL_STATUSES: ReadonlySet<PanelReviewStatus> = new Set([
+  "collecting",
+  "synthesizing",
+  "awaiting_owner_decision",
+]);
+
+function checkPanelReviewMembers(
+  panel: {
+    readonly singleProviderFallback: boolean;
+    readonly members: readonly PanelMemberOpinion[];
+  },
+  ctx: z.RefinementCtx,
+): void {
+  const seenMemberIds = new Set<string>();
+  const seenProviderModels = new Set<string>();
+  const distinctProviders = new Set<string>();
+  for (let i = 0; i < panel.members.length; i += 1) {
+    const m = panel.members[i];
+    if (m === undefined) {
+      continue;
+    }
+    if (seenMemberIds.has(m.memberId)) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["members", i, "memberId"],
+        message: "duplicate memberId in panel review members",
+      });
+    }
+    seenMemberIds.add(m.memberId);
+    const pmKey = `${m.provider}:${m.model}`;
+    if (seenProviderModels.has(pmKey)) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["members", i],
+        message: "duplicate (provider, model) pair in panel review members",
+      });
+    }
+    seenProviderModels.add(pmKey);
+    distinctProviders.add(m.provider);
+  }
+  if (!panel.singleProviderFallback && distinctProviders.size < 2) {
+    ctx.addIssue({
+      code: "custom",
+      path: ["members"],
+      message:
+        "panel review requires at least 2 distinct providers unless singleProviderFallback is true",
+    });
+  }
+}
+
+function checkPanelReviewStatusInvariants(
+  panel: {
+    readonly status: PanelReviewStatus;
+    readonly resolvedAt: string | null;
+    readonly divergences: readonly PanelDivergenceItem[];
+  },
+  ctx: z.RefinementCtx,
+): void {
+  if (panel.status === "awaiting_owner_decision" && panel.divergences.length === 0) {
+    ctx.addIssue({
+      code: "custom",
+      path: ["divergences"],
+      message: "awaiting_owner_decision status requires at least one divergence item",
+    });
+  }
+  if (NON_TERMINAL_PANEL_STATUSES.has(panel.status) && panel.resolvedAt !== null) {
+    ctx.addIssue({
+      code: "custom",
+      path: ["resolvedAt"],
+      message: "non-terminal panel review must have resolvedAt=null",
+    });
+  }
+  if (panel.status !== "resolved") {
+    return;
+  }
+  if (panel.resolvedAt === null) {
+    ctx.addIssue({
+      code: "custom",
+      path: ["resolvedAt"],
+      message: "resolved panel review must record resolvedAt",
+    });
+  }
+  for (let i = 0; i < panel.divergences.length; i += 1) {
+    const div = panel.divergences[i];
+    if (div !== undefined && div.resolution === null) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["divergences", i, "resolution"],
+        message: "every divergence must carry a resolution when panel review is resolved",
+      });
+    }
+  }
+}
+
 /**
  * Multi-model panel review triggered at most once per issue when the 2nd audit
  * fails with root cause traced to the issue or plan (ADR 0020 & decisions #54).
@@ -142,48 +236,8 @@ export const PanelReviewSchema = z
           "panel synthesizer must use a different provider from planner unless singleProviderFallback is true",
       });
     }
-    const seenMemberIds = new Set<string>();
-    const seenProviderModels = new Set<string>();
-    const distinctProviders = new Set<string>();
-    for (let i = 0; i < panel.members.length; i += 1) {
-      const m = panel.members[i];
-      if (m === undefined) {
-        continue;
-      }
-      if (seenMemberIds.has(m.memberId)) {
-        ctx.addIssue({
-          code: "custom",
-          path: ["members", i, "memberId"],
-          message: "duplicate memberId in panel review members",
-        });
-      }
-      seenMemberIds.add(m.memberId);
-      const pmKey = `${m.provider}:${m.model}`;
-      if (seenProviderModels.has(pmKey)) {
-        ctx.addIssue({
-          code: "custom",
-          path: ["members", i],
-          message: "duplicate (provider, model) pair in panel review members",
-        });
-      }
-      seenProviderModels.add(pmKey);
-      distinctProviders.add(m.provider);
-    }
-    if (!panel.singleProviderFallback && distinctProviders.size < 2) {
-      ctx.addIssue({
-        code: "custom",
-        path: ["members"],
-        message:
-          "panel review requires at least 2 distinct providers unless singleProviderFallback is true",
-      });
-    }
-    if (panel.status === "awaiting_owner_decision" && panel.divergences.length === 0) {
-      ctx.addIssue({
-        code: "custom",
-        path: ["divergences"],
-        message: "awaiting_owner_decision status requires at least one divergence item",
-      });
-    }
+    checkPanelReviewMembers(panel, ctx);
+    checkPanelReviewStatusInvariants(panel, ctx);
   });
 export type PanelReview = z.infer<typeof PanelReviewSchema>;
 

@@ -9,6 +9,7 @@ export * from "./segment7-workgroups.ts";
 export * from "./segment7-workgroup-io.ts";
 export * from "./segment7-hub-rules.ts";
 export * from "./segment7-communications.ts";
+export * from "./segment7-report-records.ts";
 export * from "./segment7-liaison.ts";
 export * from "./segment7-access.ts";
 export * from "./segment7-events.ts";

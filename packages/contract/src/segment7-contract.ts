@@ -10,13 +10,15 @@ import {
   AskRoleQuestionOutputSchema,
   ListRoleQuestionsInputSchema,
   ListRoleQuestionsOutputSchema,
+  RoleQuestionSchema,
+  SubmitRoleReportInputSchema,
+} from "./segment7-communications.ts";
+import {
   ListRoleReportsInputSchema,
   ListRoleReportsOutputSchema,
-  RoleQuestionSchema,
   RoleReportRecordSchema,
-  SubmitRoleReportInputSchema,
   SubmitRoleReportOutputSchema,
-} from "./segment7-communications.ts";
+} from "./segment7-report-records.ts";
 import { Segment7BoardEventSchema } from "./segment7-events.ts";
 import { WakeRuleSchema, WakeRuleTableSchema } from "./segment7-hub-rules.ts";
 import {

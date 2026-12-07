@@ -1,8 +1,14 @@
 import type { Identity } from "./identity.ts";
 import type { ProcedureAccess } from "./procedure.ts";
-import type { RoleReportKind } from "./segment7-communications.ts";
+import {
+  REPORT_KIND_ALLOWED_ROLES,
+  canRoleSubmitReportKind,
+  type RoleReportKind,
+} from "./segment7-communications.ts";
 import type { MachineAccountKind } from "./segment7-roles.ts";
 import type { RoleKind } from "./vocabulary.ts";
+
+export { REPORT_KIND_ALLOWED_ROLES, canRoleSubmitReportKind };
 
 /**
  * Contract-level authorization and isolation invariants (ADR 0010, ADR 0018, ADR 0020):
@@ -25,36 +31,20 @@ export const ROLE_ISOLATION_POLICY = {
   ownerAccountErrorCode: "OWNER_MACHINE_FORBIDDEN_FOR_ROLE",
 } as const;
 
-export const REPORT_KIND_ALLOWED_ROLES = {
-  plan_submitted: ["planner"],
-  blind_review_completed: ["plan_reviewer"],
-  plan_briefing_submitted: ["liaison"],
-  acceptance_tests_staged: ["verifier"],
-  worker_completed: ["worker"],
-  verification_completed: ["verifier"],
-  audit_completed: ["auditor"],
-  diagnosis_completed: ["diagnostician"],
-  panel_review_submitted: ["panel_reviewer"],
-  panel_synthesis_submitted: ["panel_synthesizer"],
-  final_delivery_reported: ["liaison"],
-} as const satisfies Readonly<
-  Record<RoleReportKind, readonly [RoleKind, ...RoleKind[]]>
->;
-
 export const REPORT_KIND_REQUIRED_SCOPE = {
-  plan_submitted: "bound_work_group",
-  blind_review_completed: "bound_work_group",
+  plan_submitted: "bound_issue",
+  blind_review_completed: "bound_issue",
   plan_briefing_submitted: "bound_project",
   acceptance_tests_staged: "bound_issue",
   worker_completed: "bound_issue",
   verification_completed: "bound_issue",
-  audit_completed: "bound_work_group",
-  diagnosis_completed: "bound_work_group",
-  panel_review_submitted: "bound_work_group",
-  panel_synthesis_submitted: "bound_work_group",
+  audit_completed: "bound_issue",
+  diagnosis_completed: "bound_issue",
+  panel_review_submitted: "bound_issue",
+  panel_synthesis_submitted: "bound_issue",
   final_delivery_reported: "bound_project",
 } as const satisfies Readonly<
-  Record<RoleReportKind, "bound_project" | "bound_work_group" | "bound_issue">
+  Record<RoleReportKind, "bound_project" | "bound_issue">
 >;
 
 /**
@@ -153,14 +143,6 @@ export function canIdentityTouchMachineAccount(
   return true;
 }
 
-export function canRoleSubmitReportKind(
-  role: RoleKind,
-  kind: RoleReportKind,
-): boolean {
-  const allowed: readonly RoleKind[] = REPORT_KIND_ALLOWED_ROLES[kind];
-  return allowed.includes(role);
-}
-
 export function canRoleReadReportKind(
   role: RoleKind,
   kind: RoleReportKind,
@@ -220,6 +202,12 @@ export function canRoleIdentitySubmitReport(
   },
 ): boolean {
   if (identity.kind !== "role" || !canRoleSubmitReportKind(identity.role, kind)) {
+    return false;
+  }
+  if (
+    kind === "panel_review_submitted" &&
+    identity.roleInstanceId === undefined
+  ) {
     return false;
   }
   return canIdentityAccessWorkGroupResource(
