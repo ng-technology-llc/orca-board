@@ -1,9 +1,9 @@
+import { inspectInstalledServiceRuntime } from "./service-installed.ts";
 import {
-  inspectInstalledServiceRuntime,
   parseLingerOutput,
   parseSystemctlShowOutput,
   type ParsedSystemdShow,
-} from "./service-installed.ts";
+} from "./service-parsers.ts";
 import {
   probeServerHealth,
   waitForServiceReady,
@@ -133,6 +133,7 @@ export async function installLinuxService(
   if (enable.exitCode !== 0) {
     return formatManagerCommandError(`systemctl --user enable ${unit}`, enable, "systemctl not found");
   }
+  await runSystemctl(ctx, ["reset-failed", unit]);
 
   const startVerb = beforeState.snapshot.running ? "restart" : "start";
   const started = await runSystemctl(ctx, [startVerb, unit]);
@@ -151,6 +152,7 @@ export async function installLinuxService(
     return buildNotReadyError(
       `systemctl --user ${startVerb} ${unit}`,
       ready.reason ?? `health check did not become ready within ${String(ctx.timeoutMs)}ms`,
+      ctx.logDir,
     );
   }
   const lingerEnabled = await checkLinuxLinger(ctx);
@@ -254,6 +256,7 @@ export async function restartLinuxService(
   if (reload.exitCode !== 0) {
     return formatManagerCommandError("systemctl --user daemon-reload", reload, "systemctl not found");
   }
+  await runSystemctl(ctx, ["reset-failed", unit]);
   const restarted = await runSystemctl(ctx, ["restart", unit]);
   if (restarted.exitCode !== 0) {
     return formatManagerCommandError(`systemctl --user restart ${unit}`, restarted, "systemctl not found");
@@ -263,7 +266,11 @@ export async function restartLinuxService(
     readManagerState: async () => (await queryLinuxUnitState(ctx)).snapshot,
   });
   if (!ready.ready) {
-    return buildNotReadyError(`systemctl --user restart ${unit}`, ready.reason ?? `health check did not recover within ${String(ctx.timeoutMs)}ms`);
+    return buildNotReadyError(
+      `systemctl --user restart ${unit}`,
+      ready.reason ?? `health check did not recover within ${String(ctx.timeoutMs)}ms`,
+      runtime.logDir,
+    );
   }
   const lingerEnabled = await checkLinuxLinger(ctx);
   return {

@@ -275,6 +275,7 @@ export async function executeServiceCommand(
   if (!specRes.ok) return specRes;
   const result = await dispatchPlatformServiceOp(options.action, {
     spec: specRes.spec,
+    homeDir: options.homeDir,
     baseUrl: options.config.baseUrl,
     port: options.config.port,
     logDir: options.config.paths.logDir,
@@ -283,7 +284,14 @@ export async function executeServiceCommand(
     adapter: options.adapter,
   });
   if (!result.ok) {
-    return { ok: false, failure: mapServiceOpErrorToFailure(result, options.config.paths.logDir, options.translator) };
+    return {
+      ok: false,
+      failure: mapServiceOpErrorToFailure(
+        result,
+        result.logDir ?? options.config.paths.logDir,
+        options.translator,
+      ),
+    };
   }
   return { ok: true, data: result.data };
 }

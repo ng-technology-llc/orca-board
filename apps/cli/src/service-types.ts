@@ -62,6 +62,7 @@ export interface ServiceOpError {
   readonly command: string;
   readonly detail: string;
   readonly exitCode: number | null;
+  readonly logDir?: string;
 }
 
 export type ServiceOpResult<T> =
@@ -70,6 +71,7 @@ export type ServiceOpResult<T> =
 
 export interface ServiceOpContext {
   readonly spec: ServiceDefinitionSpec;
+  readonly homeDir: string;
   readonly baseUrl: string;
   readonly port: number;
   readonly logDir: string;
@@ -113,6 +115,7 @@ export function formatManagerCommandError(
 export function buildNotReadyError(
   command: string,
   reason: string,
+  logDir?: string,
 ): ServiceOpError {
   return {
     ok: false,
@@ -120,6 +123,7 @@ export function buildNotReadyError(
     command,
     detail: reason,
     exitCode: null,
+    ...(logDir !== undefined ? { logDir } : {}),
   };
 }
 
