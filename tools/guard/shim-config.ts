@@ -116,3 +116,48 @@ export function formatPathForDisplay(
   const home = homeDirOverride ?? env["HOME"] ?? "";
   return home.length > 0 ? redactHomePrefix(filePath, home) : filePath;
 }
+
+export type WrapperDepthResult =
+  | { readonly ok: true; readonly depth: number }
+  | { readonly ok: false };
+
+export function parseWrapperDepth(raw: string | undefined): WrapperDepthResult {
+  if (raw === undefined) return { ok: true, depth: 0 };
+  const trimmed = raw.trim();
+  if (trimmed.length === 0) return { ok: true, depth: 0 };
+  if (!/^\d+$/u.test(trimmed)) return { ok: false };
+  const parsed = Number(trimmed);
+  if (!Number.isSafeInteger(parsed) || parsed < 0) return { ok: false };
+  return { ok: true, depth: parsed };
+}
+
+export function checkWrapperDepthLimit(params: {
+  readonly env: Readonly<Record<string, string | undefined>>;
+  readonly envVar: string;
+  readonly label: string;
+  readonly maxDepth: number;
+}): { readonly ok: true; readonly nextDepth: string } | { readonly ok: false; readonly reason: string } {
+  const depthRes = parseWrapperDepth(params.env[params.envVar]);
+  if (!depthRes.ok) {
+    return {
+      ok: false,
+      reason: `${params.label}检测到非法的递归深度（${params.envVar}），已中止。${REINSTALL_SHIMS_HINT}`,
+    };
+  }
+  if (depthRes.depth >= params.maxDepth) {
+    return {
+      ok: false,
+      reason: `${params.label}检测到递归调用，已中止。${REINSTALL_SHIMS_HINT}`,
+    };
+  }
+  return { ok: true, nextDepth: String(depthRes.depth + 1) };
+}
+
+export function stripShimInternalEnv(
+  env: Readonly<Record<string, string | undefined>>,
+): Record<string, string | undefined> {
+  const cleaned: Record<string, string | undefined> = { ...env };
+  delete cleaned["ORCA_BOARD_SHIM_DIGEST"];
+  delete cleaned["ORCA_BOARD_SHIM_VERSION"];
+  return cleaned;
+}

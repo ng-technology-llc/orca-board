@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm, symlink } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { delimiter, join, resolve } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
@@ -10,6 +10,9 @@ import {
   stripInjectedHooksPathParam,
 } from "./check-git-push.ts";
 import { writeExecutableScript } from "./guard/fs-test-utils.ts";
+import { GIT_GLOBAL_VALUE_FLAGS } from "./guard/git-push-args.ts";
+import { parseWrapperDepth } from "./guard/shim-config.ts";
+import { renderGitLauncherScript } from "./guard/shim-installer-render.ts";
 
 const SHIM_SCRIPT_PATH = resolve(import.meta.dirname, "git-push-shim.sh");
 
@@ -184,4 +187,59 @@ it("跳过替身启动脚本和符号链接找到真 git，并支持 ORCA_BOARD_
   });
   expect(code).toBe(1);
   expect(stderrOut).toContain("递归");
+});
+
+it("带值全局参数表在 analyzeGitArgs、git-push-shim.sh 与内联启动脚本三处完全一致（含 --attr-source）", async () => {
+  expect(
+    analyzeGitArgs(["--attr-source", "HEAD", "push", "origin", "main"]),
+  ).toEqual({
+    kind: "push",
+    globalArgs: ["--attr-source", "HEAD"],
+    sanitizedPushArgs: ["origin", "main"],
+    skipRepoHook: false,
+  });
+
+  const expectedSorted = [...GIT_GLOBAL_VALUE_FLAGS].sort();
+  const shimSource = await readFile(SHIM_SCRIPT_PATH, "utf8");
+  const shimMatch = /^\s+([^\n)]+)\)\n\s+skip_next=1/mu.exec(shimSource);
+  expect(shimMatch).not.toBeNull();
+  const shimFlags = (shimMatch?.[1] ?? "").split("|").sort();
+  expect(shimFlags).toEqual(expectedSorted);
+
+  const launcher = renderGitLauncherScript({
+    version: "v1-deadbeef",
+    digest: "a".repeat(64),
+    bashBin: "/usr/bin/bash",
+    nodeBin: "/usr/bin/node",
+    realGit: "/usr/bin/git",
+    realGh: "/usr/bin/gh",
+    gitleaksBin: "/usr/bin/gitleaks",
+    privateConfig: "/opt/private.toml",
+    gitShimPath: "/opt/bin/git",
+    ghShimPath: "/opt/bin/gh",
+    releaseDir: "/opt/releases/v1-deadbeef",
+  });
+  const launcherMatch = /^\s+([^\n)]+)\)\s*skip_next=1\s*;;/mu.exec(launcher);
+  expect(launcherMatch).not.toBeNull();
+  const launcherFlags = (launcherMatch?.[1] ?? "").split("|").sort();
+  expect(launcherFlags).toEqual(expectedSorted);
+});
+
+it("parseWrapperDepth 与 runGitWrapper 拒绝负数、小数与算术注入字符串", async () => {
+  expect(parseWrapperDepth(undefined)).toEqual({ ok: true, depth: 0 });
+  expect(parseWrapperDepth("2")).toEqual({ ok: true, depth: 2 });
+  expect(parseWrapperDepth("-999999")).toEqual({ ok: false });
+  expect(parseWrapperDepth("1.5")).toEqual({ ok: false });
+  expect(parseWrapperDepth("skip_next[$(id)0]")).toEqual({ ok: false });
+
+  let stderrOut = "";
+  const code = await runGitWrapper(["--version"], {
+    env: { ORCA_BOARD_GIT_DEPTH: "-999999", ORCA_BOARD_REAL_GIT: "/usr/bin/git" },
+    cwd: tempDir,
+    writeStderr: (t) => {
+      stderrOut += t;
+    },
+  });
+  expect(code).toBe(1);
+  expect(stderrOut).toContain("非法");
 });

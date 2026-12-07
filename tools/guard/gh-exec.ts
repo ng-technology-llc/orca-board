@@ -3,7 +3,9 @@ import { buildScanPayload } from "./payload.ts";
 import {
   GIT_WRAPPER_MARKERS,
   REINSTALL_SHIMS_HINT,
+  parseWrapperDepth,
   resolvePinnedRealBinary,
+  stripShimInternalEnv,
 } from "./shim-config.ts";
 import {
   captureCommand,
@@ -138,11 +140,11 @@ export function spawnRealGhProcess(params: {
   readonly env: Readonly<Record<string, string | undefined>>;
 }): Promise<RealGhResult> {
   return new Promise<RealGhResult>((resolvePromise, rejectPromise) => {
-    const currentDepth = Number(params.env["ORCA_BOARD_GH_DEPTH"] ?? "0");
-    const nextDepth = Number.isFinite(currentDepth) ? currentDepth + 1 : 1;
+    const depthRes = parseWrapperDepth(params.env["ORCA_BOARD_GH_DEPTH"]);
+    const nextDepth = depthRes.ok ? depthRes.depth + 1 : 1;
     const child = spawn(params.binary, params.args, {
       cwd: params.cwd,
-      env: { ...params.env, ORCA_BOARD_GH_DEPTH: String(nextDepth) },
+      env: { ...stripShimInternalEnv(params.env), ORCA_BOARD_GH_DEPTH: String(nextDepth) },
       stdio: [params.stdinBytes === null ? "inherit" : "pipe", "inherit", "inherit"],
     });
     child.on("error", rejectPromise);

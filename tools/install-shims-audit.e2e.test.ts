@@ -30,7 +30,7 @@ function installWithDefaults(overrides: Partial<InstallShimsParams> = {}): Promi
     installDir: fx.installDir,
     realGit: fx.realGitPath,
     realGh: fx.realGhPath,
-    nodeBin: fx.nodePath,
+    nodeBin: process.execPath,
     gitleaksBin: fx.gitleaksPath,
     privateConfig: fx.privateConfigPath,
     bashBin: fx.bashPath,
@@ -55,7 +55,6 @@ it("审计 #1：安装期不继承调用方 ORCA_BOARD_REAL_*，拒绝 /tmp 与 
     sourceRoot: REPO_ROOT,
     binDir: fx.binDir,
     installDir: fx.installDir,
-    nodeBin: fx.nodePath,
     gitleaksBin: fx.gitleaksPath,
     privateConfig: fx.privateConfigPath,
     realGh: fx.realGhPath,
@@ -72,13 +71,13 @@ it("审计 #1：安装期不继承调用方 ORCA_BOARD_REAL_*，拒绝 /tmp 与 
   await expect(installWithDefaults({ realGh: fakeGh })).rejects.toThrow(/gh/i);
   await expect(installWithDefaults({ gitleaksBin: fakeGitleaks })).rejects.toThrow(/gitleaks/i);
 
-  const groupWritableGh = join(fakeDir, "gh-group-writable");
+  const worldWritableGh = join(fakeDir, "gh-world-writable");
   await writeExecutableScript(
-    groupWritableGh,
+    worldWritableGh,
     `#!${fx.bashPath}\nif [ "\${1:-}" = "--version" ]; then echo "gh version 2.80.0"; exit 0; fi\n`,
   );
-  await chmod(groupWritableGh, 0o775);
-  await expect(installWithDefaults({ realGh: groupWritableGh })).rejects.toThrow(/group\/other/i);
+  await chmod(worldWritableGh, 0o777);
+  await expect(installWithDefaults({ realGh: worldWritableGh })).rejects.toThrow(/other 写权限/i);
 });
 
 it("审计 #2：快照文件与目录收紧只读，运行期校验完整 SHA-256 拦下篡改，重装能原子修复被篡改的同名快照", async () => {
@@ -140,7 +139,6 @@ it("审计 #3：目标 <binDir>/gh 与 <binDir>/git 即使超 4096 字节或不�
     sourceRoot: REPO_ROOT,
     binDir: fx.binDir,
     installDir: fx.installDir,
-    nodeBin: fx.nodePath,
     gitleaksBin: fx.gitleaksPath,
     privateConfig: fx.privateConfigPath,
     env: {

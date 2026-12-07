@@ -1,6 +1,6 @@
 import { ArgvSchema } from "../guard-shared.ts";
 
-const GIT_GLOBAL_VALUE_FLAGS = new Set([
+export const GIT_GLOBAL_VALUE_FLAGS: ReadonlySet<string> = new Set([
   "-C",
   "-c",
   "--git-dir",
@@ -8,6 +8,7 @@ const GIT_GLOBAL_VALUE_FLAGS = new Set([
   "--namespace",
   "--super-prefix",
   "--config-env",
+  "--attr-source",
 ]);
 
 const GIT_GLOBAL_EXIT_FLAGS = new Set([

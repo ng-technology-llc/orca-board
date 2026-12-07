@@ -1,4 +1,21 @@
 import { spawn } from "node:child_process";
+import { REINSTALL_SHIMS_HINT } from "./shim-config.ts";
+import type { LinesScanResult } from "./types.ts";
+
+export function formatPrePushScanFailure(outcome: LinesScanResult): string | null {
+  if (outcome.kind === "clean") return null;
+  if (outcome.kind === "missing_binary") {
+    return `已拦下 git push：未找到 gitleaks，无法检查密钥和隐私。${REINSTALL_SHIMS_HINT}\n`;
+  }
+  if (outcome.kind === "error") {
+    return `已拦下 git push：${outcome.message}，不能查就不推。\n`;
+  }
+  return [
+    `已拦下 git push：gitleaks 检出 ${String(outcome.findings.length)} 处疑似密钥或隐私，请修改提交后再推：`,
+    ...outcome.findings,
+    "",
+  ].join("\n");
+}
 
 export function captureStdout(
   bin: string,

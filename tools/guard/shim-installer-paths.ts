@@ -14,9 +14,11 @@ import {
 } from "./shim-installer-render.ts";
 import {
   checkBinaryPathTrust,
+  checkPathOwnerTrusted,
   verifyBashBinary,
   verifyGhBinary,
   verifyGitleaksBinary,
+  verifyNodeBinary,
 } from "./shim-probes.ts";
 import { resolvePrivateConfigPath } from "./types.ts";
 
@@ -235,6 +237,37 @@ async function resolveTargetToolBinaries(params: {
   return { bashBin, realGit, realGh, gitleaksBin };
 }
 
+async function resolveTargetNodeBin(params: {
+  readonly explicit: string | null;
+  readonly env: Readonly<Record<string, string | undefined>>;
+  readonly cwd: string;
+}): Promise<string> {
+  const verify = (bin: string): Promise<string | null> =>
+    verifyNodeBinary(bin, params.cwd, params.env);
+  if (params.explicit !== null && params.explicit !== process.execPath) {
+    return validateExplicitBinary({
+      candidate: params.explicit,
+      label: "node",
+      env: params.env,
+      verify,
+    });
+  }
+  const currentNode = params.explicit ?? process.execPath;
+  assertSafePathValue(currentNode, "node 路径");
+  if (!(await isExecutableFile(currentNode))) {
+    throw new Error(`当前 node 不可执行：${currentNode}`);
+  }
+  const ownerErr = await checkPathOwnerTrusted(currentNode);
+  if (ownerErr !== null) {
+    throw new Error(`当前 node 属主不可信：${ownerErr}`);
+  }
+  const verifyErr = await verify(currentNode);
+  if (verifyErr !== null) {
+    throw new Error(`node 校验失败（${currentNode}）：${verifyErr}`);
+  }
+  return currentNode;
+}
+
 export async function resolveAllInstallPaths(
   params: InstallShimsParams,
 ): Promise<ResolvedInstallPaths> {
@@ -250,11 +283,10 @@ export async function resolveAllInstallPaths(
   const sourceRoot = resolve(cwd, params.sourceRoot ?? resolve(import.meta.dirname, "..", ".."));
   const binDir = resolve(cwd, params.binDir ?? join(homeDir, ".local", "bin"));
   const installDir = resolve(cwd, params.installDir ?? join(defaultDataRoot, "orca-board", "shims"));
-  const nodeBin = await validateExplicitBinary({
-    candidate: resolveOptionalAbsolute(params.nodeBin, cwd) ?? process.execPath,
-    label: "node",
+  const nodeBin = await resolveTargetNodeBin({
+    explicit: resolveOptionalAbsolute(params.nodeBin, cwd),
     env,
-    verify: () => Promise.resolve(null),
+    cwd,
   });
 
   const privateConfig =

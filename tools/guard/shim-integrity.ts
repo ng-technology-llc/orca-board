@@ -152,11 +152,10 @@ export async function verifyRuntimeSnapshotIntegrity(params: {
   readonly scriptPath: string;
   readonly env: Readonly<Record<string, string | undefined>>;
 }): Promise<string | null> {
-  const expectedDigest = params.env["ORCA_BOARD_SHIM_DIGEST"]?.trim();
-  const isBundledSnapshot = params.scriptPath.endsWith(".mjs");
-  if (!isBundledSnapshot && (expectedDigest === undefined || expectedDigest.length === 0)) {
+  if (!params.scriptPath.endsWith(".mjs")) {
     return null;
   }
+  const expectedDigest = params.env["ORCA_BOARD_SHIM_DIGEST"]?.trim();
   if (expectedDigest === undefined || !SHA256_HEX_RE.test(expectedDigest)) {
     return `防泄露替身快照完整性校验失败：缺少有效的 ORCA_BOARD_SHIM_DIGEST 摘要。${REINSTALL_SHIMS_HINT}`;
   }

@@ -1,4 +1,5 @@
 import { isAbsolute } from "node:path";
+import { GIT_GLOBAL_VALUE_FLAGS } from "./git-push-args.ts";
 
 export interface InstallShimsCliOptions {
   readonly showHelp: boolean;
@@ -98,6 +99,7 @@ export function renderGitLauncherScript(params: LauncherRenderParams): string {
   assertValidShebangBinary(params.bashBin);
   const checkEntry = `${params.releaseDir}/check-git-push.mjs`;
   const reinstallHint = "请运行 node tools/install-shims.ts 重新安装防泄露替身（见 docs/push-guard.md）。";
+  const valueFlagsCase = [...GIT_GLOBAL_VALUE_FLAGS].join("|");
   return [
     `#!${params.bashBin}`,
     `# 由 orca-board tools/install-shims.ts 生成（version: ${params.version}）`,
@@ -105,7 +107,11 @@ export function renderGitLauncherScript(params: LauncherRenderParams): string {
     "set -euo pipefail",
     `reinstall_hint=${shellSingleQuote(reinstallHint)}`,
     'depth="${ORCA_BOARD_GIT_DEPTH:-0}"',
-    'if [[ "$depth" =~ ^[0-9]+$ ]] && [ "$depth" -ge 4 ]; then',
+    'if [[ ! "$depth" =~ ^[0-9]+$ ]]; then',
+    '  echo "git 防泄露替身检测到非法的递归深度（ORCA_BOARD_GIT_DEPTH），已中止。${reinstall_hint}" >&2',
+    "  exit 1",
+    "fi",
+    'if [ "$depth" -ge 4 ]; then',
     '  echo "git 防泄露替身检测到递归调用，已中止。${reinstall_hint}" >&2',
     "  exit 1",
     "fi",
@@ -120,7 +126,7 @@ export function renderGitLauncherScript(params: LauncherRenderParams): string {
     'for arg in "$@"; do',
     '  if [ "$skip_next" -eq 1 ]; then skip_next=0; continue; fi',
     '  case "$arg" in',
-    "    -C|-c|--git-dir|--work-tree|--namespace|--super-prefix|--config-env) skip_next=1 ;;",
+    `    ${valueFlagsCase}) skip_next=1 ;;`,
     "    --|-v|--version|-h|--help|--html-path|--man-path|--info-path|--exec-path) break ;;",
     "    -*) ;;",
     '    *) subcmd="$arg"; break ;;',

@@ -6,7 +6,11 @@ set -euo pipefail
 reinstall_hint="请运行 node tools/install-shims.ts 重新安装防泄露替身（见 docs/push-guard.md）。"
 
 depth="${ORCA_BOARD_GIT_DEPTH:-0}"
-if [[ "$depth" =~ ^[0-9]+$ ]] && [ "$depth" -ge 4 ]; then
+if [[ ! "$depth" =~ ^[0-9]+$ ]]; then
+  echo "git 防泄露替身检测到非法的递归深度（ORCA_BOARD_GIT_DEPTH），已中止。${reinstall_hint}" >&2
+  exit 1
+fi
+if [ "$depth" -ge 4 ]; then
   echo "git 防泄露替身检测到递归调用，已中止。${reinstall_hint}" >&2
   exit 1
 fi
@@ -29,7 +33,7 @@ for arg in "$@"; do
     continue
   fi
   case "$arg" in
-    -C|-c|--git-dir|--work-tree|--namespace|--super-prefix|--config-env)
+    -C|-c|--git-dir|--work-tree|--namespace|--super-prefix|--config-env|--attr-source)
       skip_next=1
       ;;
     --|-v|--version|-h|--help|--html-path|--man-path|--info-path|--exec-path)
