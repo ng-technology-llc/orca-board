@@ -1,11 +1,33 @@
 import { AgentProviderSchema, RoleKindSchema } from "@orca-board/contract";
 import { z } from "zod";
 
+const RoleEffortSchema = z.enum(["low", "medium", "high", "max"]);
+
 const ModelAssignmentSchema = z.strictObject({
   role: RoleKindSchema,
   provider: z.string().min(1).max(80),
   model: z.string().min(1).max(160),
+  effort: RoleEffortSchema.optional(),
+  command: z.array(z.string().min(1).max(200)).min(1).max(24).optional(),
   max_concurrent: z.number().int().min(1).max(20).optional(),
+});
+export type ModelAssignmentConfig = z.infer<typeof ModelAssignmentSchema>;
+
+const ProviderCommandConfigSchema = z.strictObject({
+  enabled: z.boolean().optional(),
+  launch_command: z.array(z.string().min(1).max(200)).min(1).max(24).optional(),
+  quota_command: z.array(z.string().min(1).max(200)).min(1).max(24).optional(),
+});
+export type ProviderCommandConfig = z.infer<typeof ProviderCommandConfigSchema>;
+
+const ProvidersSectionSchema = z.strictObject({
+  claude_code: ProviderCommandConfigSchema.optional(),
+  agy: ProviderCommandConfigSchema.optional(),
+  codex: ProviderCommandConfigSchema.optional(),
+});
+
+const IsolationSectionSchema = z.strictObject({
+  ai_account_machine: z.string().min(1).max(120).optional(),
 });
 
 const KnownCommandRuleSchema = z.strictObject({
@@ -91,6 +113,8 @@ export const RawConfigSchema = z
     hub: HubSectionSchema,
     front_gate: FrontGateSectionSchema,
     models: z.array(ModelAssignmentSchema).optional(),
+    providers: ProvidersSectionSchema.optional(),
+    isolation: IsolationSectionSchema.optional(),
     agents: AgentsSectionSchema.optional(),
   })
   .superRefine((cfg, ctx) => {
@@ -112,6 +136,8 @@ export const PartialOverrideConfigSchema = z.strictObject({
   hub: HubSectionSchema.partial().optional(),
   front_gate: FrontGateSectionSchema.partial().optional(),
   models: z.array(ModelAssignmentSchema).optional(),
+  providers: ProvidersSectionSchema.partial().optional(),
+  isolation: IsolationSectionSchema.partial().optional(),
   agents: AgentsSectionSchema.partial().optional(),
 });
 

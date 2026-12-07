@@ -55,6 +55,8 @@ export interface ServerConfig {
     readonly memosToken: string | null;
   };
   readonly models: NonNullable<RawConfig["models"]>;
+  readonly providers: NonNullable<RawConfig["providers"]>;
+  readonly isolation: NonNullable<RawConfig["isolation"]>;
   readonly agents: {
     readonly known_commands: NonNullable<
       NonNullable<RawConfig["agents"]>["known_commands"]
@@ -294,6 +296,8 @@ export function loadServerConfig(options?: LoadConfigOptions): ServerConfig {
       memosToken,
     },
     models: validated.data.models ?? [],
+    providers: validated.data.providers ?? {},
+    isolation: validated.data.isolation ?? {},
     agents: {
       known_commands: validated.data.agents?.known_commands ?? [],
     },

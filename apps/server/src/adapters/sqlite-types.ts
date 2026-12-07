@@ -26,6 +26,7 @@ import {
 import { z } from "zod";
 import type { HubStoragePort } from "./sqlite-hub-types.ts";
 import type { MigrationRunResult } from "./sqlite-migrations.ts";
+import type { RoleRuntimeStoragePort } from "./sqlite-role-runtime.ts";
 
 const CREDENTIAL_ORIGINS = [
   "owner_cli_file",
@@ -143,6 +144,7 @@ export interface EventRetentionBounds {
 
 export interface StoragePort {
   readonly hub: HubStoragePort;
+  readonly roleRuntime: RoleRuntimeStoragePort;
   getMigrationResult(): MigrationRunResult;
   listMachines(): readonly StoredMachine[];
   ensureMachineCode(params: {

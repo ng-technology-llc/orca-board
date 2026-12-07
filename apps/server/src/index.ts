@@ -3,6 +3,7 @@ import { homedir } from "node:os";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { ServerType } from "@hono/node-server";
+import type { AccountPoolQuotaPort } from "./adapters/account-pool-quota.ts";
 import { createBoardStaticAssetReader } from "./adapters/board-static.ts";
 import { ConfigValidationError, loadServerConfig, type LoadConfigOptions, type ServerConfig } from "./adapters/config.ts";
 import type { SessionLocatorPort } from "./adapters/conversation-types.ts";
@@ -22,14 +23,20 @@ import { API_PREFIX, createHttpApp } from "./api/http-app.ts";
 import { createFrontGateRouteHandler } from "./api/front-gate-route.ts";
 import { createOwnerLaunchRouteHandler } from "./api/owner-launch-route.ts";
 import { createOwnerSendRouteHandler } from "./api/owner-send-route.ts";
+<<<<<<< HEAD
 import { assembleFrontGateService, reloadFrontGateOwnerQuotes, type FrontGateOutboundPorts, type FrontGateService, type FrontGateStoragePort } from "./front-gate-assembly.ts";
+=======
+import { assembleRoleRuntime, type AssembledRoleRuntime } from "./role-runtime-assembly.ts";
+>>>>>>> 54b98fe (feat(charters,server): implement Segment 7 role spawning, capabilities, verification, and account-pool failover (#110))
 import { attachPreStartupErrorHandlers, attachProcessLifecycleHandlers, buildServerSanitizerContext, closeHttpServerGracefully, isServiceModeEnv, listenHttpServer, recordStartupFailure } from "./server-lifecycle.ts";
 import { createAgentActionService, type AgentActionService } from "./service/agent-action-service.ts";
-import { createAgentLaunchService, type AgentLaunchService } from "./service/agent-launch-service.ts";
+import type { AgentLaunchService } from "./service/agent-launch-service.ts";
 import { createAuthService, type AuthService } from "./service/auth-service.ts";
 import { createBoardService, type BoardService } from "./service/board-service.ts";
 import { createConversationService, type ConversationService } from "./service/conversation-service.ts";
 import { createBoardEventBus, type BoardEventBus } from "./service/event-bus.ts";
+import type { IsolationCheckerPort, RoleTranscriptSourcePort } from "./service/hub/runtime/index.ts";
+import type { OwnerRoleSpawnService } from "./service/owner-role-spawn-service.ts";
 import { createOwnerSendService, type OwnerSendService } from "./service/owner-send-service.ts";
 import { createQuestionService, type QuestionService } from "./service/question-service.ts";
 import { StagedImageStore } from "./service/staged-image-store.ts";
@@ -50,6 +57,8 @@ export interface StartServerOptions {
   readonly projectResolver?: ProjectResolverPort; readonly sessionLocator?: SessionLocatorPort;
   readonly localFileReader?: FileSliceReaderPort; readonly frontGatePorts?: Partial<FrontGateOutboundPorts>;
   readonly claudeHomeDir?: string; readonly claudeBin?: string; readonly agyBin?: string;
+  readonly quotaAdapter?: AccountPoolQuotaPort; readonly isolationChecker?: IsolationCheckerPort;
+  readonly transcriptSource?: RoleTranscriptSourcePort;
   readonly logger?: ServerLogger; readonly boardDistDir?: string; readonly now?: () => Date;
 }
 
@@ -60,10 +69,9 @@ export interface RunningServer {
   readonly conversationService: ConversationService; readonly agentActionService: AgentActionService;
   readonly ownerSendService: OwnerSendService; readonly questionService: QuestionService;
   readonly agentLaunchService: AgentLaunchService; readonly frontGateService: FrontGateService;
-  readonly frontGateStore: FrontGateStoragePort;
+  readonly frontGateStore: FrontGateStoragePort; readonly ownerRoleSpawnService: OwnerRoleSpawnService;
   readonly store: StoragePort; readonly logger: ServerLogger;
-  isShuttingDown(): boolean;
-  stop(): Promise<void>;
+  isShuttingDown(): boolean; stop(): Promise<void>;
 }
 
 function resolveEffectiveHomeDir(options?: StartServerOptions): string {
@@ -108,6 +116,7 @@ interface AssembledRuntime {
   readonly questionService: QuestionService;
   readonly agentLaunchService: AgentLaunchService;
   readonly frontGateService: FrontGateService;
+  readonly roleRuntimeBundle: AssembledRoleRuntime;
   readonly boundPortRef: { port: number };
 }
 
@@ -171,17 +180,23 @@ function assembleRuntime(config: ServerConfig, logger: ServerLogger, options?: S
     onOwnerMessageSent: (text) => { frontGateService.recordOwnerMessage(text); }, ...homeOpt, ...nowOpt,
   });
   const boundPortRef = { port: config.server.port };
-  const agentLaunchService = createAgentLaunchService({
-    authService, boardService, herdrClient, herdrDispatch, store, logger,
+  const roleRuntimeBundle = assembleRoleRuntime({
+    staticConfig: config, herdrDispatch, herdrClient, boardService, authService, store,
+    sessionLocator, remoteQueue, logger, homeDir,
     getLocalApiBaseUrl: () => `http://${config.server.host}:${String(boundPortRef.port)}${API_PREFIX}`,
-    remoteExecTimeoutSeconds: config.herdr.remote_exec_timeout_seconds,
+    ...(options?.configOptions !== undefined ? { configOptions: options.configOptions } : {}),
+    ...(options?.localFileReader !== undefined ? { localFileReader: options.localFileReader } : {}),
+    ...(options?.quotaAdapter !== undefined ? { quotaAdapter: options.quotaAdapter } : {}),
+    ...(options?.isolationChecker !== undefined ? { isolationChecker: options.isolationChecker } : {}),
+    ...(options?.transcriptSource !== undefined ? { transcriptSource: options.transcriptSource } : {}),
     ...(options?.claudeBin !== undefined ? { claudeBin: options.claudeBin } : {}),
     ...(options?.agyBin !== undefined ? { agyBin: options.agyBin } : {}), ...nowOpt,
   });
-  return { store, hubStateWriter, frontGateStore, herdrClient, remoteQueue, authService, ownerToken: authService.ensureOwnerToken(), boardService, conversationService, agentActionService, ownerSendService, questionService, agentLaunchService, frontGateService, boundPortRef };
+  return { store, hubStateWriter, frontGateStore, herdrClient, remoteQueue, authService, ownerToken: authService.ensureOwnerToken(), boardService, conversationService, agentActionService, ownerSendService, questionService, agentLaunchService: roleRuntimeBundle.agentLaunchService, frontGateService, roleRuntimeBundle, boundPortRef };
 }
 
 function stopRuntimeServices(runtime: AssembledRuntime): Promise<void> {
+  runtime.roleRuntimeBundle.roleRuntime.close();
   runtime.agentLaunchService.close();
   runtime.questionService.close();
   runtime.agentActionService.close();
@@ -213,6 +228,7 @@ function createRunningServerHandle(params: {
     ownerSendService: params.runtime.ownerSendService,
     questionService: params.runtime.questionService, agentLaunchService: params.runtime.agentLaunchService,
     frontGateService: params.runtime.frontGateService, frontGateStore: params.runtime.frontGateStore,
+    ownerRoleSpawnService: params.runtime.roleRuntimeBundle.ownerRoleSpawnService,
     store: params.runtime.store, logger: params.logger,
     isShuttingDown(): boolean { return params.shutdownState.shuttingDown; },
     stop(): Promise<void> { stopPromise ??= performStop(); return stopPromise; },
@@ -262,6 +278,7 @@ export async function startServer(options?: StartServerOptions): Promise<Running
         createOwnerSendRouteHandler({ authService: runtime.authService, ownerSendService: runtime.ownerSendService, logger }),
         createOwnerLaunchRouteHandler({ authService: runtime.authService, agentLaunchService: runtime.agentLaunchService, logger }),
         createFrontGateRouteHandler({ authService: runtime.authService, frontGateService: runtime.frontGateService, logger }),
+        runtime.roleRuntimeBundle.ownerRoleSpawnRoute,
       ],
       logger, sseHeartbeatSeconds: config.server.sse_heartbeat_seconds,
       ...(readBoardStaticAsset !== undefined ? { readBoardStaticAsset } : {}),
