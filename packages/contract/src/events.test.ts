@@ -7,12 +7,14 @@ import {
 } from "./index.ts";
 
 const TS = "2026-12-06T12:34:56.789Z";
+const GH_PROJECT_ID = "gh:ng-technology-llc/orca-board";
+const LOCAL_M1_PROJECT_ID = "local:m1:a1b2c3d4";
 
-const SAMPLE_AGENT = {
-  id: "m1:agent-1",
-  terminalId: "m1:term-1",
+const SAMPLE_LOCAL_AGENT = {
+  id: "m1:t3",
+  terminalId: "m1:t3",
   machineCode: "m1",
-  projectId: "m1:proj-orca",
+  projectId: GH_PROJECT_ID,
   name: "worker-1",
   provider: "agy",
   status: "working",
@@ -20,6 +22,20 @@ const SAMPLE_AGENT = {
   statusSince: TS,
   activity: "editing contract",
   turnSeq: 1,
+} as const;
+
+const SAMPLE_REMOTE_AGENT = {
+  id: "box:t3",
+  terminalId: "box:t3",
+  machineCode: "box",
+  projectId: GH_PROJECT_ID,
+  name: "worker-remote",
+  provider: "claude_code",
+  status: "idle",
+  waitingKind: null,
+  statusSince: TS,
+  activity: null,
+  turnSeq: 3,
 } as const;
 
 describe("events.subscribe input schema", () => {
@@ -65,10 +81,11 @@ const VALID_BOARD_EVENTS: readonly unknown[] = [
     reason: "resync",
     projects: [
       {
-        id: "m1:proj-orca",
-        machineCode: "m1",
+        kind: "github_repo",
+        id: GH_PROJECT_ID,
+        machineCode: null,
         name: "orca-board",
-        agents: [SAMPLE_AGENT],
+        agents: [SAMPLE_LOCAL_AGENT, SAMPLE_REMOTE_AGENT],
       },
     ],
   },
@@ -77,31 +94,39 @@ const VALID_BOARD_EVENTS: readonly unknown[] = [
     seq: 11,
     serverTime: TS,
     project: {
-      id: "m1:proj-orca",
-      machineCode: "m1",
+      kind: "github_repo",
+      id: GH_PROJECT_ID,
+      machineCode: null,
       name: "orca-board",
     },
-    agent: SAMPLE_AGENT,
+    agent: SAMPLE_REMOTE_AGENT,
   },
   {
     kind: "agent_removed",
     seq: 12,
     serverTime: TS,
-    agentId: "m1:agent-1",
-    projectId: "m1:proj-orca",
+    agentId: "box:t3",
+    projectId: GH_PROJECT_ID,
+  },
+  {
+    kind: "agent_removed",
+    seq: 13,
+    serverTime: TS,
+    agentId: "m1:t7",
+    projectId: LOCAL_M1_PROJECT_ID,
   },
   {
     kind: "agent_activity",
-    seq: 12,
+    seq: 13,
     serverTime: TS,
-    agentId: "m1:agent-1",
+    agentId: "box:t3",
     activity: "running vitest",
   },
   {
     kind: "agent_activity",
-    seq: 12,
+    seq: 13,
     serverTime: TS,
-    agentId: "m1:agent-1",
+    agentId: "box:t3",
     activity: null,
   },
 ];
@@ -111,28 +136,52 @@ const INVALID_BOARD_EVENTS: readonly unknown[] = [
     kind: "agent_upserted",
     seq: 0,
     serverTime: TS,
-    project: { id: "m1:proj-orca", machineCode: "m1", name: "orca-board" },
-    agent: SAMPLE_AGENT,
+    project: {
+      kind: "github_repo",
+      id: GH_PROJECT_ID,
+      machineCode: null,
+      name: "orca-board",
+    },
+    agent: SAMPLE_LOCAL_AGENT,
   },
   {
     kind: "agent_upserted",
     seq: 1,
     serverTime: TS,
-    project: { id: "m1:proj-other", machineCode: "m1", name: "other" },
-    agent: SAMPLE_AGENT,
+    project: {
+      kind: "github_repo",
+      id: "gh:ng-technology-llc/other-repo",
+      machineCode: null,
+      name: "other-repo",
+    },
+    agent: SAMPLE_LOCAL_AGENT,
+  },
+  {
+    kind: "agent_removed",
+    seq: 1,
+    serverTime: TS,
+    agentId: "box:t3",
+    projectId: LOCAL_M1_PROJECT_ID,
   },
   {
     kind: "agent_removed",
     seq: 0,
     serverTime: TS,
-    agentId: "m1:agent-1",
-    projectId: "m1:proj-orca",
+    agentId: "box:t3",
+    projectId: GH_PROJECT_ID,
   },
   {
     kind: "agent_activity",
     seq: 1,
     serverTime: TS,
-    agentId: "m1:agent-1",
+    agentId: "t3",
+    activity: "bare id rejected",
+  },
+  {
+    kind: "agent_activity",
+    seq: 1,
+    serverTime: TS,
+    agentId: "box:t3",
     activity: "",
   },
   {
@@ -143,20 +192,22 @@ const INVALID_BOARD_EVENTS: readonly unknown[] = [
 ];
 
 describe("BoardEventSchema variants", () => {
-  it("accepts snapshot, agent_upserted, agent_removed, and agent_activity", () => {
+  it("accepts multi-machine snapshot, agent_upserted, agent_removed, and agent_activity", () => {
     for (const event of VALID_BOARD_EVENTS) {
       expect(BoardEventSchema.safeParse(event).success).toBe(true);
     }
   });
 
-  it("rejects zero seq on durable events, mismatched projects, and empty activity", () => {
+  it("rejects zero seq, cross-machine local removal, bare ids, and empty activity", () => {
     for (const event of INVALID_BOARD_EVENTS) {
       expect(BoardEventSchema.safeParse(event).success).toBe(false);
     }
   });
 });
 
-async function* yieldEvents<T>(items: readonly T[]): AsyncGenerator<T, void, void> {
+async function* yieldEvents<T>(
+  items: readonly T[],
+): AsyncGenerator<T, void, void> {
   for (const item of items) {
     await Promise.resolve();
     yield item;
@@ -193,7 +244,7 @@ describe("oRPC eventIterator stream validation", () => {
         kind: "agent_activity",
         seq: 0,
         serverTime: TS,
-        agentId: "m1:agent-1",
+        agentId: "box:t3",
         activity: "thinking",
       },
     ]);

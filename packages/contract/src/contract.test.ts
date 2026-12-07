@@ -12,6 +12,7 @@ import {
   EVENT_KINDS,
   GLOSSARY_TERMS,
   IDENTITY_KINDS,
+  PROJECT_KINDS,
   ROLE_KINDS,
   WAITING_KINDS,
   computeContractVersion,
@@ -140,6 +141,7 @@ describe("GLOSSARY.md alignment", () => {
       ...IDENTITY_KINDS,
       ...ROLE_KINDS,
       ...EVENT_KINDS,
+      ...PROJECT_KINDS,
       ...ERROR_CODES,
       ...AI_HINT_CODES,
     ].map((token) => token.toLowerCase());

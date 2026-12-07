@@ -3,12 +3,16 @@ import {
   AgentIdSchema,
   BearerTokenSchema,
   EventSeqSchema,
+  GitHubProjectIdSchema,
   IsoTimestampSchema,
+  LocalProjectIdSchema,
   MachineCodeSchema,
   OneTimeCodeSchema,
   ProjectIdSchema,
   TerminalIdSchema,
   WorkGroupIdSchema,
+  extractLocalProjectMachineCode,
+  isProjectCompatibleWithMachine,
   isScopedToMachine,
 } from "./identifiers.ts";
 import {
@@ -33,11 +37,11 @@ const RoleIdentitySchema = z
     issueNumber: z.number().int().min(1),
   })
   .superRefine((identity, ctx) => {
-    if (!isScopedToMachine(identity.projectId, identity.machineCode)) {
+    if (!isProjectCompatibleWithMachine(identity.projectId, identity.machineCode)) {
       ctx.addIssue({
         code: "custom",
         path: ["projectId"],
-        message: "projectId must match machineCode prefix",
+        message: "local projectId must match machineCode prefix",
       });
     }
     if (!isScopedToMachine(identity.workGroupId, identity.machineCode)) {
@@ -119,11 +123,11 @@ function checkAgentMachineConsistency(
       message: "terminalId must match machineCode prefix",
     });
   }
-  if (!isScopedToMachine(agent.projectId, agent.machineCode)) {
+  if (!isProjectCompatibleWithMachine(agent.projectId, agent.machineCode)) {
     ctx.addIssue({
       code: "custom",
       path: ["projectId"],
-      message: "projectId must match machineCode prefix",
+      message: "local projectId must match agent machineCode",
     });
   }
 }
@@ -136,49 +140,79 @@ export const AgentSummarySchema = z
   .superRefine(checkAgentMachineConsistency);
 export type AgentSummary = z.infer<typeof AgentSummarySchema>;
 
-export const ProjectSummarySchema = z
+const GitHubProjectSummarySchema = z.strictObject({
+  kind: z.literal("github_repo"),
+  id: GitHubProjectIdSchema,
+  machineCode: z.null(),
+  name: z.string().min(1).max(200),
+});
+
+const LocalProjectSummarySchema = z
   .strictObject({
-    id: ProjectIdSchema,
+    kind: z.literal("local"),
+    id: LocalProjectIdSchema,
     machineCode: MachineCodeSchema,
     name: z.string().min(1).max(200),
   })
   .superRefine((project, ctx) => {
-    if (!isScopedToMachine(project.id, project.machineCode)) {
+    if (extractLocalProjectMachineCode(project.id) !== project.machineCode) {
       ctx.addIssue({
         code: "custom",
         path: ["id"],
-        message: "project id must match machineCode prefix",
+        message: "local project id must match machineCode",
       });
     }
   });
+
+export const ProjectSummarySchema = z.discriminatedUnion("kind", [
+  GitHubProjectSummarySchema,
+  LocalProjectSummarySchema,
+]);
 export type ProjectSummary = z.infer<typeof ProjectSummarySchema>;
 
-function checkProjectGroupConsistency(
-  group: {
-    readonly id: string;
-    readonly machineCode: string;
-    readonly agents: readonly AgentSummary[];
-  },
+const GitHubProjectGroupSchema = z.strictObject({
+  kind: z.literal("github_repo"),
+  id: GitHubProjectIdSchema,
+  machineCode: z.null(),
+  name: z.string().min(1).max(200),
+  agents: z.array(AgentSummarySchema),
+});
+
+const LocalProjectGroupSchema = z.strictObject({
+  kind: z.literal("local"),
+  id: LocalProjectIdSchema,
+  machineCode: MachineCodeSchema,
+  name: z.string().min(1).max(200),
+  agents: z.array(AgentSummarySchema),
+});
+
+function checkProjectGroupAgents(
+  groupId: string,
+  requiredMachineCode: string | null,
+  agents: readonly AgentSummary[],
   ctx: z.RefinementCtx,
 ): void {
-  if (!isScopedToMachine(group.id, group.machineCode)) {
-    ctx.addIssue({
-      code: "custom",
-      path: ["id"],
-      message: "project id must match machineCode prefix",
-    });
-  }
   const seenIds = new Set<string>();
-  for (let i = 0; i < group.agents.length; i += 1) {
-    const agent = group.agents[i];
+  for (let i = 0; i < agents.length; i += 1) {
+    const agent = agents[i];
     if (agent === undefined) {
       continue;
     }
-    if (agent.projectId !== group.id) {
+    if (agent.projectId !== groupId) {
       ctx.addIssue({
         code: "custom",
         path: ["agents", i, "projectId"],
         message: "agent projectId must match enclosing project id",
+      });
+    }
+    if (
+      requiredMachineCode !== null &&
+      agent.machineCode !== requiredMachineCode
+    ) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["agents", i, "machineCode"],
+        message: "agent in local project must match project machineCode",
       });
     }
     if (seenIds.has(agent.id)) {
@@ -193,13 +227,28 @@ function checkProjectGroupConsistency(
 }
 
 export const ProjectGroupSchema = z
-  .strictObject({
-    id: ProjectIdSchema,
-    machineCode: MachineCodeSchema,
-    name: z.string().min(1).max(200),
-    agents: z.array(AgentSummarySchema),
-  })
-  .superRefine(checkProjectGroupConsistency);
+  .discriminatedUnion("kind", [
+    GitHubProjectGroupSchema,
+    LocalProjectGroupSchema,
+  ])
+  .superRefine((group, ctx) => {
+    if (
+      group.kind === "local" &&
+      extractLocalProjectMachineCode(group.id) !== group.machineCode
+    ) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["id"],
+        message: "local project id must match machineCode",
+      });
+    }
+    checkProjectGroupAgents(
+      group.id,
+      group.kind === "local" ? group.machineCode : null,
+      group.agents,
+      ctx,
+    );
+  });
 export type ProjectGroup = z.infer<typeof ProjectGroupSchema>;
 
 export function checkUniqueProjects(

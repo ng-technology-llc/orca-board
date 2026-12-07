@@ -5,6 +5,8 @@ import {
   IsoTimestampSchema,
   PositiveEventSeqSchema,
   ProjectIdSchema,
+  extractMachineCode,
+  isProjectCompatibleWithMachine,
 } from "./identifiers.ts";
 import {
   AgentSummarySchema,
@@ -48,16 +50,37 @@ export const AgentUpsertedEventSchema = z
         message: "agent projectId must match event project id",
       });
     }
+    if (
+      event.project.kind === "local" &&
+      event.agent.machineCode !== event.project.machineCode
+    ) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["agent", "machineCode"],
+        message: "agent in local project must match project machineCode",
+      });
+    }
   });
 export type AgentUpsertedEvent = z.infer<typeof AgentUpsertedEventSchema>;
 
-export const AgentRemovedEventSchema = z.strictObject({
-  kind: z.literal("agent_removed"),
-  seq: PositiveEventSeqSchema,
-  serverTime: IsoTimestampSchema,
-  agentId: AgentIdSchema,
-  projectId: ProjectIdSchema,
-});
+export const AgentRemovedEventSchema = z
+  .strictObject({
+    kind: z.literal("agent_removed"),
+    seq: PositiveEventSeqSchema,
+    serverTime: IsoTimestampSchema,
+    agentId: AgentIdSchema,
+    projectId: ProjectIdSchema,
+  })
+  .superRefine((event, ctx) => {
+    const agentMachine = extractMachineCode(event.agentId);
+    if (!isProjectCompatibleWithMachine(event.projectId, agentMachine)) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["projectId"],
+        message: "local projectId must match removed agent machineCode",
+      });
+    }
+  });
 export type AgentRemovedEvent = z.infer<typeof AgentRemovedEventSchema>;
 
 export const AgentActivityEventSchema = z.strictObject({

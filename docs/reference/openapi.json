@@ -1,8 +1,8 @@
 {
   "info": {
     "title": "orca-board API",
-    "version": "v1-0856d4f9e20b03db",
-    "description": "Generated from packages/contract. Every request must send x-orca-contract-version: v1-0856d4f9e20b03db. Do not edit manually; run pnpm run generate:openapi."
+    "version": "v1-e9d97671251c13b8",
+    "description": "Generated from packages/contract. Every request must send x-orca-contract-version: v1-e9d97671251c13b8. Do not edit manually; run pnpm run generate:openapi."
   },
   "components": {
     "securitySchemes": {
@@ -49,10 +49,20 @@
                 "pattern": "^[a-z][a-z0-9_-]{0,31}$"
               },
               "projectId": {
-                "type": "string",
-                "minLength": 3,
-                "maxLength": 161,
-                "pattern": "^[a-z][a-z0-9_-]{0,31}:[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "minLength": 6,
+                    "maxLength": 143,
+                    "pattern": "^gh:[a-z0-9](?:[a-z0-9-]{0,38})\\/[a-z0-9][a-z0-9._-]{0,99}$"
+                  },
+                  {
+                    "type": "string",
+                    "minLength": 9,
+                    "maxLength": 103,
+                    "pattern": "^local:[a-z][a-z0-9_-]{0,31}:[a-z0-9][a-z0-9_-]{0,63}$"
+                  }
+                ]
               },
               "workGroupId": {
                 "type": "string",
@@ -128,10 +138,20 @@
                 "pattern": "^[a-z][a-z0-9_-]{0,31}$"
               },
               "projectId": {
-                "type": "string",
-                "minLength": 3,
-                "maxLength": 161,
-                "pattern": "^[a-z][a-z0-9_-]{0,31}:[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "minLength": 6,
+                    "maxLength": 143,
+                    "pattern": "^gh:[a-z0-9](?:[a-z0-9-]{0,38})\\/[a-z0-9][a-z0-9._-]{0,99}$"
+                  },
+                  {
+                    "type": "string",
+                    "minLength": 9,
+                    "maxLength": 103,
+                    "pattern": "^local:[a-z][a-z0-9_-]{0,31}:[a-z0-9][a-z0-9_-]{0,63}$"
+                  }
+                ]
               },
               "name": {
                 "type": "string",
@@ -217,10 +237,20 @@
                 "pattern": "^[a-z][a-z0-9_-]{0,31}$"
               },
               "projectId": {
-                "type": "string",
-                "minLength": 3,
-                "maxLength": 161,
-                "pattern": "^[a-z][a-z0-9_-]{0,31}:[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "minLength": 6,
+                    "maxLength": 143,
+                    "pattern": "^gh:[a-z0-9](?:[a-z0-9-]{0,38})\\/[a-z0-9][a-z0-9._-]{0,99}$"
+                  },
+                  {
+                    "type": "string",
+                    "minLength": 9,
+                    "maxLength": 103,
+                    "pattern": "^local:[a-z][a-z0-9_-]{0,31}:[a-z0-9][a-z0-9_-]{0,63}$"
+                  }
+                ]
               },
               "name": {
                 "type": "string",
@@ -289,67 +319,148 @@
         ]
       },
       "ProjectSummary": {
-        "type": "object",
-        "properties": {
-          "id": {
-            "type": "string",
-            "minLength": 3,
-            "maxLength": 161,
-            "pattern": "^[a-z][a-z0-9_-]{0,31}:[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+        "anyOf": [
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "const": "github_repo"
+              },
+              "id": {
+                "type": "string",
+                "minLength": 6,
+                "maxLength": 143,
+                "pattern": "^gh:[a-z0-9](?:[a-z0-9-]{0,38})\\/[a-z0-9][a-z0-9._-]{0,99}$"
+              },
+              "machineCode": {
+                "type": "null"
+              },
+              "name": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200
+              }
+            },
+            "required": [
+              "kind",
+              "id",
+              "machineCode",
+              "name"
+            ],
+            "additionalProperties": false
           },
-          "machineCode": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 32,
-            "pattern": "^[a-z][a-z0-9_-]{0,31}$"
-          },
-          "name": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 200
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "const": "local"
+              },
+              "id": {
+                "type": "string",
+                "minLength": 9,
+                "maxLength": 103,
+                "pattern": "^local:[a-z][a-z0-9_-]{0,31}:[a-z0-9][a-z0-9_-]{0,63}$"
+              },
+              "machineCode": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 32,
+                "pattern": "^[a-z][a-z0-9_-]{0,31}$"
+              },
+              "name": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200
+              }
+            },
+            "required": [
+              "kind",
+              "id",
+              "machineCode",
+              "name"
+            ],
+            "additionalProperties": false
           }
-        },
-        "required": [
-          "id",
-          "machineCode",
-          "name"
-        ],
-        "additionalProperties": false
+        ]
       },
       "ProjectGroup": {
-        "type": "object",
-        "properties": {
-          "id": {
-            "type": "string",
-            "minLength": 3,
-            "maxLength": 161,
-            "pattern": "^[a-z][a-z0-9_-]{0,31}:[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+        "anyOf": [
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "const": "github_repo"
+              },
+              "id": {
+                "type": "string",
+                "minLength": 6,
+                "maxLength": 143,
+                "pattern": "^gh:[a-z0-9](?:[a-z0-9-]{0,38})\\/[a-z0-9][a-z0-9._-]{0,99}$"
+              },
+              "machineCode": {
+                "type": "null"
+              },
+              "name": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200
+              },
+              "agents": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/AgentSummary"
+                }
+              }
+            },
+            "required": [
+              "kind",
+              "id",
+              "machineCode",
+              "name",
+              "agents"
+            ],
+            "additionalProperties": false
           },
-          "machineCode": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 32,
-            "pattern": "^[a-z][a-z0-9_-]{0,31}$"
-          },
-          "name": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 200
-          },
-          "agents": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/AgentSummary"
-            }
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "const": "local"
+              },
+              "id": {
+                "type": "string",
+                "minLength": 9,
+                "maxLength": 103,
+                "pattern": "^local:[a-z][a-z0-9_-]{0,31}:[a-z0-9][a-z0-9_-]{0,63}$"
+              },
+              "machineCode": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 32,
+                "pattern": "^[a-z][a-z0-9_-]{0,31}$"
+              },
+              "name": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200
+              },
+              "agents": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/AgentSummary"
+                }
+              }
+            },
+            "required": [
+              "kind",
+              "id",
+              "machineCode",
+              "name",
+              "agents"
+            ],
+            "additionalProperties": false
           }
-        },
-        "required": [
-          "id",
-          "machineCode",
-          "name",
-          "agents"
-        ],
-        "additionalProperties": false
+        ]
       },
       "ListAgentsOutput": {
         "type": "object",
@@ -479,10 +590,20 @@
             "pattern": "^[a-z][a-z0-9_-]{0,31}:[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
           },
           "projectId": {
-            "type": "string",
-            "minLength": 3,
-            "maxLength": 161,
-            "pattern": "^[a-z][a-z0-9_-]{0,31}:[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 6,
+                "maxLength": 143,
+                "pattern": "^gh:[a-z0-9](?:[a-z0-9-]{0,38})\\/[a-z0-9][a-z0-9._-]{0,99}$"
+              },
+              {
+                "type": "string",
+                "minLength": 9,
+                "maxLength": 103,
+                "pattern": "^local:[a-z][a-z0-9_-]{0,31}:[a-z0-9][a-z0-9_-]{0,63}$"
+              }
+            ]
           }
         },
         "required": [

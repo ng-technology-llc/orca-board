@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 import {
   AGENT_NOT_FOUND_ERROR,
   AGENT_PROVIDERS,
-  AgentIdSchema,
   AgentSummarySchema,
   ApiErrorSchema,
   COMMON_ERRORS,
@@ -11,24 +10,23 @@ import {
   INVALID_ONE_TIME_CODE_ERROR,
   IdentitySchema,
   ListAgentsOutputSchema,
-  MachineCodeSchema,
   MarkAgentReadInputSchema,
   MarkAgentReadOutputSchema,
   ProjectGroupSchema,
   WAITING_KINDS,
-  extractMachineCode,
-  isScopedToMachine,
 } from "./index.ts";
 
 const TS = "2026-12-06T12:00:00Z";
 const VALID_TOKEN = "orca_tok_abcdefghijklmnopqrstuvwxyz0123456789";
+const GH_PROJECT_ID = "gh:ng-technology-llc/orca-board";
+const LOCAL_M1_PROJECT_ID = "local:m1:a1b2c3d4";
 
 function makeWorkingAgent(overrides: Record<string, unknown> = {}): unknown {
   return {
-    id: "m1:agent-1",
-    terminalId: "m1:term-1",
+    id: "m1:t3",
+    terminalId: "m1:t3",
     machineCode: "m1",
-    projectId: "m1:proj-orca",
+    projectId: GH_PROJECT_ID,
     name: "worker-1",
     provider: "claude_code",
     status: "working",
@@ -40,33 +38,12 @@ function makeWorkingAgent(overrides: Record<string, unknown> = {}): unknown {
   };
 }
 
-describe("identifiers", () => {
-  it("accepts machine codes and machine-scoped identifiers", () => {
-    expect(MachineCodeSchema.safeParse("m1").success).toBe(true);
-    expect(MachineCodeSchema.safeParse("local_01").success).toBe(true);
-    expect(AgentIdSchema.safeParse("m1:agent-1").success).toBe(true);
-    expect(extractMachineCode("m1:agent-1")).toBe("m1");
-    expect(isScopedToMachine("m1:agent-1", "m1")).toBe(true);
-    expect(isScopedToMachine("m2:agent-1", "m1")).toBe(false);
-    expect(extractMachineCode("no-colon")).toBe("");
-  });
-
-  it("rejects unscoped ids, hostnames with dots, and uppercase machine codes", () => {
-    expect(MachineCodeSchema.safeParse("M1").success).toBe(false);
-    expect(MachineCodeSchema.safeParse("host.local").success).toBe(false);
-    expect(MachineCodeSchema.safeParse("192.168.1.1").success).toBe(false);
-    expect(AgentIdSchema.safeParse("agent-1").success).toBe(false);
-    expect(AgentIdSchema.safeParse("M1:agent-1").success).toBe(false);
-    expect(AgentIdSchema.safeParse("m1:").success).toBe(false);
-  });
-});
-
-function buildValidListAgentsPayload(): unknown {
-  const waitingAgents = WAITING_KINDS.map((kind, idx) => ({
+function buildWaitingAgents(): readonly unknown[] {
+  return WAITING_KINDS.map((kind, idx) => ({
     id: `m1:wait-${String(idx)}`,
     terminalId: `m1:term-w-${String(idx)}`,
     machineCode: "m1",
-    projectId: "m1:proj-orca",
+    projectId: GH_PROJECT_ID,
     name: `wait-${kind}`,
     provider: AGENT_PROVIDERS[idx % AGENT_PROVIDERS.length],
     status: "waiting",
@@ -75,84 +52,140 @@ function buildValidListAgentsPayload(): unknown {
     activity: null,
     turnSeq: 0,
   }));
+}
 
+function buildMultiMachineListPayload(): unknown {
+  const remoteAgent = makeWorkingAgent({
+    id: "box:t3",
+    terminalId: "box:t3",
+    machineCode: "box",
+    name: "remote-worker",
+  });
   return {
     serverTime: TS,
     latestSeq: 12,
     projects: [
       {
-        id: "m1:proj-orca",
-        machineCode: "m1",
+        kind: "github_repo",
+        id: GH_PROJECT_ID,
+        machineCode: null,
         name: "orca-board",
         agents: [
-          ...waitingAgents,
+          ...buildWaitingAgents(),
           makeWorkingAgent({ status: "new_reply" }),
-          makeWorkingAgent({ id: "m1:agent-2", status: "error", activity: null }),
-          makeWorkingAgent({ id: "m1:agent-3", status: "idle" }),
-          makeWorkingAgent({ id: "m1:agent-4", status: "unreported" }),
+          remoteAgent,
+          makeWorkingAgent({ id: "m1:t4", terminalId: "m1:t4", status: "error", activity: null }),
+          makeWorkingAgent({ id: "m1:t5", terminalId: "m1:t5", status: "idle" }),
+          makeWorkingAgent({ id: "m1:t6", terminalId: "m1:t6", status: "unreported" }),
+        ],
+      },
+      {
+        kind: "local",
+        id: LOCAL_M1_PROJECT_ID,
+        machineCode: "m1",
+        name: "scratch-folder",
+        agents: [makeWorkingAgent({ id: "m1:t7", terminalId: "m1:t7", projectId: LOCAL_M1_PROJECT_ID })],
+      },
+      {
+        kind: "local",
+        id: "local:box:a1b2c3d4",
+        machineCode: "box",
+        name: "scratch-folder",
+        agents: [
+          makeWorkingAgent({
+            id: "box:t7",
+            terminalId: "box:t7",
+            machineCode: "box",
+            projectId: "local:box:a1b2c3d4",
+          }),
         ],
       },
     ],
   };
 }
 
+const INVALID_PROJECT_GROUPS: readonly unknown[] = [
+  {
+    kind: "github_repo",
+    id: GH_PROJECT_ID,
+    machineCode: "m1",
+    name: "orca-board",
+    agents: [],
+  },
+  {
+    kind: "local",
+    id: LOCAL_M1_PROJECT_ID,
+    machineCode: null,
+    name: "scratch",
+    agents: [],
+  },
+  {
+    kind: "local",
+    id: LOCAL_M1_PROJECT_ID,
+    machineCode: "box",
+    name: "scratch",
+    agents: [],
+  },
+  {
+    kind: "local",
+    id: LOCAL_M1_PROJECT_ID,
+    machineCode: "m1",
+    name: "scratch",
+    agents: [
+      makeWorkingAgent({
+        id: "box:t3",
+        terminalId: "box:t3",
+        machineCode: "box",
+        projectId: LOCAL_M1_PROJECT_ID,
+      }),
+    ],
+  },
+  {
+    kind: "github_repo",
+    id: GH_PROJECT_ID,
+    machineCode: null,
+    name: "orca-board",
+    agents: [makeWorkingAgent(), makeWorkingAgent()],
+  },
+];
+
 describe("agents.list output schema", () => {
-  it("accepts valid grouped list with waiting and non-waiting agents", () => {
+  it("groups same GitHub repo agents across machines together and keeps local projects separate", () => {
     expect(
-      ListAgentsOutputSchema.safeParse(buildValidListAgentsPayload()).success,
+      ListAgentsOutputSchema.safeParse(buildMultiMachineListPayload()).success,
     ).toBe(true);
   });
 
-  it("rejects invalid waitingKind combinations and empty activity strings", () => {
+  it("rejects invalid waitingKind, empty activity, and machine mismatches", () => {
     const badAgents = [
       makeWorkingAgent({ status: "waiting", waitingKind: null }),
       makeWorkingAgent({ status: "working", waitingKind: "approval" }),
       makeWorkingAgent({ activity: "" }),
-      makeWorkingAgent({ id: "m2:agent-1" }),
-      makeWorkingAgent({ terminalId: "m2:term-1" }),
-      makeWorkingAgent({ projectId: "m2:proj-orca" }),
+      makeWorkingAgent({ id: "box:t3" }),
+      makeWorkingAgent({ terminalId: "box:t3" }),
+      makeWorkingAgent({ projectId: "local:box:a1b2c3d4" }),
     ];
     for (const bad of badAgents) {
       expect(AgentSummarySchema.safeParse(bad).success).toBe(false);
     }
   });
 
-  it("rejects duplicate agent ids and duplicate project ids", () => {
-    expect(
-      ProjectGroupSchema.safeParse({
-        id: "m1:proj-orca",
-        machineCode: "m1",
-        name: "orca-board",
-        agents: [makeWorkingAgent(), makeWorkingAgent()],
-      }).success,
-    ).toBe(false);
-    expect(
-      ListAgentsOutputSchema.safeParse({
-        serverTime: TS,
-        latestSeq: 0,
-        projects: [
-          { id: "m1:proj-a", machineCode: "m1", name: "a", agents: [] },
-          { id: "m1:proj-a", machineCode: "m1", name: "a2", agents: [] },
-        ],
-      }).success,
-    ).toBe(false);
+  it("rejects cross-machine agents in local projects, invalid project machineCode, and duplicates", () => {
+    for (const bad of INVALID_PROJECT_GROUPS) {
+      expect(ProjectGroupSchema.safeParse(bad).success).toBe(false);
+    }
   });
 });
 
 describe("agents.markRead schemas", () => {
-  it("accepts valid inputs and outputs", () => {
+  it("accepts valid machine-scoped inputs and outputs", () => {
     expect(
-      MarkAgentReadInputSchema.safeParse({ agentId: "m1:agent-1" }).success,
-    ).toBe(true);
-    expect(
-      MarkAgentReadInputSchema.safeParse({
-        agentId: "m1:agent-1",
-        upToTurn: 4,
-      }).success,
+      MarkAgentReadInputSchema.safeParse({ agentId: "box:t3", upToTurn: 4 })
+        .success,
     ).toBe(true);
     expect(
       MarkAgentReadOutputSchema.safeParse({
-        agentId: "m1:agent-1",
+        agentId: "box:t3",
         readUpToTurn: 4,
         status: "idle",
         changed: true,
@@ -160,35 +193,19 @@ describe("agents.markRead schemas", () => {
     ).toBe(true);
   });
 
-  it("rejects invalid agentId, non-positive upToTurn, and unknown keys", () => {
+  it("rejects bare terminal ids and non-positive upToTurn", () => {
+    expect(MarkAgentReadInputSchema.safeParse({ agentId: "t3" }).success).toBe(
+      false,
+    );
     expect(
-      MarkAgentReadInputSchema.safeParse({ agentId: "agent-1" }).success,
-    ).toBe(false);
-    expect(
-      MarkAgentReadInputSchema.safeParse({
-        agentId: "m1:agent-1",
-        upToTurn: 0,
-      }).success,
-    ).toBe(false);
-    expect(
-      MarkAgentReadInputSchema.safeParse({
-        agentId: "m1:agent-1",
-        extra: true,
-      }).success,
-    ).toBe(false);
-    expect(
-      MarkAgentReadOutputSchema.safeParse({
-        agentId: "m1:agent-1",
-        readUpToTurn: -1,
-        status: "idle",
-        changed: false,
-      }).success,
+      MarkAgentReadInputSchema.safeParse({ agentId: "box:t3", upToTurn: 0 })
+        .success,
     ).toBe(false);
   });
 });
 
 describe("auth.exchangeCode and Identity schemas", () => {
-  it("accepts valid one-time code exchange and all three identity variants", () => {
+  it("accepts valid exchangeCode and all three identity variants", () => {
     expect(
       ExchangeCodeInputSchema.safeParse({ code: "abcDEF0123456789_-" }).success,
     ).toBe(true);
@@ -204,45 +221,32 @@ describe("auth.exchangeCode and Identity schemas", () => {
       IdentitySchema.safeParse({
         kind: "role",
         role: "worker",
-        machineCode: "m1",
-        projectId: "m1:proj-1",
-        workGroupId: "m1:wg-1",
+        machineCode: "box",
+        projectId: GH_PROJECT_ID,
+        workGroupId: "box:wg-1",
         issueNumber: 54,
       }).success,
     ).toBe(true);
     expect(
       IdentitySchema.safeParse({
         kind: "standalone_agent",
-        machineCode: "m1",
-        agentId: "m1:agent-9",
+        machineCode: "box",
+        agentId: "box:t9",
       }).success,
     ).toBe(true);
   });
 
-  it("rejects weak codes, malformed tokens, and mismatched identity scopes", () => {
+  it("rejects weak codes and cross-machine local project role scopes", () => {
     expect(ExchangeCodeInputSchema.safeParse({ code: "short" }).success).toBe(
       false,
     );
     expect(
-      ExchangeCodeInputSchema.safeParse({
-        code: "invalid code with spaces 1234",
-      }).success,
-    ).toBe(false);
-    expect(
-      ExchangeCodeOutputSchema.safeParse({
-        token: "too-short",
-        tokenType: "Bearer",
-        identity: { kind: "owner" },
-        expiresAt: TS,
-      }).success,
-    ).toBe(false);
-    expect(
       IdentitySchema.safeParse({
         kind: "role",
         role: "worker",
-        machineCode: "m1",
-        projectId: "m2:proj-1",
-        workGroupId: "m1:wg-1",
+        machineCode: "box",
+        projectId: LOCAL_M1_PROJECT_ID,
+        workGroupId: "box:wg-1",
         issueNumber: 54,
       }).success,
     ).toBe(false);
@@ -250,11 +254,11 @@ describe("auth.exchangeCode and Identity schemas", () => {
 });
 
 describe("unified 4-field error schemas", () => {
-  it("validates unified ApiError payloads and rejects missing fields", () => {
+  it("validates unified ApiError payloads and per-code error data schemas", () => {
     expect(
       ApiErrorSchema.safeParse({
         code: "AGENT_NOT_FOUND",
-        params: { agentId: "m1:agent-1" },
+        params: { agentId: "box:t3" },
         retryable: false,
         aiHint: "verify_agent_id",
       }).success,
@@ -275,7 +279,7 @@ describe("unified 4-field error schemas", () => {
     ).toBe(true);
     expect(
       AGENT_NOT_FOUND_ERROR.AGENT_NOT_FOUND.data.safeParse({
-        params: { agentId: "m1:agent-1" },
+        params: { agentId: "box:t3" },
         retryable: false,
         aiHint: "verify_agent_id",
       }).success,

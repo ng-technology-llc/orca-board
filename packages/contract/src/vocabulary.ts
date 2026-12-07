@@ -96,3 +96,7 @@ export type EventKind = z.infer<typeof EventKindSchema>;
 export const SNAPSHOT_REASONS = ["initial", "resync"] as const;
 export const SnapshotReasonSchema = z.enum(SNAPSHOT_REASONS);
 export type SnapshotReason = z.infer<typeof SnapshotReasonSchema>;
+
+export const PROJECT_KINDS = ["github_repo", "local"] as const;
+export const ProjectKindSchema = z.enum(PROJECT_KINDS);
+export type ProjectKind = z.infer<typeof ProjectKindSchema>;
