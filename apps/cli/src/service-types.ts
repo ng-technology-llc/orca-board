@@ -1,0 +1,160 @@
+import type {
+  CommandExecResult,
+  HealthProbeResult,
+  ServicePlatformAdapter,
+} from "./service-platform.ts";
+import type { ServiceDefinitionSpec, ServicePlatform } from "./service-spec.ts";
+
+export type ServiceAction = "install" | "uninstall" | "status" | "restart";
+export type ServiceManagerKind = "systemd-user" | "launchd";
+
+export interface ServiceStatusOutput {
+  readonly platform: ServicePlatform;
+  readonly manager: ServiceManagerKind;
+  readonly serviceName: string;
+  readonly serviceFile: string;
+  readonly envFile: string | null;
+  readonly domain: string | null;
+  readonly logDir: string;
+  readonly port: number;
+  readonly installed: boolean;
+  readonly enabled: boolean;
+  readonly running: boolean;
+  readonly healthy: boolean;
+  readonly managerState: string;
+  readonly pid: number | null;
+  readonly startedAt: string | null;
+  readonly contractVersion: string | null;
+  readonly lingerEnabled: boolean | null;
+  readonly hints: readonly string[];
+}
+
+export interface ServiceMutationOutput {
+  readonly action: Exclude<ServiceAction, "status">;
+  readonly platform: ServicePlatform;
+  readonly manager: ServiceManagerKind;
+  readonly serviceName: string;
+  readonly serviceFile: string;
+  readonly envFile: string | null;
+  readonly domain: string | null;
+  readonly logDir: string;
+  readonly port: number;
+  readonly installed: boolean;
+  readonly running: boolean;
+  readonly healthy: boolean;
+  readonly previousPid: number | null;
+  readonly pid: number | null;
+  readonly startedAt: string | null;
+  readonly contractVersion: string | null;
+  readonly lingerEnabled: boolean | null;
+  readonly hints: readonly string[];
+}
+
+export type ServiceOpErrorKind =
+  | "manager_unavailable"
+  | "command_failed"
+  | "not_installed"
+  | "not_ready";
+
+export interface ServiceOpError {
+  readonly ok: false;
+  readonly errorKind: ServiceOpErrorKind;
+  readonly command: string;
+  readonly detail: string;
+  readonly exitCode: number | null;
+}
+
+export type ServiceOpResult<T> =
+  | { readonly ok: true; readonly data: T }
+  | ServiceOpError;
+
+export interface ServiceOpContext {
+  readonly spec: ServiceDefinitionSpec;
+  readonly baseUrl: string;
+  readonly port: number;
+  readonly logDir: string;
+  readonly timeoutMs: number;
+  readonly adapter: ServicePlatformAdapter;
+}
+
+export function formatManagerCommandError(
+  command: string,
+  res: CommandExecResult,
+  missingBinaryMessage: string,
+): ServiceOpError {
+  const stderr = res.stderr.trim();
+  const stdout = res.stdout.trim();
+  if (res.spawnErrorCode === "ENOENT") {
+    return {
+      ok: false,
+      errorKind: "manager_unavailable",
+      command,
+      detail: stderr.length > 0 ? stderr : missingBinaryMessage,
+      exitCode: res.exitCode,
+    };
+  }
+  const detail = res.timedOut
+    ? "command timed out"
+    : stderr.length > 0
+      ? stderr
+      : stdout.length > 0
+        ? stdout
+        : `exit code ${String(res.exitCode)}`;
+  return {
+    ok: false,
+    errorKind: "command_failed",
+    command,
+    detail,
+    exitCode: res.exitCode,
+  };
+}
+
+export function buildNotReadyError(
+  command: string,
+  timeoutMs: number,
+  forRestart: boolean,
+): ServiceOpError {
+  return {
+    ok: false,
+    errorKind: "not_ready",
+    command,
+    detail: forRestart
+      ? `health check did not recover with a new process within ${String(timeoutMs)}ms`
+      : `health check did not become ready within ${String(timeoutMs)}ms`,
+    exitCode: null,
+  };
+}
+
+export function buildMutationOutput(params: {
+  readonly action: Exclude<ServiceAction, "status">;
+  readonly ctx: ServiceOpContext;
+  readonly manager: ServiceManagerKind;
+  readonly domain: string | null;
+  readonly installed: boolean;
+  readonly previousPid: number | null;
+  readonly health: HealthProbeResult | null;
+  readonly lingerEnabled: boolean | null;
+  readonly hints: readonly string[];
+}): ServiceMutationOutput {
+  const healthy = params.health !== null && params.health.ok && !params.health.shuttingDown;
+  return {
+    action: params.action,
+    platform: params.ctx.spec.platform,
+    manager: params.manager,
+    serviceName: params.ctx.spec.identity.serviceName,
+    serviceFile: params.ctx.spec.paths.serviceFile,
+    envFile: params.ctx.spec.paths.envFile,
+    domain: params.domain,
+    logDir: params.ctx.logDir,
+    port: params.ctx.port,
+    installed: params.installed,
+    running: healthy,
+    healthy,
+    previousPid: params.previousPid,
+    pid: params.health?.pid ?? null,
+    startedAt: params.health?.startedAt ?? null,
+    contractVersion: params.health?.contractVersion ?? null,
+    lingerEnabled: params.lingerEnabled,
+    hints: params.hints,
+  };
+}

@@ -174,9 +174,9 @@ export function createHttpApp(options: CreateHttpAppOptions): Hono {
       c.header("retry-after", "1");
       return c.json(
         {
-          code: "SERVICE_UNAVAILABLE",
-          message: "SERVICE_UNAVAILABLE",
-          data: { params: { reason: "shutting_down" }, retryable: true, aiHint: "retry_after_restart" },
+          code: "BACKEND_UNAVAILABLE",
+          message: "BACKEND_UNAVAILABLE",
+          data: { params: { retryAfterMs: 1000 }, retryable: true, aiHint: "retry_with_backoff" },
         },
         503,
       );

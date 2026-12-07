@@ -17,6 +17,7 @@ const ServerConfigSectionSchema = z.strictObject({
   sse_retention_max_events: z.number().int().min(10).max(100000).optional(),
   sse_retention_max_hours: z.number().int().min(1).max(168).optional(),
   crashed_agent_retention_hours: z.number().int().min(1).max(168).optional(),
+  shutdown_grace_ms: z.number().int().min(100).max(30000).optional(),
 });
 
 export const CliMergedTomlSchema = z.strictObject({

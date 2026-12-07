@@ -1,0 +1,185 @@
+import { expect, it } from "vitest";
+import {
+  parseLaunchctlPrintOutput,
+  parseLingerOutput,
+  parseSystemctlShowOutput,
+} from "./service-platform.ts";
+import {
+  buildServiceEnvironment,
+  normalizeServicePlatform,
+  renderLaunchdPlist,
+  renderSystemdEnvFile,
+  renderSystemdUnit,
+  resolveServiceFiles,
+  resolveServiceIdentity,
+  validateServiceName,
+} from "./service-spec.ts";
+
+it("resolves default, isolated ORCA_HOME, and custom service identities safely", () => {
+  expect(normalizeServicePlatform("linux")).toBe("linux");
+  expect(normalizeServicePlatform("darwin")).toBe("darwin");
+  expect(normalizeServicePlatform("win32")).toBeNull();
+
+  const def = resolveServiceIdentity({ isolated: false });
+  expect(def).toEqual({
+    ok: true,
+    identity: {
+      serviceName: "orca-board",
+      systemdUnit: "orca-board.service",
+      darwinLabel: "io.orca-board.server",
+    },
+  });
+
+  const iso1 = resolveServiceIdentity({ isolated: true, orcaHome: "/tmp/orca-iso-a" });
+  const iso2 = resolveServiceIdentity({ isolated: true, orcaHome: "/tmp/orca-iso-b" });
+  if (!iso1.ok || !iso2.ok) {
+    throw new Error("Expected isolated identities to resolve");
+  }
+  expect(iso1.identity.serviceName).toMatch(/^orca-board-[0-9a-f]{8}$/u);
+  expect(iso1.identity.darwinLabel).toMatch(/^io\.orca-board\.s-[0-9a-f]{8}$/u);
+  expect(iso1.identity.serviceName).not.toBe(iso2.identity.serviceName);
+
+  expect(validateServiceName("temp-svc_1")).toBe("temp-svc_1");
+  expect(validateServiceName("../escape")).toBeNull();
+  expect(validateServiceName("bad/name")).toBeNull();
+  expect(validateServiceName("foo.service")).toBeNull();
+  expect(validateServiceName("foo.plist")).toBeNull();
+});
+
+it("builds sanitized service environment and merges PATH without leaking secrets or terminal ids", () => {
+  const env = buildServiceEnvironment({
+    platform: "darwin",
+    homeDir: "/Users/example",
+    nodePath: "/opt/custom-node/bin/node",
+    orcaHome: "/tmp/orca-test-home",
+    portOverride: 49123,
+    env: {
+      HOME: "/Users/example",
+      PATH: "/usr/bin:/bin",
+      HC_SESSION: "isolated-hc-sess",
+      ORCA_HC_BIN: "/Users/example/.local/bin/hc",
+      ORCA_OWNER_TOKEN: "orca_secret_owner_token_12345",
+      ORCA_TOKEN: "orca_secret_role_token_12345",
+      ORCA_TOKEN_FILE: "/tmp/secret-token.json",
+      HC_TERMINAL_ID: "t99",
+      TRACEPARENT: "00-abc",
+      UNRELATED_API_KEY: "sk-secret",
+    },
+  });
+
+  expect(env["ORCA_SERVICE_MODE"]).toBe("1");
+  expect(env["ORCA_HOME"]).toBe("/tmp/orca-test-home");
+  expect(env["ORCA_PORT"]).toBe("49123");
+  expect(env["HC_SESSION"]).toBe("isolated-hc-sess");
+  expect(env["ORCA_HC_BIN"]).toBe("/Users/example/.local/bin/hc");
+  expect(env["PATH"]).toContain("/opt/custom-node/bin");
+  expect(env["PATH"]).toContain("/Users/example/.local/bin");
+  expect(env["PATH"]).toContain("/opt/homebrew/bin");
+  expect(env["ORCA_OWNER_TOKEN"]).toBeUndefined();
+  expect(env["ORCA_TOKEN"]).toBeUndefined();
+  expect(env["ORCA_TOKEN_FILE"]).toBeUndefined();
+  expect(env["HC_TERMINAL_ID"]).toBeUndefined();
+  expect(env["TRACEPARENT"]).toBeUndefined();
+  expect(env["UNRELATED_API_KEY"]).toBeUndefined();
+});
+
+it("renders Linux systemd unit and envfile with unquoted EnvironmentFile and ADR 0013 logging", () => {
+  const idRes = resolveServiceIdentity({ explicitName: "orca-test", isolated: false });
+  if (!idRes.ok) throw new Error("Expected valid service identity");
+
+  const linuxFiles = resolveServiceFiles({
+    platform: "linux",
+    homeDir: "/home/alice",
+    env: { XDG_CONFIG_HOME: "/home/alice/.cfg" },
+    stateDir: "/tmp/state",
+    identity: idRes.identity,
+  });
+  expect(linuxFiles.serviceFile).toBe("/home/alice/.cfg/systemd/user/orca-test.service");
+  expect(linuxFiles.envFile).toBe("/tmp/state/orca-test.env");
+
+  const unit = renderSystemdUnit({
+    platform: "linux",
+    identity: idRes.identity,
+    paths: linuxFiles,
+    nodePath: "/opt/node 26/bin/node",
+    serverEntryPath: "/opt/app/100%/server.js",
+    environment: { PATH: "/usr/bin", ORCA_SERVICE_MODE: "1" },
+  });
+  expect(unit).toContain("EnvironmentFile=/tmp/state/orca-test.env");
+  expect(unit).not.toContain('EnvironmentFile="');
+  expect(unit).toContain('ExecStart="/opt/node 26/bin/node" "/opt/app/100%%/server.js"');
+  expect(unit).toContain("KillMode=mixed");
+  expect(unit).toContain("KillSignal=SIGTERM");
+  expect(unit).toContain("TimeoutStopSec=15s");
+  expect(unit).toContain("Restart=on-failure");
+  expect(unit).toContain("StartLimitBurst=5");
+  expect(unit).toContain("StandardOutput=null");
+  expect(unit).toContain("StandardError=journal");
+  expect(unit).toContain("WantedBy=default.target");
+
+  const envFileText = renderSystemdEnvFile({ B_KEY: 'v"1', A_KEY: "line1\nline2" });
+  expect(envFileText).toBe('A_KEY="line1\\nline2"\nB_KEY="v\\"1"\n');
+});
+
+it("renders macOS launchd plist with XML escaping, KeepAlive on failure, and /dev/null stdio", () => {
+  const idRes = resolveServiceIdentity({ explicitName: "orca-test", isolated: false });
+  if (!idRes.ok) throw new Error("Expected valid service identity");
+
+  const darwinFiles = resolveServiceFiles({
+    platform: "darwin",
+    homeDir: "/Users/alice",
+    env: {},
+    stateDir: "/tmp/state",
+    identity: idRes.identity,
+  });
+  expect(darwinFiles.serviceFile).toBe("/Users/alice/Library/LaunchAgents/io.orca-board.orca-test.plist");
+  expect(darwinFiles.envFile).toBeNull();
+
+  const plist = renderLaunchdPlist({
+    platform: "darwin",
+    identity: idRes.identity,
+    paths: darwinFiles,
+    nodePath: "/opt/homebrew/bin/node",
+    serverEntryPath: "/Users/alice/app&co/index.js",
+    environment: { ORCA_SERVICE_MODE: "1", PATH: "/opt/homebrew/bin:/usr/bin" },
+  });
+  expect(plist).toContain("<string>io.orca-board.orca-test</string>");
+  expect(plist).toContain("<string>/Users/alice/app&amp;co/index.js</string>");
+  expect(plist).toContain("<key>SuccessfulExit</key>");
+  expect(plist).toContain("<false/>");
+  expect(plist).toContain("<key>ThrottleInterval</key>");
+  expect(plist).toContain("<integer>2</integer>");
+  expect(plist).toContain("<key>ExitTimeOut</key>");
+  expect(plist).toContain("<integer>15</integer>");
+  expect(plist).toContain("<key>StandardOutPath</key>");
+  expect(plist).toContain("<string>/dev/null</string>");
+});
+
+it("parses systemctl show, loginctl linger, and launchctl print outputs", () => {
+  expect(
+    parseSystemctlShowOutput(
+      "LoadState=loaded\nActiveState=active\nSubState=running\nUnitFileState=enabled\nMainPID=12345\nExecMainStatus=0\n",
+    ),
+  ).toEqual({
+    loadState: "loaded",
+    activeState: "active",
+    subState: "running",
+    unitFileState: "enabled",
+    mainPid: 12345,
+    execMainStatus: 0,
+  });
+
+  expect(parseLingerOutput("Linger=yes\n")).toBe(true);
+  expect(parseLingerOutput("Linger=no\n")).toBe(false);
+  expect(parseLingerOutput("Other=1\n")).toBeNull();
+
+  expect(
+    parseLaunchctlPrintOutput(
+      "\tstate = running\n\truns = 2\n\tpid = 92895\n\tlast exit code = 0\n\t\tstate = active\n",
+    ),
+  ).toEqual({
+    state: "running",
+    pid: 92895,
+    lastExitCode: 0,
+  });
+});

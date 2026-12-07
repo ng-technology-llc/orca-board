@@ -249,8 +249,9 @@ export function formatRootHelp(
   lines.push(
     "",
     `${translator(CLI_DETAIL_I18N_KEYS.BUILTIN_COMMANDS_HEADING)}:`,
-    `  open   ${translator(CLI_DETAIL_I18N_KEYS.COMMAND_OPEN_SUMMARY)}`,
-    `  serve  ${translator(CLI_DETAIL_I18N_KEYS.COMMAND_SERVE_SUMMARY)}`,
+    `  open     ${translator(CLI_DETAIL_I18N_KEYS.COMMAND_OPEN_SUMMARY)}`,
+    `  serve    ${translator(CLI_DETAIL_I18N_KEYS.COMMAND_SERVE_SUMMARY)}`,
+    `  service  ${translator(CLI_DETAIL_I18N_KEYS.COMMAND_SERVICE_SUMMARY)}`,
     "",
     `${translator(CLI_DETAIL_I18N_KEYS.GLOBAL_OPTIONS_HEADING)}:`,
     `  --url <url>          ${translator(CLI_DETAIL_I18N_KEYS.OPTION_URL)}`,
