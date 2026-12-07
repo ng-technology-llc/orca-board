@@ -47,6 +47,19 @@ export const zhCnBoard = {
   "board.machine_label": "{label}",
   "board.machine_unreachable": "那台电脑连不上",
   "board.role_unisolated": "未隔离",
+  "board.agent_unisolated_manual_hint":
+    "未隔离：你在终端里手动启动的 AI，运行在你的系统账号下",
+  "board.agent_unisolated_degraded_hint":
+    "未隔离：经你确认在你的系统账号下运行的角色",
+  "board.isolation_no_account_title": "AI 够得着你的钥匙 — 未启用 AI 账号隔离",
+  "board.isolation_no_account_body":
+    "当前未建好 AI 账号，角色在你的账号里跑，前台照查但只防手滑。",
+  "board.isolation_self_check_failed_title":
+    "隔离自检未通过 — 已停止往 AI 账号派活",
+  "board.isolation_self_check_failed_body":
+    "检测到 AI 账号隔离边界失效，AI 可能够得着你的钥匙或本机隐私，请先修复以下未通过项。",
+  "board.isolation_machine_label": "电脑 {machine}",
+  "board.isolation_failed_check_item": "{checkName}：{summary}",
   "board.provider_claude_code": "Claude Code",
   "board.provider_agy": "agy",
   "board.provider_codex": "Codex",

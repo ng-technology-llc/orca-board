@@ -60,6 +60,9 @@ export function createFrontGateRouteHandler(
         if (!res.ok) throwFrontGateServiceError(res);
         return res.output;
       }),
+      getIsolationStatus: guarded.frontGate.getIsolationStatus.handler(() =>
+        options.frontGateService.getIsolationStatus(),
+      ),
     },
   });
   return new OpenAPIHandler(router, buildOpenApiHandlerOptions({ logger: options.logger }));

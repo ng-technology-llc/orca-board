@@ -218,6 +218,8 @@ export {
   normalizeGitRemoteUrl,
 } from "./remote-url.ts";
 export {
+  AGENT_ISOLATION_MODES,
+  AgentIsolationModeSchema,
   AgentSummarySchema,
   CreateOneTimeCodeOutputSchema,
   ExchangeCodeInputSchema,
@@ -228,6 +230,7 @@ export {
   ProjectGroupSchema,
   ProjectSummarySchema,
   isAgentMachineReachable,
+  type AgentIsolationMode,
   type AgentSummary,
   type CreateOneTimeCodeOutput,
   type ExchangeCodeInput,

@@ -2,6 +2,10 @@ import type {
   InferContractRouterInputs,
   InferContractRouterOutputs,
 } from "@orpc/contract";
+import {
+  GetIsolationStatusOutputSchema,
+  MachineIsolationStatusSchema,
+} from "./isolation-status.ts";
 import { defineProcedure } from "./procedure.ts";
 import { MACHINE_UNREACHABLE_ERROR } from "./segment3-errors.ts";
 import { BOARD_DEVICE_CREDENTIAL_REQUIRED_ERROR } from "./segment5-errors.ts";
@@ -15,7 +19,10 @@ import {
   GITHUB_ACTION_NOT_ALLOWED_ERROR,
   PROJECT_REPO_NOT_REGISTERED_ERROR,
 } from "./segment6-errors.ts";
-import { FrontGateChangedEventSchema } from "./segment6-events.ts";
+import {
+  FrontGateChangedEventSchema,
+  IsolationStatusChangedEventSchema,
+} from "./segment6-events.ts";
 import {
   ApproveFrontGateBlockedInputSchema,
   ApproveFrontGateBlockedOutputSchema,
@@ -140,6 +147,17 @@ export const approveFrontGateBlockedProcedure = defineProcedure({
   .input(ApproveFrontGateBlockedInputSchema)
   .output(ApproveFrontGateBlockedOutputSchema);
 
+export const getIsolationStatusProcedure = defineProcedure({
+  method: "GET",
+  path: "/front-gate/isolation",
+  summary: "Read current AI account isolation and self-check status",
+  description:
+    "Owner-only endpoint returning whether AI account isolation is active and passing self-checks, degraded without an AI account, or halted due to a failed isolation self-check (ADR 0018). Never exposes local paths, environment values, or credentials.",
+  tags: ["front-gate"],
+  access: OWNER_ONLY_ACCESS,
+  cli: { exposeToAiCli: false },
+}).output(GetIsolationStatusOutputSchema);
+
 /**
  * Segment 6 front-gate outbound inspection and proxy sub-contract
  * (ADR 0018 & decisions #52).
@@ -151,6 +169,7 @@ export const segment6Contract = {
     researchProxy: researchProxyProcedure,
     listBlocked: listFrontGateBlockedProcedure,
     approveBlocked: approveFrontGateBlockedProcedure,
+    getIsolationStatus: getIsolationStatusProcedure,
   },
 } as const;
 
@@ -175,5 +194,8 @@ export const SEGMENT6_COMMON_SCHEMAS = {
   ListFrontGateBlockedOutput: { schema: ListFrontGateBlockedOutputSchema },
   ApproveFrontGateBlockedInput: { schema: ApproveFrontGateBlockedInputSchema },
   ApproveFrontGateBlockedOutput: { schema: ApproveFrontGateBlockedOutputSchema },
+  MachineIsolationStatus: { schema: MachineIsolationStatusSchema },
+  GetIsolationStatusOutput: { schema: GetIsolationStatusOutputSchema },
   FrontGateChangedEvent: { schema: FrontGateChangedEventSchema },
+  IsolationStatusChangedEvent: { schema: IsolationStatusChangedEventSchema },
 } as const;

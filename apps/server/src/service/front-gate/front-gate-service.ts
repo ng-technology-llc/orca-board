@@ -8,10 +8,12 @@ import {
   type FrontGateChannel,
   type FrontGateFinding,
   type FrontGateFingerprint,
+  type GetIsolationStatusOutput,
   type GithubProxyInput,
   type ListFrontGateBlockedInput,
   type ListFrontGateBlockedOutput,
   type MachineCode,
+  type MachineIsolationStatus,
   type ProjectId,
   type PushCodeInput,
   type ResearchProxyInput,
@@ -24,6 +26,7 @@ import {
 } from "./front-gate-helpers.ts";
 import { executeFrontGateGithubProxy, executeFrontGateResearchProxy } from "./front-gate-proxy.ts";
 import { executeFrontGatePushCode } from "./front-gate-push.ts";
+import { IsolationStatusTracker } from "./isolation-status.ts";
 import type {
   ApproveBlockedServiceResult,
   FrontGateInternalHooks,
@@ -51,11 +54,13 @@ class FrontGateServiceImpl implements FrontGateService {
   private readonly now: () => Date;
   private readonly protectedBranches: readonly string[];
   private readonly hooks: FrontGateInternalHooks;
+  private readonly isolationTracker: IsolationStatusTracker;
 
   constructor(options: FrontGateServiceOptions) {
     this.options = options;
     this.now = options.now ?? (() => new Date());
     this.protectedBranches = options.protectedBranches ?? ["main", "master"];
+    this.isolationTracker = new IsolationStatusTracker(options.initialIsolationStatuses);
     this.hooks = {
       checkOutboundAccess: (caller, projectId, proc) => this.checkOutboundAccess(caller, projectId, proc),
       resolveHcMachineName: (machineCode) => this.resolveHcMachineName(machineCode),
@@ -281,6 +286,26 @@ class FrontGateServiceImpl implements FrontGateService {
     this.options.logger.operation("front_gate_approved", { blockId: updated.id, channel: updated.channel, action: updated.action });
     this.options.boardService?.notifyFrontGateChanged?.("approved", updated.id, this.options.store.countPendingBlockedItems());
     return { ok: true, output: { item: updated } };
+  }
+
+  getIsolationStatus(): GetIsolationStatusOutput {
+    return this.isolationTracker.getSnapshot(this.now().toISOString());
+  }
+
+  setIsolationStatuses(statuses: readonly MachineIsolationStatus[]): GetIsolationStatusOutput {
+    this.isolationTracker.setStatuses(statuses);
+    const snapshot = this.isolationTracker.getSnapshot(this.now().toISOString());
+    this.options.logger.operation("front_gate_isolation_status_updated", { overallState: snapshot.overallState, machineCount: snapshot.machines.length });
+    this.options.boardService?.notifyIsolationStatusChanged?.(snapshot.overallState);
+    return snapshot;
+  }
+
+  updateMachineIsolationStatus(status: MachineIsolationStatus): GetIsolationStatusOutput {
+    this.isolationTracker.updateMachineStatus(status);
+    const snapshot = this.isolationTracker.getSnapshot(this.now().toISOString());
+    this.options.logger.operation("front_gate_isolation_status_updated", { overallState: snapshot.overallState, machineCount: snapshot.machines.length });
+    this.options.boardService?.notifyIsolationStatusChanged?.(snapshot.overallState);
+    return snapshot;
   }
 }
 

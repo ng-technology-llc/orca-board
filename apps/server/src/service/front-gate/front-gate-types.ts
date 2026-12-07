@@ -6,12 +6,14 @@ import type {
   FrontGateChannel,
   FrontGateFinding,
   FrontGateFingerprint,
+  GetIsolationStatusOutput,
   GithubProxyInput,
   GithubProxyOutput,
   Identity,
   ListFrontGateBlockedInput,
   ListFrontGateBlockedOutput,
   MachineCode,
+  MachineIsolationStatus,
   ProjectId,
   PushCodeInput,
   PushCodeOutput,
@@ -66,6 +68,7 @@ export interface FrontGateServiceOptions {
   readonly maxPushCommits?: number;
   readonly extraPrivateHosts?: readonly string[];
   readonly resolveMachineHcName?: (machineCode: MachineCode) => string | null;
+  readonly initialIsolationStatuses?: readonly MachineIsolationStatus[];
   readonly now?: () => Date;
 }
 
@@ -78,6 +81,9 @@ export interface FrontGateService {
   researchProxy(caller: AuthenticatedCredential, input: ResearchProxyInput): Promise<ResearchProxyServiceResult>;
   listBlocked(input?: ListFrontGateBlockedInput): ListFrontGateBlockedOutput;
   approveBlocked(caller: AuthenticatedCredential, input: ApproveFrontGateBlockedInput): ApproveBlockedServiceResult;
+  getIsolationStatus(): GetIsolationStatusOutput;
+  setIsolationStatuses(statuses: readonly MachineIsolationStatus[]): GetIsolationStatusOutput;
+  updateMachineIsolationStatus(status: MachineIsolationStatus): GetIsolationStatusOutput;
 }
 
 export interface FrontGateInternalHooks {
