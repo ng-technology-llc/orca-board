@@ -1,6 +1,6 @@
 import { constants as fsConstants } from "node:fs";
-import { access, readFile, realpath, stat } from "node:fs/promises";
-import { delimiter, isAbsolute, join } from "node:path";
+import { access, open, readFile, realpath, stat } from "node:fs/promises";
+import { delimiter, isAbsolute, join, resolve } from "node:path";
 import {
   captureCommand,
   formatUnknownError,
@@ -54,19 +54,34 @@ export async function hasExecutableCommand(
   return false;
 }
 
+const WRAPPER_HEAD_BYTES = 4096;
+
+async function readHeadUtf8(filePath: string, size: number): Promise<string> {
+  const bytesToRead = Math.min(size, WRAPPER_HEAD_BYTES);
+  const fh = await open(filePath, "r");
+  try {
+    const buf = Buffer.alloc(bytesToRead);
+    const { bytesRead } = await fh.read(buf, 0, bytesToRead, 0);
+    return buf.subarray(0, bytesRead).toString("utf8");
+  } finally {
+    await fh.close();
+  }
+}
+
 async function isSelfOrUnusableBinary(
   candidatePath: string,
-  skipRealPaths: ReadonlySet<string>,
+  skipPaths: ReadonlySet<string>,
   wrapperMarkers: readonly string[],
 ): Promise<boolean> {
+  if (skipPaths.has(resolve(candidatePath))) return true;
   try {
     const candidateReal = await realpath(candidatePath);
-    if (skipRealPaths.has(candidateReal)) return true;
+    if (skipPaths.has(candidateReal)) return true;
     const info = await stat(candidateReal);
     if (!info.isFile()) return true;
     await access(candidateReal, fsConstants.X_OK);
-    if (info.size > 0 && info.size <= 4096) {
-      const head = (await readFile(candidateReal)).toString("utf8");
+    if (info.size > 0) {
+      const head = await readHeadUtf8(candidateReal, info.size);
       if (head.startsWith("#!") && wrapperMarkers.some((marker) => head.includes(marker))) {
         return true;
       }
@@ -81,17 +96,18 @@ async function isSelfOrUnusableBinary(
 async function collectSkipRealPaths(
   candidates: ReadonlyArray<string | undefined>,
 ): Promise<ReadonlySet<string>> {
-  const skipRealPaths = new Set<string>();
+  const skipPaths = new Set<string>();
   for (const candidate of candidates) {
     if (candidate === undefined || candidate.length === 0) continue;
+    skipPaths.add(resolve(candidate));
     try {
-      skipRealPaths.add(await realpath(candidate));
+      skipPaths.add(await realpath(candidate));
     } catch (err: unknown) {
       if (isIgnorableFsProbeError(err)) continue;
       throw err;
     }
   }
-  return skipRealPaths;
+  return skipPaths;
 }
 
 export async function verifyExplicitRealBinary(params: {

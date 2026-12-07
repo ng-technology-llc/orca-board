@@ -20,6 +20,7 @@ import {
   resolvePinnedRealBinary,
   type AbsolutePathResult,
 } from "./guard/shim-config.ts";
+import { verifyRuntimeSnapshotIntegrity } from "./guard/shim-integrity.ts";
 import {
   checkPrivateConfigReadable,
   findRealBinary,
@@ -191,6 +192,14 @@ export async function runGhWrapper(
   const depth = Number(deps.env["ORCA_BOARD_GH_DEPTH"] ?? "0");
   if (Number.isFinite(depth) && depth >= MAX_WRAPPER_DEPTH) {
     writeStderr(`防泄露替身检测到递归调用，已中止。${REINSTALL_SHIMS_HINT}\n`);
+    return 1;
+  }
+  const integrityErr = await verifyRuntimeSnapshotIntegrity({
+    scriptPath: SELF_SCRIPT_PATH,
+    env: deps.env,
+  });
+  if (integrityErr !== null) {
+    writeStderr(`${integrityErr}\n`);
     return 1;
   }
   const decision = await checkGhInvocation(args, deps);

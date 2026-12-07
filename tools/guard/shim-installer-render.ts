@@ -15,6 +15,7 @@ export interface InstallShimsCliOptions {
 
 export interface LauncherRenderParams {
   readonly version: string;
+  readonly digest: string;
   readonly bashBin: string;
   readonly nodeBin: string;
   readonly realGit: string;
@@ -41,19 +42,19 @@ const VALUE_FLAG_KEYS: Readonly<Record<string, keyof Omit<InstallShimsCliOptions
 export const INSTALL_SHIMS_USAGE = [
   "用法：node tools/install-shims.ts [选项]",
   "",
-  "把防泄露替身（git、gh）及其检查代码和依赖打包安装到带版本的独立快照目录，",
-  "并生成路径全部写死、不依赖 HOME 或 PATH 的两个启动文件。",
+  "把防泄露替身（git、gh）及其检查代码和依赖打包安装到带版本的只读独立快照目录，",
+  "并生成路径与快照摘要全部写死、不依赖 HOME 或 PATH 的两个启动文件。",
   "",
   "选项：",
   "  --bin-dir <dir>         启动文件目录（默认 $HOME/.local/bin）",
   "  --install-dir <dir>     版本快照根目录（默认 ${XDG_DATA_HOME:-$HOME/.local/share}/orca-board/shims）",
   "  --source-root <dir>     orca-board 仓库根目录（默认当前脚本所在仓库）",
-  "  --real-git <path>       真 git 绝对路径（默认自动跳过替身从 PATH 发现）",
-  "  --real-gh <path>        真 gh 绝对路径（默认自动跳过替身从 PATH 发现）",
+  "  --real-git <path>       真 git 绝对路径（默认从系统可信路径跳过替身发现）",
+  "  --real-gh <path>        真 gh 绝对路径（默认从系统可信路径跳过替身发现）",
   "  --node-bin <path>       node 绝对路径（默认当前运行的 node）",
-  "  --gitleaks-bin <path>   gitleaks 绝对路径（默认 ORCA_BOARD_GITLEAKS_BIN 或从 PATH 发现）",
+  "  --gitleaks-bin <path>   gitleaks 绝对路径（默认从可信路径发现）",
   "  --private-config <path> 本机私人词配置绝对路径（默认 ORCA_BOARD_PRIVATE_GITLEAKS 或 ~/.config/orca-board/gitleaks-private.toml）",
-  "  --bash-bin <path>       bash 绝对路径（默认从 PATH 或 /usr/bin:/bin 发现）",
+  "  --bash-bin <path>       bash 绝对路径（默认从系统可信路径发现）",
   "  -h, --help              显示此帮助",
   "",
 ].join("\n");
@@ -95,18 +96,47 @@ export function rewriteScriptShebang(scriptContent: string, bashBin: string): st
 
 export function renderGitLauncherScript(params: LauncherRenderParams): string {
   assertValidShebangBinary(params.bashBin);
-  const shimEntry = `${params.releaseDir}/git-push-shim.sh`;
+  const checkEntry = `${params.releaseDir}/check-git-push.mjs`;
+  const reinstallHint = "请运行 node tools/install-shims.ts 重新安装防泄露替身（见 docs/push-guard.md）。";
   return [
     `#!${params.bashBin}`,
     `# 由 orca-board tools/install-shims.ts 生成（version: ${params.version}）`,
-    "# 路径全部写死，不依赖 HOME 或 PATH；升级或改动路径后请重新运行安装脚本。",
+    "# 内联纯 bash 快速分流，路径与快照 SHA-256 全部写死，不依赖 HOME 或 PATH。",
+    "set -euo pipefail",
+    `reinstall_hint=${shellSingleQuote(reinstallHint)}`,
+    'depth="${ORCA_BOARD_GIT_DEPTH:-0}"',
+    'if [[ "$depth" =~ ^[0-9]+$ ]] && [ "$depth" -ge 4 ]; then',
+    '  echo "git 防泄露替身检测到递归调用，已中止。${reinstall_hint}" >&2',
+    "  exit 1",
+    "fi",
+    `real_git=${shellSingleQuote(params.realGit)}`,
+    `shim_self=${shellSingleQuote(params.gitShimPath)}`,
+    'if [ ! -x "$real_git" ] || [ -d "$real_git" ] || [ "$real_git" -ef "$0" ] || [ "$real_git" -ef "$shim_self" ]; then',
+    '  echo "git 防泄露替身配置的 ORCA_BOARD_REAL_GIT 无效或指向替身自身（${real_git}）。${reinstall_hint}" >&2',
+    "  exit 127",
+    "fi",
+    'subcmd=""',
+    "skip_next=0",
+    'for arg in "$@"; do',
+    '  if [ "$skip_next" -eq 1 ]; then skip_next=0; continue; fi',
+    '  case "$arg" in',
+    "    -C|-c|--git-dir|--work-tree|--namespace|--super-prefix|--config-env) skip_next=1 ;;",
+    "    --|-v|--version|-h|--help|--html-path|--man-path|--info-path|--exec-path) break ;;",
+    "    -*) ;;",
+    '    *) subcmd="$arg"; break ;;',
+    "  esac",
+    "done",
+    'if [ "$subcmd" != "push" ]; then',
+    '  ORCA_BOARD_GIT_DEPTH="$((depth + 1))" exec "$real_git" "$@"',
+    "fi",
     `ORCA_BOARD_SHIM_VERSION=${shellSingleQuote(params.version)} \\`,
+    `ORCA_BOARD_SHIM_DIGEST=${shellSingleQuote(params.digest)} \\`,
     `ORCA_BOARD_GIT_SHIM=${shellSingleQuote(params.gitShimPath)} \\`,
     `ORCA_BOARD_REAL_GIT=${shellSingleQuote(params.realGit)} \\`,
     `ORCA_BOARD_NODE_BIN=${shellSingleQuote(params.nodeBin)} \\`,
     `ORCA_BOARD_GITLEAKS_BIN=${shellSingleQuote(params.gitleaksBin)} \\`,
     `ORCA_BOARD_PRIVATE_GITLEAKS=${shellSingleQuote(params.privateConfig)} \\`,
-    `exec ${shellSingleQuote(params.bashBin)} ${shellSingleQuote(shimEntry)} "$@"`,
+    `exec ${shellSingleQuote(params.nodeBin)} ${shellSingleQuote(checkEntry)} "$@"`,
     "",
   ].join("\n");
 }
@@ -117,8 +147,9 @@ export function renderGhLauncherScript(params: LauncherRenderParams): string {
   return [
     `#!${params.bashBin}`,
     `# 由 orca-board tools/install-shims.ts 生成（version: ${params.version}）`,
-    "# 路径全部写死，不依赖 HOME 或 PATH；升级或改动路径后请重新运行安装脚本。",
+    "# 路径与快照 SHA-256 全部写死，不依赖 HOME 或 PATH；升级或改动路径后请重新运行安装脚本。",
     `ORCA_BOARD_SHIM_VERSION=${shellSingleQuote(params.version)} \\`,
+    `ORCA_BOARD_SHIM_DIGEST=${shellSingleQuote(params.digest)} \\`,
     `ORCA_BOARD_GH_SHIM=${shellSingleQuote(params.ghShimPath)} \\`,
     `ORCA_BOARD_REAL_GH=${shellSingleQuote(params.realGh)} \\`,
     `ORCA_BOARD_REAL_GIT=${shellSingleQuote(params.realGit)} \\`,

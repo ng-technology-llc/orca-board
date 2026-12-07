@@ -7,7 +7,7 @@
 - **只拦往 GitHub 发文字的命令**：`gh issue create|comment|edit`、`gh issue close|reopen`（带 `-c`/`--comment`）、`gh pr create|comment|edit|review`、`gh pr close|reopen`（带 `-c`/`--comment`）、`gh pr merge`（带 `--body`/`--body-file`/`--subject`）、`gh release create|new|edit|upload`、`gh gist create|edit`，以及写入方法或带字段/查询参数/自定义请求头的 `gh api`。别的命令（包括只读 `gh`、`--help`、`--version`）立刻交给真 `gh`。
 - **检查内容**：拼起 `--body`/`-b`、`--title`/`-t`、`--notes`/`-n`、`--comment`/`-c`、`--subject`、`--desc`/`-d`、`-f`/`-F`/`--field`/`--raw-field`、`-H`/`--header` 的值，`--fill` 对应的本地提交说明，加上 `--body-file`/`-F`/`--notes-file`/`--input`/`@文件`/`--add` 及 release 附件引用的文件内容；参数为 `-` 时读入标准输入，检查通过后再原样转交给真 `gh`。交互式用法（未指定 `-`）不会吃掉终端输入。
 - **不依赖运行时的 `HOME` 与 `PATH`**：
-  - 安装脚本会把真 `gh`、真 `git`（供 `--fill` 读提交说明）、`node`、`gitleaks` 和本机私人词配置的绝对路径全部写死进启动文件，并将检查代码及依赖打包到带版本的独立快照目录（默认 `~/.local/share/orca-board/shims/releases/<版本>/`），不直接跑主检出里的 `tools/`。
+  - 安装脚本会从可信路径解析并探针校验真 `gh`、真 `git`（供 `--fill` 读提交说明）、`node`、`gitleaks` 和本机私人词配置的绝对路径，将检查代码及依赖打包到带版本的只读独立快照目录（默认 `~/.local/share/orca-board/shims/releases/<版本>/`），把全部路径与快照完整 SHA-256 写死进启动文件，运行时校验快照完整性，不直接跑主检出里的 `tools/`。
   - 缺少任何一项必需的绝对路径（`ORCA_BOARD_REAL_GH`、`ORCA_BOARD_GITLEAKS_BIN`、`ORCA_BOARD_PRIVATE_GITLEAKS`，以及 `--fill` 时的 `ORCA_BOARD_REAL_GIT`）时，替身直接报错并提示运行 `node tools/install-shims.ts` 重装，不会悄悄退回按 `HOME` 或 `PATH` 推导。
 - **查法与兜底**：通过共享扫描逻辑统一调用 `gitleaks stdin --redact --ignore-gitleaks-allow`（空工作目录隔离 `.gitleaksignore`，并对标点/中文边界附带仅用于扫描的规整副本）扫两遍——默认规则一遍、本机私人词配置一遍。命中时输出打码后的规则与位置并以非 0 退出，不调用真 `gh`；`gitleaks` 不可执行、缺私人词配置或引用文件读不了时，发文字命令同样拦下，别的命令不受影响。
 - **防递归保护**：安装时会自动跳过已有替身发现真 `gh`；运行时超过递归上限直接中止，真 `gh` 的输出与退出码原样透传。

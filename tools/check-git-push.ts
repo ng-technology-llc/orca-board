@@ -17,6 +17,7 @@ import {
   resolvePinnedRealBinary,
   type AbsolutePathResult,
 } from "./guard/shim-config.ts";
+import { verifyRuntimeSnapshotIntegrity } from "./guard/shim-integrity.ts";
 import {
   checkPrivateConfigReadable,
   DEFAULT_GIT_GITLEAKS_TIMEOUT_MS,
@@ -110,6 +111,13 @@ async function checkPrerequisites(ctx: EnvContext): Promise<
   | { readonly ok: true; readonly gitleaksBin: string; readonly privateConfigPath: string }
   | { readonly ok: false; readonly reason: string }
 > {
+  const integrityErr = await verifyRuntimeSnapshotIntegrity({
+    scriptPath: SELF_SCRIPT_PATH,
+    env: ctx.env,
+  });
+  if (integrityErr !== null) {
+    return { ok: false, reason: `已拦下 git push：${integrityErr}` };
+  }
   const gitleaksRes = await resolvePinnedGitleaksBin({
     env: ctx.env,
     ...(ctx.gitleaksBinOverride !== undefined ? { overrideBin: ctx.gitleaksBinOverride } : {}),

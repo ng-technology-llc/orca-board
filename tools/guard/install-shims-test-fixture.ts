@@ -8,6 +8,7 @@ import {
   runRealGit,
   writeExecutableScript,
 } from "../guard-test-helpers.ts";
+import { unlockTreeWritable } from "./shim-integrity.ts";
 
 export const REPO_ROOT = resolve(import.meta.dirname, "..", "..");
 export const INSTALL_SHIMS_SCRIPT = resolve(import.meta.dirname, "..", "install-shims.ts");
@@ -78,6 +79,7 @@ async function createFakeRealGh(
     realGhPath,
     [
       `#!${bashPath}`,
+      'if [ "${1:-}" = "--version" ]; then echo "gh version 2.80.0 (test)"; exit 0; fi',
       `printf 'ARGS:%s\\n' "$*" >> "${realGhLogPath}"`,
       'if [ "${1:-}" = "issue" ] && [ "${2:-}" = "view" ]; then echo "REAL_GH_VIEW"; exit 0; fi',
       'echo "REAL_GH_OK"',
@@ -136,7 +138,10 @@ export async function createInstallerFixture(): Promise<InstallerFixture> {
       }),
     readRemoteMain: () =>
       runRealGit(realGitPath, repos.remoteRepo, ["rev-parse", "refs/heads/main"], repos.gitSetupEnv),
-    cleanup: () => rm(tempDir, { recursive: true, force: true }),
+    cleanup: async () => {
+      await unlockTreeWritable(tempDir);
+      await rm(tempDir, { recursive: true, force: true });
+    },
   };
 }
 

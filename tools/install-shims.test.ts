@@ -74,9 +74,11 @@ it("shellSingleQuote、rewriteScriptShebang 与 shebang 校验安全处理特殊
   expect(rewriteScriptShebang("echo ok\n", "/bin/bash")).toBe("#!/bin/bash\necho ok\n");
 });
 
-it("生成的 git 与 gh 启动脚本全部写死绝对路径且不依赖 env / PATH / HOME", () => {
+it("生成的 git 与 gh 启动脚本全部写死绝对路径与快照摘要且不依赖 env / PATH / HOME", () => {
+  const digest = "a".repeat(64);
   const params = {
     version: "abc12345-deadbeef",
+    digest,
     bashBin: "/usr/bin/bash",
     nodeBin: "/opt/node/bin/node",
     realGit: "/usr/bin/git",
@@ -92,18 +94,21 @@ it("生成的 git 与 gh 启动脚本全部写死绝对路径且不依赖 env / 
   expect(gitScript.startsWith("#!/usr/bin/bash\n")).toBe(true);
   expect(gitScript).not.toContain("/usr/bin/env");
   expect(gitScript).not.toContain("$HOME");
+  expect(gitScript).not.toContain("git-push-shim.sh");
+  expect(gitScript).toContain(`ORCA_BOARD_SHIM_DIGEST='${digest}'`);
   expect(gitScript).toContain("ORCA_BOARD_REAL_GIT='/usr/bin/git'");
   expect(gitScript).toContain("ORCA_BOARD_NODE_BIN='/opt/node/bin/node'");
   expect(gitScript).toContain("ORCA_BOARD_GITLEAKS_BIN='/opt/bin/gitleaks'");
   expect(gitScript).toContain("ORCA_BOARD_PRIVATE_GITLEAKS='/opt/cfg/my '\\''private'\\''.toml'");
   expect(gitScript).toContain(
-    "exec '/usr/bin/bash' '/opt/share/orca-board/shims/releases/abc12345-deadbeef/git-push-shim.sh' \"$@\"",
+    "exec '/opt/node/bin/node' '/opt/share/orca-board/shims/releases/abc12345-deadbeef/check-git-push.mjs' \"$@\"",
   );
 
   const ghScript = renderGhLauncherScript(params);
   expect(ghScript.startsWith("#!/usr/bin/bash\n")).toBe(true);
   expect(ghScript).not.toContain("/usr/bin/env");
   expect(ghScript).not.toContain("$HOME");
+  expect(ghScript).toContain(`ORCA_BOARD_SHIM_DIGEST='${digest}'`);
   expect(ghScript).toContain("ORCA_BOARD_REAL_GH='/usr/bin/gh'");
   expect(ghScript).toContain("ORCA_BOARD_REAL_GIT='/usr/bin/git'");
   expect(ghScript).toContain("ORCA_BOARD_GITLEAKS_BIN='/opt/bin/gitleaks'");

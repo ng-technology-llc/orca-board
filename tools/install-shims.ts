@@ -17,6 +17,7 @@ async function runCli(): Promise<void> {
   const lines = [
     `已安装防泄露替身（版本：${result.version}）`,
     `- 快照目录：${result.releaseDir}`,
+    `- 快照 SHA-256：${result.digest}`,
     `- 当前指针：${result.currentLinkPath}`,
     `- git 启动文件：${result.gitShimPath}`,
     `- gh 启动文件：${result.ghShimPath}`,
