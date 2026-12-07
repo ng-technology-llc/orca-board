@@ -58,6 +58,7 @@ export async function runPropertySimulation(options: {
   readonly numRuns: number;
   readonly seed: number;
   readonly testSabotage?: HubTestSabotage;
+  readonly endOnFailure?: boolean;
 }): Promise<number> {
   let totalMidTxKills = 0;
   await fc.assert(
@@ -75,7 +76,11 @@ export async function runPropertySimulation(options: {
         world.close();
       }
     }),
-    { numRuns: options.numRuns, seed: options.seed },
+    {
+      numRuns: options.numRuns,
+      seed: options.seed,
+      ...(options.endOnFailure === true ? { endOnFailure: true } : {}),
+    },
   );
   return totalMidTxKills;
 }
@@ -86,7 +91,7 @@ export async function runSabotageExpectingFailure(options: {
   readonly testSabotage: HubTestSabotage;
 }): Promise<string> {
   try {
-    await runPropertySimulation(options);
+    await runPropertySimulation({ ...options, endOnFailure: true });
     return "";
   } catch (err: unknown) {
     const causeText = err instanceof Error && "cause" in err ? String(err.cause) : "";
