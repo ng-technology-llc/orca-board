@@ -43,6 +43,8 @@ export function createSyntaxOnlyRepoEslint(): ESLint {
         files: ["apps/**/*.{ts,tsx}", "packages/**/*.{ts,tsx}"],
         rules: {
           "orca/no-hardcoded-jsx-text": "off",
+          "orca/no-non-hub-ai-dispatch": "off",
+          "orca/no-direct-hub-state-mutation": "off",
         },
       },
       {
@@ -152,6 +154,40 @@ export async function lintMinimalTypedSamples(
       include: ["sample-*.ts"],
     });
     return results.map((msgs) => msgs.map((m) => m.ruleId));
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}
+
+export interface MinimalTypedRepoEntry {
+  readonly relativePath: string;
+  readonly code: string;
+}
+
+/**
+ * 加载仓库真实的 eslint.config.ts，在最小隔离目录中写入一组文件并按真实路径启用类型检查。
+ * 用于验证依赖跨文件类型溯源的架构边界规则（如中枢边界规则）在真实配置下能精准拦截。
+ */
+export async function lintMinimalTypedRepoSamples(params: {
+  readonly supportFiles: readonly MinimalTypedRepoEntry[];
+  readonly targets: readonly MinimalTypedRepoEntry[];
+}): Promise<readonly (readonly TypedJsxLintMessage[])[]> {
+  const dir = await mkdtemp(join(tmpdir(), "orca-eslint-repo-typed-"));
+  try {
+    for (const file of params.supportFiles) {
+      const fullPath = join(dir, file.relativePath);
+      await mkdir(dirname(fullPath), { recursive: true });
+      await writeFile(fullPath, file.code, "utf8");
+    }
+    return await runMinimalTypedLint({
+      dir,
+      entries: params.targets,
+      compilerOptions: { lib: ["ES2022"] },
+      include: [
+        ...params.supportFiles.map((f) => f.relativePath),
+        ...params.targets.map((t) => t.relativePath),
+      ],
+    });
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

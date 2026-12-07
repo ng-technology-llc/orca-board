@@ -111,6 +111,19 @@ export default defineConfig(
     },
   },
   {
+    files: ["apps/**/*.{ts,tsx}", "packages/**/*.{ts,tsx}"],
+    ignores: [
+      "**/*.test.{ts,tsx}",
+      "**/*.integration-helper.{ts,tsx}",
+      "**/*.e2e-helper.{ts,tsx}",
+      "**/*-test-fixture.{ts,tsx}",
+    ],
+    rules: {
+      "orca/no-non-hub-ai-dispatch": "error",
+      "orca/no-direct-hub-state-mutation": "error",
+    },
+  },
+  {
     files: ["packages/contract/src/parse-json.ts"],
     rules: {
       "orca/no-direct-json-parse": "off",

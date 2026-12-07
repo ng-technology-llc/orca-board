@@ -1,10 +1,12 @@
 import { noChineseInSourceRule } from "./no-chinese-in-source.ts";
 import { noCoverageIgnoreCommentRule } from "./no-coverage-ignore-comment.ts";
+import { noDirectHubStateMutationRule } from "./no-direct-hub-state-mutation.ts";
 import { noDirectJsonParseRule } from "./no-direct-json-parse.ts";
 import { noFixedSleepInTestRule } from "./no-fixed-sleep-in-test.ts";
 import { noHardcodedJsxTextRule } from "./no-hardcoded-jsx-text.ts";
 import { noHeavyOpsInUnitTestRule } from "./no-heavy-ops-in-unit-test.ts";
 import { noMockOwnModulesRule } from "./no-mock-own-modules.ts";
+import { noNonHubAiDispatchRule } from "./no-non-hub-ai-dispatch.ts";
 import { noSwallowedErrorRule } from "./no-swallowed-error.ts";
 import { noTestRetryRule } from "./no-test-retry.ts";
 import { noTestTimeoutOverrideRule } from "./no-test-timeout-override.ts";
@@ -31,11 +33,13 @@ const localPlugin = {
   rules: {
     "no-chinese-in-source": noChineseInSourceRule,
     "no-coverage-ignore-comment": noCoverageIgnoreCommentRule,
+    "no-direct-hub-state-mutation": noDirectHubStateMutationRule,
     "no-direct-json-parse": noDirectJsonParseRule,
     "no-fixed-sleep-in-test": noFixedSleepInTestRule,
     "no-hardcoded-jsx-text": noHardcodedJsxTextRule,
     "no-heavy-ops-in-unit-test": noHeavyOpsInUnitTestRule,
     "no-mock-own-modules": noMockOwnModulesRule,
+    "no-non-hub-ai-dispatch": noNonHubAiDispatchRule,
     "no-swallowed-error": noSwallowedErrorRule,
     "no-test-retry": noTestRetryRule,
     "no-test-timeout-override": noTestTimeoutOverrideRule,
