@@ -1,6 +1,5 @@
 import type { DatabaseSync } from "node:sqlite";
 import { AgentIdSchema, TerminalIdSchema, type AgentId, type HubAlert, type RoleKind, type WorkGroupId } from "@orca-board/contract";
-import type { HubStateWritePort } from "../../adapters/sqlite-hub-state-writer.ts";
 import { createSqliteHubBundle } from "../../adapters/sqlite-hub-store.ts";
 import type { HubStoragePort } from "../../adapters/sqlite-hub-types.ts";
 import type { HubTestSabotage } from "./hub-service-types.ts";
@@ -89,7 +88,7 @@ export class HubSimWorld {
 
   db: DatabaseSync;
   repo: HubStoragePort;
-  stateWriter: HubStateWritePort;
+  stateWriter: ReturnType<typeof createSqliteHubBundle>["stateWriter"];
   hub: HubService;
   herdrSeq = 10;
   factProbeCalls = 0;

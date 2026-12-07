@@ -9,7 +9,7 @@ import {
   SubTaskStateSchema,
   WorkGroupStateSchema,
 } from "@orca-board/contract";
-import type { HubStateWritePort } from "../../adapters/sqlite-hub-state-writer.ts";
+import type { HubStateWritePort } from "../../../adapters/sqlite-hub-state-writer.ts";
 import {
   HUB_LIAISON_STATES,
   type HubLiaisonState,
@@ -17,9 +17,9 @@ import {
   type HubStoragePort,
   type StoredHubRole,
   type StoredKnownFact,
-} from "../../adapters/sqlite-hub-types.ts";
-import type { HubTestSabotage } from "./hub-service-types.ts";
-import type { HubEntityState, HubLimitsConfig, HubTransitionRule } from "./hub-types.ts";
+} from "../../../adapters/sqlite-hub-types.ts";
+import type { HubTestSabotage } from "../hub-service-types.ts";
+import type { HubEntityState, HubLimitsConfig, HubTransitionRule } from "../hub-types.ts";
 
 export interface SyncStepContext {
   readonly hubStore: HubStoragePort;

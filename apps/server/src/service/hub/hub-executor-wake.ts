@@ -1,7 +1,13 @@
 import { randomBytes } from "node:crypto";
-import type { AgentId, HubAlert } from "@orca-board/contract";
+import type {
+  AgentId,
+  CircuitBreakerReason,
+  HubAlert,
+  ProjectId,
+  RoleKind,
+  WorkGroupId,
+} from "@orca-board/contract";
 import type { ServerLogger } from "../../adapters/logger.ts";
-import type { HubStateWritePort } from "../../adapters/sqlite-hub-state-writer.ts";
 import type { HubInboxMessage, HubStoragePort, StoredHubRole } from "../../adapters/sqlite-hub-types.ts";
 import {
   appendActionFailedEvent,
@@ -10,28 +16,36 @@ import {
   recordRoleActionRetry,
   type ActionOutcome,
 } from "./hub-executor-actions.ts";
-import { tripRoleSlotInTx } from "./hub-processor-rules.ts";
 import { confirmWakeDeliveredInTx } from "./hub-role-state.ts";
 import type { HubTestSabotage } from "./hub-service-types.ts";
 import type {
   HubAgentRuntimeSnapshot,
   HubCoalescedWakeBatch,
-  HubLimitsConfig,
   HubRoleRuntimePort,
-  HubTransitionRule,
 } from "./hub-types.ts";
+
+export interface HubTripRoleSlotInTxInput {
+  readonly roleSlotKey: string;
+  readonly projectId: ProjectId;
+  readonly workGroupId: WorkGroupId | null;
+  readonly issueNumber: number | null;
+  readonly role: RoleKind;
+  readonly reason: CircuitBreakerReason;
+  readonly count: number;
+  readonly limit: number;
+  readonly nowIso: string;
+  readonly emittedAlerts: HubAlert[];
+}
 
 export interface WakeExecContext {
   readonly hubStore: HubStoragePort;
-  readonly stateWriter: HubStateWritePort;
   readonly runtime: HubRoleRuntimePort;
   readonly logger: ServerLogger;
-  readonly limits: HubLimitsConfig;
-  readonly rules: readonly HubTransitionRule[];
   readonly maxRetries: number;
   readonly retryBaseMs: number;
   readonly now: () => Date;
   readonly testSabotage?: HubTestSabotage;
+  readonly tripRoleSlotInTx: (params: HubTripRoleSlotInTxInput) => void;
   readonly pushAlerts: (alerts: readonly HubAlert[]) => void;
 }
 
@@ -113,19 +127,19 @@ function checkLimitsAndClaimWake(
     if (pending.length === 0) return null;
 
     if (!skipBreaker && role.wakeCount >= role.maxWakeCount) {
-      tripRoleSlotInTx(
-        { hubStore: ctx.hubStore, stateWriter: ctx.stateWriter, rules: ctx.rules, limits: ctx.limits, nowIso, emittedAlerts },
-        { roleSlotKey, projectId: role.projectId, workGroupId: role.workGroupId, issueNumber: role.issueNumber, role: role.role, reason: "wake_limit", count: role.wakeCount, limit: role.maxWakeCount },
-      );
+      ctx.tripRoleSlotInTx({
+        roleSlotKey, projectId: role.projectId, workGroupId: role.workGroupId, issueNumber: role.issueNumber,
+        role: role.role, reason: "wake_limit", count: role.wakeCount, limit: role.maxWakeCount, nowIso, emittedAlerts,
+      });
       return null;
     }
     if (!skipBreaker && nowDate.getTime() >= Date.parse(role.timeoutAt)) {
       const elapsedMin = Math.max(1, Math.ceil((nowDate.getTime() - Date.parse(role.startedAt)) / 60_000));
       const limitMin = Math.max(1, Math.ceil((Date.parse(role.timeoutAt) - Date.parse(role.startedAt)) / 60_000));
-      tripRoleSlotInTx(
-        { hubStore: ctx.hubStore, stateWriter: ctx.stateWriter, rules: ctx.rules, limits: ctx.limits, nowIso, emittedAlerts },
-        { roleSlotKey, projectId: role.projectId, workGroupId: role.workGroupId, issueNumber: role.issueNumber, role: role.role, reason: "stuck_after_restart", count: elapsedMin, limit: limitMin },
-      );
+      ctx.tripRoleSlotInTx({
+        roleSlotKey, projectId: role.projectId, workGroupId: role.workGroupId, issueNumber: role.issueNumber,
+        role: role.role, reason: "stuck_after_restart", count: elapsedMin, limit: limitMin, nowIso, emittedAlerts,
+      });
       return null;
     }
     const snap = ctx.runtime.getAgentRuntimeSnapshot(role.agentId);

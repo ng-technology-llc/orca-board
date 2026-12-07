@@ -1,6 +1,19 @@
-import type { HubStoragePort, StoredHubRole } from "../../adapters/sqlite-hub-types.ts";
-import type { HubHerdrLiveSignal, HubLimitsConfig, HubRoleRegistrationInput } from "./hub-types.ts";
-import { buildRoleSlotKey } from "./hub-wake-rules.ts";
+import { randomBytes } from "node:crypto";
+import type { WorkGroupId } from "@orca-board/contract";
+import type {
+  HubStoragePort,
+  StoredHubAlarm,
+  StoredHubEvent,
+  StoredHubRole,
+} from "../../adapters/sqlite-hub-types.ts";
+import type {
+  HubArmAlarmInput,
+  HubEventInput,
+  HubHerdrLiveSignal,
+  HubLimitsConfig,
+  HubRoleRegistrationInput,
+} from "./hub-types.ts";
+import { buildRoleSlotKey, isRegisteredHubTriggerEvent } from "./hub-wake-rules.ts";
 
 export function upsertRegisteredRole(params: {
   readonly hubStore: HubStoragePort;
@@ -49,4 +62,84 @@ export function applyHerdrSignalToWatermark(
     agentId: signal.agentId, terminalId: signal.terminalId ?? existing?.terminalId ?? null,
     status, busy, alive, lastSeq: signal.seq, lastTurn, statusChangedAtMs, updatedAt: nowIso,
   });
+}
+
+export function appendResetRoleBreakerEvent(params: {
+  readonly hubStore: HubStoragePort;
+  readonly roleSlotKey: string;
+  readonly extendTimeoutMs?: number;
+  readonly resetRuleScopeKeys?: readonly string[];
+  readonly nowIso: string;
+}): boolean {
+  const role = params.hubStore.getRole(params.roleSlotKey);
+  if (role === null) return false;
+  params.hubStore.appendEvent({
+    eventId: `reset:${params.roleSlotKey}:${randomBytes(6).toString("hex")}`, sourceKey: null,
+    queueKey: role.workGroupId !== null ? `wg:${role.workGroupId}` : `proj:${role.projectId}`,
+    layer: role.workGroupId !== null ? "work_group" : "liaison", triggerEvent: "owner_breaker_reset",
+    projectId: role.projectId, workGroupId: role.workGroupId, issueNumber: role.issueNumber,
+    subjectKey: params.roleSlotKey,
+    payload: {
+      roleSlotKey: params.roleSlotKey,
+      ...(params.extendTimeoutMs !== undefined ? { extendTimeoutMs: params.extendTimeoutMs } : {}),
+      ...(params.resetRuleScopeKeys !== undefined ? { resetRuleScopeKeys: [...params.resetRuleScopeKeys] } : {}),
+    },
+    createdAt: params.nowIso,
+  });
+  return true;
+}
+
+export function upsertArmedTaskAlarm(params: {
+  readonly hubStore: HubStoragePort;
+  readonly limits: HubLimitsConfig;
+  readonly input: HubArmAlarmInput;
+  readonly nowDate: Date;
+}): StoredHubAlarm {
+  const { hubStore, limits, input, nowDate } = params;
+  const nowIso = nowDate.toISOString();
+  const durationMs = input.durationMs ?? limits.stuckAlarmMs;
+  const layer = input.layer ?? (input.workGroupId === null ? "liaison" : "work_group");
+  return hubStore.upsertArmedAlarm({
+    alarmKey: input.alarmKey, layer, projectId: input.projectId, workGroupId: input.workGroupId,
+    issueNumber: input.issueNumber, roleSlotKey: input.roleSlotKey, armedAt: nowIso,
+    dueAt: new Date(nowDate.getTime() + durationMs).toISOString(), durationMs,
+    baselineStatusChangedMs: input.baseline?.statusChangedAtMs ?? nowDate.getTime(),
+    baselineScreenDigest: input.baseline?.screenDigest ?? null,
+    baselineConversationWriteMs: input.baseline?.conversationLastWriteMs ?? null,
+    updatedAt: nowIso,
+  });
+}
+
+export function appendDisbandWorkGroupEvent(
+  hubStore: HubStoragePort,
+  workGroupId: WorkGroupId,
+  nowIso: string,
+): boolean {
+  const wg = hubStore.getWorkGroup(workGroupId);
+  if (wg === null) return false;
+  hubStore.appendEvent({
+    eventId: `disband:${workGroupId}:${randomBytes(6).toString("hex")}`, sourceKey: null,
+    queueKey: `wg:${workGroupId}`, layer: "work_group", triggerEvent: "work_group_disbanded",
+    projectId: wg.projectId, workGroupId, issueNumber: wg.issueNumber,
+    subjectKey: workGroupId, payload: {}, createdAt: nowIso,
+  });
+  return true;
+}
+
+export function appendIncomingHubEvent(
+  hubStore: HubStoragePort,
+  event: HubEventInput,
+  nowIso: string,
+): StoredHubEvent | null {
+  if (!isRegisteredHubTriggerEvent(event.triggerEvent)) {
+    throw new Error(`Unregistered hub trigger event "${String(event.triggerEvent)}"`);
+  }
+  const layer = event.layer ?? (event.workGroupId === null ? "liaison" : "work_group");
+  const queueKey = event.workGroupId !== null ? `wg:${event.workGroupId}` : `proj:${event.projectId}`;
+  return hubStore.appendEvent({
+    eventId: event.eventId, sourceKey: event.sourceKey ?? null, queueKey, layer,
+    triggerEvent: event.triggerEvent, projectId: event.projectId, workGroupId: event.workGroupId,
+    issueNumber: event.issueNumber, subjectKey: event.subjectKey ?? event.eventId,
+    payload: event.payload ?? {}, createdAt: nowIso,
+  }).event;
 }

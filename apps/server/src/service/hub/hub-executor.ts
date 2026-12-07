@@ -1,6 +1,5 @@
 import type { AgentId, HubAlert } from "@orca-board/contract";
 import type { ServerLogger } from "../../adapters/logger.ts";
-import type { HubStateWritePort } from "../../adapters/sqlite-hub-state-writer.ts";
 import type { HubStoragePort, StoredHubAlarm, StoredHubRole } from "../../adapters/sqlite-hub-types.ts";
 import {
   executeAlarmProbeAction,
@@ -12,6 +11,7 @@ import {
 import {
   executeInFlightWakeConfirm,
   executeWakeSlot,
+  type HubTripRoleSlotInTxInput,
   type WakeExecContext,
 } from "./hub-executor-wake.ts";
 import type { HubTestSabotage } from "./hub-service-types.ts";
@@ -22,7 +22,6 @@ import type {
   HubRoleRuntimePort,
   HubTimerHandle,
   HubTimerScheduler,
-  HubTransitionRule,
 } from "./hub-types.ts";
 
 const DEFAULT_MAX_ACTION_RETRIES = 3;
@@ -30,11 +29,9 @@ const DEFAULT_RETRY_BASE_MS = 1_000;
 
 export interface HubExecutorOptions {
   readonly hubStore: HubStoragePort;
-  readonly stateWriter: HubStateWritePort;
   readonly runtime: HubRoleRuntimePort;
   readonly factProbe: HubFactProbePort;
   readonly limits: HubLimitsConfig;
-  readonly rules: readonly HubTransitionRule[];
   readonly logger: ServerLogger;
   readonly now: () => Date;
   readonly scheduler: HubTimerScheduler;
@@ -42,6 +39,7 @@ export interface HubExecutorOptions {
   readonly testSabotage?: HubTestSabotage;
   readonly isGateOpen: () => boolean;
   readonly getDesiredReconcileRound: () => number;
+  readonly tripRoleSlotInTx: (params: HubTripRoleSlotInTxInput) => void;
   readonly onEventsAppended: () => Promise<void>;
 }
 
@@ -83,10 +81,10 @@ export class HubExecutor {
 
   private wakeCtx(): WakeExecContext {
     return {
-      hubStore: this.options.hubStore, stateWriter: this.options.stateWriter, runtime: this.options.runtime, logger: this.options.logger,
-      limits: this.options.limits, rules: this.options.rules, maxRetries: this.maxRetries(),
-      retryBaseMs: this.retryBaseMs(), now: this.options.now,
+      hubStore: this.options.hubStore, runtime: this.options.runtime, logger: this.options.logger,
+      maxRetries: this.maxRetries(), retryBaseMs: this.retryBaseMs(), now: this.options.now,
       ...(this.options.testSabotage !== undefined ? { testSabotage: this.options.testSabotage } : {}),
+      tripRoleSlotInTx: this.options.tripRoleSlotInTx,
       pushAlerts: (alerts) => { this.pushBoardUpdates(alerts); },
     };
   }
