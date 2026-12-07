@@ -21,9 +21,12 @@ import {
   AgentRecordRowSchema,
   MachineRowSchema,
   mapAgentRow,
+  type AuthenticatedCredential,
+  type CredentialOrigin,
   type DurableBoardEvent,
   type DurableBoardEventDraft,
   type EventRetentionBounds,
+  type SaveCredentialInput,
   type StoragePort,
   type StoredAgentRecord,
   type StoredConversationSession,
@@ -33,6 +36,8 @@ import {
 } from "./sqlite-types.ts";
 
 export type {
+  AuthenticatedCredential,
+  CredentialOrigin,
   DurableBoardEvent,
   DurableBoardEventDraft,
   StoragePort,
@@ -255,18 +260,10 @@ class SqliteStorage implements StoragePort {
     this.sessions.deleteForAgent(agentId);
   }
 
-  saveCredential(params: {
-    readonly tokenHash: string;
-    readonly identity: Identity;
-    readonly createdAt: string;
-    readonly expiresAt: string | null;
-  }): void {
-    this.authEvents.saveCredential(params);
-  }
-
-  findValidCredential(tokenHash: string, nowIso: string): Identity | null {
-    return this.authEvents.findValidCredential(tokenHash, nowIso);
-  }
+  saveCredential(params: SaveCredentialInput): void { this.authEvents.saveCredential(params); }
+  findValidCredential(tokenHash: string, nowIso: string): Identity | null { return this.authEvents.findValidCredential(tokenHash, nowIso); }
+  findValidCredentialWithMeta(tokenHash: string, nowIso: string): AuthenticatedCredential | null { return this.authEvents.findValidCredentialWithMeta(tokenHash, nowIso); }
+  revokeCredentialsForAgent(agentId: AgentId, nowIso: string): number { return this.authEvents.revokeCredentialsForAgent(agentId, nowIso); }
 
   saveOneTimeCode(params: {
     readonly codeHash: string;

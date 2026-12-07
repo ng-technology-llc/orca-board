@@ -2,6 +2,7 @@ import type { DatabaseSync } from "node:sqlite";
 import {
   IdentitySchema,
   parseJson,
+  type AgentId,
   type Identity,
 } from "@orca-board/contract";
 import { z } from "zod";
@@ -11,9 +12,12 @@ import {
   DurableBoardEventSchema,
   SeqBoundsRowSchema,
   SqliteSequenceRowSchema,
+  type AuthenticatedCredential,
+  type CredentialOrigin,
   type DurableBoardEvent,
   type DurableBoardEventDraft,
   type EventRetentionBounds,
+  type SaveCredentialInput,
 } from "./sqlite-types.ts";
 
 function stripActivityForPersistence(
@@ -31,6 +35,17 @@ function stripActivityForPersistence(
   return draft;
 }
 
+function inferDefaultCredentialOrigin(identity: Identity): CredentialOrigin {
+  switch (identity.kind) {
+    case "owner":
+      return "owner_cli_file";
+    case "role":
+      return "restricted_role";
+    case "standalone_agent":
+      return "restricted_hook";
+  }
+}
+
 export class SqliteAuthAndEventRepo {
   private readonly db: DatabaseSync;
 
@@ -38,35 +53,60 @@ export class SqliteAuthAndEventRepo {
     this.db = db;
   }
 
-  saveCredential(params: {
-    readonly tokenHash: string;
-    readonly identity: Identity;
-    readonly createdAt: string;
-    readonly expiresAt: string | null;
-  }): void {
+  saveCredential(params: SaveCredentialInput): void {
+    const origin = params.origin ?? inferDefaultCredentialOrigin(params.identity);
+    const boundAgentId =
+      params.boundAgentId !== undefined
+        ? params.boundAgentId
+        : params.identity.kind === "standalone_agent"
+          ? params.identity.agentId
+          : null;
     this.db
       .prepare(
-        "INSERT INTO credentials (token_hash, identity_kind, identity_json, created_at, expires_at, revoked_at) VALUES (?, ?, ?, ?, ?, NULL) ON CONFLICT(token_hash) DO NOTHING",
+        "INSERT INTO credentials (token_hash, identity_kind, identity_json, origin, bound_agent_id, created_at, expires_at, revoked_at) VALUES (?, ?, ?, ?, ?, ?, ?, NULL) ON CONFLICT(token_hash) DO NOTHING",
       )
       .run(
         params.tokenHash,
         params.identity.kind,
         JSON.stringify(params.identity),
+        origin,
+        boundAgentId,
         params.createdAt,
         params.expiresAt,
       );
   }
 
-  findValidCredential(tokenHash: string, nowIso: string): Identity | null {
+  findValidCredentialWithMeta(
+    tokenHash: string,
+    nowIso: string,
+  ): AuthenticatedCredential | null {
     const row = this.db
       .prepare(
-        "SELECT identity_json FROM credentials WHERE token_hash = ? AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > ?)",
+        "SELECT identity_json, origin, bound_agent_id FROM credentials WHERE token_hash = ? AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > ?)",
       )
       .get(tokenHash, nowIso);
     if (row === undefined) {
       return null;
     }
-    return parseJson(CredentialRowSchema.parse(row).identity_json, IdentitySchema);
+    const parsed = CredentialRowSchema.parse(row);
+    return {
+      identity: parseJson(parsed.identity_json, IdentitySchema),
+      origin: parsed.origin,
+      boundAgentId: parsed.bound_agent_id,
+    };
+  }
+
+  findValidCredential(tokenHash: string, nowIso: string): Identity | null {
+    return this.findValidCredentialWithMeta(tokenHash, nowIso)?.identity ?? null;
+  }
+
+  revokeCredentialsForAgent(agentId: AgentId, nowIso: string): number {
+    const res = this.db
+      .prepare(
+        "UPDATE credentials SET revoked_at = ? WHERE bound_agent_id = ? AND revoked_at IS NULL",
+      )
+      .run(nowIso, agentId);
+    return Number(res.changes);
   }
 
   saveOneTimeCode(params: {

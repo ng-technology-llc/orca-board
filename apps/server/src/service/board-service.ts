@@ -1,15 +1,12 @@
 import {
   AgentIdSchema, TerminalIdSchema,
-  type AgentId, type AgentSummary, type Identity, type ListAgentsOutput, type MachineCode,
-  type ProjectGroup, type ProjectSummary, type Segment3BoardEvent, type TerminalId,
+  type AgentId, type AgentSummary, type Identity, type ListAgentsOutput, type MachineCode, type ProjectGroup,
+  type ProjectSummary, type QuestionId, type QuestionsChangedEvent, type Segment5BoardEvent, type TerminalId,
 } from "@orca-board/contract";
 import type { HerdrFactEvent, HerdrSnapshotPayload, HerdrTerminal } from "../adapters/herdr-types.ts";
 import { createActivityThrottler, type ActivityThrottler } from "./activity-throttler.ts";
 import { recognizeAgentProvider } from "./agent-recognition.ts";
-import {
-  applyFactEventToTerminal, buildScopedIds, durableSummaryEquals, filterProjectGroupsForIdentity,
-  isLocalMachineCode, parseHerdrAddress, projectSummaryEquals,
-} from "./board-helpers.ts";
+import { applyFactEventToTerminal, buildScopedIds, durableSummaryEquals, filterProjectGroupsForIdentity, isLocalMachineCode, parseHerdrAddress, projectSummaryEquals } from "./board-helpers.ts";
 import { MachineRegistry, loadActiveCrashEntries, type MachineRuntimeInfo, type PublishedEntry } from "./board-machine-registry.ts";
 import { projectFinishedTerminal, projectLiveTerminal } from "./board-reconciler.ts";
 import {
@@ -153,7 +150,7 @@ class BoardServiceImpl implements BoardService {
     if (durableChanged) {
       this.throttler.cancel(decorated.id);
       this.options.eventBus.publishDurable({ kind: "agent_upserted", serverTime: this.now().toISOString(), project, agent: decorated }, activity);
-      this.emitLifecycle({ kind: "updated", agentId: decorated.id, status: decorated.status, turnSeq: decorated.turnSeq });
+      this.emitLifecycle({ kind: "updated", agentId: decorated.id, status: decorated.status, statusSince: decorated.statusSince, turnSeq: decorated.turnSeq });
       return;
     }
     if (prevActivity !== activity) this.throttler.schedule(decorated.id, activity, decorated.status !== "working");
@@ -291,7 +288,7 @@ class BoardServiceImpl implements BoardService {
     return { ok: true, output: { agentId, readUpToTurn: nextRead, status: nextSummary.status, changed } };
   }
 
-  subscribeEvents(afterSeq: number | undefined, signal?: AbortSignal): AsyncGenerator<Segment3BoardEvent, void, void> {
+  subscribeEvents(afterSeq: number | undefined, signal?: AbortSignal): AsyncGenerator<Segment5BoardEvent, void, void> {
     return this.options.eventBus.subscribe(afterSeq, { getSnapshotProjects: () => this.buildOwnerProjectGroups(), getLiveActivities: () => new Map(this.activitiesByAgentId) }, signal);
   }
   listMachineStates(): readonly MachineRuntimeInfo[] { return this.machines.list(); }
@@ -314,6 +311,7 @@ class BoardServiceImpl implements BoardService {
     this.conversationSeqByAgentId.set(agentId, conversationSeq);
     this.options.eventBus.publishConversationUpdated(agentId, conversationSeq);
   }
+  notifyQuestionsChanged(changeKind: QuestionsChangedEvent["changeKind"], questionId: QuestionId | null, pendingCount: number): void { this.options.eventBus.publishQuestionsChanged(changeKind, questionId, pendingCount); }
   onAgentLifecycleChange(listener: AgentLifecycleListener): () => void { this.lifecycleListeners.add(listener); return () => { this.lifecycleListeners.delete(listener); }; }
   readTerminalScreen(terminalId: TerminalId, lines?: number): Promise<ReadTerminalScreenResult> { return executeReadTerminalScreen({ target: this.getTerminalRuntime(terminalId), terminalId, lines, herdrClient: this.options.herdrClient, now: this.now }); }
 }

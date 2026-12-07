@@ -59,7 +59,7 @@ it("enables WAL + INCREMENTAL auto_vacuum and backs up via VACUUM INTO before mi
   });
   const res = v2Store.getMigrationResult();
   expect(res.fromVersion).toBe(1);
-  expect(res.toVersion).toBe(2);
+  expect(res.toVersion).toBe(SQLITE_MIGRATIONS.length);
   expect(res.backupPath).not.toBeNull();
   expect(existsSync(res.backupPath ?? "")).toBe(true);
   v2Store.close();

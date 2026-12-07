@@ -7,7 +7,7 @@ import type { AgentActionError } from "../service/agent-action-service.ts";
 import type { ReadTerminalScreenResult } from "../service/board-service.ts";
 import type { ConversationErrorResult } from "../service/conversation-service.ts";
 
-function buildOrpcError(
+export function buildOrpcError(
   code: string,
   status: number,
   params: Readonly<Record<string, unknown>>,
