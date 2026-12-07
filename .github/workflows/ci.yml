@@ -1,14 +1,17 @@
 # 每次推送和 PR 在 GitHub 自带测试机上跑类型检查、代码检查、测试、目录骨架与边界检查、过渡做法记号检查、ADR 格式检查与词汇表禁用词检查，并核对装依赖后钩子已自动启用。
+# PR 额外按 ADR 0012 执行：防改松守卫（普通 PR 禁碰受保护文件与 package.json scripts，并用主干检查配置和 tools/ 审；check-adjustment 单用 PR 新配置审全仓）及 bug 单旧代码失败回归测试验证。
 # 本地 pnpm run check 与本工作流调用同一批经 tools/run-with-ci-env.ts 注入 CI=true GITHUB_ACTIONS=true 的脚本，请勿为了本地方便去掉环境变量包装（见 Issue #60）。
 name: ci
 
 on:
   push:
   pull_request:
+    types: [opened, synchronize, reopened, edited]
 
 permissions:
   contents: read
   issues: read
+  pull-requests: read
 
 jobs:
   check:
@@ -16,12 +19,37 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: .node-version
           cache: pnpm
+      - name: Install dependencies without lifecycle scripts for PR guard
+        if: github.event_name == 'pull_request'
+        run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Evaluate PR linked issues and protected files
+        id: pr_guard
+        if: github.event_name == 'pull_request'
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          node tools/run-with-ci-env.ts node tools/check-pr-guard.ts evaluate-local \
+            --pr-number "$PR_NUMBER"
+      - name: Apply base branch check configs and tools for normal PR
+        if: github.event_name == 'pull_request' && steps.pr_guard.outputs.mode == 'normal'
+        env:
+          PR_BASE_SHA: ${{ steps.pr_guard.outputs.base_sha }}
+        run: |
+          node tools/run-with-ci-env.ts node tools/check-pr-guard.ts sync-base-config \
+            --base "$PR_BASE_SHA"
+      - name: Install dependencies (PR reinstall with lifecycle scripts)
+        if: github.event_name == 'pull_request'
+        run: pnpm install --frozen-lockfile --force
       - name: Install dependencies
+        if: github.event_name != 'pull_request'
         run: pnpm install --frozen-lockfile
       - name: Verify git hooks path enabled by install
         run: test "$(git config --get core.hooksPath)" = ".githooks"
@@ -57,3 +85,12 @@ jobs:
         run: pnpm run check:i18n
       - name: Check bilingual docs and instruction length
         run: pnpm run check:docs
+      - name: Verify bug regression tests fail on merge-base old code
+        if: github.event_name == 'pull_request' && steps.pr_guard.outputs.is_bug == 'true'
+        env:
+          PR_MERGE_BASE_SHA: ${{ steps.pr_guard.outputs.merge_base_sha }}
+          PR_HEAD_SHA: ${{ steps.pr_guard.outputs.head_sha }}
+        run: |
+          node tools/run-with-ci-env.ts node tools/check-bug-regression.ts \
+            --merge-base "$PR_MERGE_BASE_SHA" \
+            --head "$PR_HEAD_SHA"

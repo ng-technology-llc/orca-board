@@ -2,7 +2,7 @@
   "threshold": 0,
   "minLines": 10,
   "minTokens": 50,
-  "gitignore": true,
+  "gitignore": false,
   "reporters": ["console"],
   "ignore": [
     "**/node_modules/**",

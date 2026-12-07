@@ -204,3 +204,15 @@ it("反例：看板代码引用 Node 内置模块或 Node 全局类型会被 dep
   expect((boardDiags.get(badBoardFile) ?? []).length).toBeGreaterThanOrEqual(3);
   expect(boardDiags.get(goodBoardFile) ?? []).toEqual([]);
 });
+
+it("反例：生产代码引用受控测试辅助文件（*.integration-helper.ts / *-test-fixture.ts）会被 no-prod-import-test 拦下", async () => {
+  const outcome = await cruiseTempWorkspace({
+    "apps/server/src/db.integration-helper.ts": "export const fakeDb = 1;\n",
+    "apps/server/src/sample-test-fixture.ts": "export const fixture = 2;\n",
+    "apps/server/src/index.ts":
+      'import { fakeDb } from "./db.integration-helper.ts";\nimport { fixture } from "./sample-test-fixture.ts";\nexport const leak = fakeDb + fixture;\n',
+  });
+  expect(outcome.exitCode).not.toBe(0);
+  const rules = outcome.result.summary.violations.map((v) => v.rule.name);
+  expect(rules).toContain("no-prod-import-test");
+});
