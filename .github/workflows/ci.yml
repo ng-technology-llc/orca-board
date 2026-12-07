@@ -57,6 +57,10 @@ jobs:
         run: |
           tools/install-gitleaks.sh "$RUNNER_TEMP/bin"
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - name: Install the pinned actionlint
+        run: |
+          tools/install-actionlint.sh "$RUNNER_TEMP/bin"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
       - name: Typecheck
         run: pnpm run typecheck
       - name: Lint
@@ -85,6 +89,8 @@ jobs:
         run: pnpm run check:i18n
       - name: Check bilingual docs and instruction length
         run: pnpm run check:docs
+      - name: Check GitHub workflows
+        run: pnpm run check:workflows
       - name: Verify bug regression tests fail on merge-base old code
         if: github.event_name == 'pull_request' && steps.pr_guard.outputs.is_bug == 'true'
         env:
