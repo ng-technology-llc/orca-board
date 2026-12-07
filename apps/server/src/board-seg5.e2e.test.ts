@@ -8,6 +8,7 @@ import { build as viteBuild } from "vite";
 import { afterEach, expect, it } from "vitest";
 import { z } from "zod";
 import { CHROMIUM_LAUNCH_ARGS, resolveBoardBrowserExecutable } from "./board-browser-test-fixture.ts";
+import { startSseDropProxy, type SseDropProxy } from "./board-seg5-sse-proxy.ts";
 import {
   SEG5_XSS_COMMAND,
   cancelSeg5Question,
@@ -169,6 +170,7 @@ async function verifyMobileAskUserAndReadOnlyAndComposerJump(
 
 async function verifyReconnectSyncAndPrivacy(
   page: Page,
+  proxy: SseDropProxy,
   server: RunningServer,
   hookToken: string,
 ): Promise<void> {
@@ -179,33 +181,29 @@ async function verifyReconnectSyncAndPrivacy(
   });
   await page.getByTestId(`question-card-${beforeId}`).waitFor({ state: "visible" });
 
-  let sseAttempts = 0;
-  let afterId = "";
-  const matchEvents = (url: URL): boolean => url.pathname === "/api/events";
-  await page.route(matchEvents, async (route) => {
-    sseAttempts += 1;
-    if (sseAttempts === 1) {
-      await route.fulfill({ status: 200, contentType: "text/event-stream", body: "" });
-      return;
-    }
-    if (sseAttempts === 2) {
-      await cancelSeg5Question(server, hookToken, beforeId);
-      afterId = await registerSeg5Question(server, hookToken, {
-        source: "hook",
-        kind: "approval",
-        approval: { toolName: "Bash", summary: "After reconnect", command: "echo AFTER_RECONNECT", inputPreview: null, suggestions: [] },
-      });
-    }
-    await route.continue();
-  });
+  const dropGate = proxy.dropActiveSseAndGateNextReconnect();
+  await page.getByTestId("connection-status").filter({ hasText: "正在重连" }).waitFor({ state: "visible" });
+  const reconnectInfo = await dropGate.nextRequestReady;
+  expect(reconnectInfo.afterSeq).not.toBeNull();
+  expect(Number.parseInt(reconnectInfo.afterSeq ?? "0", 10)).toBeGreaterThanOrEqual(1);
+  expect(reconnectInfo.lastEventId).toBe(reconnectInfo.afterSeq);
 
-  await page.reload();
-  await page.getByTestId("nav-questions-button").click();
-  await page.getByText("echo AFTER_RECONNECT").waitFor({ state: "visible" });
-  expect(sseAttempts).toBeGreaterThanOrEqual(2);
+  await cancelSeg5Question(server, hookToken, beforeId);
+  const afterId = await registerSeg5Question(server, hookToken, {
+    source: "hook",
+    kind: "approval",
+    approval: { toolName: "Bash", summary: "After reconnect", command: "echo AFTER_RECONNECT", inputPreview: null, suggestions: [] },
+  });
   expect(afterId.length).toBeGreaterThan(0);
+
+  dropGate.release();
+  await page.getByTestId("connection-status").filter({ hasText: "已实时连接" }).waitFor({ state: "visible" });
+  await page.getByText("echo AFTER_RECONNECT").waitFor({ state: "visible" });
   await page.getByTestId(`question-card-${beforeId}`).waitFor({ state: "detached" });
-  await page.unroute(matchEvents);
+
+  const reconnectStreamText = proxy.getReconnectStreamText();
+  expect(reconnectStreamText).not.toContain('"kind":"snapshot"');
+  expect(reconnectStreamText).not.toContain('"kind":"questions_changed"');
 
   const storageState = await page.context().storageState();
   const storageDump = `${page.url()}\n${JSON.stringify(storageState.origins)}`;
@@ -284,6 +282,7 @@ it("verifies Segment 5 board desktop/mobile queue, XSS safety, double-click guar
     },
   });
 
+  const proxy = await startSseDropProxy(server.baseUrl);
   let browser: Browser | null = null;
   try {
     const hookToken = issueSeg5HookToken(server);
@@ -295,9 +294,9 @@ it("verifies Segment 5 board desktop/mobile queue, XSS safety, double-click guar
     const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, locale: "zh-CN" });
     const page = await context.newPage();
 
-    await page.goto(`${server.baseUrl}/#code=${encodeURIComponent(code)}`);
+    await page.goto(`${proxy.baseUrl}/#code=${encodeURIComponent(code)}`);
     await page.getByTestId("project-list").waitFor({ state: "visible" });
-    expect(page.url()).toBe(`${server.baseUrl}/`);
+    expect(page.url()).toBe(`${proxy.baseUrl}/`);
 
     await page.getByTestId("nav-questions-button").click();
     await page.getByTestId("question-inbox-view").waitFor({ state: "visible" });
@@ -305,9 +304,10 @@ it("verifies Segment 5 board desktop/mobile queue, XSS safety, double-click guar
     await verifyDoubleClickAndXssAndDeviceAuth(page, server, hookToken, approvalId);
     await verifyWithdrawnQuestionOnSubmit(page, server, hookToken, withdrawnId);
     await verifyMobileAskUserAndReadOnlyAndComposerJump(page, server, hookToken, askId);
-    await verifyReconnectSyncAndPrivacy(page, server, hookToken);
+    await verifyReconnectSyncAndPrivacy(page, proxy, server, hookToken);
   } finally {
     if (browser !== null) await browser.close();
+    await proxy.close();
     await server.stop();
   }
 });
