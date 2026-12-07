@@ -6,6 +6,7 @@ import {
   type LaunchAgentInput,
   type LaunchAgentOutput,
   type MachineCode,
+  type RoleIsolationMode,
 } from "@orca-board/contract";
 import type { HerdrDispatchPort } from "../adapters/herdr-dispatch.ts";
 import type { HerdrClientPort } from "../adapters/herdr-types.ts";
@@ -21,6 +22,7 @@ import type { StoragePort } from "../adapters/sqlite-store.ts";
 import type { AuthService } from "./auth-service.ts";
 import { buildScopedIds, parseHerdrAddress } from "./board-helpers.ts";
 import type { AgentLifecycleEvent, BoardService } from "./board-service.ts";
+import type { IsolationService, ResolveLaunchTargetError } from "./isolation/isolation-types.ts";
 
 export interface AgentLaunchServiceOptions {
   readonly authService: AuthService;
@@ -31,6 +33,8 @@ export interface AgentLaunchServiceOptions {
   readonly logger: ServerLogger;
   readonly getLocalApiBaseUrl: () => string;
   readonly remoteExecTimeoutSeconds: number;
+  readonly isolationService?: IsolationService;
+  readonly hookBaseDir?: string;
   readonly hookCredentialTtlSeconds?: number;
   readonly claudeBin?: string;
   readonly agyBin?: string;
@@ -38,9 +42,8 @@ export interface AgentLaunchServiceOptions {
 }
 
 export type AgentLaunchError =
+  | ResolveLaunchTargetError
   | { readonly ok: false; readonly code: "LAUNCH_PROVIDER_UNSUPPORTED"; readonly provider: string }
-  | { readonly ok: false; readonly code: "MACHINE_NOT_FOUND"; readonly machine: string }
-  | { readonly ok: false; readonly code: "MACHINE_UNREACHABLE"; readonly machineCode: MachineCode }
   | { readonly ok: false; readonly code: "AGENT_LAUNCH_FAILED"; readonly reason: string };
 
 type LaunchAgentResult =
@@ -57,6 +60,8 @@ const DEFAULT_HOOK_CREDENTIAL_TTL_SECONDS = 7 * 24 * 3600;
 interface ResolvedTargetMachine {
   readonly machineCode: MachineCode;
   readonly hcMachineName: string | null;
+  readonly isolationMode: RoleIsolationMode;
+  readonly canReachLocalBackend: boolean;
 }
 
 function buildProviderArgv(params: {
@@ -86,11 +91,7 @@ class AgentLaunchServiceImpl implements AgentLaunchService {
   }
 
   private handleLifecycleEvent(ev: AgentLifecycleEvent): void {
-    if (
-      ev.kind === "removed" ||
-      ev.kind === "terminal_finished" ||
-      (ev.kind === "updated" && ev.status === "error")
-    ) {
+    if (ev.kind === "removed" || ev.kind === "terminal_finished" || (ev.kind === "updated" && ev.status === "error")) {
       this.handleAgentExited(ev.agentId);
       return;
     }
@@ -126,43 +127,40 @@ class AgentLaunchServiceImpl implements AgentLaunchService {
     if (stored === null) return;
     this.options.store.deleteStagedHookAssets(agentId);
     const assets: StagedHookAssets = {
-      location: stored.location,
-      machineName: stored.machineName,
-      dirPath: stored.dirPath,
-      hookScriptPath: "",
-      settingsFilePath: "",
-      credentialFilePath: "",
+      location: stored.location, machineName: stored.machineName, dirPath: stored.dirPath,
+      hookScriptPath: "", settingsFilePath: "", credentialFilePath: "",
     };
-    void cleanupHookAssets(
-      assets,
-      this.options.herdrClient,
-      this.options.remoteExecTimeoutSeconds,
-    ).catch((err: unknown) => {
+    void cleanupHookAssets(assets, this.options.herdrClient, this.options.remoteExecTimeoutSeconds).catch((err: unknown) => {
       this.options.logger.debug("hook_assets_cleanup_failed", { agentId, error: err });
     });
   }
 
-  private resolveTargetMachine(
-    machine: string | undefined,
-  ):
-    | { readonly ok: true; readonly target: ResolvedTargetMachine }
-    | AgentLaunchError {
-    if (machine === undefined || machine === LOCAL_MACHINE_CODE) {
-      return { ok: true, target: { machineCode: LOCAL_MACHINE_CODE, hcMachineName: null } };
+  private async resolveTargetMachine(
+    input: LaunchAgentInput,
+  ): Promise<{ readonly ok: true; readonly target: ResolvedTargetMachine } | AgentLaunchError> {
+    if (this.options.isolationService !== undefined) {
+      const r = await this.options.isolationService.resolveLaunchTarget({
+        ...(input.machine !== undefined ? { requestedMachine: input.machine } : {}),
+        allowUnisolatedFallback: input.allowUnisolatedFallback === true,
+      });
+      if (!r.ok) return r;
+      return {
+        ok: true,
+        target: {
+          machineCode: r.machineCode, hcMachineName: r.hcMachineName, isolationMode: r.isolationMode,
+          canReachLocalBackend: r.machineCode === LOCAL_MACHINE_CODE || r.isLocalAiAccount,
+        },
+      };
+    }
+    if (input.machine === undefined || input.machine === LOCAL_MACHINE_CODE) {
+      return { ok: true, target: { machineCode: LOCAL_MACHINE_CODE, hcMachineName: null, isolationMode: "owner_account_degraded", canReachLocalBackend: true } };
     }
     const found = this.options.boardService
       .listMachineStates()
-      .find((m) => m.machineCode === machine || m.hcMachineName === machine);
-    if (found === undefined) {
-      return { ok: false, code: "MACHINE_NOT_FOUND", machine };
-    }
-    if (found.state !== "connected") {
-      return { ok: false, code: "MACHINE_UNREACHABLE", machineCode: found.machineCode };
-    }
-    return {
-      ok: true,
-      target: { machineCode: found.machineCode, hcMachineName: found.hcMachineName },
-    };
+      .find((m) => m.machineCode === input.machine || m.hcMachineName === input.machine);
+    if (found === undefined) return { ok: false, code: "MACHINE_NOT_FOUND", machine: input.machine };
+    if (found.state !== "connected") return { ok: false, code: "MACHINE_UNREACHABLE", machineCode: found.machineCode };
+    return { ok: true, target: { machineCode: found.machineCode, hcMachineName: found.hcMachineName, isolationMode: "owner_account_degraded", canReachLocalBackend: false } };
   }
 
   private async stageClaudeAssets(params: {
@@ -171,24 +169,12 @@ class AgentLaunchServiceImpl implements AgentLaunchService {
     readonly backendUrl: string;
     readonly isWorkerRole: boolean;
   }): Promise<StagedHookAssets> {
-    const stageParams = {
-      token: params.token,
-      backendUrl: params.backendUrl,
-      contractVersion: CONTRACT_VERSION,
-      isWorkerRole: params.isWorkerRole,
-    };
-    if (params.target.machineCode === LOCAL_MACHINE_CODE) {
-      return stageHookAssetsLocal(stageParams);
-    }
-    if (params.target.hcMachineName === null) {
-      throw new Error("remote_machine_name_missing");
-    }
+    const stageParams = { token: params.token, backendUrl: params.backendUrl, contractVersion: CONTRACT_VERSION, isWorkerRole: params.isWorkerRole };
+    if (params.target.machineCode === LOCAL_MACHINE_CODE) return stageHookAssetsLocal(stageParams, this.options.hookBaseDir);
+    if (params.target.hcMachineName === null) throw new Error("remote_machine_name_missing");
     return stageHookAssetsRemote({
-      herdrClient: this.options.herdrClient,
-      machineName: params.target.hcMachineName,
-      machineCode: params.target.machineCode,
-      timeoutSeconds: this.options.remoteExecTimeoutSeconds,
-      params: stageParams,
+      herdrClient: this.options.herdrClient, machineName: params.target.hcMachineName,
+      machineCode: params.target.machineCode, timeoutSeconds: this.options.remoteExecTimeoutSeconds, params: stageParams,
     });
   }
 
@@ -197,7 +183,7 @@ class AgentLaunchServiceImpl implements AgentLaunchService {
     input: LaunchAgentInput,
   ): { readonly ok: true; readonly url: string | null } | AgentLaunchError {
     if (input.provider !== "claude_code") return { ok: true, url: null };
-    if (target.machineCode !== LOCAL_MACHINE_CODE && input.hookBackendUrl === undefined) {
+    if (!target.canReachLocalBackend && input.hookBackendUrl === undefined) {
       return {
         ok: false,
         code: "AGENT_LAUNCH_FAILED",
@@ -248,7 +234,7 @@ class AgentLaunchServiceImpl implements AgentLaunchService {
   }
 
   async launchAgent(input: LaunchAgentInput): Promise<LaunchAgentResult> {
-    const resolvedTarget = this.resolveTargetMachine(input.machine);
+    const resolvedTarget = await this.resolveTargetMachine(input);
     if (!resolvedTarget.ok) return resolvedTarget;
     const urlRes = this.resolveHookBackendUrl(resolvedTarget.target, input);
     if (!urlRes.ok) return urlRes;
@@ -269,8 +255,13 @@ class AgentLaunchServiceImpl implements AgentLaunchService {
         ...(input.cwd !== undefined ? { cwd: input.cwd } : {}),
         ...(target.hcMachineName !== null ? { on: target.hcMachineName } : {}),
         ...(input.name !== undefined ? { name: input.name } : {}),
-        labels: { "orca.managed": "1", "orca.provider": input.provider, ...(input.isWorkerRole ? { "orca.role": "worker" } : {}) },
-        env: buildLaunchTerminalEnv(staged),
+        labels: {
+          "orca.managed": "1",
+          "orca.provider": input.provider,
+          "orca.isolation": target.isolationMode,
+          ...(input.isWorkerRole ? { "orca.role": "worker" } : {}),
+        },
+        env: buildLaunchTerminalEnv(staged, input.provider),
         noParent: true, outliveParent: true,
       });
       const { agentId, terminalId } = buildScopedIds(target.machineCode, parseHerdrAddress(terminal.address).rawLocalId);
@@ -280,11 +271,18 @@ class AgentLaunchServiceImpl implements AgentLaunchService {
       const alreadyFinished =
         terminal.state === "finished" ||
         (this.finishedAtByAgentId.get(agentId) ?? 0) >= launchStartedMs;
-      if (alreadyFinished) {
-        this.handleAgentExited(agentId);
-      }
-      this.options.logger.operation("agent_launched", { agentId, provider: input.provider, machineCode: target.machineCode, hookInstalled: staged !== null });
-      return { ok: true, output: { agentId, terminalId, machineCode: target.machineCode, hcAddress: terminal.address, provider: input.provider, hookInstalled: staged !== null, credentialExpiresAt } };
+      if (alreadyFinished) this.handleAgentExited(agentId);
+      this.options.logger.operation("agent_launched", {
+        agentId, provider: input.provider, machineCode: target.machineCode,
+        isolationMode: target.isolationMode, hookInstalled: staged !== null,
+      });
+      return {
+        ok: true,
+        output: {
+          agentId, terminalId, machineCode: target.machineCode, hcAddress: terminal.address,
+          provider: input.provider, hookInstalled: staged !== null, credentialExpiresAt, isolationMode: target.isolationMode,
+        },
+      };
     } catch (err: unknown) {
       await this.rollbackStagedAssets(staged);
       return { ok: false, code: "AGENT_LAUNCH_FAILED", reason: err instanceof Error ? err.message.slice(0, 180) : "launch_failed" };

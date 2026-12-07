@@ -1,0 +1,50 @@
+import { hostname } from "node:os";
+import type { ServerConfig } from "./adapters/config.ts";
+import type { HerdrClientPort } from "./adapters/herdr-types.ts";
+import type { ServerLogger } from "./adapters/logger.ts";
+import {
+  openEphemeralLoopbackProbeServer,
+  type EphemeralLoopbackProbeServer,
+} from "./server-lifecycle.ts";
+import type { BoardService } from "./service/board-service.ts";
+import {
+  createIsolationService,
+  type IsolationService,
+} from "./service/isolation/isolation-service.ts";
+import type { OwnerHostInspectorDeps } from "./service/isolation/owner-host-inspector.ts";
+
+export type { IsolationService };
+
+export function assembleIsolationService(params: {
+  readonly config: ServerConfig;
+  readonly boardService: BoardService;
+  readonly herdrClient: HerdrClientPort;
+  readonly logger: ServerLogger;
+  readonly homeDir: string;
+  readonly getBackendPort: () => number;
+  readonly env?: Readonly<Record<string, string | undefined>>;
+  readonly openLoopbackProbeServer?: () => Promise<EphemeralLoopbackProbeServer>;
+  readonly hostInspectorDeps?: OwnerHostInspectorDeps;
+  readonly now?: () => Date;
+}): IsolationService {
+  return createIsolationService({
+    boardService: params.boardService,
+    herdrClient: params.herdrClient,
+    logger: params.logger,
+    homeDir: params.homeDir,
+    privateGitleaksConfigPath: params.config.frontGate.privateGitleaksConfigPath,
+    getBackendPort: params.getBackendPort,
+    ...(params.config.isolation.ai_account_machine !== undefined
+      ? { configuredAiMachine: params.config.isolation.ai_account_machine }
+      : {}),
+    ...(params.env !== undefined ? { env: params.env } : {}),
+    localHostname: hostname(),
+    remoteExecTimeoutSeconds: params.config.herdr.remote_exec_timeout_seconds,
+    openLoopbackProbeServer:
+      params.openLoopbackProbeServer ?? openEphemeralLoopbackProbeServer,
+    ...(params.hostInspectorDeps !== undefined
+      ? { hostInspectorDeps: params.hostInspectorDeps }
+      : {}),
+    ...(params.now !== undefined ? { now: params.now } : {}),
+  });
+}

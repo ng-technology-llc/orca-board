@@ -1,4 +1,5 @@
 import { Server as HttpServer } from "node:http";
+import { createServer as createTcpServer } from "node:net";
 import { serve, type ServerType } from "@hono/node-server";
 import {
   createDefaultSanitizerContext,
@@ -10,6 +11,48 @@ import { resolveServerPaths } from "./adapters/paths.ts";
 
 export interface CloseHttpOutcome {
   readonly forced: boolean;
+}
+
+export interface EphemeralLoopbackProbeServer {
+  readonly host: "127.0.0.1";
+  readonly port: number;
+  close(): Promise<void>;
+}
+
+/**
+ * Opens an ephemeral owner-owned TCP listener on 127.0.0.1:0 strictly for the
+ * ADR 0018 isolation self-check. Any incoming socket is destroyed immediately.
+ */
+export function openEphemeralLoopbackProbeServer(): Promise<EphemeralLoopbackProbeServer> {
+  return new Promise((resolveProbe, rejectProbe) => {
+    const server = createTcpServer((socket) => {
+      socket.destroy();
+    });
+    const onError = (err: Error): void => {
+      rejectProbe(err);
+    };
+    server.once("error", onError);
+    server.listen(0, "127.0.0.1", () => {
+      server.removeListener("error", onError);
+      const addr = server.address();
+      if (typeof addr !== "object" || addr === null) {
+        server.close(() => {
+          rejectProbe(new Error("ephemeral_probe_address_unavailable"));
+        });
+        return;
+      }
+      resolveProbe({
+        host: "127.0.0.1",
+        port: addr.port,
+        close: () =>
+          new Promise<void>((resolveClose) => {
+            server.close(() => {
+              resolveClose();
+            });
+          }),
+      });
+    });
+  });
 }
 
 export interface ManagedServerProcess {

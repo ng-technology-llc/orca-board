@@ -1,6 +1,7 @@
-import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import type { AgentProvider } from "@orca-board/contract";
 import type { HerdrClientPort } from "./herdr-types.ts";
 
 /**
@@ -87,6 +88,7 @@ export function stageHookAssetsLocal(
   params: StageHookAssetsParams,
   baseTmpDir = tmpdir(),
 ): StagedHookAssets {
+  mkdirSync(baseTmpDir, { recursive: true, mode: 0o700 });
   const dirPath = mkdtempSync(join(baseTmpDir, "orca-hook-"));
   chmodSync(dirPath, 0o700);
   const hookScriptPath = join(dirPath, "permission-hook.mts");
@@ -213,15 +215,54 @@ const SANITIZED_LAUNCH_ENV_OVERRIDES: Readonly<Record<string, string>> = {
   GH_TOKEN: "",
 };
 
-export function buildLaunchTerminalEnv(
-  staged: StagedHookAssets | null,
+/**
+ * Provider telemetry and error-reporting opt-out environment variables (ADR 0018).
+ * Applied whenever `orca run` or hub role runtime starts an AI process.
+ */
+function buildProviderTelemetryDisableEnv(
+  provider?: AgentProvider,
 ): Record<string, string> {
-  if (staged === null) {
-    return { ...SANITIZED_LAUNCH_ENV_OVERRIDES };
+  const common: Record<string, string> = {
+    DO_NOT_TRACK: "1",
+    OTEL_SDK_DISABLED: "true",
+  };
+  if (provider === "claude_code") {
+    return {
+      ...common,
+      DISABLE_TELEMETRY: "1",
+      DISABLE_ERROR_REPORTING: "1",
+      CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
+      DISABLE_FEEDBACK_COMMAND: "1",
+    };
+  }
+  if (provider === "agy") {
+    return {
+      ...common,
+      AGY_DISABLE_TELEMETRY: "1",
+      GEMINI_TELEMETRY_ENABLED: "false",
+    };
   }
   return {
+    ...common,
+    DISABLE_TELEMETRY: "1",
+    DISABLE_ERROR_REPORTING: "1",
+    CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
+    DISABLE_FEEDBACK_COMMAND: "1",
+    AGY_DISABLE_TELEMETRY: "1",
+    GEMINI_TELEMETRY_ENABLED: "false",
+  };
+}
+
+export function buildLaunchTerminalEnv(
+  staged: StagedHookAssets | null,
+  provider?: AgentProvider,
+  extraEnv?: Readonly<Record<string, string>>,
+): Record<string, string> {
+  return {
     ...SANITIZED_LAUNCH_ENV_OVERRIDES,
-    ORCA_HOOK_CREDENTIAL_FILE: staged.credentialFilePath,
+    ...buildProviderTelemetryDisableEnv(provider),
+    ...(extraEnv ?? {}),
+    ...(staged !== null ? { ORCA_HOOK_CREDENTIAL_FILE: staged.credentialFilePath } : {}),
   };
 }
 

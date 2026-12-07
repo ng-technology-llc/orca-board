@@ -1,3 +1,4 @@
+import { join } from "node:path";
 import {
   LOCAL_MACHINE_CODE,
   type AgentId,
@@ -25,6 +26,7 @@ import {
   type IsolationCheckerPort,
   type RoleTranscriptSourcePort,
 } from "./service/hub/runtime/index.ts";
+import type { IsolationService } from "./service/isolation/isolation-types.ts";
 import { createOwnerRoleSpawnService, type OwnerRoleSpawnService } from "./service/owner-role-spawn-service.ts";
 
 const MAX_TAIL_WINDOW_BYTES = 2 * 1024 * 1024;
@@ -214,6 +216,7 @@ export interface AssembleRoleRuntimeOptions {
   readonly remoteQueue: PerMachineSerialQueue;
   readonly localFileReader?: FileSliceReaderPort;
   readonly quotaAdapter?: AccountPoolQuotaPort;
+  readonly isolationService?: IsolationService;
   readonly isolationChecker?: IsolationCheckerPort;
   readonly transcriptSource?: RoleTranscriptSourcePort;
   readonly resolveProjectCwd?: (projectId: ProjectId, machineCode: MachineCode) => string | null;
@@ -236,6 +239,8 @@ export function assembleRoleRuntime(options: AssembleRoleRuntimeOptions): Assemb
   const agentLaunchService = createAgentLaunchService({
     authService: options.authService, boardService: options.boardService, herdrClient: options.herdrClient,
     herdrDispatch: options.herdrDispatch, store: options.store, logger: options.logger,
+    ...(options.isolationService !== undefined ? { isolationService: options.isolationService } : {}),
+    hookBaseDir: join(options.staticConfig.paths.stateDir, "hooks"),
     getLocalApiBaseUrl: options.getLocalApiBaseUrl,
     remoteExecTimeoutSeconds: options.staticConfig.herdr.remote_exec_timeout_seconds,
     ...(options.claudeBin !== undefined ? { claudeBin: options.claudeBin } : {}),

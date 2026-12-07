@@ -40,6 +40,10 @@ import {
   WaitQuestionInputSchema,
   WaitQuestionOutputSchema,
 } from "./segment5-questions.ts";
+import {
+  ISOLATION_CHECK_FAILED_ERROR,
+  OWNER_ACCOUNT_DEGRADED_REQUIRED_ERROR,
+} from "./segment7-errors.ts";
 import { computeContractVersion } from "./version.ts";
 
 const HOOK_OR_ROLE_ACCESS = {
@@ -148,6 +152,8 @@ export const launchAgentProcedure = defineProcedure({
     ...MACHINE_NOT_FOUND_ERROR,
     ...MACHINE_UNREACHABLE_ERROR,
     ...AGENT_LAUNCH_FAILED_ERROR,
+    ...ISOLATION_CHECK_FAILED_ERROR,
+    ...OWNER_ACCOUNT_DEGRADED_REQUIRED_ERROR,
   })
   .input(LaunchAgentInputSchema)
   .output(LaunchAgentOutputSchema);

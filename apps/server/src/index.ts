@@ -25,8 +25,9 @@ import { createFrontGateRouteHandler } from "./api/front-gate-route.ts";
 import { createOwnerLaunchRouteHandler } from "./api/owner-launch-route.ts";
 import { createOwnerSendRouteHandler } from "./api/owner-send-route.ts";
 import { assembleFrontGateService, reloadFrontGateOwnerQuotes, type FrontGateOutboundPorts, type FrontGateService, type FrontGateStoragePort } from "./front-gate-assembly.ts";
+import { assembleIsolationService, type IsolationService } from "./isolation-assembly.ts";
 import { assembleRoleRuntime, type AssembledRoleRuntime } from "./role-runtime-assembly.ts";
-import { attachPreStartupErrorHandlers, attachProcessLifecycleHandlers, buildServerSanitizerContext, closeHttpServerGracefully, isServiceModeEnv, listenHttpServer, recordStartupFailure } from "./server-lifecycle.ts";
+import { attachPreStartupErrorHandlers, attachProcessLifecycleHandlers, buildServerSanitizerContext, closeHttpServerGracefully, isServiceModeEnv, listenHttpServer, recordStartupFailure, type EphemeralLoopbackProbeServer } from "./server-lifecycle.ts";
 import { createAgentActionService, type AgentActionService } from "./service/agent-action-service.ts";
 import type { AgentLaunchService } from "./service/agent-launch-service.ts";
 import { createAuthService, type AuthService } from "./service/auth-service.ts";
@@ -42,8 +43,10 @@ import { StagedImageStore } from "./service/staged-image-store.ts";
 export {
   API_PREFIX, ConfigValidationError, ServerAlreadyRunningError, loadServerConfig,
   type AgentActionService, type AgentLaunchService, type AuthService, type BoardEventBus,
-  type BoardService, type ConversationService, type FileSliceReaderPort, type FrontGateOutboundPorts,
-  type FrontGateService, type FrontGateStoragePort, type HerdrClientPort, type HerdrDispatchPort, type LoadConfigOptions,
+  type BoardService, type ConversationService, type EphemeralLoopbackProbeServer,
+  type FileSliceReaderPort, type FrontGateOutboundPorts,
+  type FrontGateService, type FrontGateStoragePort, type HerdrClientPort, type HerdrDispatchPort,
+  type IsolationCheckerPort, type IsolationService, type LoadConfigOptions,
   type OwnerSendService, type ProjectResolverPort, type QuestionService, type ServerConfig,
   type ServerLogger, type SessionLocatorPort, type StoragePort,
 };
@@ -54,6 +57,7 @@ export interface StartServerOptions {
   readonly herdrClient?: HerdrClientPort; readonly herdrDispatch?: HerdrDispatchPort;
   readonly projectResolver?: ProjectResolverPort; readonly sessionLocator?: SessionLocatorPort;
   readonly localFileReader?: FileSliceReaderPort; readonly frontGatePorts?: Partial<FrontGateOutboundPorts>;
+  readonly openLoopbackProbeServer?: () => Promise<EphemeralLoopbackProbeServer>;
   readonly claudeHomeDir?: string; readonly claudeBin?: string; readonly agyBin?: string;
   readonly quotaAdapter?: AccountPoolQuotaPort; readonly isolationChecker?: IsolationCheckerPort;
   readonly transcriptSource?: RoleTranscriptSourcePort;
@@ -69,7 +73,7 @@ export interface RunningServer {
   readonly ownerSendService: OwnerSendService; readonly questionService: QuestionService;
   readonly agentLaunchService: AgentLaunchService; readonly frontGateService: FrontGateService;
   readonly frontGateStore: FrontGateStoragePort; readonly ownerRoleSpawnService: OwnerRoleSpawnService;
-  readonly store: StoragePort; readonly logger: ServerLogger;
+  readonly isolationService: IsolationService; readonly store: StoragePort; readonly logger: ServerLogger;
   isShuttingDown(): boolean; stop(): Promise<void>;
 }
 
@@ -86,11 +90,7 @@ function createDefaultLogger(config: ServerConfig, options?: StartServerOptions)
     maxOperationFileBytes: config.logging.max_operation_file_bytes, maxOperationFiles: config.logging.max_operation_files,
     maxUsageFileBytes: config.logging.max_usage_file_bytes, maxUsageFiles: config.logging.max_usage_files,
     ringBufferSize: config.logging.ring_buffer_size,
-    sanitizerContext: buildServerSanitizerContext({
-      homeDir,
-      ...(options?.configOptions?.env !== undefined ? { env: options.configOptions.env } : {}),
-      ...(extraSecrets.length > 0 ? { extraSecrets } : {}),
-    }),
+    sanitizerContext: buildServerSanitizerContext({ homeDir, ...(options?.configOptions?.env !== undefined ? { env: options.configOptions.env } : {}), ...(extraSecrets.length > 0 ? { extraSecrets } : {}) }),
     ...(options?.now !== undefined ? { now: options.now } : {}),
   });
 }
@@ -108,7 +108,8 @@ interface AssembledRuntime {
   readonly conversationService: ConversationService; readonly agentActionService: AgentActionService;
   readonly ownerSendService: OwnerSendService; readonly questionService: QuestionService;
   readonly agentLaunchService: AgentLaunchService; readonly frontGateService: FrontGateService;
-  readonly roleRuntimeBundle: AssembledRoleRuntime; readonly boundPortRef: { port: number };
+  readonly roleRuntimeBundle: AssembledRoleRuntime; readonly isolationService: IsolationService;
+  readonly boundPortRef: { port: number };
 }
 
 function resolveHerdrAdapters(config: ServerConfig, logger: ServerLogger, options?: StartServerOptions): { readonly herdrClient: HerdrClientPort; readonly herdrDispatch: HerdrDispatchPort } {
@@ -171,16 +172,21 @@ function assembleRuntime(config: ServerConfig, logger: ServerLogger, options?: S
     onOwnerMessageSent: (text) => { frontGateService.recordOwnerMessage(text); }, ...homeOpt, ...nowOpt,
   });
   const boundPortRef = { port: config.server.port };
+  const isolationService = assembleIsolationService({
+    config, boardService, herdrClient, logger, homeDir, getBackendPort: () => boundPortRef.port,
+    ...(options?.configOptions?.env !== undefined ? { env: options.configOptions.env } : {}),
+    ...(options?.openLoopbackProbeServer !== undefined ? { openLoopbackProbeServer: options.openLoopbackProbeServer } : {}), ...nowOpt,
+  });
   const roleRuntimeBundle = assembleRoleRuntime({
     staticConfig: config, useStaticConfigOnly: options?.config !== undefined,
-    herdrDispatch, herdrClient, boardService, authService, store, sessionLocator, remoteQueue, logger, homeDir,
+    herdrDispatch, herdrClient, boardService, authService, store, sessionLocator, remoteQueue, logger, homeDir, isolationService,
     getLocalApiBaseUrl: () => `http://${config.server.host}:${String(boundPortRef.port)}${API_PREFIX}`,
     ...(options?.configOptions !== undefined ? { configOptions: options.configOptions } : {}), ...(options?.localFileReader !== undefined ? { localFileReader: options.localFileReader } : {}),
-    ...(options?.quotaAdapter !== undefined ? { quotaAdapter: options.quotaAdapter } : {}), ...(options?.isolationChecker !== undefined ? { isolationChecker: options.isolationChecker } : {}),
+    ...(options?.quotaAdapter !== undefined ? { quotaAdapter: options.quotaAdapter } : {}), isolationChecker: options?.isolationChecker ?? isolationService,
     ...(options?.transcriptSource !== undefined ? { transcriptSource: options.transcriptSource } : {}), ...(options?.resolveProjectCwd !== undefined ? { resolveProjectCwd: options.resolveProjectCwd } : {}),
     ...(options?.claudeBin !== undefined ? { claudeBin: options.claudeBin } : {}), ...(options?.agyBin !== undefined ? { agyBin: options.agyBin } : {}), ...nowOpt,
   });
-  return { store, hubStateWriter, frontGateStore, herdrClient, remoteQueue, authService, ownerToken: authService.ensureOwnerToken(), boardService, conversationService, agentActionService, ownerSendService, questionService, agentLaunchService: roleRuntimeBundle.agentLaunchService, frontGateService, roleRuntimeBundle, boundPortRef };
+  return { store, hubStateWriter, frontGateStore, herdrClient, remoteQueue, authService, ownerToken: authService.ensureOwnerToken(), boardService, conversationService, agentActionService, ownerSendService, questionService, agentLaunchService: roleRuntimeBundle.agentLaunchService, frontGateService, roleRuntimeBundle, isolationService, boundPortRef };
 }
 
 function stopRuntimeServices(runtime: AssembledRuntime): Promise<void> {
@@ -210,11 +216,10 @@ function createRunningServerHandle(params: {
     startedAt: params.startedAt, ownerToken: params.runtime.ownerToken,
     authService: params.runtime.authService, boardService: params.runtime.boardService,
     conversationService: params.runtime.conversationService, agentActionService: params.runtime.agentActionService,
-    ownerSendService: params.runtime.ownerSendService,
-    questionService: params.runtime.questionService, agentLaunchService: params.runtime.agentLaunchService,
-    frontGateService: params.runtime.frontGateService, frontGateStore: params.runtime.frontGateStore,
-    ownerRoleSpawnService: params.runtime.roleRuntimeBundle.ownerRoleSpawnService,
-    store: params.runtime.store, logger: params.logger,
+    ownerSendService: params.runtime.ownerSendService, questionService: params.runtime.questionService,
+    agentLaunchService: params.runtime.agentLaunchService, frontGateService: params.runtime.frontGateService,
+    frontGateStore: params.runtime.frontGateStore, ownerRoleSpawnService: params.runtime.roleRuntimeBundle.ownerRoleSpawnService,
+    isolationService: params.runtime.isolationService, store: params.runtime.store, logger: params.logger,
     isShuttingDown(): boolean { return params.shutdownState.shuttingDown; },
     stop(): Promise<void> { stopPromise ??= performStop(); return stopPromise; },
   };
@@ -262,7 +267,7 @@ export async function startServer(options?: StartServerOptions): Promise<Running
       extraHandlers: [
         createOwnerSendRouteHandler({ authService: runtime.authService, ownerSendService: runtime.ownerSendService, logger }),
         createOwnerLaunchRouteHandler({ authService: runtime.authService, agentLaunchService: runtime.agentLaunchService, logger }),
-        createFrontGateRouteHandler({ authService: runtime.authService, frontGateService: runtime.frontGateService, logger }),
+        createFrontGateRouteHandler({ authService: runtime.authService, frontGateService: runtime.frontGateService, isolationService: runtime.isolationService, logger }),
         runtime.roleRuntimeBundle.ownerRoleSpawnRoute,
       ],
       logger, sseHeartbeatSeconds: config.server.sse_heartbeat_seconds,
@@ -272,6 +277,7 @@ export async function startServer(options?: StartServerOptions): Promise<Running
     const listened = await listenHttpServer((req) => app.fetch(req), config.server.host, config.server.port, () => shutdownState.shuttingDown);
     runtime.boundPortRef.port = listened.boundPort;
     httpServer = listened.server;
+    await runtime.isolationService.runStartupCheck();
     logger.operation("server_started", { host: config.server.host, port: listened.boundPort, isolated: config.paths.isolated });
     return createRunningServerHandle({ config, boundPort: listened.boundPort, startedAt, runtime, httpServer, lock, logger, shutdownState });
   } catch (err: unknown) {

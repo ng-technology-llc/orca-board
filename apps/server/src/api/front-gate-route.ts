@@ -3,7 +3,9 @@ import { OpenAPIHandler } from "@orpc/openapi/fetch";
 import { ORPCError, implement } from "@orpc/server";
 import type { AuthenticatedCredential, AuthService } from "../service/auth-service.ts";
 import type { FrontGateService } from "../service/front-gate/front-gate-types.ts";
+import type { IsolationService } from "../service/isolation/isolation-types.ts";
 import { throwFrontGateServiceError } from "./front-gate-handlers.ts";
+import { buildOrpcError } from "./segment3-handlers.ts";
 import {
   buildOpenApiHandlerOptions,
   createContractAuthMiddleware,
@@ -15,6 +17,7 @@ import {
 export interface CreateFrontGateRouteOptions {
   readonly authService: AuthService;
   readonly frontGateService: FrontGateService;
+  readonly isolationService?: IsolationService;
   readonly logger: ApiLogger;
 }
 
@@ -27,6 +30,21 @@ function requireAuth(auth: AuthenticatedCredential | null): AuthenticatedCredent
     });
   }
   return auth;
+}
+
+function unconfiguredIsolationStatus() {
+  return {
+    serverTime: new Date().toISOString(),
+    state: "unisolated_not_configured" as const,
+    aiAccountInstalled: false,
+    selfCheckPassed: false,
+    bannerRed: true,
+    machineCode: null,
+    machineLabel: null,
+    checkedAt: null,
+    failedCheckName: null,
+    checks: [],
+  };
 }
 
 export function createFrontGateRouteHandler(
@@ -58,6 +76,19 @@ export function createFrontGateRouteHandler(
       approveBlocked: guarded.frontGate.approveBlocked.handler(({ input, context }) => {
         const res = options.frontGateService.approveBlocked(requireAuth(context.auth), input);
         if (!res.ok) throwFrontGateServiceError(res);
+        return res.output;
+      }),
+    },
+    isolation: {
+      getStatus: guarded.isolation.getStatus.handler(() =>
+        options.isolationService?.getStatus() ?? unconfiguredIsolationStatus(),
+      ),
+      runCheck: guarded.isolation.runCheck.handler(async ({ input }) => {
+        if (options.isolationService === undefined) return unconfiguredIsolationStatus();
+        const res = await options.isolationService.runManualCheck(input.machineCode);
+        if (!res.ok) {
+          throw buildOrpcError("MACHINE_UNREACHABLE", 503, { machineCode: res.machineCode }, true, "retry_with_backoff");
+        }
         return res.output;
       }),
     },
