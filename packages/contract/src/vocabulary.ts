@@ -104,6 +104,10 @@ export const WORK_GROUP_ROLE_KINDS = [
   "worker",
   "verifier",
   "auditor",
+  "plan_reviewer",
+  "diagnostician",
+  "panel_reviewer",
+  "panel_synthesizer",
 ] as const;
 export const WorkGroupRoleKindSchema = z.enum(WORK_GROUP_ROLE_KINDS);
 export type WorkGroupRoleKind = z.infer<typeof WorkGroupRoleKindSchema>;

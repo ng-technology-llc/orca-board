@@ -137,10 +137,11 @@ function validateProcedureScope(
     return;
   }
   const allowed = access.allowedIdentities;
-  if (!allowed.includes("owner")) {
+  const allowsOwner = allowed.includes("owner");
+  if (allowsOwner !== (parsedScope.data.owner !== undefined)) {
     violations.push({
       procedure: keyPath,
-      message: `Procedure "${keyPath}" declares scope.owner but access.allowedIdentities does not include "owner"`,
+      message: `Procedure "${keyPath}" scope.owner must be declared if and only if access.allowedIdentities includes "owner"`,
     });
   }
   const allowsRole = allowed.includes("role");
