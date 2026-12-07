@@ -50,6 +50,10 @@ export interface ServerConfig {
   readonly herdr: RawConfig["herdr"];
   readonly logging: RawConfig["logging"];
   readonly hub: RawConfig["hub"];
+  readonly frontGate: RawConfig["front_gate"] & {
+    readonly privateGitleaksConfigPath: string;
+    readonly memosToken: string | null;
+  };
   readonly models: NonNullable<RawConfig["models"]>;
   readonly agents: {
     readonly known_commands: NonNullable<
@@ -176,12 +180,39 @@ function parsePortEnv(
   return parsed;
 }
 
+function extractFrontGateEnvOverrides(
+  env: Readonly<Record<string, string | undefined>>,
+): Record<string, unknown> {
+  const override: Record<string, unknown> = {};
+  const envPrivateGitleaks = env["ORCA_BOARD_PRIVATE_GITLEAKS"]?.trim();
+  if (envPrivateGitleaks !== undefined && envPrivateGitleaks.length > 0) {
+    override["private_gitleaks_config"] = envPrivateGitleaks;
+  }
+  const envMemosUrl = env["MEMOS_URL"]?.trim();
+  if (envMemosUrl !== undefined && envMemosUrl.length > 0) {
+    override["memos_url"] = envMemosUrl;
+  }
+  return override;
+}
+
+function readOptionalEnv(
+  env: Readonly<Record<string, string | undefined>>,
+  key: string,
+): string | null {
+  const trimmed = env[key]?.trim();
+  return trimmed !== undefined && trimmed.length > 0 ? trimmed : null;
+}
+
 function applyEnvironmentOverrides(
   merged: Record<string, unknown>,
   overrideObject: Record<string, unknown>,
   paths: ResolvedServerPaths,
   env: Readonly<Record<string, string | undefined>>,
-): { readonly nextConfig: Record<string, unknown>; readonly ownerTokenOverride: string | null } {
+): {
+  readonly nextConfig: Record<string, unknown>;
+  readonly ownerTokenOverride: string | null;
+  readonly memosToken: string | null;
+} {
   const serverOverride: Record<string, unknown> = {};
   const overrideServerSection = overrideObject["server"];
   const hasExplicitFilePort =
@@ -196,27 +227,17 @@ function applyEnvironmentOverrides(
     serverOverride["port"] = paths.defaultPort;
   }
 
-  const herdrOverride: Record<string, unknown> = {};
-  const envHcBin = env["ORCA_HC_BIN"]?.trim();
-  if (envHcBin !== undefined && envHcBin.length > 0) {
-    herdrOverride["bin"] = envHcBin;
-  }
-
+  const envHcBin = readOptionalEnv(env, "ORCA_HC_BIN");
+  const frontGateOverride = extractFrontGateEnvOverrides(env);
   const envLayer: Record<string, unknown> = {};
-  if (Object.keys(serverOverride).length > 0) {
-    envLayer["server"] = serverOverride;
-  }
-  if (Object.keys(herdrOverride).length > 0) {
-    envLayer["herdr"] = herdrOverride;
-  }
+  if (Object.keys(serverOverride).length > 0) envLayer["server"] = serverOverride;
+  if (envHcBin !== null) envLayer["herdr"] = { bin: envHcBin };
+  if (Object.keys(frontGateOverride).length > 0) envLayer["front_gate"] = frontGateOverride;
 
-  const envOwnerToken = env["ORCA_OWNER_TOKEN"]?.trim();
   return {
     nextConfig: mergeRawConfigObjects(merged, envLayer),
-    ownerTokenOverride:
-      envOwnerToken !== undefined && envOwnerToken.length > 0
-        ? envOwnerToken
-        : null,
+    ownerTokenOverride: readOptionalEnv(env, "ORCA_OWNER_TOKEN"),
+    memosToken: readOptionalEnv(env, "MEMOS_TOKEN"),
   };
 }
 
@@ -244,7 +265,7 @@ export function loadServerConfig(options?: LoadConfigOptions): ServerConfig {
   }
 
   const mergedWithFile = mergeRawConfigObjects(defaultsObj, overrideObj);
-  const { nextConfig, ownerTokenOverride } = applyEnvironmentOverrides(
+  const { nextConfig, ownerTokenOverride, memosToken } = applyEnvironmentOverrides(
     mergedWithFile,
     overrideObj,
     paths,
@@ -265,6 +286,13 @@ export function loadServerConfig(options?: LoadConfigOptions): ServerConfig {
     herdr: validated.data.herdr,
     logging: validated.data.logging,
     hub: validated.data.hub,
+    frontGate: {
+      ...validated.data.front_gate,
+      privateGitleaksConfigPath:
+        validated.data.front_gate.private_gitleaks_config ??
+        join(paths.configDir, "gitleaks-private.toml"),
+      memosToken,
+    },
     models: validated.data.models ?? [],
     agents: {
       known_commands: validated.data.agents?.known_commands ?? [],

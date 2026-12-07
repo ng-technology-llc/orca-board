@@ -39,3 +39,16 @@ max_rework_rounds = 2
 max_fast_track_rework_rounds = 1
 max_audit_rounds = 2
 reconcile_timeout_ms = 15000
+
+[front_gate]
+gitleaks_bin = "gitleaks"
+git_bin = "git"
+gh_bin = "gh"
+owner_quote_prose_threshold_units = 20
+owner_quote_unstripped_threshold_units = 36
+owner_quote_shingle_k = 6
+owner_quote_max_gap_tokens = 3
+max_binary_file_bytes = 524288
+protected_branches = ["main", "master"]
+tailscale_hostnames = []
+owner_emails = []
