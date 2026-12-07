@@ -31,6 +31,7 @@ export interface MessageComposerProps {
   readonly viewingPreviousSession: boolean;
   readonly onBackToCurrentSession: () => void;
   readonly onOpenTerminalFallback: () => void;
+  readonly onOpenQuestions?: () => void;
   readonly onMessageSent: (
     output: SendAgentMessageOutput,
     sentText: string,
@@ -101,6 +102,7 @@ function ComposerNotices(props: {
   readonly ctrl: ComposerController;
   readonly onBackToCurrentSession: () => void;
   readonly onOpenTerminalFallback: () => void;
+  readonly onOpenQuestions?: () => void;
 }): ReactElement {
   return (
     <>
@@ -110,6 +112,9 @@ function ComposerNotices(props: {
           lockInfo={props.lockInfo}
           onBackToCurrentSession={props.onBackToCurrentSession}
           onOpenTerminalFallback={props.onOpenTerminalFallback}
+          {...(props.onOpenQuestions !== undefined
+            ? { onOpenQuestions: props.onOpenQuestions }
+            : {})}
         />
       ) : props.agent !== null && props.agent.status === "working" ? (
         <p className="composer-working-hint" data-testid="composer-working-hint">
@@ -189,6 +194,9 @@ export function MessageComposer(props: MessageComposerProps): ReactElement {
         ctrl={ctrl}
         onBackToCurrentSession={props.onBackToCurrentSession}
         onOpenTerminalFallback={props.onOpenTerminalFallback}
+        {...(props.onOpenQuestions !== undefined
+          ? { onOpenQuestions: props.onOpenQuestions }
+          : {})}
       />
       <ComposerImageStrip
         locale={locale}

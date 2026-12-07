@@ -5,6 +5,7 @@ import { enCli } from "./cli.ts";
 import { enCommon } from "./common.ts";
 import { enConversation } from "./conversation.ts";
 import { enErrors } from "./errors.ts";
+import { enQuestions } from "./questions.ts";
 
 export const enMessages = defineTranslation<typeof zhCnMessages>()({
   ...enBoard,
@@ -12,4 +13,5 @@ export const enMessages = defineTranslation<typeof zhCnMessages>()({
   ...enCommon,
   ...enConversation,
   ...enErrors,
+  ...enQuestions,
 });

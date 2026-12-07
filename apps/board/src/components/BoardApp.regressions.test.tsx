@@ -183,8 +183,23 @@ it("falls back to existing stored credential when a stale #code= fails exchange 
   const apiBundle = createBoardApiClient({
     baseUrl: "http://127.0.0.1:47130",
     getToken: () => credentialStore.read(),
-    fetch: () =>
-      Promise.resolve(
+    fetch: (input, init) => {
+      const req = input instanceof Request ? input : new Request(input, init);
+      const url = new URL(req.url);
+      if (url.pathname === "/api/questions") {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              serverTime: "2026-12-06T12:15:00.000Z",
+              totalCount: 0,
+              questions: [],
+              groups: [],
+            }),
+            { status: 200, headers: { "content-type": "application/json" } },
+          ),
+        );
+      }
+      return Promise.resolve(
         new Response(
           JSON.stringify({
             code: "INVALID_ONE_TIME_CODE",
@@ -197,7 +212,8 @@ it("falls back to existing stored credential when a stale #code= fails exchange 
           }),
           { status: 401, headers: { "content-type": "application/json" } },
         ),
-      ),
+      );
+    },
   });
 
   render(
@@ -223,9 +239,26 @@ it("shows unreported restart hint even when terminal title is present, and shows
   const setIntervalSpy = vi.spyOn(globalThis, "setInterval");
   const credentialStore = createBrowserCredentialStore(createMemoryStorage());
   credentialStore.write("tok-valid");
+  const apiBundle = createBoardApiClient({
+    baseUrl: "http://127.0.0.1:47130",
+    getToken: () => credentialStore.read(),
+    fetch: () =>
+      Promise.resolve(
+        new Response(
+          JSON.stringify({
+            serverTime: "2026-12-06T12:15:00.000Z",
+            totalCount: 0,
+            questions: [],
+            groups: [],
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        ),
+      ),
+  });
 
   render(
     <BoardApp
+      apiBundle={apiBundle}
       credentialStore={credentialStore}
       initialLocale="zh-CN"
       now={() => Date.parse("2026-12-06T12:15:00.000Z")}

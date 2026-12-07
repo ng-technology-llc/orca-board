@@ -5,14 +5,17 @@ import {
   ERROR_MESSAGE_I18N_KEYS,
   ErrorCodeSchema,
   SEGMENT3_ERROR_CODES,
-  Segment3BoardEventSchema,
+  SEGMENT5_ERROR_CODES,
+  Segment5BoardEventSchema,
   SubscribeEventsInputSchema,
   contract,
   defineProcedure,
   segment3Contract,
+  segment5Contract,
   type ErrorCode,
   type ErrorMessageI18nKey,
   type Segment3ErrorCode,
+  type Segment5ErrorCode,
 } from "@orca-board/contract";
 import { ORPCError, createORPCClient } from "@orpc/client";
 import { eventIterator, type ContractRouterClient } from "@orpc/contract";
@@ -26,14 +29,14 @@ import { z } from "zod";
 const boardEventsSubscribeProcedure = defineProcedure({
   method: "GET",
   path: "/events",
-  summary: "Board Segment 3 SSE event stream",
+  summary: "Board Segment 5 SSE event stream",
   description: "Client contract procedure for board live SSE events.",
   tags: ["events"],
   access: { auth: "bearer", allowedIdentities: ["owner"] },
   cli: { exposeToAiCli: false },
 })
   .input(SubscribeEventsInputSchema)
-  .output(eventIterator(Segment3BoardEventSchema));
+  .output(eventIterator(Segment5BoardEventSchema));
 
 export const boardClientContract = {
   agents: {
@@ -42,6 +45,10 @@ export const boardClientContract = {
   },
   conversations: segment3Contract.conversations,
   terminals: segment3Contract.terminals,
+  questions: {
+    list: segment5Contract.questions.list,
+    answer: segment5Contract.questions.answer,
+  },
   events: {
     subscribe: boardEventsSubscribeProcedure,
   },
@@ -62,10 +69,18 @@ export type BoardContractClient = ContractRouterClient<
 export type BoardOrpcQueryUtils = RouterUtils<BoardContractClient>;
 
 const Segment3ErrorCodeSchema = z.enum(SEGMENT3_ERROR_CODES);
+const Segment5ErrorCodeSchema = z.enum(SEGMENT5_ERROR_CODES);
+
+const AlreadyResolvedParamsSchema = z.object({
+  params: z.object({
+    status: z.enum(["answered", "cancelled"]),
+  }),
+});
 
 export type BoardApiErrorCode =
   | ErrorCode
   | Segment3ErrorCode
+  | Segment5ErrorCode
   | "NETWORK_ERROR"
   | "UNKNOWN_ERROR";
 
@@ -116,13 +131,11 @@ function classifyOrpcCodeAndStatus(
   status: unknown,
 ): BoardApiErrorCode {
   const parsedCore = ErrorCodeSchema.safeParse(code);
-  if (parsedCore.success) {
-    return parsedCore.data;
-  }
+  if (parsedCore.success) return parsedCore.data;
   const parsedSeg3 = Segment3ErrorCodeSchema.safeParse(code);
-  if (parsedSeg3.success) {
-    return parsedSeg3.data;
-  }
+  if (parsedSeg3.success) return parsedSeg3.data;
+  const parsedSeg5 = Segment5ErrorCodeSchema.safeParse(code);
+  if (parsedSeg5.success) return parsedSeg5.data;
   if (status === 401) return "UNAUTHORIZED";
   if (status === 413) return "IMAGE_TOO_LARGE";
   if (status === 415) return "UNSUPPORTED_IMAGE_TYPE";
@@ -141,6 +154,16 @@ export function classifyApiError(error: unknown): BoardApiErrorCode {
   return "UNKNOWN_ERROR";
 }
 
+export function extractAlreadyResolvedStatus(
+  error: unknown,
+): "answered" | "cancelled" | null {
+  if (!(error instanceof ORPCError) || error.code !== "QUESTION_ALREADY_RESOLVED") {
+    return null;
+  }
+  const parsed = AlreadyResolvedParamsSchema.safeParse(error.data);
+  return parsed.success ? parsed.data.params.status : null;
+}
+
 export function getErrorMessageKey(
   code: BoardApiErrorCode,
 ): ErrorMessageI18nKey {
@@ -148,6 +171,7 @@ export function getErrorMessageKey(
     case "NETWORK_ERROR":
     case "TERMINAL_NOT_READY":
     case "MACHINE_UNREACHABLE":
+    case "AGENT_LAUNCH_FAILED":
       return ERROR_MESSAGE_I18N_KEYS.BACKEND_UNAVAILABLE;
     case "UNKNOWN_ERROR":
       return ERROR_MESSAGE_I18N_KEYS.INTERNAL_ERROR;
@@ -155,13 +179,20 @@ export function getErrorMessageKey(
     case "CONVERSATION_SESSION_NOT_FOUND":
     case "CONVERSATION_OUTPUT_NOT_FOUND":
     case "IMAGE_ATTACHMENT_NOT_FOUND":
+    case "QUESTION_NOT_FOUND":
+    case "MACHINE_NOT_FOUND":
       return ERROR_MESSAGE_I18N_KEYS.AGENT_NOT_FOUND;
     case "INVALID_CURSOR":
     case "IMAGE_TOO_LARGE":
     case "UNSUPPORTED_IMAGE_TYPE":
+    case "INVALID_QUESTION_ANSWER":
+    case "LAUNCH_PROVIDER_UNSUPPORTED":
       return ERROR_MESSAGE_I18N_KEYS.INVALID_INPUT;
     case "AGENT_STATUS_NOT_SENDABLE":
     case "AGENT_NOT_RUNNING":
+    case "QUESTION_ALREADY_RESOLVED":
+    case "QUESTION_NOT_ANSWERABLE_ON_BOARD":
+    case "BOARD_DEVICE_CREDENTIAL_REQUIRED":
       return ERROR_MESSAGE_I18N_KEYS.FORBIDDEN;
     case "UNAUTHORIZED":
     case "FORBIDDEN":

@@ -173,7 +173,21 @@ export function formatBoardApiError(
     case "TERMINAL_NOT_FOUND":
     case "CONVERSATION_SESSION_NOT_FOUND":
     case "CONVERSATION_OUTPUT_NOT_FOUND":
+    case "MACHINE_NOT_FOUND":
       return t(locale, "conversation.error_not_found");
+    case "QUESTION_NOT_FOUND":
+      return t(locale, "questions.feedback_withdrawn");
+    case "QUESTION_ALREADY_RESOLVED":
+      return t(locale, "questions.feedback_already_answered");
+    case "QUESTION_NOT_ANSWERABLE_ON_BOARD":
+      return t(locale, "questions.error_not_answerable");
+    case "BOARD_DEVICE_CREDENTIAL_REQUIRED":
+      return t(locale, "questions.error_board_device_required");
+    case "INVALID_QUESTION_ANSWER":
+    case "LAUNCH_PROVIDER_UNSUPPORTED":
+      return t(locale, "questions.error_invalid_answer");
+    case "AGENT_LAUNCH_FAILED":
+      return t(locale, "errors.message.backend_unavailable");
     case "INVALID_CURSOR":
       return t(locale, "errors.message.invalid_cursor");
     case "UNAUTHORIZED":

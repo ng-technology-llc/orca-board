@@ -1,0 +1,266 @@
+import {
+  ListQuestionsOutputSchema,
+  type ListQuestionsOutput,
+  type QuestionId,
+  type SubmitQuestionAnswerPayload,
+} from "@orca-board/contract";
+import { useCallback, useEffect, useRef, useSyncExternalStore } from "react";
+import {
+  classifyApiError,
+  extractAlreadyResolvedStatus,
+  type BoardApiClientBundle,
+  type BoardApiErrorCode,
+} from "./api-client.ts";
+import type {
+  QuestionStore,
+  QuestionStoreSnapshot,
+} from "./question-store.ts";
+
+export interface UseQuestionsControllerParams {
+  readonly token: string | null;
+  readonly questionsSyncTrigger: number;
+  readonly apiBundle: BoardApiClientBundle;
+  readonly questionStore: QuestionStore;
+  readonly onUnauthorized: () => void;
+  readonly onVersionMismatch: () => void;
+}
+
+export interface QuestionsController {
+  readonly snapshot: QuestionStoreSnapshot;
+  readonly refresh: () => void;
+  readonly submitAnswer: (
+    questionId: QuestionId,
+    answer: SubmitQuestionAnswerPayload,
+  ) => void;
+  readonly dismissFeedback: () => void;
+}
+
+interface QuestionsRuntimeRefs {
+  token: string | null;
+  requestSeq: number;
+  inFlight: boolean;
+  queued: boolean;
+  onUnauthorized: () => void;
+  onVersionMismatch: () => void;
+}
+
+type FetchListOutcome =
+  | { readonly ok: true; readonly data: ListQuestionsOutput }
+  | { readonly ok: false; readonly code: BoardApiErrorCode };
+
+async function fetchQuestionsListSafe(
+  apiBundle: BoardApiClientBundle,
+): Promise<FetchListOutcome> {
+  try {
+    const raw = await apiBundle.client.questions.list();
+    const parsed = ListQuestionsOutputSchema.safeParse(raw);
+    if (!parsed.success) {
+      return { ok: false, code: "INTERNAL_ERROR" };
+    }
+    return { ok: true, data: parsed.data };
+  } catch (err: unknown) {
+    return { ok: false, code: classifyApiError(err) };
+  }
+}
+
+function isRefreshStale(state: QuestionsRuntimeRefs, seq: number): boolean {
+  return state.token === null || state.requestSeq !== seq;
+}
+
+function shouldDrainMore(state: QuestionsRuntimeRefs): boolean {
+  return state.queued && state.token !== null;
+}
+
+async function runSingleQuestionRefresh(
+  apiBundle: BoardApiClientBundle,
+  questionStore: QuestionStore,
+  state: QuestionsRuntimeRefs,
+): Promise<void> {
+  if (state.token === null) return;
+  const seq = state.requestSeq + 1;
+  state.requestSeq = seq;
+  questionStore.setLoading(true);
+  const outcome = await fetchQuestionsListSafe(apiBundle);
+  if (isRefreshStale(state, seq)) return;
+  if (outcome.ok) {
+    questionStore.replaceFromList(outcome.data);
+    return;
+  }
+  if (outcome.code === "UNAUTHORIZED") {
+    state.onUnauthorized();
+    return;
+  }
+  if (outcome.code === "CONTRACT_VERSION_MISMATCH") {
+    state.onVersionMismatch();
+    return;
+  }
+  questionStore.setError(outcome.code);
+}
+
+async function drainRefreshLoop(
+  apiBundle: BoardApiClientBundle,
+  questionStore: QuestionStore,
+  state: QuestionsRuntimeRefs,
+): Promise<void> {
+  try {
+    let shouldContinue = true;
+    while (shouldContinue) {
+      state.queued = false;
+      await runSingleQuestionRefresh(apiBundle, questionStore, state);
+      shouldContinue = shouldDrainMore(state);
+    }
+  } finally {
+    state.inFlight = false;
+  }
+}
+
+type SubmitAnswerOutcome =
+  | { readonly ok: true }
+  | {
+      readonly ok: false;
+      readonly code: BoardApiErrorCode;
+      readonly resolvedStatus: "answered" | "cancelled" | null;
+    };
+
+async function submitAnswerSafe(
+  apiBundle: BoardApiClientBundle,
+  questionId: QuestionId,
+  answer: SubmitQuestionAnswerPayload,
+): Promise<SubmitAnswerOutcome> {
+  try {
+    await apiBundle.client.questions.answer({ questionId, answer });
+    return { ok: true };
+  } catch (err: unknown) {
+    return {
+      ok: false,
+      code: classifyApiError(err),
+      resolvedStatus: extractAlreadyResolvedStatus(err),
+    };
+  }
+}
+
+function applySubmitFailure(
+  outcome: Exclude<SubmitAnswerOutcome, { readonly ok: true }>,
+  questionId: QuestionId,
+  questionStore: QuestionStore,
+  triggerRefresh: () => void,
+  state: QuestionsRuntimeRefs,
+): void {
+  if (outcome.code === "UNAUTHORIZED") {
+    state.onUnauthorized();
+    return;
+  }
+  if (outcome.code === "CONTRACT_VERSION_MISMATCH") {
+    state.onVersionMismatch();
+    return;
+  }
+  if (outcome.code === "QUESTION_ALREADY_RESOLVED") {
+    questionStore.removeQuestion(questionId);
+    questionStore.setFeedback({
+      kind: outcome.resolvedStatus === "answered" ? "already_answered" : "withdrawn",
+      questionId,
+    });
+    triggerRefresh();
+    return;
+  }
+  if (outcome.code === "QUESTION_NOT_FOUND") {
+    questionStore.removeQuestion(questionId);
+    questionStore.setFeedback({ kind: "withdrawn", questionId });
+    triggerRefresh();
+    return;
+  }
+  questionStore.setFeedback({
+    kind: "error",
+    questionId,
+    errorCode: outcome.code,
+  });
+}
+
+async function executeSubmitAnswer(
+  apiBundle: BoardApiClientBundle,
+  questionStore: QuestionStore,
+  state: QuestionsRuntimeRefs,
+  questionId: QuestionId,
+  answer: SubmitQuestionAnswerPayload,
+  triggerRefresh: () => void,
+): Promise<void> {
+  try {
+    const outcome = await submitAnswerSafe(apiBundle, questionId, answer);
+    if (state.token === null) return;
+    if (outcome.ok) {
+      questionStore.removeQuestion(questionId);
+      questionStore.setFeedback({ kind: "answered", questionId });
+      triggerRefresh();
+      return;
+    }
+    applySubmitFailure(outcome, questionId, questionStore, triggerRefresh, state);
+  } finally {
+    questionStore.finishSubmitting(questionId);
+  }
+}
+
+export function useQuestionsController(
+  params: UseQuestionsControllerParams,
+): QuestionsController {
+  const { token, questionsSyncTrigger, apiBundle, questionStore } = params;
+  const snapshot = useSyncExternalStore(
+    (listener) => questionStore.subscribe(listener),
+    () => questionStore.getSnapshot(),
+  );
+  const stateRef = useRef<QuestionsRuntimeRefs>({
+    token,
+    requestSeq: 0,
+    inFlight: false,
+    queued: false,
+    onUnauthorized: params.onUnauthorized,
+    onVersionMismatch: params.onVersionMismatch,
+  });
+
+  useEffect(() => {
+    stateRef.current.token = token;
+    stateRef.current.onUnauthorized = params.onUnauthorized;
+    stateRef.current.onVersionMismatch = params.onVersionMismatch;
+  });
+
+  const refresh = useCallback((): void => {
+    const state = stateRef.current;
+    if (state.token === null) return;
+    if (state.inFlight) {
+      state.queued = true;
+      return;
+    }
+    state.inFlight = true;
+    drainRefreshLoop(apiBundle, questionStore, state).catch((err: unknown) => {
+      questionStore.setError(classifyApiError(err));
+    });
+  }, [apiBundle, questionStore]);
+
+  useEffect(() => {
+    if (token === null) {
+      stateRef.current.requestSeq += 1;
+      stateRef.current.queued = false;
+      questionStore.clearAll();
+      return;
+    }
+    if (questionsSyncTrigger > 0) refresh();
+  }, [token, questionsSyncTrigger, questionStore, refresh]);
+
+  const submitAnswer = useCallback(
+    (questionId: QuestionId, answer: SubmitQuestionAnswerPayload): void => {
+      const state = stateRef.current;
+      if (state.token === null || !questionStore.beginSubmitting(questionId)) return;
+      executeSubmitAnswer(apiBundle, questionStore, state, questionId, answer, refresh).catch(
+        (err: unknown) => {
+          questionStore.setFeedback({ kind: "error", questionId, errorCode: classifyApiError(err) });
+        },
+      );
+    },
+    [apiBundle, questionStore, refresh],
+  );
+
+  const dismissFeedback = useCallback((): void => {
+    questionStore.setFeedback(null);
+  }, [questionStore]);
+
+  return { snapshot, refresh, submitAnswer, dismissFeedback };
+}
