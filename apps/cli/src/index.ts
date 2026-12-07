@@ -278,3 +278,10 @@ export {
   type VerifyReleaseArtifactResult,
   type VerifySignedReleaseArtifactOptions,
 } from "./release/artifact-verify.ts";
+export {
+  extractVerifiedReleaseArchive,
+  inspectReleaseArchiveTarGz,
+  type ExtractArchiveErrorCode,
+  type ExtractVerifiedReleaseArchiveOptions,
+  type ExtractVerifiedReleaseArchiveResult,
+} from "./release/extract.ts";

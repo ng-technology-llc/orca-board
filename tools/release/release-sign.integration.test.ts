@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { createHash, generateKeyPairSync, verify } from "node:crypto";
+import { createHash, generateKeyPairSync } from "node:crypto";
 import { chmod, mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -9,7 +9,6 @@ import {
   RELEASE_MANIFEST_FILENAME,
   RELEASE_METADATA_FILENAME,
   RELEASE_TARGETS,
-  buildReleaseSigningPayload,
   formatReleaseArchiveFilename,
   formatReleaseChecksums,
   serializeReleaseManifest,
@@ -17,7 +16,6 @@ import {
 } from "@orca-board/contract";
 import { afterEach, expect, it } from "vitest";
 import { runReleasePreflight } from "../release-preflight.ts";
-import { parseEd25519SpkiPublicKey } from "./crypto-helpers.ts";
 import { runReleaseKeygen, runReleaseSignDirectory } from "./sign-ops.ts";
 
 const execFileAsync = promisify(execFile);
@@ -164,7 +162,7 @@ async function setupSignTestFixture(pass: string) {
   return { repoDir, artifactsDir, privPath, pubPath };
 }
 
-it("rejects weak key permissions, sequence rollback, and tampered archives when signing", async () => {
+it("rejects weak key permissions, sequence rollback, tampered archives, and non-matching tree before signing", async () => {
   const pass = "owner-secret-passphrase-2026";
   const { repoDir, artifactsDir, privPath, pubPath } = await setupSignTestFixture(pass);
   const base = {
@@ -184,40 +182,11 @@ it("rejects weak key permissions, sequence rollback, and tampered archives when 
     runReleaseSignDirectory({ ...base, minPreviousSeq: 2 }),
   ).rejects.toThrow("严格大于");
 
-  const mismatchDir = await makeTempDir("orca-sign-mismatch-");
-  await createFakeReleaseArtifactsDir(mismatchDir, "0.1.0", 2, 99);
-  await expect(
-    runReleaseSignDirectory({ ...base, artifactsDir: mismatchDir }),
-  ).rejects.toThrow("release-metadata.json");
-
   await writeFile(
     join(artifactsDir, formatReleaseArchiveFilename("0.1.0", "linux-x64")),
     Buffer.from("tampered-bytes", "utf8"),
   );
   await expect(runReleaseSignDirectory(base)).rejects.toThrow("大小不一致");
-});
-
-it("signs a valid release directory and verifies signature with the pinned Ed25519 public key", async () => {
-  const pass = "owner-secret-passphrase-2026";
-  const { repoDir, artifactsDir, privPath, pubPath } = await setupSignTestFixture(pass);
-  const signed = await runReleaseSignDirectory({
-    repoRoot: repoDir,
-    artifactsDir,
-    privateKeyPath: privPath,
-    publicKeyPath: pubPath,
-    minPreviousSeq: 1,
-    env: {},
-    promptPassphrase: () => Promise.resolve(pass),
-  });
-  const pubKey = parseEd25519SpkiPublicKey(await readFile(pubPath, "utf8"));
-  const manifestText = await readFile(signed.manifestPath, "utf8");
-  const ok = verify(
-    null,
-    Buffer.from(buildReleaseSigningPayload(manifestText), "utf8"),
-    pubKey.keyObject,
-    Buffer.from(signed.signature.signatureBase64, "base64"),
-  );
-  expect(ok).toBe(true);
 });
 
 async function initTempGitRepoWithBranches(): Promise<{

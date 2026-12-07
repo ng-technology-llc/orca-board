@@ -298,3 +298,4 @@ export * from "./segment5-events.ts";
 export * from "./segment5-contract.ts";
 export * from "./segment7-index.ts";
 export * from "./release.ts";
+export * from "./tar-inspect.ts";

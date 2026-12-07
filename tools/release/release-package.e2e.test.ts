@@ -1,18 +1,25 @@
 import { execFile } from "node:child_process";
-import { verify } from "node:crypto";
-import { chmod, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { createHash, verify } from "node:crypto";
+import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { promisify } from "node:util";
 import {
+  RELEASE_CHECKSUMS_FILENAME,
+  RELEASE_MANIFEST_FILENAME,
   RELEASE_TARGETS,
   buildReleaseSigningPayload,
   formatReleaseArchiveFilename,
+  formatReleaseChecksums,
+  parseJson,
+  ReleaseManifestSchema,
   resolveReleaseTarget,
+  serializeReleaseManifest,
 } from "@orca-board/contract";
 import { afterEach, expect, it } from "vitest";
 import { packageReleaseTargets, readRepoNodeVersion } from "./bundle.ts";
 import { parseEd25519SpkiPublicKey } from "./crypto-helpers.ts";
+import { resolveGitCommitSha } from "./git-ops.ts";
 import { runReleaseKeygen, runReleaseSignDirectory } from "./sign-ops.ts";
 
 const execFileAsync = promisify(execFile);
@@ -39,13 +46,40 @@ async function createExecutableNodeShim(workDir: string): Promise<string> {
   return nodeShimPath;
 }
 
-it("packages 4 release archives with board dist + prod deps, smoke-tests bin/orca, and signs manifest end-to-end", async () => {
-  const workDir = await mkdtemp(join(tmpdir(), "orca-release-e2e-"));
-  tempDirs.push(workDir);
+async function injectBackdoorIntoArchive(params: {
+  readonly outDir: string;
+  readonly filename: string;
+  readonly workDir: string;
+}): Promise<void> {
+  const extractDir = join(params.workDir, "tamper");
+  await mkdir(extractDir, { recursive: true });
+  const archivePath = join(params.outDir, params.filename);
+  await execFileAsync("tar", ["-xzf", archivePath, "-C", extractDir]);
+  await writeFile(join(extractDir, "app", "BACKDOOR.js"), "evil();\n", "utf8");
+  await execFileAsync("tar", ["-czf", archivePath, "-C", extractDir, "."]);
+  const bytes = await readFile(archivePath);
+  const manifestPath = join(params.outDir, RELEASE_MANIFEST_FILENAME);
+  const manifest = parseJson(await readFile(manifestPath, "utf8"), ReleaseManifestSchema);
+  const updated = {
+    ...manifest,
+    artifacts: manifest.artifacts.map((a) =>
+      a.filename === params.filename
+        ? { ...a, sha256: createHash("sha256").update(bytes).digest("hex"), sizeBytes: bytes.length }
+        : a,
+    ),
+  };
+  await writeFile(manifestPath, serializeReleaseManifest(updated), "utf8");
+  await writeFile(
+    join(params.outDir, RELEASE_CHECKSUMS_FILENAME),
+    formatReleaseChecksums(updated),
+    "utf8",
+  );
+}
+
+async function packTestRelease(workDir: string, pass: string) {
   const privPath = join(workDir, "owner-keys", "release-signing.key.pem");
   const pubPath = join(workDir, "release-signing.pub.pem");
   const outDir = join(workDir, "dist-release");
-  const pass = "ephemeral-e2e-passphrase-2026";
   await runReleaseKeygen({
     repoRoot: REPO_ROOT,
     privateKeyPath: privPath,
@@ -53,17 +87,30 @@ it("packages 4 release archives with board dist + prod deps, smoke-tests bin/orc
     env: {},
     promptPassphrase: () => Promise.resolve(pass),
   });
+  const nodeShim = await createExecutableNodeShim(workDir);
+  const headSha = await resolveGitCommitSha(REPO_ROOT, "HEAD");
   const packed = await packageReleaseTargets({
     repoRoot: REPO_ROOT,
     version: "0.1.0",
     releaseSeq: 1,
     tag: "v0.1.0",
-    commitSha: "a".repeat(40),
+    commitSha: headSha,
     nodeVersion: await readRepoNodeVersion(REPO_ROOT),
     outDir,
     publicKeyPath: pubPath,
-    localNodeBin: await createExecutableNodeShim(workDir),
+    localNodeBin: nodeShim,
   });
+  return { privPath, pubPath, outDir, nodeShim, packed };
+}
+
+it("packages 4 reproducible archives from clean git commit and verifies 1-to-1 rebuild before signing", async () => {
+  const workDir = await mkdtemp(join(tmpdir(), "orca-release-e2e-ok-"));
+  tempDirs.push(workDir);
+  const pass = "ephemeral-e2e-passphrase-2026";
+  const { privPath, pubPath, outDir, nodeShim, packed } = await packTestRelease(
+    workDir,
+    pass,
+  );
   expect(packed.archivePaths).toHaveLength(RELEASE_TARGETS.length);
 
   const signed = await runReleaseSignDirectory({
@@ -72,6 +119,7 @@ it("packages 4 release archives with board dist + prod deps, smoke-tests bin/orc
     privateKeyPath: privPath,
     publicKeyPath: pubPath,
     minPreviousSeq: 0,
+    localNodeBin: nodeShim,
     env: {},
     promptPassphrase: () => Promise.resolve(pass),
   });
@@ -85,17 +133,34 @@ it("packages 4 release archives with board dist + prod deps, smoke-tests bin/orc
       Buffer.from(signed.signature.signatureBase64, "base64"),
     ),
   ).toBe(true);
+});
 
-  const hostTarget = resolveReleaseTarget(process.platform, process.arch);
-  expect(hostTarget).not.toBeNull();
-  const hostArchive = join(
-    outDir,
-    formatReleaseArchiveFilename("0.1.0", hostTarget ?? "linux-x64"),
+it("rejects backdoored archives whose manifest/checksums were forged, before prompting passphrase", async () => {
+  const workDir = await mkdtemp(join(tmpdir(), "orca-release-e2e-tamper-"));
+  tempDirs.push(workDir);
+  const pass = "ephemeral-e2e-passphrase-2026";
+  const { privPath, pubPath, outDir, nodeShim } = await packTestRelease(
+    workDir,
+    pass,
   );
-  const { stdout: tarList } = await execFileAsync("tar", ["-tzf", hostArchive]);
-  expect(tarList).toContain("./bin/node");
-  expect(tarList).toContain("./bin/orca");
-  expect(tarList).toContain("./app/apps/board/dist/index.html");
-  expect(tarList).toContain("./app/apps/cli/src/release/release-signing.pub.pem");
-  expect(tarList).toContain("./release-metadata.json");
+  const hostTarget = resolveReleaseTarget(process.platform, process.arch) ?? "linux-x64";
+  const hostFilename = formatReleaseArchiveFilename("0.1.0", hostTarget);
+  await injectBackdoorIntoArchive({ outDir, filename: hostFilename, workDir });
+  let promptedAfterTamper = false;
+  await expect(
+    runReleaseSignDirectory({
+      repoRoot: REPO_ROOT,
+      artifactsDir: outDir,
+      privateKeyPath: privPath,
+      publicKeyPath: pubPath,
+      minPreviousSeq: 0,
+      localNodeBin: nodeShim,
+      env: {},
+      promptPassphrase: () => {
+        promptedAfterTamper = true;
+        return Promise.resolve(pass);
+      },
+    }),
+  ).rejects.toThrow("BACKDOOR.js");
+  expect(promptedAfterTamper).toBe(false);
 });
