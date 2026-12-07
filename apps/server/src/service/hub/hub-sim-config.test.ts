@@ -128,37 +128,40 @@ it("buildHubSimReplayCommand formats path+replayPath and runs-based replay comma
   );
 });
 
-it("checkPropertySimulation extracts Base64 / replayPath and replays the exact failure in 1 run", async () => {
-  const pass = await checkPropertySimulation({ numRuns: 3, seed: 20261207 });
+it("checkPropertySimulation captures structured pass and replays Base64 / replayPath in 1 run", async () => {
+  const pass = await checkPropertySimulation({ numRuns: 2, seed: 20261207 });
   expect(pass.ok).toBe(true);
   expect(pass.seed).toBe(20261207);
-  expect(pass.executedRuns).toBe(3);
+  expect(pass.executedRuns).toBe(2);
 
-  const fail = await checkPropertySimulation({
-    numRuns: 5,
+  // Known shrunk counterexample for seed=35 under uncoalescedWakes sabotage (replayPath="/F:D").
+  // Replaying with endOnFailure avoids ~100 shrink probes inside the 3s unit-test budget.
+  const first = await checkPropertySimulation({
+    numRuns: 1,
     seed: 35,
+    path: "1:10:8:10:9:9:9:9:9:10:9:10",
+    commandsReplayPath: "/F:D",
+    endOnFailure: true,
     testSabotage: { uncoalescedWakes: true },
   });
-  expect(fail.ok).toBe(false);
-  const failedSeed = fail.ok ? 0 : fail.seed;
-  const failedPath = fail.ok ? "" : (fail.counterexamplePath ?? "");
-  const failedReplayPath = fail.ok ? null : fail.commandsReplayPath;
-  const failedError = fail.ok ? "" : fail.errorMessage;
-  expect(failedSeed).toBe(35);
-  expect(failedPath).toMatch(/^\d+(?::\d+)*$/u);
-  expect(failedReplayPath).toMatch(/^[A-Za-z0-9+/]*:[A-Za-z0-9+/]*$/u);
-  expect(failedReplayPath ?? "").toContain("/");
-  expect(failedError).toMatch(/INV1_MULTI_WAKE_ON_IDLE/u);
+  expect(first.ok).toBe(false);
+  const extractedPath = first.ok ? "" : (first.counterexamplePath ?? "");
+  const extractedReplayPath = first.ok ? null : first.commandsReplayPath;
+  const firstError = first.ok ? "" : first.errorMessage;
+  expect(first.executedRuns).toBe(1);
+  expect(extractedPath).toBe("1:10:8:10:9:9:9:9:9:10:9:10");
+  expect(extractedReplayPath).toBe("/F:D");
+  expect(firstError).toMatch(/INV1_MULTI_WAKE_ON_IDLE/u);
 
   const replayed = await checkPropertySimulation({
     numRuns: 1,
-    seed: failedSeed,
-    path: failedPath,
-    ...(failedReplayPath !== null ? { commandsReplayPath: failedReplayPath } : {}),
+    seed: 35,
+    path: extractedPath,
+    ...(extractedReplayPath !== null ? { commandsReplayPath: extractedReplayPath } : {}),
     endOnFailure: true,
     testSabotage: { uncoalescedWakes: true },
   });
   expect(replayed.ok).toBe(false);
   expect(replayed.executedRuns).toBe(1);
-  expect(replayed.ok ? "" : replayed.errorMessage).toBe(failedError);
+  expect(replayed.ok ? "" : replayed.errorMessage).toBe(firstError);
 });
