@@ -1,0 +1,134 @@
+import type { AgentId, HubAlert, HubAlertId, ProjectId, WakeRuleId, WorkGroupId } from "@orca-board/contract";
+import type {
+  AppendHubEventInput,
+  EnqueueHubInboxInput,
+  HubEventStatus,
+  HubInboxMessage,
+  HubInboxStatus,
+  ListHubAlertsFilter,
+  StoredHubAlarm,
+  StoredHubEvent,
+  StoredHubRole,
+  StoredKnownFact,
+  StoredLiaison,
+  StoredReconcileMeta,
+  StoredSubTask,
+  StoredTerminalWatermark,
+  StoredWorkGroup,
+  UpdateAlarmStateCasInput,
+  UpsertHubAlarmInput,
+  UpsertHubRoleInput,
+  UpsertTerminalWatermarkInput,
+} from "./sqlite-hub-models.ts";
+
+export interface HubStoragePort {
+  runSyncTx<T>(work: () => T): T;
+
+  // Events
+  appendEvent(input: AppendHubEventInput): { readonly inserted: boolean; readonly event: StoredHubEvent | null };
+  listPendingQueueKeys(): readonly string[];
+  peekNextPendingEventForQueue(queueKey: string): StoredHubEvent | null;
+  peekNextPendingControlEventForQueue(queueKey: string): StoredHubEvent | null;
+  listEventsByStatus(status: HubEventStatus): readonly StoredHubEvent[];
+  markEventProcessed(eventSeq: number, processedAtIso: string): void;
+  markEventHalted(eventSeq: number, errorCode: string, processedAtIso: string): void;
+  archiveProcessedEventsForQueue(queueKey: string): number;
+
+  // Terminal watermarks
+  upsertTerminalWatermark(input: UpsertTerminalWatermarkInput, forceFromSnapshot?: boolean): StoredTerminalWatermark;
+  getTerminalWatermark(agentId: AgentId): StoredTerminalWatermark | null;
+  listUnprocessedWatermarks(): readonly StoredTerminalWatermark[];
+  markWatermarkProcessed(agentId: AgentId, processedSeq: number, processedTurn: number): void;
+  skipWatermarksUpToSeq(snapshotSeq: number): number;
+  deleteTerminalWatermarks(agentIds: readonly AgentId[]): number;
+
+  // Known facts
+  upsertKnownFact(fact: StoredKnownFact): void;
+  listKnownFactsByScope(scopeKey: string): readonly StoredKnownFact[];
+
+  // Two-layer state + liaison
+  upsertWorkGroup(wg: StoredWorkGroup): StoredWorkGroup;
+  getWorkGroup(workGroupId: WorkGroupId): StoredWorkGroup | null;
+  listWorkGroups(): readonly StoredWorkGroup[];
+  setWorkGroupQueueHalted(workGroupId: WorkGroupId, halted: boolean, reason: string | null, nowIso: string): void;
+  upsertSubTask(st: StoredSubTask): StoredSubTask;
+  getSubTask(workGroupId: WorkGroupId, issueNumber: number): StoredSubTask | null;
+  listSubTasks(workGroupId: WorkGroupId): readonly StoredSubTask[];
+  upsertLiaison(liaison: StoredLiaison): StoredLiaison;
+  getLiaison(projectId: ProjectId): StoredLiaison | null;
+  setLiaisonQueueHalted(projectId: ProjectId, halted: boolean, reason: string | null, nowIso: string): void;
+
+  // Rule counters & wake locks
+  getRuleTriggerCount(scopeKey: string, ruleId: WakeRuleId): number;
+  listRuleCounters(): readonly { readonly scopeKey: string; readonly ruleId: WakeRuleId; readonly triggerCount: number }[];
+  incrementRuleTriggerCount(scopeKey: string, ruleId: WakeRuleId, nowIso: string): number;
+  resetRuleTriggerCounts(scopeKey: string): void;
+  hasWakeLock(lockKey: string): boolean;
+  insertWakeLock(params: {
+    readonly lockKey: string;
+    readonly ruleId: WakeRuleId;
+    readonly scopeKey: string;
+    readonly subjectKey: string;
+    readonly roleSlotKey: string;
+    readonly createdAt: string;
+  }): boolean;
+
+  // Role-slot inbox
+  insertInboxMessage(input: EnqueueHubInboxInput): HubInboxMessage;
+  listPendingInboxForSlot(roleSlotKey: string): readonly HubInboxMessage[];
+  listInboxByStatus(status: HubInboxStatus): readonly HubInboxMessage[];
+  listDispatchingInbox(): readonly HubInboxMessage[];
+  listRoleSlotsWithPendingInbox(): readonly string[];
+  claimPendingInboxForWake(params: {
+    readonly roleSlotKey: string;
+    readonly messageIds: readonly string[];
+    readonly wakeId: string;
+    readonly targetAgentId: AgentId;
+    readonly nowIso: string;
+  }): number;
+  markInboxSentByWakeId(wakeId: string): number;
+  markInboxDeliveredByWakeId(wakeId: string, deliveredAtIso: string): number;
+  rollbackDispatchingWake(params: {
+    readonly roleSlotKey: string;
+    readonly wakeId: string;
+    readonly nowIso: string;
+    readonly nextRetryAt: string | null;
+    readonly includeSent?: boolean;
+    readonly resetRetries?: boolean;
+  }): number;
+  parkPendingInboxForSlot(roleSlotKey: string): number;
+  unparkInboxForSlot(roleSlotKey: string): number;
+  discardInboxForSlot(params: { readonly roleSlotKey: string; readonly releaseWakeLocks: boolean }): number;
+
+  // Roles & circuit breakers
+  upsertRole(input: UpsertHubRoleInput): StoredHubRole;
+  getRole(roleSlotKey: string): StoredHubRole | null;
+  getRoleByAgentId(agentId: AgentId): StoredHubRole | null;
+  listRoles(): readonly StoredHubRole[];
+  listRolesNeedingStop(): readonly StoredHubRole[];
+  listRolesNeedingRespawn(): readonly StoredHubRole[];
+
+  // Alarms
+  getAlarm(alarmKey: string): StoredHubAlarm | null;
+  listAllAlarms(): readonly StoredHubAlarm[];
+  listArmedAlarms(): readonly StoredHubAlarm[];
+  listAlarmsForSlot(roleSlotKey: string): readonly StoredHubAlarm[];
+  getEarliestWakeupDueIso(): string | null;
+  upsertArmedAlarm(input: UpsertHubAlarmInput): StoredHubAlarm;
+  updateAlarmStateCas(params: UpdateAlarmStateCasInput): StoredHubAlarm | null;
+  recordAlarmProbeRetry(alarmKey: string, expectedGeneration: number, retryCount: number, nextProbeAt: string | null, nowIso: string): boolean;
+  cancelAlarm(alarmKey: string, nowIso: string): boolean;
+  cancelAlarmsForSlot(roleSlotKey: string, nowIso: string): number;
+  pauseArmedAlarmsForSlot(roleSlotKey: string, nowIso: string): number;
+  resumePausedAlarmsForWorkGroup(workGroupId: WorkGroupId, issueNumber: number | null, nowIso: string): number;
+
+  // Reconcile gate meta
+  getReconcileMeta(): StoredReconcileMeta;
+  bumpDesiredReconcileRound(nowIso: string): StoredReconcileMeta;
+  completeReconcileRound(round: number, snapshotSeq: number, nowIso: string): StoredReconcileMeta;
+
+  // Alerts
+  saveHubAlert(alert: HubAlert): void;
+  listHubAlerts(filter?: ListHubAlertsFilter): readonly HubAlert[];
+  resolveHubAlert(alertId: HubAlertId, resolvedAtIso: string): boolean;
+}

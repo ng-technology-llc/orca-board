@@ -103,3 +103,20 @@ it("rejects out-of-range ORCA_PORT with clear error", () => {
     }),
   ).toThrow(ConfigValidationError);
 });
+
+it("loads hub limit defaults and validates [hub] TOML overrides", () => {
+  const defaults = loadServerConfig({
+    env: { ORCA_HOME: "/tmp/orca-hub-defaults" },
+    readFileText: () => null,
+  });
+  expect(defaults.hub.stuck_alarm_minutes).toBe(30);
+  expect(defaults.hub.max_wakes_per_role).toBe(30);
+  expect(defaults.hub.max_bypass_turns_per_role).toBe(3);
+
+  const overridden = loadServerConfig({
+    env: { ORCA_HOME: "/tmp/orca-hub-override" },
+    readFileText: () => ["[hub]", "stuck_alarm_minutes = 45", "max_bypass_turns_per_role = 5"].join("\n"),
+  });
+  expect(overridden.hub.stuck_alarm_minutes).toBe(45);
+  expect(overridden.hub.max_bypass_turns_per_role).toBe(5);
+});

@@ -24,6 +24,7 @@ import {
   type TerminalUpsertedEvent,
 } from "@orca-board/contract";
 import { z } from "zod";
+import type { HubStoragePort } from "./sqlite-hub-types.ts";
 import type { MigrationRunResult } from "./sqlite-migrations.ts";
 
 const CREDENTIAL_ORIGINS = [
@@ -141,6 +142,7 @@ export interface EventRetentionBounds {
 }
 
 export interface StoragePort {
+  readonly hub: HubStoragePort;
   getMigrationResult(): MigrationRunResult;
   listMachines(): readonly StoredMachine[];
   ensureMachineCode(params: {

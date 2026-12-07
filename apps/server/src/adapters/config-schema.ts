@@ -51,11 +51,23 @@ const AgentsSectionSchema = z.strictObject({
   known_commands: z.array(KnownCommandRuleSchema).optional(),
 });
 
+const HubSectionSchema = z.strictObject({
+  stuck_alarm_minutes: z.number().int().min(1).max(1440),
+  max_wakes_per_role: z.number().int().min(1).max(1000),
+  role_timeout_minutes: z.number().int().min(1).max(2880),
+  max_bypass_turns_per_role: z.number().int().min(1).max(100),
+  max_rework_rounds: z.number().int().min(1).max(20),
+  max_fast_track_rework_rounds: z.number().int().min(1).max(10),
+  max_audit_rounds: z.number().int().min(1).max(10),
+  reconcile_timeout_ms: z.number().int().min(1000).max(120000),
+});
+
 export const RawConfigSchema = z
   .strictObject({
     server: ServerSectionSchema,
     herdr: HerdrSectionSchema,
     logging: LoggingSectionSchema,
+    hub: HubSectionSchema,
     models: z.array(ModelAssignmentSchema).optional(),
     agents: AgentsSectionSchema.optional(),
   })
@@ -75,6 +87,7 @@ export const PartialOverrideConfigSchema = z.strictObject({
   server: ServerSectionSchema.partial().optional(),
   herdr: HerdrSectionSchema.partial().optional(),
   logging: LoggingSectionSchema.partial().optional(),
+  hub: HubSectionSchema.partial().optional(),
   models: z.array(ModelAssignmentSchema).optional(),
   agents: AgentsSectionSchema.partial().optional(),
 });

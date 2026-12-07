@@ -49,6 +49,7 @@ export interface ServerConfig {
   readonly server: RawConfig["server"];
   readonly herdr: RawConfig["herdr"];
   readonly logging: RawConfig["logging"];
+  readonly hub: RawConfig["hub"];
   readonly models: NonNullable<RawConfig["models"]>;
   readonly agents: {
     readonly known_commands: NonNullable<
@@ -263,6 +264,7 @@ export function loadServerConfig(options?: LoadConfigOptions): ServerConfig {
     server: validated.data.server,
     herdr: validated.data.herdr,
     logging: validated.data.logging,
+    hub: validated.data.hub,
     models: validated.data.models ?? [],
     agents: {
       known_commands: validated.data.agents?.known_commands ?? [],

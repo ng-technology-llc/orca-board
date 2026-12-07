@@ -29,3 +29,13 @@ max_operation_files = 10
 max_usage_file_bytes = 5242880
 max_usage_files = 10
 ring_buffer_size = 200
+
+[hub]
+stuck_alarm_minutes = 30
+max_wakes_per_role = 30
+role_timeout_minutes = 180
+max_bypass_turns_per_role = 3
+max_rework_rounds = 2
+max_fast_track_rework_rounds = 1
+max_audit_rounds = 2
+reconcile_timeout_ms = 15000
