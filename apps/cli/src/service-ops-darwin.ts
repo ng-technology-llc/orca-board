@@ -1,8 +1,8 @@
+import { inspectInstalledServiceRuntime } from "./service-installed.ts";
 import {
-  inspectInstalledServiceRuntime,
   parseLaunchctlPrintOutput,
   type ParsedLaunchctlPrint,
-} from "./service-installed.ts";
+} from "./service-parsers.ts";
 import {
   probeServerHealth,
   waitForServiceReady,
@@ -157,6 +157,7 @@ export async function installDarwinService(
     return buildNotReadyError(
       `launchctl bootstrap ${domain} ${ctx.spec.paths.serviceFile}`,
       ready.reason ?? `health check did not become ready within ${String(ctx.timeoutMs)}ms`,
+      ctx.logDir,
     );
   }
   return {
@@ -260,7 +261,11 @@ export async function restartDarwinService(
     readManagerState: async () => (await queryDarwinJobState(ctx, target)).snapshot,
   });
   if (!ready.ready) {
-    return buildNotReadyError(cmdDesc, ready.reason ?? `health check did not recover within ${String(ctx.timeoutMs)}ms`);
+    return buildNotReadyError(
+      cmdDesc,
+      ready.reason ?? `health check did not recover within ${String(ctx.timeoutMs)}ms`,
+      runtime.logDir,
+    );
   }
   return {
     ok: true,

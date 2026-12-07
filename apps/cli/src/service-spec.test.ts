@@ -3,7 +3,7 @@ import {
   parseLaunchctlPrintOutput,
   parseLingerOutput,
   parseSystemctlShowOutput,
-} from "./service-installed.ts";
+} from "./service-parsers.ts";
 import {
   buildServiceEnvironment,
   normalizeServicePlatform,
