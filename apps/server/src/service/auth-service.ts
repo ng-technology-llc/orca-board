@@ -37,6 +37,7 @@ interface IssuedCredential {
 interface IssueCredentialOptions {
   readonly origin?: CredentialOrigin;
   readonly boundAgentId?: AgentId | null;
+  readonly isWorkerRole?: boolean;
 }
 
 interface RegisterPreparedCredentialInput {
@@ -45,6 +46,7 @@ interface RegisterPreparedCredentialInput {
   readonly ttlSeconds?: number;
   readonly origin: CredentialOrigin;
   readonly boundAgentId?: AgentId | null;
+  readonly isWorkerRole?: boolean;
 }
 
 export interface AuthService {
@@ -99,12 +101,14 @@ class AuthServiceImpl implements AuthService {
     expiresAt: string | null,
     origin: CredentialOrigin,
     boundAgentId?: AgentId | null,
+    isWorkerRole?: boolean,
   ): void {
     this.options.store.saveCredential({
       tokenHash: sha256Hex(token),
       identity,
       origin,
       ...(boundAgentId !== undefined ? { boundAgentId } : {}),
+      ...(isWorkerRole !== undefined ? { isWorkerRole } : {}),
       createdAt: this.now().toISOString(),
       expiresAt,
     });
@@ -158,6 +162,7 @@ class AuthServiceImpl implements AuthService {
       ...(ttlSeconds !== undefined ? { ttlSeconds } : {}),
       origin: options?.origin ?? defaultOrigin,
       ...(options?.boundAgentId !== undefined ? { boundAgentId: options.boundAgentId } : {}),
+      ...(options?.isWorkerRole !== undefined ? { isWorkerRole: options.isWorkerRole } : {}),
     });
   }
 
@@ -175,6 +180,7 @@ class AuthServiceImpl implements AuthService {
       expiresAt,
       input.origin,
       input.boundAgentId,
+      input.isWorkerRole,
     );
     this.options.logger.operation("credential_issued", {
       identityKind: input.identity.kind,

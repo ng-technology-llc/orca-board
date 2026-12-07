@@ -208,17 +208,17 @@ function buildAgentHandlers(guarded: GuardedImplementer, options: CreateOrpcRout
 function buildQuestionHandlers(guarded: GuardedImplementer, options: CreateOrpcRouterOptions) {
   return {
     register: guarded.questions.register.handler(({ input, context }) => {
-      const res = requireService(options.questionService).registerQuestion(requireIdentity(context.identity), input);
+      const res = requireService(options.questionService).registerQuestion(requireAuth(context.auth), input);
       if (!res.ok) throwQuestionServiceError(res);
       return res.output;
     }),
     wait: guarded.questions.wait.handler(async ({ input, context, signal }) => {
-      const res = await requireService(options.questionService).waitQuestion(requireIdentity(context.identity), input, signal ?? context.signal);
+      const res = await requireService(options.questionService).waitQuestion(requireAuth(context.auth), input, signal ?? context.signal);
       if (!res.ok) throwQuestionServiceError(res);
       return res.output;
     }),
     cancel: guarded.questions.cancel.handler(({ input, context }) => {
-      const res = requireService(options.questionService).cancelQuestion(requireIdentity(context.identity), input);
+      const res = requireService(options.questionService).cancelQuestion(requireAuth(context.auth), input);
       if (!res.ok) throwQuestionServiceError(res);
       return res.output;
     }),

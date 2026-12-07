@@ -120,9 +120,10 @@ export function extractObservedQuestionFromBlocks(
       continue;
     }
     const rawInput = resolveBlockRawInput(block, fullInputResolver);
-    if (ASK_TOOL_NAMES.has(block.toolName) && rawInput !== null) {
+    if (ASK_TOOL_NAMES.has(block.toolName)) {
+      if (rawInput === null) return null;
       const askUser = tryParseAskToolInput(rawInput);
-      if (askUser !== null) return { kind: "ask_user", askUser };
+      return askUser !== null ? { kind: "ask_user", askUser } : null;
     }
     return {
       kind: "approval",

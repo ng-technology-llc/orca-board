@@ -1,6 +1,6 @@
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
-import { sha256Hex } from "@orca-board/contract";
+import { BASE_SUBPROCESS_ENV_KEYS, filterAllowedEnv, sha256Hex } from "@orca-board/contract";
 
 export const DEFAULT_SERVER_PORT = 47821;
 const ISOLATED_PORT_BASE = 48000;
@@ -92,27 +92,17 @@ export function resolveServerPaths(
   };
 }
 
-const SCRUBBED_PARENT_ENV_KEYS: readonly string[] = [
-  "HC_TERMINAL_ID",
-  "TRACEPARENT",
-  "TRACESTATE",
-  "ORCA_OWNER_TOKEN",
-];
+const ALLOWED_SUBPROCESS_ENV_KEYS: ReadonlySet<string> = new Set(
+  BASE_SUBPROCESS_ENV_KEYS,
+);
 
 /**
- * Strips inherited terminal/trace/secret variables before spawning background
- * helper subprocesses (e.g. `hc connect`), while preserving `HC_SESSION` and
- * XDG overrides so isolated test sessions keep working.
+ * Filters parent environment variables through a strict minimal allowlist
+ * before spawning helper subprocesses (e.g. `hc connect`), preventing SSH/DBus
+ * key sockets, cloud/git/orca tokens, and terminal/trace vars from leaking.
  */
 export function buildScrubbedSubprocessEnv(
   sourceEnv: Readonly<Record<string, string | undefined>> = process.env,
 ): Record<string, string> {
-  const scrubbed: Record<string, string> = {};
-  const blocked = new Set<string>(SCRUBBED_PARENT_ENV_KEYS);
-  for (const [key, value] of Object.entries(sourceEnv)) {
-    if (value !== undefined && !blocked.has(key)) {
-      scrubbed[key] = value;
-    }
-  }
-  return scrubbed;
+  return filterAllowedEnv(sourceEnv, ALLOWED_SUBPROCESS_ENV_KEYS);
 }

@@ -31,6 +31,7 @@ import {
   type StoredAgentRecord,
   type StoredConversationSession,
   type StoredMachine,
+  type StoredStagedHookAssets,
   type UpsertAgentRecordInput,
   type UpsertConversationSessionInput,
 } from "./sqlite-types.ts";
@@ -264,6 +265,10 @@ class SqliteStorage implements StoragePort {
   findValidCredential(tokenHash: string, nowIso: string): Identity | null { return this.authEvents.findValidCredential(tokenHash, nowIso); }
   findValidCredentialWithMeta(tokenHash: string, nowIso: string): AuthenticatedCredential | null { return this.authEvents.findValidCredentialWithMeta(tokenHash, nowIso); }
   revokeCredentialsForAgent(agentId: AgentId, nowIso: string): number { return this.authEvents.revokeCredentialsForAgent(agentId, nowIso); }
+  saveStagedHookAssets(record: StoredStagedHookAssets): void { this.authEvents.saveStagedHookAssets(record); }
+  getStagedHookAssets(agentId: AgentId): StoredStagedHookAssets | null { return this.authEvents.getStagedHookAssets(agentId); }
+  listStagedHookAssets(): readonly StoredStagedHookAssets[] { return this.authEvents.listStagedHookAssets(); }
+  deleteStagedHookAssets(agentId: AgentId): void { this.authEvents.deleteStagedHookAssets(agentId); }
 
   saveOneTimeCode(params: {
     readonly codeHash: string;

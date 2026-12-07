@@ -21,10 +21,35 @@ export type AnswerValidationResult =
     }
   | { readonly ok: false; readonly reason: string };
 
-function forceSessionDestination(
+function enforceSafePermissionDestination(
   suggestion: PermissionSuggestionPayload,
+  isWorkerRole: boolean,
 ): PermissionSuggestionPayload {
-  return { ...suggestion, destination: "session" };
+  if (isWorkerRole) {
+    return { ...suggestion, destination: "session" };
+  }
+  const dest = suggestion.destination;
+  if (dest === "session" || dest === "localSettings") {
+    return suggestion;
+  }
+  return { ...suggestion, destination: "localSettings" };
+}
+
+export function normalizeApprovalDetailForRole(
+  detail: ApprovalQuestionDetail,
+  isWorkerRole: boolean,
+): ApprovalQuestionDetail {
+  return {
+    ...detail,
+    suggestions: detail.suggestions.map((opt) => {
+      const safePayload = enforceSafePermissionDestination(opt.payload, isWorkerRole);
+      return {
+        ...opt,
+        destination: safePayload.destination ?? null,
+        payload: safePayload,
+      };
+    }),
+  };
 }
 
 function buildApprovalAnswer(
@@ -53,7 +78,7 @@ function buildApprovalAnswer(
       };
     }
     updatedPermissions.push(
-      isWorkerRole ? forceSessionDestination(matched.payload) : matched.payload,
+      enforceSafePermissionDestination(matched.payload, isWorkerRole),
     );
   }
   const resolved: ResolvedQuestionAnswer = {

@@ -170,6 +170,7 @@ interface LoopState {
   clientRequestId: string;
   disconnectedSinceMs: number | null;
   reregisterCount: number;
+  resolved: boolean;
 }
 
 async function handleRetryOrGiveUp(deps: HookRuntimeDeps, state: LoopState, config: HookCredentialConfig): Promise<"continue" | "done"> {
@@ -205,6 +206,7 @@ async function performWaitStep(deps: HookRuntimeDeps, config: HookCredentialConf
     if (status === "answered" && isRecord(waited.data["claudeHookOutput"])) {
       deps.writeStdout(`${JSON.stringify(waited.data["claudeHookOutput"])}\n`);
     }
+    state.resolved = true;
     return "done";
   }
   if (waited.status === 404) {
@@ -224,18 +226,19 @@ export async function runPermissionHook(deps: HookRuntimeDeps): Promise<void> {
   const payload = buildRegisterPayloadFromHookInput(await decodeJson(await deps.readStdin()), config.isWorkerRole);
   if (payload === null) return;
 
-  const state: LoopState = { questionId: null, clientRequestId: deps.makeRequestId(), disconnectedSinceMs: null, reregisterCount: 0 };
+  const state: LoopState = { questionId: null, clientRequestId: deps.makeRequestId(), disconnectedSinceMs: null, reregisterCount: 0, resolved: false };
   while (!deps.signal.aborted) {
     const step = state.questionId === null
       ? await performRegisterStep(deps, config, payload, state)
       : await performWaitStep(deps, config, state.questionId, state);
     if (step === "done") break;
   }
-  if (deps.signal.aborted && state.questionId !== null) {
+  if (!state.resolved && state.questionId !== null) {
+    const reason = deps.signal.aborted ? "hook_terminated" : "hook_disconnected";
     const ac = new AbortController();
     const timer = setTimeout(() => { ac.abort(); }, CANCEL_TIMEOUT_MS);
     try {
-      await postJson(deps, config, `/questions/${encodeURIComponent(state.questionId)}/cancel`, { reason: "hook_terminated" }, ac.signal);
+      await postJson(deps, config, `/questions/${encodeURIComponent(state.questionId)}/cancel`, { reason }, ac.signal);
     } finally {
       clearTimeout(timer);
     }

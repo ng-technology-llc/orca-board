@@ -10,6 +10,7 @@ import type {
   QuestionId,
   RegisterQuestionInput,
   RegisterQuestionOutput,
+  RoleIdentity,
   WaitQuestionInput,
   WaitQuestionOutput,
 } from "@orca-board/contract";
@@ -46,10 +47,12 @@ export type WaitQuestionResult = { readonly ok: true; readonly output: WaitQuest
 export type CancelQuestionResult = { readonly ok: true; readonly output: CancelQuestionOutput } | QuestionServiceError;
 export type AnswerQuestionResult = { readonly ok: true; readonly output: AnswerQuestionOutput } | QuestionServiceError;
 
+export type QuestionCaller = Identity | AuthenticatedCredential;
+
 export interface QuestionService {
-  registerQuestion(identity: Identity, input: RegisterQuestionInput): RegisterQuestionResult;
-  waitQuestion(identity: Identity, input: WaitQuestionInput, signal?: AbortSignal): Promise<WaitQuestionResult>;
-  cancelQuestion(identity: Identity, input: CancelQuestionInput): CancelQuestionResult;
+  registerQuestion(caller: QuestionCaller, input: RegisterQuestionInput): RegisterQuestionResult;
+  waitQuestion(caller: QuestionCaller, input: WaitQuestionInput, signal?: AbortSignal): Promise<WaitQuestionResult>;
+  cancelQuestion(caller: QuestionCaller, input: CancelQuestionInput): CancelQuestionResult;
   listQuestions(): Promise<ListQuestionsOutput>;
   answerQuestion(auth: AuthenticatedCredential, input: AnswerQuestionInput): AnswerQuestionResult;
   sweepStaleQuestionsOnce(): void;
@@ -66,51 +69,184 @@ export interface ResolvedCallerMetadata {
   readonly projectId: PendingQuestion["projectId"];
   readonly projectName: string | null;
   readonly isWorkerRole: boolean;
-  readonly sawWaiting: boolean;
+  readonly runtimeIsWaiting: boolean;
+  readonly runtimeStatusSince: string | null;
+  readonly runtimeTurnSeq: number | null;
 }
 
-export function resolveQuestionCallerMetadata(
-  identity: Identity,
+export function normalizeQuestionCaller(caller: QuestionCaller): AuthenticatedCredential {
+  if ("identity" in caller) return caller;
+  const origin =
+    caller.kind === "owner"
+      ? "owner_cli_file"
+      : caller.kind === "role"
+        ? "restricted_role"
+        : "restricted_hook";
+  return {
+    identity: caller,
+    origin,
+    boundAgentId: caller.kind === "standalone_agent" ? caller.agentId : null,
+    isWorkerRole: caller.kind === "role" && caller.role === "worker",
+  };
+}
+
+function isSameRoleIdentity(a: RoleIdentity, b: RoleIdentity): boolean {
+  return (
+    a.projectId === b.projectId &&
+    a.role === b.role &&
+    a.machineCode === b.machineCode &&
+    a.workGroupId === b.workGroupId &&
+    a.issueNumber === b.issueNumber &&
+    a.roleInstanceId === b.roleInstanceId
+  );
+}
+
+export function canAuthAccessOwnedQuestion(
+  caller: AuthenticatedCredential,
+  owner: AuthenticatedCredential,
+  questionAgentId: AgentId | null,
+): boolean {
+  if (caller.identity.kind === "standalone_agent") {
+    return (
+      owner.identity.kind === "standalone_agent" &&
+      caller.identity.agentId === owner.identity.agentId &&
+      caller.identity.machineCode === owner.identity.machineCode &&
+      questionAgentId === caller.identity.agentId
+    );
+  }
+  if (caller.identity.kind === "role") {
+    if (owner.identity.kind !== "role") return false;
+    if (!isSameRoleIdentity(caller.identity, owner.identity)) return false;
+    if (caller.boundAgentId !== owner.boundAgentId) return false;
+    const lacksInstanceScope =
+      caller.identity.roleInstanceId === undefined && caller.boundAgentId === null;
+    if (
+      lacksInstanceScope &&
+      caller.tokenHash !== undefined &&
+      owner.tokenHash !== undefined &&
+      caller.tokenHash !== owner.tokenHash
+    ) {
+      return false;
+    }
+    return true;
+  }
+  return false;
+}
+
+function resolveStandaloneMetadata(
+  auth: AuthenticatedCredential,
+  identity: Extract<Identity, { readonly kind: "standalone_agent" }>,
   input: RegisterQuestionInput,
   boardService: BoardService,
   store: StoragePort,
 ): ResolvedCallerMetadata | QuestionServiceError {
-  if (identity.kind === "standalone_agent") {
-    if (input.agentId !== undefined && input.agentId !== identity.agentId) {
-      return { ok: false, code: "FORBIDDEN", identity: identity.kind, procedure: "questions.register" };
-    }
-    const runtime = boardService.getAgentRuntime(identity.agentId);
-    const persisted = runtime === null ? store.getAgentRecord(identity.agentId) : null;
-    return {
-      ok: true,
-      agentId: identity.agentId,
-      agentName: runtime?.summary.name ?? persisted?.lastName ?? null,
-      provider: runtime?.summary.provider ?? persisted?.provider ?? "claude_code",
-      machineCode: identity.machineCode,
-      machineLabel: runtime?.summary.machineLabel ?? null,
-      projectId: runtime?.summary.projectId ?? persisted?.lastProjectId ?? input.projectId ?? null,
-      projectName: runtime?.project.name ?? persisted?.lastProjectName ?? null,
-      isWorkerRole: input.isWorkerRole === true,
-      sawWaiting: runtime?.summary.status === "waiting",
-    };
+  if (
+    (auth.boundAgentId !== null && auth.boundAgentId !== identity.agentId) ||
+    (input.agentId !== undefined && input.agentId !== identity.agentId)
+  ) {
+    return { ok: false, code: "FORBIDDEN", identity: identity.kind, procedure: "questions.register" };
   }
-  if (identity.kind === "role") {
-    if (input.projectId !== undefined && input.projectId !== identity.projectId) {
-      return { ok: false, code: "FORBIDDEN", identity: identity.kind, procedure: "questions.register" };
-    }
-    const runtime = input.agentId !== undefined ? boardService.getAgentRuntime(input.agentId) : null;
-    return {
-      ok: true,
-      agentId: input.agentId ?? null,
-      agentName: runtime?.summary.name ?? identity.role,
-      provider: runtime?.summary.provider ?? null,
-      machineCode: identity.machineCode,
-      machineLabel: runtime?.summary.machineLabel ?? null,
-      projectId: identity.projectId,
-      projectName: runtime?.project.name ?? null,
-      isWorkerRole: identity.role === "worker" || input.isWorkerRole === true,
-      sawWaiting: runtime?.summary.status === "waiting",
-    };
+  const runtime = boardService.getAgentRuntime(identity.agentId);
+  const persisted = runtime === null ? store.getAgentRecord(identity.agentId) : null;
+  const knownProjectId = runtime?.summary.projectId ?? persisted?.lastProjectId ?? null;
+  if (
+    knownProjectId !== null &&
+    input.projectId !== undefined &&
+    input.projectId !== knownProjectId
+  ) {
+    return { ok: false, code: "FORBIDDEN", identity: identity.kind, procedure: "questions.register" };
   }
-  return { ok: false, code: "FORBIDDEN", identity: identity.kind, procedure: "questions.register" };
+  const terminalIsWorker = runtime?.terminal?.labels["orca.role"] === "worker";
+  return {
+    ok: true,
+    agentId: identity.agentId,
+    agentName: runtime?.summary.name ?? persisted?.lastName ?? null,
+    provider: runtime?.summary.provider ?? persisted?.provider ?? "claude_code",
+    machineCode: identity.machineCode,
+    machineLabel: runtime?.summary.machineLabel ?? null,
+    projectId: knownProjectId ?? input.projectId ?? null,
+    projectName: runtime?.project.name ?? persisted?.lastProjectName ?? null,
+    isWorkerRole: auth.isWorkerRole === true || terminalIsWorker || input.isWorkerRole === true,
+    runtimeIsWaiting: runtime?.summary.status === "waiting",
+    runtimeStatusSince: runtime?.summary.statusSince ?? null,
+    runtimeTurnSeq: runtime?.summary.turnSeq ?? null,
+  };
+}
+
+function resolveRoleMetadata(
+  auth: AuthenticatedCredential,
+  identity: RoleIdentity,
+  input: RegisterQuestionInput,
+  boardService: BoardService,
+): ResolvedCallerMetadata | QuestionServiceError {
+  if (input.source !== "cli") {
+    return { ok: false, code: "FORBIDDEN", identity: identity.kind, procedure: "questions.register" };
+  }
+  if (input.projectId !== undefined && input.projectId !== identity.projectId) {
+    return { ok: false, code: "FORBIDDEN", identity: identity.kind, procedure: "questions.register" };
+  }
+  if (input.agentId !== undefined && (auth.boundAgentId === null || input.agentId !== auth.boundAgentId)) {
+    return { ok: false, code: "FORBIDDEN", identity: identity.kind, procedure: "questions.register" };
+  }
+  const boundRuntime = auth.boundAgentId !== null ? boardService.getAgentRuntime(auth.boundAgentId) : null;
+  if (boundRuntime !== null && boundRuntime.summary.projectId !== identity.projectId) {
+    return { ok: false, code: "FORBIDDEN", identity: identity.kind, procedure: "questions.register" };
+  }
+  const ownProject = boardService.listAgents(identity).projects.find((p) => p.id === identity.projectId);
+  return {
+    ok: true,
+    agentId: auth.boundAgentId,
+    agentName: boundRuntime?.summary.name ?? identity.role,
+    provider: boundRuntime?.summary.provider ?? null,
+    machineCode: identity.machineCode,
+    machineLabel: boundRuntime?.summary.machineLabel ?? null,
+    projectId: identity.projectId,
+    projectName: boundRuntime?.project.name ?? ownProject?.name ?? null,
+    isWorkerRole: identity.role === "worker" || auth.isWorkerRole === true || input.isWorkerRole === true,
+    runtimeIsWaiting: boundRuntime?.summary.status === "waiting",
+    runtimeStatusSince: boundRuntime?.summary.statusSince ?? null,
+    runtimeTurnSeq: boundRuntime?.summary.turnSeq ?? null,
+  };
+}
+
+const CLOCK_SKEW_TOLERANCE_MS = 2_000;
+
+export function shouldCancelHookOnNonWaiting(
+  rec: {
+    readonly registeredAtMs: number;
+    readonly registeredTurnSeq: number | null;
+    readonly sawWaiting: boolean;
+    readonly sawWaitingFromLiveEvent: boolean;
+    readonly sawWaitingSinceMs: number | null;
+  },
+  statusSinceMs: number,
+  turnSeq: number,
+): boolean {
+  const advancedTurn = rec.registeredTurnSeq !== null && turnSeq > rec.registeredTurnSeq;
+  if (rec.sawWaiting) {
+    if (!Number.isFinite(statusSinceMs)) return true;
+    if (rec.sawWaitingFromLiveEvent) {
+      return rec.sawWaitingSinceMs === null || statusSinceMs >= rec.sawWaitingSinceMs;
+    }
+    return statusSinceMs >= rec.registeredAtMs || advancedTurn;
+  }
+  return (
+    (Number.isFinite(statusSinceMs) && statusSinceMs > rec.registeredAtMs + CLOCK_SKEW_TOLERANCE_MS) ||
+    advancedTurn
+  );
+}
+
+export function resolveQuestionCallerMetadata(
+  auth: AuthenticatedCredential,
+  input: RegisterQuestionInput,
+  boardService: BoardService,
+  store: StoragePort,
+): ResolvedCallerMetadata | QuestionServiceError {
+  if (auth.identity.kind === "standalone_agent") {
+    return resolveStandaloneMetadata(auth, auth.identity, input, boardService, store);
+  }
+  if (auth.identity.kind === "role") {
+    return resolveRoleMetadata(auth, auth.identity, input, boardService);
+  }
+  return { ok: false, code: "FORBIDDEN", identity: auth.identity.kind, procedure: "questions.register" };
 }

@@ -163,11 +163,12 @@ function assembleRuntime(config: ServerConfig, logger: ServerLogger, options?: S
   const questionService = createQuestionService({ boardService, conversationService, store, logger, ...homeOpt, ...nowOpt });
   const boundPortRef = { port: config.server.port };
   const agentLaunchService = createAgentLaunchService({
-    authService, boardService, herdrClient, logger,
+    authService, boardService, herdrClient, store, logger,
     getLocalApiBaseUrl: () => `http://${config.server.host}:${String(boundPortRef.port)}${API_PREFIX}`,
     remoteExecTimeoutSeconds: config.herdr.remote_exec_timeout_seconds,
     ...(options?.claudeBin !== undefined ? { claudeBin: options.claudeBin } : {}),
     ...(options?.agyBin !== undefined ? { agyBin: options.agyBin } : {}),
+    ...nowOpt,
   });
   return { store, authService, ownerToken: authService.ensureOwnerToken(), boardService, conversationService, agentActionService, questionService, agentLaunchService, boundPortRef };
 }

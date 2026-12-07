@@ -100,8 +100,18 @@ export const SQLITE_MIGRATIONS: readonly SqliteMigration[] = [
           ADD COLUMN origin TEXT NOT NULL DEFAULT 'owner_cli_file';
         ALTER TABLE credentials
           ADD COLUMN bound_agent_id TEXT;
+        ALTER TABLE credentials
+          ADD COLUMN is_worker_role INTEGER NOT NULL DEFAULT 0;
         CREATE INDEX idx_credentials_bound_agent
           ON credentials(bound_agent_id);
+
+        CREATE TABLE staged_hook_assets (
+          agent_id TEXT PRIMARY KEY,
+          location TEXT NOT NULL,
+          machine_name TEXT,
+          dir_path TEXT NOT NULL,
+          created_at TEXT NOT NULL
+        ) STRICT;
       `);
     },
   },

@@ -12,12 +12,14 @@ import {
   DurableBoardEventSchema,
   SeqBoundsRowSchema,
   SqliteSequenceRowSchema,
+  StagedHookAssetsRowSchema,
   type AuthenticatedCredential,
   type CredentialOrigin,
   type DurableBoardEvent,
   type DurableBoardEventDraft,
   type EventRetentionBounds,
   type SaveCredentialInput,
+  type StoredStagedHookAssets,
 } from "./sqlite-types.ts";
 
 function stripActivityForPersistence(
@@ -61,9 +63,12 @@ export class SqliteAuthAndEventRepo {
         : params.identity.kind === "standalone_agent"
           ? params.identity.agentId
           : null;
+    const isWorkerRole =
+      params.isWorkerRole === true ||
+      (params.identity.kind === "role" && params.identity.role === "worker");
     this.db
       .prepare(
-        "INSERT INTO credentials (token_hash, identity_kind, identity_json, origin, bound_agent_id, created_at, expires_at, revoked_at) VALUES (?, ?, ?, ?, ?, ?, ?, NULL) ON CONFLICT(token_hash) DO NOTHING",
+        "INSERT INTO credentials (token_hash, identity_kind, identity_json, origin, bound_agent_id, is_worker_role, created_at, expires_at, revoked_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL) ON CONFLICT(token_hash) DO NOTHING",
       )
       .run(
         params.tokenHash,
@@ -71,6 +76,7 @@ export class SqliteAuthAndEventRepo {
         JSON.stringify(params.identity),
         origin,
         boundAgentId,
+        isWorkerRole ? 1 : 0,
         params.createdAt,
         params.expiresAt,
       );
@@ -82,17 +88,22 @@ export class SqliteAuthAndEventRepo {
   ): AuthenticatedCredential | null {
     const row = this.db
       .prepare(
-        "SELECT identity_json, origin, bound_agent_id FROM credentials WHERE token_hash = ? AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > ?)",
+        "SELECT identity_json, origin, bound_agent_id, is_worker_role FROM credentials WHERE token_hash = ? AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > ?)",
       )
       .get(tokenHash, nowIso);
     if (row === undefined) {
       return null;
     }
     const parsed = CredentialRowSchema.parse(row);
+    const identity = parseJson(parsed.identity_json, IdentitySchema);
     return {
-      identity: parseJson(parsed.identity_json, IdentitySchema),
+      identity,
       origin: parsed.origin,
       boundAgentId: parsed.bound_agent_id,
+      isWorkerRole:
+        parsed.is_worker_role === 1 ||
+        (identity.kind === "role" && identity.role === "worker"),
+      tokenHash,
     };
   }
 
@@ -107,6 +118,41 @@ export class SqliteAuthAndEventRepo {
       )
       .run(nowIso, agentId);
     return Number(res.changes);
+  }
+
+  saveStagedHookAssets(record: StoredStagedHookAssets): void {
+    this.db
+      .prepare(
+        "INSERT INTO staged_hook_assets (agent_id, location, machine_name, dir_path, created_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT(agent_id) DO UPDATE SET location = excluded.location, machine_name = excluded.machine_name, dir_path = excluded.dir_path, created_at = excluded.created_at",
+      )
+      .run(record.agentId, record.location, record.machineName, record.dirPath, record.createdAt);
+  }
+
+  getStagedHookAssets(agentId: AgentId): StoredStagedHookAssets | null {
+    const row = this.db
+      .prepare(
+        "SELECT agent_id, location, machine_name, dir_path, created_at FROM staged_hook_assets WHERE agent_id = ?",
+      )
+      .get(agentId);
+    if (row === undefined) return null;
+    const p = StagedHookAssetsRowSchema.parse(row);
+    return { agentId: p.agent_id, location: p.location, machineName: p.machine_name, dirPath: p.dir_path, createdAt: p.created_at };
+  }
+
+  listStagedHookAssets(): readonly StoredStagedHookAssets[] {
+    return this.db
+      .prepare(
+        "SELECT agent_id, location, machine_name, dir_path, created_at FROM staged_hook_assets ORDER BY created_at ASC",
+      )
+      .all()
+      .map((raw) => {
+        const p = StagedHookAssetsRowSchema.parse(raw);
+        return { agentId: p.agent_id, location: p.location, machineName: p.machine_name, dirPath: p.dir_path, createdAt: p.created_at };
+      });
+  }
+
+  deleteStagedHookAssets(agentId: AgentId): void {
+    this.db.prepare("DELETE FROM staged_hook_assets WHERE agent_id = ?").run(agentId);
   }
 
   saveOneTimeCode(params: {
