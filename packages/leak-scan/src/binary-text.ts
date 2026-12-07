@@ -8,6 +8,7 @@ export type DetectedTextEncoding =
   | "utf8";
 
 const ENCODING_SAMPLE_BYTES = 4096;
+const STRICT_UTF8_DECODER = new TextDecoder("utf-8", { fatal: true });
 
 function toBufferView(bytes: Uint8Array): Buffer {
   return Buffer.isBuffer(bytes)
@@ -20,6 +21,19 @@ function toBufferView(bytes: Uint8Array): Buffer {
  */
 export function detectBinaryBytes(bytes: Uint8Array): boolean {
   return toBufferView(bytes).includes(0);
+}
+
+/**
+ * Checks whether the byte buffer is strictly valid UTF-8.
+ */
+export function isValidUtf8Bytes(bytes: Uint8Array): boolean {
+  try {
+    STRICT_UTF8_DECODER.decode(bytes);
+    return true;
+  } catch (err: unknown) {
+    if (err instanceof TypeError) return false;
+    throw err;
+  }
 }
 
 function classifyNoBomUtf16(bytes: Uint8Array): DetectedTextEncoding {
@@ -54,50 +68,65 @@ export function detectTextEncoding(bytes: Uint8Array): DetectedTextEncoding {
   return classifyNoBomUtf16(bytes);
 }
 
-function decodeUtf16Be(buf: Buffer): string {
-  const evenLen = buf.length - (buf.length % 2);
+function decodeUtf16LeSlice(buf: Buffer, offset: number): string {
+  const sliced = buf.subarray(offset);
+  const evenLen = sliced.length - (sliced.length % 2);
   if (evenLen <= 0) return "";
-  const copy = Buffer.from(buf.subarray(0, evenLen));
+  return sliced.subarray(0, evenLen).toString("utf16le");
+}
+
+function decodeUtf16BeSlice(buf: Buffer, offset: number): string {
+  const sliced = buf.subarray(offset);
+  const evenLen = sliced.length - (sliced.length % 2);
+  if (evenLen <= 0) return "";
+  const copy = Buffer.from(sliced.subarray(0, evenLen));
   copy.swap16();
   return copy.toString("utf16le");
 }
 
-function stripLeadingUtf8Bom(text: string): string {
+function stripLeadingBom(text: string): string {
   return text.startsWith("\ufeff") ? text.slice(1) : text;
 }
 
-function splitTextToLines(
+function appendDecodedView(
   text: string,
+  seenViews: Set<string>,
   formatLine: (lineNumber: number) => string,
-): ScanSourceLine[] {
-  if (text.length === 0) return [];
-  const trimmed = text.endsWith("\n") ? text.slice(0, -1) : text;
-  const rawLines = trimmed.split("\n");
-  return rawLines.map((line, idx) => ({
-    location: formatLine(idx + 1),
-    text: line.endsWith("\r") ? line.slice(0, -1) : line,
-  }));
+  out: ScanSourceLine[],
+): void {
+  const cleaned = stripLeadingBom(text);
+  if (cleaned.length === 0 || seenViews.has(cleaned)) return;
+  seenViews.add(cleaned);
+  const trimmed = cleaned.endsWith("\n") ? cleaned.slice(0, -1) : cleaned;
+  for (const [idx, line] of trimmed.split("\n").entries()) {
+    out.push({
+      location: formatLine(idx + 1),
+      text: line.endsWith("\r") ? line.slice(0, -1) : line,
+    });
+  }
 }
 
-function decodeByEncoding(buf: Buffer, encoding: DetectedTextEncoding): string {
-  switch (encoding) {
-    case "utf16le-bom":
-      return buf.subarray(2).toString("utf16le");
-    case "utf16be-bom":
-      return decodeUtf16Be(buf.subarray(2));
-    case "utf16le-nobom":
-      return buf.toString("utf16le");
-    case "utf16be-nobom":
-      return decodeUtf16Be(buf);
-    case "utf8":
-      return stripLeadingUtf8Bom(buf.toString("utf8"));
+function appendUtf16Views(
+  buf: Buffer,
+  seenViews: Set<string>,
+  formatLine: (lineNumber: number) => string,
+  out: ScanSourceLine[],
+): void {
+  if (buf.length < 2) return;
+  appendDecodedView(decodeUtf16LeSlice(buf, 0), seenViews, formatLine, out);
+  appendDecodedView(decodeUtf16BeSlice(buf, 0), seenViews, formatLine, out);
+  if (buf.length >= 3) {
+    appendDecodedView(decodeUtf16LeSlice(buf, 1), seenViews, formatLine, out);
+    appendDecodedView(decodeUtf16BeSlice(buf, 1), seenViews, formatLine, out);
   }
 }
 
 /**
- * Decodes raw file bytes (UTF-8, UTF-16LE/BE with or without BOM, or binary with NUL)
- * into scan lines. For UTF-16 inputs, also appends the raw UTF-8 view so a forged
- * UTF-16 BOM prepended to UTF-8 secrets cannot evade scanning.
+ * Decodes raw file bytes into scan lines.
+ * Always includes the UTF-8 view. Whenever the buffer contains NUL bytes or is not
+ * valid UTF-8 (including BOM-less CJK UTF-16 and UTF-16 embedded after arbitrary
+ * even/odd binary headers), also appends UTF-16LE and UTF-16BE decoded views at
+ * both 0-byte and 1-byte alignment phases.
  */
 export function decodeBytesToScanLines(
   bytes: Uint8Array,
@@ -111,14 +140,19 @@ export function decodeBytesToScanLines(
     options?.formatLine ?? ((line: number) => `${locationPrefix} line ${String(line)}`);
   const buf = toBufferView(bytes);
   const encoding = detectTextEncoding(bytes);
-  const primaryText = decodeByEncoding(buf, encoding);
-  const lines = splitTextToLines(primaryText, formatLine);
+  const seenViews = new Set<string>();
+  const out: ScanSourceLine[] = [];
 
-  if (encoding !== "utf8") {
-    const rawFallbackText = stripLeadingUtf8Bom(buf.toString("utf8"));
-    if (rawFallbackText !== primaryText && rawFallbackText.length > 0) {
-      lines.push(...splitTextToLines(rawFallbackText, formatLine));
-    }
+  if (encoding === "utf16le-bom") {
+    appendDecodedView(decodeUtf16LeSlice(buf, 2), seenViews, formatLine, out);
+  } else if (encoding === "utf16be-bom") {
+    appendDecodedView(decodeUtf16BeSlice(buf, 2), seenViews, formatLine, out);
   }
-  return lines;
+
+  appendDecodedView(buf.toString("utf8"), seenViews, formatLine, out);
+
+  if (encoding !== "utf8" || detectBinaryBytes(bytes) || !isValidUtf8Bytes(bytes)) {
+    appendUtf16Views(buf, seenViews, formatLine, out);
+  }
+  return out;
 }

@@ -17,6 +17,7 @@ import {
   type GitTagInput,
   type RawDiffEntry,
 } from "./git-range-helpers.ts";
+import { extractRequestedTagsAndRefs } from "./git-range-tags.ts";
 import type { ScanVirtualFile } from "./types.ts";
 
 export {
@@ -69,17 +70,19 @@ async function readCommitMetadata(
 async function extractCommitChangedFiles(params: {
   readonly ctx: GitRangeCtx;
   readonly sha: string;
+  readonly commitIndex: number;
   readonly shortSha: string;
   readonly limits: GitRangeLimits;
   readonly totalBytesRef: { value: number };
   readonly virtualFiles: ScanVirtualFile[];
+  readonly blobCache: Map<string, Buffer>;
 }): Promise<
   | { readonly ok: true; readonly changedFiles: readonly ExtractedGitChangedFile[] }
   | GitRangeExtractFailure
 > {
   const diffTree = await captureReadOnlyGitText(
     params.ctx.gitBin,
-    ["diff-tree", "-r", "--root", "--no-commit-id", "-m", "-M", "-z", params.sha],
+    ["diff-tree", "-r", "--root", "--no-commit-id", "-m", "-M", "-z", "--no-abbrev", params.sha],
     params.ctx.cwd,
     params.ctx.env,
   );
@@ -95,72 +98,25 @@ async function extractCommitChangedFiles(params: {
     const key = `${entry.status}\0${entry.oldPath ?? ""}\0${entry.path}\0${entry.newSha}`;
     if (!deduped.has(key)) deduped.set(key, entry);
   }
+  const scopePrefix = `commit #${String(params.commitIndex)} (${params.shortSha})`;
   const changedFiles: ExtractedGitChangedFile[] = [];
+  let fileIndex = 0;
   for (const entry of deduped.values()) {
+    fileIndex += 1;
     const res = await extractSingleChangedEntry({
       ctx: params.ctx,
-      shortSha: params.shortSha,
+      scopePrefix,
+      fileIndex,
       entry,
       limits: params.limits,
       totalBytesRef: params.totalBytesRef,
       virtualFiles: params.virtualFiles,
+      blobCache: params.blobCache,
     });
     if (!res.ok) return res;
     changedFiles.push(res.file);
   }
   return { ok: true, changedFiles };
-}
-
-async function extractRequestedTags(
-  ctx: GitRangeCtx,
-  tagInputs: readonly GitTagInput[],
-  virtualFiles: ScanVirtualFile[],
-): Promise<
-  | { readonly ok: true; readonly tags: readonly ExtractedGitTag[] }
-  | GitRangeExtractFailure
-> {
-  const tags: ExtractedGitTag[] = [];
-  for (const input of tagInputs) {
-    const typeRes = await captureReadOnlyGitText(
-      ctx.gitBin,
-      ["cat-file", "-t", input.sha],
-      ctx.cwd,
-      ctx.env,
-    );
-    if (typeRes.exitCode !== 0) {
-      return {
-        ok: false,
-        code: "git_error",
-        message: formatGitFailure("git cat-file -t", typeRes.exitCode, typeRes.stderr),
-      };
-    }
-    if (typeRes.stdout.trim() !== "tag") continue;
-    const tagRes = await captureReadOnlyGitText(
-      ctx.gitBin,
-      ["cat-file", "tag", input.sha],
-      ctx.cwd,
-      ctx.env,
-    );
-    if (tagRes.exitCode !== 0) {
-      return {
-        ok: false,
-        code: "git_error",
-        message: formatGitFailure("git cat-file tag", tagRes.exitCode, tagRes.stderr),
-      };
-    }
-    tags.push({ refName: input.refName, sha: input.sha, content: tagRes.stdout });
-    const shortSha = input.sha.slice(0, 8);
-    virtualFiles.push({
-      relPath: input.refName,
-      locationPrefix: `tag ${shortSha}`,
-      safeLocationPrefix: `tag ${shortSha}`,
-      lines: tagRes.stdout.split("\n").map((text, idx) => ({
-        location: `tag ${shortSha} line ${String(idx + 1)}`,
-        text,
-      })),
-    });
-  }
-  return { ok: true, tags };
 }
 
 async function listCommitShas(
@@ -171,6 +127,9 @@ async function listCommitShas(
   | { readonly ok: true; readonly shas: readonly string[] }
   | GitRangeExtractFailure
 > {
+  if (revArgs.length === 0) {
+    return { ok: true, shas: [] };
+  }
   const revList = await captureReadOnlyGitText(
     ctx.gitBin,
     ["rev-list", "--reverse", ...revArgs],
@@ -199,10 +158,55 @@ async function listCommitShas(
   return { ok: true, shas };
 }
 
+async function extractSingleCommit(params: {
+  readonly ctx: GitRangeCtx;
+  readonly sha: string;
+  readonly commitIndex: number;
+  readonly limits: GitRangeLimits;
+  readonly totalBytesRef: { value: number };
+  readonly virtualFiles: ScanVirtualFile[];
+  readonly blobCache: Map<string, Buffer>;
+}): Promise<
+  | { readonly ok: true; readonly commit: ExtractedGitCommit }
+  | GitRangeExtractFailure
+> {
+  const shortSha = params.sha.slice(0, 8);
+  const meta = await readCommitMetadata(params.ctx, params.sha);
+  if (!meta.ok) return { ok: false, code: "git_error", message: meta.message };
+
+  const filesRes = await extractCommitChangedFiles({
+    ctx: params.ctx,
+    sha: params.sha,
+    commitIndex: params.commitIndex,
+    shortSha,
+    limits: params.limits,
+    totalBytesRef: params.totalBytesRef,
+    virtualFiles: params.virtualFiles,
+    blobCache: params.blobCache,
+  });
+  if (!filesRes.ok) return filesRes;
+
+  const commit: ExtractedGitCommit = {
+    sha: params.sha,
+    shortSha,
+    parents: meta.parents,
+    authorName: meta.authorName,
+    authorEmail: meta.authorEmail,
+    committerName: meta.committerName,
+    committerEmail: meta.committerEmail,
+    message: meta.message,
+    changedFiles: filesRes.changedFiles,
+  };
+  const metaVf = buildCommitMetaVirtualFile(commit, params.commitIndex);
+  if (metaVf !== null) params.virtualFiles.push(metaVf);
+  return { ok: true, commit };
+}
+
 /**
  * Extracts all outbound content for a git revision range (commits, authors, messages,
  * changed/renamed file paths, full contents of added/modified files with binary/UTF-16 decoding,
- * and optional annotated tags) with optional commit and byte-size limits.
+ * nested annotated tags, lightweight tag ref names, and branch ref names) with optional limits.
+ * Supports revArgs: [] for tag-only / ref-only scans.
  */
 export async function extractGitRangeContent(params: {
   readonly gitBin: string;
@@ -210,6 +214,7 @@ export async function extractGitRangeContent(params: {
   readonly env: Readonly<Record<string, string | undefined>>;
   readonly revArgs: readonly string[];
   readonly tags?: readonly GitTagInput[];
+  readonly refNames?: readonly string[];
   readonly limits?: GitRangeLimits;
 }): Promise<GitRangeExtractOutcome> {
   const gitErr = await verifyGitBinary(params.gitBin, params.cwd, params.env);
@@ -222,39 +227,28 @@ export async function extractGitRangeContent(params: {
   const commits: ExtractedGitCommit[] = [];
   const virtualFiles: ScanVirtualFile[] = [];
   const totalBytesRef = { value: 0 };
+  const blobCache = new Map<string, Buffer>();
 
-  for (const sha of listRes.shas) {
-    const shortSha = sha.slice(0, 8);
-    const meta = await readCommitMetadata(params, sha);
-    if (!meta.ok) return { ok: false, code: "git_error", message: meta.message };
-
-    const filesRes = await extractCommitChangedFiles({
+  for (const [idx, sha] of listRes.shas.entries()) {
+    const commitRes = await extractSingleCommit({
       ctx: params,
       sha,
-      shortSha,
+      commitIndex: idx + 1,
       limits,
       totalBytesRef,
       virtualFiles,
+      blobCache,
     });
-    if (!filesRes.ok) return filesRes;
-
-    const commit: ExtractedGitCommit = {
-      sha,
-      shortSha,
-      parents: meta.parents,
-      authorName: meta.authorName,
-      authorEmail: meta.authorEmail,
-      committerName: meta.committerName,
-      committerEmail: meta.committerEmail,
-      message: meta.message,
-      changedFiles: filesRes.changedFiles,
-    };
-    commits.push(commit);
-    const metaVf = buildCommitMetaVirtualFile(commit);
-    if (metaVf !== null) virtualFiles.push(metaVf);
+    if (!commitRes.ok) return commitRes;
+    commits.push(commitRes.commit);
   }
 
-  const tagsRes = await extractRequestedTags(params, params.tags ?? [], virtualFiles);
+  const tagsRes = await extractRequestedTagsAndRefs(
+    params,
+    params.tags ?? [],
+    params.refNames ?? [],
+    virtualFiles,
+  );
   if (!tagsRes.ok) return tagsRes;
 
   return {

@@ -2,6 +2,7 @@ export {
   decodeBytesToScanLines,
   detectBinaryBytes,
   detectTextEncoding,
+  isValidUtf8Bytes,
   type DetectedTextEncoding,
 } from "./binary-text.ts";
 export {
@@ -51,6 +52,7 @@ export {
   BLOCK_SEPARATOR_LINES,
   buildScanPayload,
   normalizeLineForScan,
+  normalizePathForScan,
   normalizeUnderscoreBoundary,
   type BuiltScanPayload,
   type ScanPayloadLocation,
@@ -66,6 +68,7 @@ export {
   type WorkspacePackageJsonInspection,
 } from "./protected-paths.ts";
 export {
+  DEFAULT_GIT_COMMAND_TIMEOUT_MS,
   DEFAULT_GITLEAKS_CONFIG_TOML,
   DEFAULT_GITLEAKS_TIMEOUT_MS,
   DEFAULT_GIT_GITLEAKS_TIMEOUT_MS,
@@ -73,11 +76,14 @@ export {
   GitleaksReportSchema,
   PrePushUpdateSchema,
   compareCodeUnitOrder,
+  formatPathToken,
+  formatRefToken,
   formatUnknownError,
   getErrorCode,
   isIgnorableFsProbeError,
   isZeroSha,
   parsePrePushUpdates,
+  shortContentHash,
   type GitleaksFinding,
   type GitleaksScanOutcome,
   type LeakCategory,
@@ -87,6 +93,7 @@ export {
   type ScanSourceLine,
   type ScanVirtualFile,
 } from "./types.ts";
+export { isGitleaksControlRelPath } from "./virtual-scan-helpers.ts";
 export {
   scanContentItems,
   scanLines,

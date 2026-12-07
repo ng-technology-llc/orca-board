@@ -4,6 +4,7 @@ import { afterEach, beforeEach, expect, it } from "vitest";
 import { extractGitRangeContent, scanVirtualFiles } from "./index.ts";
 import {
   FAKE_PRIV_ASCII,
+  buildFakeGitHubToken,
   createLeakScanTestFixture,
   findLeakedPlaintext,
   runTestGit,
@@ -107,4 +108,39 @@ it("extractGitRangeContent 在读入 blob 前强制执行单文件、总字节�
   expect(commitLimitRes.ok).toBe(false);
   if (commitLimitRes.ok) return;
   expect(commitLimitRes.limitKind).toBe("max_commits");
+});
+
+it("gitlink/submodule (160000) 重命名时旧路径含密钥也必拦且不泄露原文", async () => {
+  const fakeToken = buildFakeGitHubToken();
+  const { repoDir, baseSha } = await fx.initRepoWithBase();
+  const oldSubPath = `sub-${fakeToken}`;
+  expect(
+    (await runTestGit(repoDir, ["update-index", "--add", "--cacheinfo", `160000,${baseSha},${oldSubPath}`])).code,
+  ).toBe(0);
+  expect((await runTestGit(repoDir, ["commit", "-m", "add gitlink"])).code).toBe(0);
+  const addLinkSha = (await runTestGit(repoDir, ["rev-parse", "HEAD"])).stdout.trim();
+
+  expect((await runTestGit(repoDir, ["rm", "--cached", oldSubPath])).code).toBe(0);
+  expect(
+    (await runTestGit(repoDir, ["update-index", "--add", "--cacheinfo", `160000,${baseSha},sub-clean`])).code,
+  ).toBe(0);
+  expect((await runTestGit(repoDir, ["commit", "-m", "rename gitlink"])).code).toBe(0);
+  const renameLinkSha = (await runTestGit(repoDir, ["rev-parse", "HEAD"])).stdout.trim();
+
+  const rangeRes = await extractGitRangeContent({
+    gitBin: "git",
+    cwd: repoDir,
+    env: { PATH: process.env["PATH"] },
+    revArgs: [`${addLinkSha}..${renameLinkSha}`],
+  });
+  expect(rangeRes.ok).toBe(true);
+  if (!rangeRes.ok) return;
+  const scanRes = await scanVirtualFiles({
+    files: rangeRes.virtualFiles,
+    env: { PATH: process.env["PATH"] },
+    gitleaksBin: "gitleaks",
+    privateConfigPath: fx.privateConfigPath,
+  });
+  expect(scanRes.kind).toBe("leaks");
+  expect(findLeakedPlaintext(scanRes, [fakeToken])).toBeNull();
 });
