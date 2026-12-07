@@ -6,7 +6,6 @@ import {
 import {
   InterruptAgentInputSchema,
   InterruptAgentOutputSchema,
-  SENDABLE_AGENT_STATUSES,
   SendAgentMessageInputSchema,
   SendAgentMessageOutputSchema,
   UploadAgentImageInputSchema,
@@ -29,6 +28,7 @@ import {
 import { AGENT_NOT_FOUND_ERROR } from "./errors.ts";
 import { defineProcedure } from "./procedure.ts";
 import {
+  AGENT_NOT_RUNNING_ERROR,
   AGENT_STATUS_NOT_SENDABLE_ERROR,
   CONVERSATION_OUTPUT_NOT_FOUND_ERROR,
   CONVERSATION_SESSION_NOT_FOUND_ERROR,
@@ -46,18 +46,38 @@ import {
   ReadTerminalScreenOutputSchema,
 } from "./terminals.ts";
 import { computeContractVersion } from "./version.ts";
+import { SENDABLE_AGENT_STATUSES } from "./vocabulary.ts";
+
+const CONVERSATION_READ_SCOPE = {
+  owner: "all",
+  role: "self_only",
+  standaloneAgent: "self_only",
+} as const;
+
+const OWNER_ONLY_ACCESS = {
+  auth: "bearer",
+  allowedIdentities: ["owner"],
+} as const;
+
+const SENDABLE_ACTION_ERRORS = {
+  ...AGENT_NOT_FOUND_ERROR,
+  ...AGENT_STATUS_NOT_SENDABLE_ERROR,
+  ...TERMINAL_NOT_READY_ERROR,
+  ...MACHINE_UNREACHABLE_ERROR,
+} as const;
 
 export const getConversationProcedure = defineProcedure({
   method: "GET",
   path: "/agents/{agentId}/conversation",
   summary: "Read normalized conversation blocks for an agent",
   description:
-    "Returns whitelisted conversation blocks (owner_message, assistant_reply, thinking, paired tool_call with optional fileDiff, divider, unreadable) with backward cursor pagination (beforeCursor/limit). Newly started agents without a conversation file return mode=empty (never falling back to terminal screen). Persistent parse failures return mode=terminal_fallback pointing to terminals.readScreen. Passing sessionId opens a previous session without merging multiple sessions into one stream. Scoped by caller identity (owner: all, role: bound projectId, standalone_agent: self).",
+    "Returns whitelisted conversation blocks (owner_message, assistant_reply, thinking, paired tool_call with optional fileDiff, divider, unreadable) with backward cursor pagination (beforeCursor/limit). Newly started agents without a conversation file return mode=empty (never falling back to terminal screen). Persistent parse failures return mode=terminal_fallback pointing to terminals.readScreen. Passing sessionId opens a previous session registered to path agentId (cross-agent sessionId returns 404 CONVERSATION_SESSION_NOT_FOUND). Cursors are server-bound cur1 tokens tied to (agentId, sessionId) without host paths (tampered or cross-target reuse returns 400 INVALID_CURSOR). Access scope: owner: all; role: self_only; standalone_agent: self_only (never cross-agent by projectId because conversation text is unmasked).",
   tags: ["conversations"],
   access: {
     auth: "bearer",
     allowedIdentities: ["owner", "role", "standalone_agent"],
   },
+  scope: CONVERSATION_READ_SCOPE,
   cli: { exposeToAiCli: true },
 })
   .errors({
@@ -74,12 +94,13 @@ export const listConversationSessionsProcedure = defineProcedure({
   path: "/agents/{agentId}/conversation/sessions",
   summary: "List recorded conversation sessions for an agent",
   description:
-    "Returns chronologically ordered conversation sessions recorded for the agent terminal (persisted across backend restarts and retained for 24h after crashes) so callers can open previous sessions separately via conversations.get(sessionId). Scoped by caller identity.",
+    "Returns chronologically ordered conversation sessions recorded for the agent terminal (persisted across backend restarts and retained for 24h after crashes) so callers can open previous sessions separately via conversations.get(sessionId). Access scope: owner: all; role: self_only; standalone_agent: self_only (never cross-agent by projectId).",
   tags: ["conversations"],
   access: {
     auth: "bearer",
     allowedIdentities: ["owner", "role", "standalone_agent"],
   },
+  scope: CONVERSATION_READ_SCOPE,
   cli: { exposeToAiCli: true },
 })
   .errors(AGENT_NOT_FOUND_ERROR)
@@ -89,14 +110,15 @@ export const listConversationSessionsProcedure = defineProcedure({
 export const getConversationOutputProcedure = defineProcedure({
   method: "GET",
   path: "/agents/{agentId}/conversation/outputs/{outputId}",
-  summary: "Fetch full content of a truncated tool output or thinking block",
+  summary: "Fetch full content of a truncated tool output, diff, or message block",
   description:
-    "Loads on-demand chunks of a truncated long output (e.g. large tool results or full provider records) referenced by an opaque outputId, with home paths scrubbed and optional forward cursor paging. Scoped by caller identity.",
+    "Loads on-demand chunks of a truncated long output, file diff, thinking block, or message referenced by an opaque outputId registered to path agentId (cross-agent outputId returns 404 CONVERSATION_OUTPUT_NOT_FOUND), with home paths scrubbed and server-bound cur1 cursor tied to (agentId, sessionId, outputId) (mismatch returns 400 INVALID_CURSOR). Access scope: owner: all; role: self_only; standalone_agent: self_only.",
   tags: ["conversations"],
   access: {
     auth: "bearer",
     allowedIdentities: ["owner", "role", "standalone_agent"],
   },
+  scope: CONVERSATION_READ_SCOPE,
   cli: { exposeToAiCli: true },
 })
   .errors({
@@ -133,19 +155,16 @@ export const uploadAgentImageProcedure = defineProcedure({
   path: "/agents/{agentId}/images",
   summary: "Upload an image attachment for an agent message",
   description:
-    "Owner-only multipart/form-data endpoint (max 8 MiB; PNG/JPEG/WebP/GIF) that stages the image via herdr-core terminal.put into a temporary directory on the agent's machine and returns an opaque imageId (never exposing host paths). Unused or expired staged images are periodically cleaned by the backend.",
+    "Owner-only multipart/form-data endpoint (max 8 MiB; PNG/JPEG/WebP/GIF) allowed ONLY when the target agent is in a sendable status (working, new_reply, idle; blocked with 409 AGENT_STATUS_NOT_SENDABLE when waiting, error, or unreported; retryable 503 TERMINAL_NOT_READY if still starting). Stages the image via herdr-core terminal.put into a temporary directory on the agent's machine and returns an opaque imageId strictly bound to path agentId (never exposing host paths; cross-agent reuse returns 404 IMAGE_ATTACHMENT_NOT_FOUND). Unused or expired staged images are periodically cleaned by the backend.",
   tags: ["agents"],
-  access: {
-    auth: "bearer",
-    allowedIdentities: ["owner"],
-  },
+  access: OWNER_ONLY_ACCESS,
   cli: { exposeToAiCli: false },
+  allowedAgentStatuses: SENDABLE_AGENT_STATUSES,
 })
   .errors({
-    ...AGENT_NOT_FOUND_ERROR,
+    ...SENDABLE_ACTION_ERRORS,
     ...IMAGE_TOO_LARGE_ERROR,
     ...UNSUPPORTED_IMAGE_TYPE_ERROR,
-    ...MACHINE_UNREACHABLE_ERROR,
   })
   .input(UploadAgentImageInputSchema)
   .output(UploadAgentImageOutputSchema);
@@ -155,21 +174,15 @@ export const sendAgentMessageProcedure = defineProcedure({
   path: "/agents/{agentId}/messages",
   summary: "Send a message (with optional staged images) to an agent",
   description:
-    "Owner-only endpoint that sends text and optional staged imageIds via herdr-core terminal.send without --force. Allowed ONLY when the agent status is working, new_reply, or idle AND matches expectedStatus; blocked when status is waiting (approval/answer/login), error (including crashed back to shell), or unreported (409 AGENT_STATUS_NOT_SENDABLE). Returns retryable 503 TERMINAL_NOT_READY if a newly started terminal has not settled yet. Initial deliveryState is delivered or queued (unfinished draft in terminal); transition to read arrives via conversation_delivery_updated once observed in newly appended conversation blocks.",
+    "Owner-only endpoint that sends text and optional staged imageIds via herdr-core terminal.send without --force. Allowed ONLY when the agent status is working, new_reply, or idle AND matches expectedStatus; blocked when status is waiting (approval/answer/login), error (including crashed back to shell), or unreported (409 AGENT_STATUS_NOT_SENDABLE). Every imageId must belong to path agentId's staged set (cross-agent reuse returns 404 IMAGE_ATTACHMENT_NOT_FOUND). Returns retryable 503 TERMINAL_NOT_READY if a newly started terminal has not settled yet. Initial deliveryState is delivered or queued (unfinished draft in terminal); transition to read arrives via conversation_delivery_updated once observed in newly appended conversation blocks.",
   tags: ["agents"],
-  access: {
-    auth: "bearer",
-    allowedIdentities: ["owner"],
-  },
+  access: OWNER_ONLY_ACCESS,
   cli: { exposeToAiCli: false },
   allowedAgentStatuses: SENDABLE_AGENT_STATUSES,
 })
   .errors({
-    ...AGENT_NOT_FOUND_ERROR,
-    ...AGENT_STATUS_NOT_SENDABLE_ERROR,
-    ...TERMINAL_NOT_READY_ERROR,
+    ...SENDABLE_ACTION_ERRORS,
     ...IMAGE_ATTACHMENT_NOT_FOUND_ERROR,
-    ...MACHINE_UNREACHABLE_ERROR,
   })
   .input(SendAgentMessageInputSchema)
   .output(SendAgentMessageOutputSchema);
@@ -179,7 +192,7 @@ export const interruptAgentProcedure = defineProcedure({
   path: "/agents/{agentId}/interrupt",
   summary: "Interrupt an agent's current turn without killing its process",
   description:
-    "Owner-only endpoint requiring explicit confirmation (confirmed=true) that triggers herdr-core terminal.interrupt (the agent's stop key, without killing the process) and returns the observed outcome and resulting status.",
+    "Owner-only endpoint requiring explicit confirmation (confirmed=true) that triggers herdr-core terminal.interrupt (the agent's stop key, without killing the process) and returns the observed outcome and resulting status. If the agent has already crashed/exited and is retained in error status for 24h (ADR 0013), returns 409 AGENT_NOT_RUNNING instead of 404 AGENT_NOT_FOUND.",
   tags: ["agents"],
   access: {
     auth: "bearer",
@@ -189,6 +202,7 @@ export const interruptAgentProcedure = defineProcedure({
 })
   .errors({
     ...AGENT_NOT_FOUND_ERROR,
+    ...AGENT_NOT_RUNNING_ERROR,
     ...MACHINE_UNREACHABLE_ERROR,
   })
   .input(InterruptAgentInputSchema)

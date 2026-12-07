@@ -95,6 +95,9 @@ export const ALL_ERROR_MESSAGE_I18N_KEYS = {
   ...SEGMENT3_ERROR_MESSAGE_I18N_KEYS,
 } as const satisfies Readonly<Record<AllErrorCode, `errors.message.${string}`>>;
 
+export type AllErrorMessageI18nKey =
+  (typeof ALL_ERROR_MESSAGE_I18N_KEYS)[AllErrorCode];
+
 /**
  * Explicit mapping from AiHintCode to #47 bilingual dictionary keys
  * (`errors.hint.<hint_code>`).
@@ -123,6 +126,8 @@ export const ALL_AI_HINT_I18N_KEYS = {
   ...SEGMENT2_AI_HINT_I18N_KEYS,
   ...SEGMENT3_AI_HINT_I18N_KEYS,
 } as const satisfies Readonly<Record<AllAiHintCode, `errors.hint.${string}`>>;
+
+export type AllAiHintI18nKey = (typeof ALL_AI_HINT_I18N_KEYS)[AllAiHintCode];
 
 export const ERROR_EXIT_CATEGORY_VALUES = [
   "error",
