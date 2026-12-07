@@ -114,3 +114,26 @@ it("delivers live events published immediately after subscription without gaps",
   ac.abort();
   store.close();
 });
+
+it("flushes already-buffered durable events before ending stream on closeAllSubscribers", async () => {
+  const store = createSqliteStore({ dbFile: ":memory:", backupsDir: "" });
+  const bus = createBoardEventBus({ store, retentionMaxEvents: 100, retentionMaxHours: 24 });
+  const source = { getSnapshotProjects: () => [], getLiveActivities: () => new Map<AgentId, string | null>() };
+
+  const iter = bus.subscribe(undefined, source);
+  expect((await iter.next()).value).toMatchObject({ kind: "snapshot", seq: 0 });
+
+  bus.publishDurable(makeUpsertedDraft("m1:t10", "working"), "Step A");
+  bus.publishDurable(makeUpsertedDraft("m1:t11", "idle"), null);
+  bus.closeAllSubscribers();
+
+  const drained: BoardEvent[] = [];
+  for await (const ev of iter) {
+    drained.push(ev);
+  }
+  expect(drained.map((ev) => `${ev.kind}:${String(ev.seq)}`)).toEqual([
+    "agent_upserted:1",
+    "agent_upserted:2",
+  ]);
+  store.close();
+});

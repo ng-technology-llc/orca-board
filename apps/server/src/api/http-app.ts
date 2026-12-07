@@ -35,6 +35,9 @@ export interface CreateHttpAppOptions {
   readonly sseHeartbeatSeconds: number;
   readonly allowedHosts?: readonly string[];
   readonly readBoardStaticAsset?: ReadBoardStaticAsset;
+  readonly isShuttingDown?: () => boolean;
+  readonly pid?: number;
+  readonly startedAt?: string;
 }
 
 const BOARD_SHELL_CSP =
@@ -118,16 +121,15 @@ function mountBoardStaticRoutes(
   });
 }
 
-export function createHttpApp(options: CreateHttpAppOptions): Hono {
+function createConfiguredOpenApiHandler(
+  options: CreateHttpAppOptions,
+): OpenAPIHandler<RequestContext> {
   const router = createOrpcRouter({
     authService: options.authService,
     boardService: options.boardService,
     logger: options.logger,
   });
-  const extraAllowedHosts = new Set<string>(
-    (options.allowedHosts ?? []).map((host) => host.trim().toLowerCase()),
-  );
-  const openApiHandler = new OpenAPIHandler(router, {
+  return new OpenAPIHandler(router, {
     plugins: [
       new SmartCoercionPlugin({
         schemaConverters: [new ZodToJsonSchemaConverter()],
@@ -148,23 +150,44 @@ export function createHttpApp(options: CreateHttpAppOptions): Hono {
       },
     ],
   });
+}
 
-  const app = new Hono();
-  app.use("*", createHostGuardMiddleware(extraAllowedHosts, options.logger));
-  app.get("/health", (c) =>
-    c.json({ ok: true, contractVersion: CONTRACT_VERSION }),
+export function createHttpApp(options: CreateHttpAppOptions): Hono {
+  const extraAllowedHosts = new Set<string>(
+    (options.allowedHosts ?? []).map((host) => host.trim().toLowerCase()),
   );
+  const openApiHandler = createConfiguredOpenApiHandler(options);
+  const app = new Hono();
+  const isShuttingDown = options.isShuttingDown ?? (() => false);
+  const pid = options.pid ?? process.pid;
+  const startedAt = options.startedAt ?? new Date().toISOString();
+  app.use("*", createHostGuardMiddleware(extraAllowedHosts, options.logger));
+  app.get("/health", (c) => {
+    const shuttingDown = isShuttingDown();
+    return c.json(
+      { ok: !shuttingDown, shuttingDown, contractVersion: CONTRACT_VERSION, pid, startedAt },
+      shuttingDown ? 503 : 200,
+    );
+  });
   app.all(`${API_PREFIX}/*`, async (c) => {
+    if (isShuttingDown()) {
+      c.header("retry-after", "1");
+      return c.json(
+        {
+          code: "SERVICE_UNAVAILABLE",
+          message: "SERVICE_UNAVAILABLE",
+          data: { params: { reason: "shutting_down" }, retryable: true, aiHint: "retry_after_restart" },
+        },
+        503,
+      );
+    }
     const context: RequestContext = {
       contractVersionHeader: c.req.header(CONTRACT_VERSION_HEADER),
       authorizationHeader: c.req.header(AUTHORIZATION_HEADER),
       lastEventIdHeader: c.req.header("last-event-id"),
       signal: c.req.raw.signal,
     };
-    const result = await openApiHandler.handle(c.req.raw, {
-      prefix: API_PREFIX,
-      context,
-    });
+    const result = await openApiHandler.handle(c.req.raw, { prefix: API_PREFIX, context });
     if (result.matched) {
       return decorateSseResponse(result.response);
     }

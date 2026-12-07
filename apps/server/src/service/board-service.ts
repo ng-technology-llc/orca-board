@@ -266,9 +266,10 @@ class BoardServiceImpl implements BoardService {
     if (this.crashPruneTimer !== null) { clearInterval(this.crashPruneTimer); this.crashPruneTimer = null; }
     for (const timer of this.statusClearTimers.values()) clearTimeout(timer);
     this.statusClearTimers.clear();
+    await this.options.herdrClient.close();
+    await this.workQueue;
     this.throttler.close();
     this.options.eventBus.closeAllSubscribers();
-    await this.options.herdrClient.close();
   }
 
   private buildOwnerProjectGroups(): ProjectGroup[] {

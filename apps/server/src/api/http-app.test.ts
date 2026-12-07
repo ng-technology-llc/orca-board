@@ -43,7 +43,11 @@ class StaticHerdrClient implements HerdrClientPort {
   }
 }
 
-async function setupHttpFixture() {
+async function setupHttpFixture(overrides?: {
+  readonly isShuttingDown?: () => boolean;
+  readonly pid?: number;
+  readonly startedAt?: string;
+}) {
   const store = createSqliteStore({ dbFile: ":memory:", backupsDir: "" });
   const logger = createNoopLogger();
   const authService = createAuthService({
@@ -86,7 +90,13 @@ async function setupHttpFixture() {
     machinePollIntervalMs: 60_000,
   });
   await boardService.start();
-  const app = createHttpApp({ authService, boardService, logger, sseHeartbeatSeconds: 20 });
+  const app = createHttpApp({
+    authService,
+    boardService,
+    logger,
+    sseHeartbeatSeconds: 20,
+    ...(overrides ?? {}),
+  });
   return { app, ownerToken, authService, boardService, store };
 }
 
@@ -220,6 +230,40 @@ it("streams SSE events with no-buffering headers", async () => {
     headers: { [CONTRACT_VERSION_HEADER]: CONTRACT_VERSION, authorization: `Bearer ${ownerToken}` },
   });
   expect(badAfterSeq.status).toBe(400);
+
+  await boardService.stop();
+  store.close();
+});
+
+it("reports pid/startedAt on /health and rejects /health and /api with 503 while shutting down", async () => {
+  let shuttingDown = false;
+  const { app, ownerToken, boardService, store } = await setupHttpFixture({
+    isShuttingDown: () => shuttingDown,
+    pid: 4242,
+    startedAt: "2026-12-06T12:00:00.000Z",
+  });
+
+  const okRes = await app.request("http://127.0.0.1:47821/health");
+  expect(okRes.status).toBe(200);
+  expect(
+    parseJson(
+      await okRes.text(),
+      z.object({ ok: z.boolean(), shuttingDown: z.boolean(), pid: z.number(), startedAt: z.string() }),
+    ),
+  ).toEqual({ ok: true, shuttingDown: false, pid: 4242, startedAt: "2026-12-06T12:00:00.000Z" });
+
+  shuttingDown = true;
+  const drainHealth = await app.request("http://127.0.0.1:47821/health");
+  expect(drainHealth.status).toBe(503);
+  expect(
+    parseJson(await drainHealth.text(), z.object({ ok: z.boolean(), shuttingDown: z.boolean() })),
+  ).toEqual({ ok: false, shuttingDown: true });
+
+  const drainApi = await app.request("http://127.0.0.1:47821/api/agents", {
+    headers: { [CONTRACT_VERSION_HEADER]: CONTRACT_VERSION, authorization: `Bearer ${ownerToken}` },
+  });
+  expect(drainApi.status).toBe(503);
+  expect(drainApi.headers.get("retry-after")).toBe("1");
 
   await boardService.stop();
   store.close();
