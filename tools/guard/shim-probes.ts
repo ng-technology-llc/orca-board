@@ -2,7 +2,7 @@ import { readFile, realpath, stat } from "node:fs/promises";
 import { userInfo } from "node:os";
 import { dirname, isAbsolute } from "node:path";
 import { formatUnknownError } from "../check-shared.ts";
-import { runGitleaksStdin } from "./gitleaks-runner.ts";
+import { runGitleaksStdin } from "@orca-board/leak-scan";
 import { captureCommand, isIgnorableFsProbeError } from "./types.ts";
 
 export interface PathTrustPolicy {

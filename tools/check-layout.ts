@@ -161,7 +161,7 @@ function collectUnknownDirViolations(
     unknownPackagesDirs,
     (pkg, info) => ({
       path: `packages/${pkg}/`,
-      message: `packages/ 下未登记共用包目录 "packages/${pkg}/"（含 ${String(info.count)} 个文件，例如 ${info.samplePath}）；已登记共用包只有 packages/contract、packages/i18n、packages/charters，请移入对应目录（见 docs/adr/0012-code-standards-layout-docs.md）。`,
+      message: `packages/ 下未登记共用包目录 "packages/${pkg}/"（含 ${String(info.count)} 个文件，例如 ${info.samplePath}）；已登记共用包只有 packages/contract、packages/i18n、packages/charters、packages/leak-scan，请移入对应目录（见 docs/adr/0012-code-standards-layout-docs.md）。`,
     }),
     violations,
   );
@@ -215,7 +215,7 @@ function checkRootAndWorkspacePaths(
         segments,
         ALLOWED_PACKAGES,
         unknownPackagesDirs,
-        "packages/ 下不能直接放游离文件；请移入已登记的共用包目录（packages/contract、packages/i18n、packages/charters）或移到 docs/。",
+        "packages/ 下不能直接放游离文件；请移入已登记的共用包目录（packages/contract、packages/i18n、packages/charters、packages/leak-scan）或移到 docs/。",
         violations,
       );
     }

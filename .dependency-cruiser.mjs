@@ -110,6 +110,19 @@ export default {
       },
     },
     {
+      name: "leak-scan-no-outbound-network",
+      severity: "error",
+      comment:
+        "packages/leak-scan 是只读防泄露扫描核心包，禁止任何网络外发能力（node:http / node:https / node:http2 / node:net / node:tls / node:dgram / node:dns）。外发逻辑只准留在前台模块（见工单 #154 与 ADR 0018）。",
+      from: {
+        path: "^packages/leak-scan/src/",
+        pathNot: "\\.test\\.ts$",
+      },
+      to: {
+        path: "^(?:node:)?(?:http|https|http2|net|tls|dgram|dns)$",
+      },
+    },
+    {
       name: "server-adapters-no-upward-import",
       severity: "error",
       comment:

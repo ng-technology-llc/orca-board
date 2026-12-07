@@ -36,6 +36,7 @@
   },
   "dependencies": {
     "@orca-board/contract": "workspace:*",
+    "@orca-board/leak-scan": "workspace:*",
     "zod": "catalog:"
   },
   "devDependencies": {

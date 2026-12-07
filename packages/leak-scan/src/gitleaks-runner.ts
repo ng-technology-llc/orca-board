@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { mkdtemp, rm } from "node:fs/promises";
+import { chmod, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { parseJson } from "@orca-board/contract";
@@ -54,7 +54,10 @@ function buildGitleaksCommand(params: GitleaksSpawnParams):
   } else if (params.configPath !== undefined && params.configPath.length > 0) {
     args.push("--config", resolve(params.configPath));
   } else {
-    return { ok: false, outcome: { kind: "error", message: "缺少本机私人词配置路径" } };
+    return {
+      ok: false,
+      outcome: { kind: "error", message: "missing private gitleaks config path" },
+    };
   }
   return { ok: true, args, childEnv };
 }
@@ -73,7 +76,7 @@ function interpretGitleaksClose(
     } catch (err: unknown) {
       return {
         kind: "error",
-        message: `gitleaks 返回 0 但未输出合法空报告（${formatUnknownError(err)}），怀疑二进制无效，为防泄露已拦下`,
+        message: `gitleaks exited 0 without valid JSON report (${formatUnknownError(err)})`,
       };
     }
   }
@@ -82,11 +85,11 @@ function interpretGitleaksClose(
       const findings = parseJson(stdoutText, GitleaksReportSchema);
       return findings.length > 0
         ? { kind: "leaks", findings }
-        : { kind: "error", message: "gitleaks 报告命中但返回空列表，为防泄露已拦下" };
+        : { kind: "error", message: "gitleaks reported leaks exit code with empty findings" };
     } catch (err: unknown) {
       return {
         kind: "error",
-        message: `gitleaks 结果解析失败（${formatUnknownError(err)}），为防泄露已拦下`,
+        message: `failed to parse gitleaks JSON output (${formatUnknownError(err)})`,
       };
     }
   }
@@ -95,9 +98,9 @@ function interpretGitleaksClose(
     stderrText.length > 0
       ? stderrText.replace(/\r?\n/g, " | ").slice(0, 300)
       : signal !== null
-        ? `收到信号 ${signal}`
-        : `退出码 ${String(code)}`;
-  return { kind: "error", message: `gitleaks 执行异常（${detail}）` };
+        ? `signal ${signal}`
+        : `exit code ${String(code)}`;
+  return { kind: "error", message: `gitleaks failed (${detail})` };
 }
 
 function runSpawnedGitleaks(params: {
@@ -128,7 +131,7 @@ function runSpawnedGitleaks(params: {
       child.kill("SIGKILL");
       finish({
         kind: "error",
-        message: `gitleaks 扫描超时（超过 ${String(params.timeoutMs / 1000)} 秒）`,
+        message: `gitleaks timed out after ${String(params.timeoutMs / 1000)}s`,
       });
     }, params.timeoutMs);
 
@@ -139,7 +142,7 @@ function runSpawnedGitleaks(params: {
       finish(
         getErrorCode(err) === "ENOENT"
           ? { kind: "missing_binary" }
-          : { kind: "error", message: `调用 gitleaks 失败：${formatUnknownError(err)}` },
+          : { kind: "error", message: `failed to spawn gitleaks: ${formatUnknownError(err)}` },
       );
     });
     child.on("close", (code, signal) => {
@@ -150,16 +153,13 @@ function runSpawnedGitleaks(params: {
     });
     if (params.subcommand === "stdin" && child.stdin !== null) {
       child.stdin.on("error", () => {
-        // 子进程提前退出时跳过 EPIPE，由 close 事件返回结果
+        // Ignore EPIPE when child exits early; close handler reports outcome.
       });
       child.stdin.end(params.input ?? Buffer.alloc(0));
     }
   });
 }
 
-/**
- * 全仓库唯一调用 gitleaks 的底层入口（支持 stdin 与 dir）。
- */
 export async function spawnGitleaksProcess(
   params: GitleaksSpawnParams,
 ): Promise<GitleaksScanOutcome> {
@@ -170,12 +170,13 @@ export async function spawnGitleaksProcess(
   let ownedTempCwd: string | null = null;
   if (params.subcommand === "dir") {
     if (params.targetDir === undefined) {
-      return { kind: "error", message: "缺少 gitleaks dir 扫描目录" };
+      return { kind: "error", message: "missing targetDir for gitleaks dir" };
     }
     cmd.args.push(".");
     runCwd = params.targetDir;
   } else {
     ownedTempCwd = await mkdtemp(join(tmpdir(), "orca-gl-cwd-"));
+    await chmod(ownedTempCwd, 0o700);
     runCwd = ownedTempCwd;
   }
 

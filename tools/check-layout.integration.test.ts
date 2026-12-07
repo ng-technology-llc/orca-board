@@ -19,6 +19,7 @@ const LAYOUT_WORKSPACE_PACKAGES = [
   ["packages/charters", "@orca-board/charters"],
   ["packages/contract", "@orca-board/contract"],
   ["packages/i18n", "@orca-board/i18n"],
+  ["packages/leak-scan", "@orca-board/leak-scan"],
 ] as const;
 
 it("真实临时 git 仓库集成：越界文件被拦（先红），移回合规位置后通过", async () => {

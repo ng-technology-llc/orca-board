@@ -1,0 +1,95 @@
+export {
+  decodeBytesToScanLines,
+  detectBinaryBytes,
+  detectTextEncoding,
+  type DetectedTextEncoding,
+} from "./binary-text.ts";
+export {
+  parseDiffAddedLines,
+  parseDiffEntries,
+  type DiffLocationFormatter,
+} from "./diff-parser.ts";
+export {
+  hasExecutableCommand,
+  inspectPrivateConfigReadable,
+  isExecutableFile,
+  resolvePrivateConfigPath,
+  type PrivateConfigCheckResult,
+} from "./fs-utils.ts";
+export {
+  assertReadOnlyGitArgs,
+  captureReadOnlyGitBuffer,
+  captureReadOnlyGitText,
+  formatGitFailure,
+  verifyGitBinary,
+  type GitCommandBufferResult,
+  type GitCommandTextResult,
+} from "./git-command.ts";
+export {
+  extractGitCommitFiles,
+  extractGitStagedFiles,
+  type ExtractFilesOutcome,
+  type GitExecContext,
+} from "./git-extract.ts";
+export { extractPrePushFiles } from "./git-pre-push-extract.ts";
+export {
+  extractGitRangeContent,
+  parseRawDiffTreeZ,
+  type ExtractedGitChangedFile,
+  type ExtractedGitCommit,
+  type ExtractedGitTag,
+  type GitRangeExtractOutcome,
+  type GitRangeLimits,
+  type GitTagInput,
+} from "./git-range-extract.ts";
+export {
+  runGitleaksStdin,
+  spawnGitleaksProcess,
+  type GitleaksSpawnParams,
+} from "./gitleaks-runner.ts";
+export {
+  BLOCK_SEPARATOR_LINES,
+  buildScanPayload,
+  normalizeLineForScan,
+  normalizeUnderscoreBoundary,
+  type BuiltScanPayload,
+  type ScanPayloadLocation,
+} from "./payload.ts";
+export {
+  CHECK_ADJUSTMENT_LABEL,
+  classifyProtectedPath,
+  inspectWorkspacePackageJsonChange,
+  isProtectedPath,
+  type PackageJsonDiffInput,
+  type ProtectedPathCategory,
+  type ProtectedPathClassification,
+  type WorkspacePackageJsonInspection,
+} from "./protected-paths.ts";
+export {
+  DEFAULT_GITLEAKS_CONFIG_TOML,
+  DEFAULT_GITLEAKS_TIMEOUT_MS,
+  DEFAULT_GIT_GITLEAKS_TIMEOUT_MS,
+  GITLEAKS_LEAK_EXIT_CODE,
+  GitleaksReportSchema,
+  PrePushUpdateSchema,
+  compareCodeUnitOrder,
+  formatUnknownError,
+  getErrorCode,
+  isIgnorableFsProbeError,
+  isZeroSha,
+  parsePrePushUpdates,
+  type GitleaksFinding,
+  type GitleaksScanOutcome,
+  type LeakCategory,
+  type LeakFinding,
+  type LeakScanResult,
+  type PrePushUpdate,
+  type ScanSourceLine,
+  type ScanVirtualFile,
+} from "./types.ts";
+export {
+  scanContentItems,
+  scanLines,
+  scanVirtualFiles,
+  type ScanContentItem,
+} from "./virtual-scan.ts";

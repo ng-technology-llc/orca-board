@@ -119,9 +119,14 @@ it("checkPackageJsonScriptsChange 对子包依赖采用白名单，拦下相对�
   }
 });
 
-it("发版验签公钥路径属于整文件受保护路径，普通 PR 禁止改动", () => {
-  const classification = classifyProtectedPath(
-    "apps/cli/src/release/release-signing.pub.pem",
-  );
-  expect(classification).toMatchObject({ kind: "full" });
+it("发版验签公钥与防泄露扫描核心包路径属于整文件受保护路径，普通 PR 禁止改动", () => {
+  expect(
+    classifyProtectedPath("apps/cli/src/release/release-signing.pub.pem"),
+  ).toMatchObject({ kind: "full" });
+  expect(
+    classifyProtectedPath("packages/leak-scan/src/index.ts"),
+  ).toMatchObject({ kind: "full" });
+  expect(
+    classifyProtectedPath("packages/leak-scan/package.json"),
+  ).toMatchObject({ kind: "full" });
 });

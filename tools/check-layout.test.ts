@@ -17,6 +17,7 @@ const WORKSPACE_ENTRIES = [
   ["packages/charters", "@orca-board/charters"],
   ["packages/contract", "@orca-board/contract"],
   ["packages/i18n", "@orca-board/i18n"],
+  ["packages/leak-scan", "@orca-board/leak-scan"],
 ] as const;
 
 const BASE_TRACKED_FILES: readonly string[] = [
@@ -45,6 +46,8 @@ const BASE_TRACKED_FILES: readonly string[] = [
   "packages/contract/src/index.ts",
   "packages/i18n/package.json",
   "packages/i18n/src/index.ts",
+  "packages/leak-scan/package.json",
+  "packages/leak-scan/src/index.ts",
   "pnpm-lock.yaml",
   "pnpm-workspace.yaml",
   "tools/check-layout.ts",
@@ -93,7 +96,7 @@ it("白名单常量完整且无交叉冲突", () => {
     expect(ALLOWED_ROOT_FILES.has(dir)).toBe(false);
   }
   expect([...ALLOWED_APPS].sort()).toEqual(["board", "cli", "server"]);
-  expect([...ALLOWED_PACKAGES].sort()).toEqual(["charters", "contract", "i18n"]);
+  expect([...ALLOWED_PACKAGES].sort()).toEqual(["charters", "contract", "i18n", "leak-scan"]);
 });
 
 it("合规的目录骨架与 exports 配置全部放行", async () => {
