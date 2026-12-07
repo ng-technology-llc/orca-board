@@ -2,6 +2,7 @@ import { existsSync, readFileSync, statSync } from "node:fs";
 import { CONTRACT_VERSION, parseJson, type Segment5BoardEvent } from "@orca-board/contract";
 import { expect, it } from "vitest";
 import { z } from "zod";
+import type { HerdrDispatchPort } from "../adapters/herdr-dispatch.ts";
 import type { HerdrClientPort, HerdrRunParams, HerdrTerminal, RemoteExecParams } from "../adapters/herdr-types.ts";
 import { CLAUDE_HOOK_TIMEOUT_SECONDS } from "../adapters/hook-assets.ts";
 import { createNoopLogger } from "../adapters/logger.ts";
@@ -18,8 +19,12 @@ function emptyBoardStream(): AsyncGenerator<Segment5BoardEvent, void, void> {
   })();
 }
 
-function makeFakeHerdr(failRun: boolean, runCalls: HerdrRunParams[], execCalls: RemoteExecParams[]): HerdrClientPort {
-  return {
+function makeFakeHerdr(
+  failRun: boolean,
+  runCalls: HerdrRunParams[],
+  execCalls: RemoteExecParams[],
+): { readonly herdrClient: HerdrClientPort; readonly herdrDispatch: HerdrDispatchPort } {
+  const herdrClient: HerdrClientPort = {
     start: () => Promise.resolve(),
     listTerminals: () => Promise.resolve({ terminals: [], hidden_finished: 0, machines: [] }),
     listMachines: () => Promise.resolve([]),
@@ -33,6 +38,11 @@ function makeFakeHerdr(failRun: boolean, runCalls: HerdrRunParams[], execCalls: 
         }),
       });
     },
+    isConnected: () => true,
+    close: () => Promise.resolve(),
+  };
+  const herdrDispatch: HerdrDispatchPort = {
+    sendToTerminal: () => Promise.reject(new Error("unused")),
     runTerminal: (params) => {
       runCalls.push(params);
       if (failRun) return Promise.reject(new Error("spawn_failed"));
@@ -44,9 +54,8 @@ function makeFakeHerdr(failRun: boolean, runCalls: HerdrRunParams[], execCalls: 
       };
       return Promise.resolve(terminal);
     },
-    isConnected: () => true,
-    close: () => Promise.resolve(),
   };
+  return { herdrClient, herdrDispatch };
 }
 
 function makeLaunchFixture(opts?: { readonly failRun?: boolean }) {
@@ -58,7 +67,7 @@ function makeLaunchFixture(opts?: { readonly failRun?: boolean }) {
   const runCalls: HerdrRunParams[] = [];
   const execCalls: RemoteExecParams[] = [];
   const listeners = new Set<AgentLifecycleListener>();
-  const herdrClient = makeFakeHerdr(opts?.failRun === true, runCalls, execCalls);
+  const { herdrClient, herdrDispatch } = makeFakeHerdr(opts?.failRun === true, runCalls, execCalls);
   const boardService: BoardService = {
     start: () => Promise.resolve(), stop: () => Promise.resolve(),
     listAgents: () => ({ serverTime: new Date().toISOString(), latestSeq: 0, projects: [] }),
@@ -71,7 +80,7 @@ function makeLaunchFixture(opts?: { readonly failRun?: boolean }) {
     readTerminalScreen: (terminalId) => Promise.resolve({ ok: false, code: "TERMINAL_NOT_FOUND", terminalId }),
   };
   const service = createAgentLaunchService({
-    authService, boardService, herdrClient, store, logger,
+    authService, boardService, herdrClient, herdrDispatch, store, logger,
     getLocalApiBaseUrl: () => "http://127.0.0.1:47821/api",
     remoteExecTimeoutSeconds: 10,
   });

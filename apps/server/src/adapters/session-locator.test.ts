@@ -24,7 +24,6 @@ function makeFakeHerdrClient(overrides?: Partial<HerdrClientPort>): HerdrClientP
     listMachines: vi.fn(),
     listTerminals: vi.fn(),
     readTerminalScreen: vi.fn(),
-    sendToTerminal: vi.fn(),
     putTerminalFile: vi.fn(),
     interruptTerminal: vi.fn(),
     execOnMachine: vi.fn(),

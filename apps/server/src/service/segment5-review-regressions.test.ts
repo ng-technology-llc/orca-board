@@ -1,19 +1,12 @@
 import { existsSync } from "node:fs";
 import {
-  AgentIdSchema,
-  CONTRACT_VERSION,
-  LOCAL_MACHINE_CODE,
-  LoginQuestionDetailSchema,
-  ProjectIdSchema,
-  TerminalIdSchema,
-  WorkGroupIdSchema,
-  type AgentSummary,
-  type ConversationBlock,
-  type Identity,
-  type Segment5BoardEvent,
+  AgentIdSchema, CONTRACT_VERSION, LOCAL_MACHINE_CODE, LoginQuestionDetailSchema,
+  ProjectIdSchema, TerminalIdSchema, WorkGroupIdSchema,
+  type AgentSummary, type ConversationBlock, type Identity, type Segment5BoardEvent,
 } from "@orca-board/contract";
 import { expect, it } from "vitest";
 import { runPermissionHook } from "../adapters/claude-permission-hook.ts";
+import type { HerdrDispatchPort } from "../adapters/herdr-dispatch.ts";
 import type { HerdrClientPort, HerdrFactEvent, HerdrRunParams, HerdrTerminal, RemoteExecParams } from "../adapters/herdr-types.ts";
 import { createNoopLogger } from "../adapters/logger.ts";
 import { buildScrubbedSubprocessEnv } from "../adapters/paths.ts";
@@ -28,6 +21,17 @@ import { createQuestionService } from "./question-service.ts";
 const AGENT_1 = AgentIdSchema.parse("m1:t1");
 const AGENT_2 = AgentIdSchema.parse("m1:t2");
 const PROJECT_1 = ProjectIdSchema.parse("local:m1:0123456789abcdef");
+
+function makeRecordingDispatch(runCalls: HerdrRunParams[], opts?: { readonly remotePrefix?: boolean; readonly name?: string | null; readonly copyLabels?: boolean }): HerdrDispatchPort {
+  return {
+    sendToTerminal: () => Promise.reject(new Error("unused")),
+    runTerminal: (p) => {
+      runCalls.push(p);
+      const address = opts?.remotePrefix === true ? (p.on !== undefined ? `${p.on}/t9` : "t7") : "t1";
+      return Promise.resolve({ address, name: opts?.name ?? null, labels: opts?.copyLabels === true ? { ...(p.labels ?? {}) } : {}, argv: [...p.argv], cwd: "/work", state: "live", created_ms: Date.now(), title: "", turn: 0, reported: false, status: null, foreground: null });
+    },
+  };
+}
 const PROJECT_2 = ProjectIdSchema.parse("local:m1:fedcba9876543210");
 const WG_1 = WorkGroupIdSchema.parse("m1:wg1");
 const WG_2 = WorkGroupIdSchema.parse("m1:wg2");
@@ -92,13 +96,10 @@ it("Review #1: preserves live local hook assets across server close/restart and 
       execCalls.push(p);
       return Promise.resolve({ code: 0, signal: null, stderr: "", truncated: false, timed_out: false, ms: 5, stdout: JSON.stringify({ dir: "/tmp/remote-dir-r1", hookPath: "/tmp/remote-dir-r1/permission-hook.mts", settingsPath: "/tmp/remote-dir-r1/claude-settings.json", credPath: "/tmp/remote-dir-r1/hook-credential.json" }) });
     },
-    runTerminal: (p) => {
-      runCalls.push(p);
-      return Promise.resolve({ address: p.on !== undefined ? `${p.on}/t9` : "t7", name: null, labels: {}, argv: [...p.argv], cwd: "/work", state: "live", created_ms: Date.now(), title: "", turn: 0, reported: false, status: null, foreground: null });
-    },
   };
+  const herdrDispatch = makeRecordingDispatch(runCalls, { remotePrefix: true });
   const h1 = makeFakeBoardHarness();
-  const svc1 = createAgentLaunchService({ authService, boardService: h1.boardService, herdrClient: herdr, store, logger, getLocalApiBaseUrl: () => "http://127.0.0.1:47821/api", remoteExecTimeoutSeconds: 10 });
+  const svc1 = createAgentLaunchService({ authService, boardService: h1.boardService, herdrClient: herdr, herdrDispatch, store, logger, getLocalApiBaseUrl: () => "http://127.0.0.1:47821/api", remoteExecTimeoutSeconds: 10 });
   await svc1.launchAgent({ provider: "claude_code", args: [], isWorkerRole: false });
   await svc1.launchAgent({ provider: "claude_code", args: [], machine: "remote-box", hookBackendUrl: "https://backend.example.invalid/api", isWorkerRole: false });
   const localCredPath = runCalls[0]?.env?.["ORCA_HOOK_CREDENTIAL_FILE"] ?? "";
@@ -108,7 +109,7 @@ it("Review #1: preserves live local hook assets across server close/restart and 
   expect(existsSync(localCredPath)).toBe(true);
 
   const h2 = makeFakeBoardHarness();
-  const svc2 = createAgentLaunchService({ authService, boardService: h2.boardService, herdrClient: herdr, store, logger, getLocalApiBaseUrl: () => "http://127.0.0.1:47821/api", remoteExecTimeoutSeconds: 10 });
+  const svc2 = createAgentLaunchService({ authService, boardService: h2.boardService, herdrClient: herdr, herdrDispatch, store, logger, getLocalApiBaseUrl: () => "http://127.0.0.1:47821/api", remoteExecTimeoutSeconds: 10 });
   h2.emit({ kind: "removed", agentId: AgentIdSchema.parse("m1:t7") });
   h2.emit({ kind: "removed", agentId: AgentIdSchema.parse("m2:t9") });
   await Promise.resolve();
@@ -134,9 +135,9 @@ it("Review #2: allowlists subprocess env and explicitly clears secret/key vars i
   const herdr: HerdrClientPort = {
     start: () => Promise.resolve(), listTerminals: () => Promise.resolve({ terminals: [], hidden_finished: 0, machines: [] }),
     listMachines: () => Promise.resolve([]), execOnMachine: () => Promise.reject(new Error("unused")), isConnected: () => true, close: () => Promise.resolve(),
-    runTerminal: (p) => { runCalls.push(p); return Promise.resolve({ address: "t1", name: null, labels: {}, argv: [...p.argv], cwd: "/work", state: "live", created_ms: Date.now(), title: "", turn: 0, reported: false, status: null, foreground: null }); },
   };
-  const svc = createAgentLaunchService({ authService, boardService: makeFakeBoardHarness().boardService, herdrClient: herdr, store, logger, getLocalApiBaseUrl: () => "http://127.0.0.1:47821/api", remoteExecTimeoutSeconds: 10 });
+  const herdrDispatch = makeRecordingDispatch(runCalls);
+  const svc = createAgentLaunchService({ authService, boardService: makeFakeBoardHarness().boardService, herdrClient: herdr, herdrDispatch, store, logger, getLocalApiBaseUrl: () => "http://127.0.0.1:47821/api", remoteExecTimeoutSeconds: 10 });
   await svc.launchAgent({ provider: "agy", args: [], isWorkerRole: false });
   expect(runCalls[0]?.env?.["SSH_AUTH_SOCK"]).toBe("");
   expect(runCalls[0]?.env?.["DBUS_SESSION_BUS_ADDRESS"]).toBe("");
@@ -212,14 +213,14 @@ it("Review #4: immediately revokes hook credential, cleans hook dir, and cancels
     start: (cb) => { eventRef.fn = (ev) => Promise.resolve(cb.onEvent(ev)); return Promise.resolve(cb.onSnapshot({ source: "initial", seq: 1, terminals: [], machines: [] })); },
     listTerminals: () => Promise.resolve({ terminals: [], hidden_finished: 0, machines: [] }),
     listMachines: () => Promise.resolve([]), execOnMachine: () => Promise.reject(new Error("unused")), isConnected: () => true, close: () => Promise.resolve(),
-    runTerminal: (p) => { runCalls.push(p); return Promise.resolve({ address: "t1", name: "c1", labels: { ...(p.labels ?? {}) }, argv: [...p.argv], cwd: "/work", state: "live", created_ms: Date.now(), title: "", turn: 0, reported: false, status: null, foreground: null }); },
   };
+  const herdrDispatch = makeRecordingDispatch(runCalls, { name: "c1", copyLabels: true });
   const boardService = createBoardService({
     herdrClient: herdr, store, eventBus, logger, activityThrottleMs: 50, crashedAgentRetentionHours: 24, machinePollIntervalMs: 60_000,
     projectResolver: { resolveProject: () => Promise.resolve({ kind: "local", id: PROJECT_1, machineCode: LOCAL_MACHINE_CODE, name: "demo" }), clearCache: () => undefined },
   });
   await boardService.start();
-  const launchSvc = createAgentLaunchService({ authService, boardService, herdrClient: herdr, store, logger, getLocalApiBaseUrl: () => "http://127.0.0.1:47821/api", remoteExecTimeoutSeconds: 10 });
+  const launchSvc = createAgentLaunchService({ authService, boardService, herdrClient: herdr, herdrDispatch, store, logger, getLocalApiBaseUrl: () => "http://127.0.0.1:47821/api", remoteExecTimeoutSeconds: 10 });
   const qsvc = createQuestionService({ boardService, store, logger });
   await launchSvc.launchAgent({ provider: "claude_code", args: [], cwd: "/work", isWorkerRole: false });
   const credPath = runCalls[0]?.env?.["ORCA_HOOK_CREDENTIAL_FILE"] ?? "";

@@ -235,10 +235,8 @@ export interface HerdrClientPort {
   listMachines(): Promise<readonly HerdrMachineView[]>;
   execOnMachine(params: RemoteExecParams): Promise<HerdrExecResult>;
   readTerminalScreen?(params: HerdrReadParams): Promise<HerdrReadResult>;
-  sendToTerminal?(params: HerdrSendParams): Promise<HerdrSendResult>;
   putTerminalFile?(params: HerdrPutParams): Promise<HerdrPutResult>;
   interruptTerminal?(params: HerdrInterruptParams): Promise<HerdrInterruptResult>;
-  runTerminal?(params: HerdrRunParams): Promise<HerdrTerminal>;
   isConnected(): boolean;
   close(): Promise<void>;
 }
