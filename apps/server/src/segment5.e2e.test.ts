@@ -1,4 +1,3 @@
-import { execFileSync } from "node:child_process";
 import { chmod, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -34,42 +33,73 @@ function waitForFileContent(filePath: string): Promise<string> {
   }, { timeout: 8_000, interval: 50 });
 }
 
-async function prepareIsolatedHerdrEnv() {
+async function writeFakeHcForLaunch(root: string, sessionDumpFile: string): Promise<string> {
+  const binPath = join(root, "fake-hc");
+  const script = [
+    "#!/usr/bin/env node",
+    'import { spawn } from "node:child_process";',
+    'import { writeFileSync } from "node:fs";',
+    'import { createInterface } from "node:readline";',
+    `writeFileSync(${JSON.stringify(sessionDumpFile)}, process.env.HC_SESSION ?? "", "utf8");`,
+    "let nextId = 1;",
+    "const terminals = [];",
+    "const writeMsg = (obj) => process.stdout.write(JSON.stringify(obj) + '\\n');",
+    "createInterface({ input: process.stdin }).on('line', (line) => {",
+    "  if (!line.trim()) return;",
+    "  const { id, method, params } = JSON.parse(line);",
+    "  if (method === 'events.subscribe') { writeMsg({ jsonrpc: '2.0', id, result: { seq: 1, terminals } }); return; }",
+    "  if (method === 'terminal.list') { writeMsg({ jsonrpc: '2.0', id, result: { terminals, hidden_finished: 0, machines: [] } }); return; }",
+    "  if (method === 'machine.list') { writeMsg({ jsonrpc: '2.0', id, result: { machines: [] } }); return; }",
+    "  if (method === 'terminal.run') {",
+    "    const address = 't' + String(nextId++);",
+    "    const argv = Array.isArray(params?.argv) ? params.argv : [];",
+    "    const child = spawn(argv[0], argv.slice(1), {",
+    "      cwd: params?.cwd || process.cwd(),",
+    "      env: { ...process.env, ...(params?.env ?? {}), HC_TERMINAL_ADDR: address },",
+    "      stdio: 'ignore',",
+    "    });",
+    "    child.unref();",
+    "    const term = { address, name: params?.name ?? address, labels: params?.labels ?? {}, argv, cwd: params?.cwd ?? '', state: 'live', created_ms: Date.now(), title: '', turn: 0, reported: false, status: null, status_ms: 0, foreground: null };",
+    "    terminals.push(term);",
+    "    writeMsg({ jsonrpc: '2.0', id, result: term });",
+    "  }",
+    "});",
+  ].join("\n");
+  await writeExecutableStub(binPath, `${script}\n`);
+  return binPath;
+}
+
+async function prepareIsolatedLaunchEnv() {
   const root = await mkdtemp(join(tmpdir(), "orca-seg5-e2e-"));
+  cleanups.push(() => rm(root, { recursive: true, force: true }));
+  const sessionName = `orca-seg5-e2e-${String(process.pid)}-${Date.now().toString(36)}`;
+  const sessionDumpFile = join(root, "hc-session.txt");
+  const fakeHc = await writeFakeHcForLaunch(root, sessionDumpFile);
   const hcEnv: Record<string, string | undefined> = {
     PATH: process.env["PATH"],
     HOME: root,
     ORCA_HOME: join(root, "orca-home"),
     ORCA_PORT: "0",
-    HC_SESSION: `orca-seg5-e2e-${String(process.pid)}-${Date.now().toString(36)}`,
+    ORCA_HC_BIN: fakeHc,
+    HC_SESSION: sessionName,
     XDG_CONFIG_HOME: join(root, "xdg-config"),
     XDG_DATA_HOME: join(root, "xdg-data"),
     XDG_STATE_HOME: join(root, "xdg-state"),
     XDG_RUNTIME_DIR: join(root, "xdg-runtime"),
   };
-  const hcBin = process.env["ORCA_HC_BIN"] ?? "hc";
-  cleanups.push(async () => {
-    try { execFileSync(hcBin, ["server", "stop"], { env: hcEnv, stdio: "ignore" }); }
-    catch (err: unknown) { if (!(err instanceof Error)) throw err; }
-    await rm(root, { recursive: true, force: true });
-  });
   const claudeOut = join(root, "claude-out.json");
   const agyOut = join(root, "agy-out.json");
   const claudeStub = join(root, "fake-claude.mjs");
   const agyStub = join(root, "fake-agy.mjs");
-  await writeExecutableStub(
-    claudeStub,
-    `#!/usr/bin/env node\nimport { writeFileSync } from "node:fs";\nwriteFileSync(${JSON.stringify(claudeOut)}, JSON.stringify({ argv: process.argv.slice(2), credFile: process.env.ORCA_HOOK_CREDENTIAL_FILE ?? null }));\n`,
-  );
-  await writeExecutableStub(
-    agyStub,
-    `#!/usr/bin/env node\nimport { writeFileSync } from "node:fs";\nwriteFileSync(${JSON.stringify(agyOut)}, JSON.stringify({ argv: process.argv.slice(2), credFile: process.env.ORCA_HOOK_CREDENTIAL_FILE ?? null }));\n`,
-  );
-  return { root, hcEnv, claudeOut, agyOut, claudeStub, agyStub };
+  const stubBody = (outPath: string) =>
+    `#!/usr/bin/env node\nimport { writeFileSync } from "node:fs";\nwriteFileSync(${JSON.stringify(outPath)}, JSON.stringify({ argv: process.argv.slice(2), credFile: process.env.ORCA_HOOK_CREDENTIAL_FILE ?? null }));\n`;
+  await writeExecutableStub(claudeStub, stubBody(claudeOut));
+  await writeExecutableStub(agyStub, stubBody(agyOut));
+  return { root, hcEnv, sessionName, sessionDumpFile, claudeOut, agyOut, claudeStub, agyStub };
 }
 
 it("launches claude and agy stubs inside an isolated HC_SESSION via POST /api/agents/launch", async () => {
-  const envFixture = await prepareIsolatedHerdrEnv();
+  const envFixture = await prepareIsolatedLaunchEnv();
   const server = await startServer({
     configOptions: { env: envFixture.hcEnv, homeDir: envFixture.root },
     claudeBin: envFixture.claudeStub,
@@ -92,6 +122,7 @@ it("launches claude and agy stubs inside an isolated HC_SESSION via POST /api/ag
   expect(claudeRes.status).toBe(200);
   const launchedClaude = parseJson(await claudeRes.text(), LaunchAgentOutputSchema);
   expect(launchedClaude.hookInstalled).toBe(true);
+  expect(await waitForFileContent(envFixture.sessionDumpFile)).toBe(envFixture.sessionName);
 
   const claudeCapture = parseJson(
     await waitForFileContent(envFixture.claudeOut),
