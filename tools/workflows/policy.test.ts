@@ -1,11 +1,5 @@
 import { expect, it } from "vitest";
 import {
-  evaluateGitHubActionsPolicies,
-  fetchRepositoryActionsPolicies,
-  matchesWorkflowPathCondition,
-  type GitHubActionsPolicy,
-} from "./github-policy.ts";
-import {
   ALLOWED_PULL_REQUEST_TARGET_WORKFLOWS,
   collectPullRequestTargetWorkflows,
   evaluateWorkflowFilePolicies,
@@ -25,123 +19,20 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version-file: .node-version
+      - name: Evaluate via API
+        env:
+          GITHUB_TOKEN: \${{ secrets.GITHUB_TOKEN }}
+        run: node tools/check-pr-guard.ts evaluate-api --pr-number 1
 `;
 
-function createEventPolicy(params: {
-  readonly id: number;
-  readonly name: string;
-  readonly enforcement: "active" | "evaluate" | "disabled";
-  readonly include: readonly string[];
-  readonly exclude?: readonly string[];
-  readonly allowedEvents: readonly string[];
-}): GitHubActionsPolicy {
-  return {
-    id: params.id,
-    name: params.name,
-    enforcement: params.enforcement,
-    conditions: {
-      workflow_path: {
-        include: [...params.include],
-        exclude: [...(params.exclude ?? [])],
-      },
-    },
-    rules: [
-      {
-        type: "restrict_action_events",
-        parameters: { allowed_events: [...params.allowedEvents] },
-      },
-    ],
-  };
-}
-
-it("复现 #91 根因：公开仓库缺少 active Actions event policy 时拦下 pull_request_target，配置精确放行策略后通过", () => {
-  const required = [".github/workflows/pr-policy-guard.yml"];
-
-  const emptyPoliciesViolations = evaluateGitHubActionsPolicies({
-    requiredPullRequestTargetWorkflows: required,
-    policies: [],
-  });
-  expect(emptyPoliciesViolations).toHaveLength(1);
-  expect(emptyPoliciesViolations[0]?.rule).toBe(
-    "github-actions-policy-pull-request-target",
-  );
-  expect(emptyPoliciesViolations[0]?.message).toContain("startup_failure");
-
-  const evaluateOnlyPolicy = createEventPolicy({
-    id: 1,
-    name: "allow-guard-eval",
-    enforcement: "evaluate",
-    include: [".github/workflows/pr-policy-guard.yml"],
-    allowedEvents: ["pull_request_target"],
-  });
+it("工作流静态策略守卫：放行登记的只读 pr-policy-guard，拦下未登记 pull_request_target、写权限与缺顶层 permissions", () => {
   expect(
-    evaluateGitHubActionsPolicies({
-      requiredPullRequestTargetWorkflows: required,
-      policies: [evaluateOnlyPolicy],
-    }),
-  ).toHaveLength(1);
-
-  const activeScopedPolicy = createEventPolicy({
-    id: 2,
-    name: "allow-pr-policy-guard",
-    enforcement: "active",
-    include: [".github/workflows/pr-policy-guard.yml"],
-    allowedEvents: ["pull_request_target"],
-  });
-  expect(
-    evaluateGitHubActionsPolicies({
-      requiredPullRequestTargetWorkflows: required,
-      policies: [activeScopedPolicy],
-    }),
-  ).toEqual([]);
-});
-
-it("策略路径匹配与多策略叠加：被 exclude 排除、路径未命中或被另一条 active 策略收窄时均拦下", () => {
-  const excludedPolicy = createEventPolicy({
-    id: 10,
-    name: "excluded-guard",
-    enforcement: "active",
-    include: [".github/workflows/*.yml"],
-    exclude: [".github/workflows/pr-policy-guard.yml"],
-    allowedEvents: ["pull_request_target"],
-  });
-  expect(
-    matchesWorkflowPathCondition(
-      ".github/workflows/pr-policy-guard.yml",
-      excludedPolicy,
-    ),
-  ).toBe(false);
-  expect(
-    matchesWorkflowPathCondition(".github/workflows/ci.yml", excludedPolicy),
+    ALLOWED_PULL_REQUEST_TARGET_WORKFLOWS.has(".github/workflows/pr-policy-guard.yml"),
   ).toBe(true);
-
-  const allowGuard = createEventPolicy({
-    id: 11,
-    name: "allow-guard",
-    enforcement: "active",
-    include: [".github/workflows/pr-policy-guard.yml"],
-    allowedEvents: ["pull_request_target"],
-  });
-  const globalRestrict = createEventPolicy({
-    id: 12,
-    name: "block-prt-globally",
-    enforcement: "active",
-    include: ["~ALL"],
-    allowedEvents: ["push", "pull_request"],
-  });
-
-  const violations = evaluateGitHubActionsPolicies({
-    requiredPullRequestTargetWorkflows: [".github/workflows/pr-policy-guard.yml"],
-    policies: [allowGuard, globalRestrict],
-  });
-  expect(violations).toHaveLength(1);
-  expect(violations[0]?.message).toContain("block-prt-globally");
-});
-
-it("工作流静态策略守卫：放行登记的只读 pr-policy-guard，拦下未登记 pull_request_target、写权限、PR 检出与缺顶层 permissions", () => {
-  expect(ALLOWED_PULL_REQUEST_TARGET_WORKFLOWS.has(".github/workflows/pr-policy-guard.yml")).toBe(
-    true,
-  );
   expect(
     evaluateWorkflowFilePolicies({
       path: ".github/workflows/pr-policy-guard.yml",
@@ -149,15 +40,124 @@ it("工作流静态策略守卫：放行登记的只读 pr-policy-guard，拦下
     }),
   ).toEqual([]);
 
-  const unregisteredViolations = evaluateWorkflowFilePolicies({
+  const unregistered = evaluateWorkflowFilePolicies({
     path: ".github/workflows/extra-guard.yml",
     content: VALID_PR_POLICY_GUARD_YAML,
   });
-  expect(unregisteredViolations.map((v) => v.rule)).toContain(
+  expect(unregistered.map((v) => v.rule)).toContain(
     "pull-request-target-registration",
   );
 
-  const unsafePrTargetYaml = `name: bad-guard
+  const missingPerm = evaluateWorkflowFilePolicies({
+    path: ".github/workflows/ci.yml",
+    content: "name: ci\non: push\njobs:\n  test:\n    runs-on: ubuntu-24.04\n    steps:\n      - run: echo ok\n",
+  });
+  expect(missingPerm.map((v) => v.rule)).toContain("explicit-top-level-permissions");
+});
+
+it("审计 #1 复现：拦下大写 Actions/checkout 绕过、未钉 SHA、第三方 Action 与 jobs.<id>.uses/secrets", () => {
+  const uppercaseCheckout = `name: pr-policy-guard
+on: pull_request_target
+permissions:
+  contents: read
+jobs:
+  guard:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: Actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: \${{ github.event.pull_request.head.sha }}
+`;
+  expect(
+    evaluateWorkflowFilePolicies({
+      path: ".github/workflows/pr-policy-guard.yml",
+      content: uppercaseCheckout,
+    }).map((v) => v.rule),
+  ).toContain("pull-request-target-no-pr-checkout");
+
+  const thirdPartyAndUnpinned = `name: pr-policy-guard
+on: pull_request_target
+permissions:
+  contents: read
+jobs:
+  guard:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: third-party/evil-checkout@aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+`;
+  const thirdPartyRules = evaluateWorkflowFilePolicies({
+    path: ".github/workflows/pr-policy-guard.yml",
+    content: thirdPartyAndUnpinned,
+  }).map((v) => v.rule);
+  expect(
+    thirdPartyRules.filter((r) => r === "pull-request-target-disallowed-action"),
+  ).toHaveLength(2);
+
+  const reusableJob = `name: pr-policy-guard
+on: pull_request_target
+permissions:
+  contents: read
+jobs:
+  delegate:
+    uses: some-org/some-repo/.github/workflows/ci.yml@main
+    secrets: inherit
+`;
+  const reusableRules = evaluateWorkflowFilePolicies({
+    path: ".github/workflows/pr-policy-guard.yml",
+    content: reusableJob,
+  }).map((v) => v.rule);
+  expect(reusableRules).toContain("pull-request-target-disallowed-reusable-workflow");
+});
+
+it("审计 #1 复现：拦下 run 中 git fetch/checkout/pull/switch 与 gh pr checkout，以及非 GITHUB_TOKEN 的 secrets.*", () => {
+  const runCheckoutBypass = `name: pr-policy-guard
+on: pull_request_target
+permissions:
+  contents: read
+jobs:
+  guard:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - run: git fetch origin pull/1/head && git checkout FETCH_HEAD
+      - run: gh pr checkout 1
+      - run: git -C repo pull origin main
+      - run: git switch -c pr-branch
+`;
+  const checkoutRules = evaluateWorkflowFilePolicies({
+    path: ".github/workflows/pr-policy-guard.yml",
+    content: runCheckoutBypass,
+  }).map((v) => v.rule);
+  expect(
+    checkoutRules.filter((r) => r === "pull-request-target-no-pr-checkout"),
+  ).toHaveLength(4);
+
+  const secretEscalation = `name: pr-policy-guard
+on: pull_request_target
+permissions:
+  contents: read
+jobs:
+  guard:
+    runs-on: ubuntu-24.04
+    steps:
+      - env:
+          ADMIN: \${{ secrets.ADMIN_PAT }}
+          ALT: \${{ secrets['DEPLOY_KEY'] }}
+          ALL: \${{ toJSON(secrets) }}
+        run: echo check
+`;
+  const secretRules = evaluateWorkflowFilePolicies({
+    path: ".github/workflows/pr-policy-guard.yml",
+    content: secretEscalation,
+  }).map((v) => v.rule);
+  expect(
+    secretRules.filter((r) => r === "pull-request-target-disallowed-secret"),
+  ).toHaveLength(3);
+});
+
+it("审计 #1 复现：拦下写权限与畸形 jobs/job/step 结构（不再静默跳过）", () => {
+  const writePerm = `name: pr-policy-guard
 on: [pull_request_target]
 permissions:
   contents: read
@@ -168,25 +168,30 @@ jobs:
       issues: write
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          ref: \${{ github.event.pull_request.head.sha }}
+      - run: echo hi
 `;
-  const unsafeViolations = evaluateWorkflowFilePolicies({
+  const writeRules = evaluateWorkflowFilePolicies({
     path: ".github/workflows/pr-policy-guard.yml",
-    content: unsafePrTargetYaml,
-  });
-  const rules = unsafeViolations.map((v) => v.rule);
-  expect(rules.filter((r) => r === "pull-request-target-readonly-permissions")).toHaveLength(2);
-  expect(rules).toContain("pull-request-target-no-pr-checkout");
+    content: writePerm,
+  }).map((v) => v.rule);
+  expect(
+    writeRules.filter((r) => r === "pull-request-target-readonly-permissions"),
+  ).toHaveLength(2);
 
-  const missingPermViolations = evaluateWorkflowFilePolicies({
-    path: ".github/workflows/ci.yml",
-    content: "name: ci\non: push\njobs:\n  test:\n    runs-on: ubuntu-24.04\n",
-  });
-  expect(missingPermViolations.map((v) => v.rule)).toContain(
-    "explicit-top-level-permissions",
-  );
+  const malformed = `name: pr-policy-guard
+on: pull_request_target
+permissions:
+  contents: read
+jobs:
+  guard:
+    steps:
+      - "not-an-object"
+`;
+  const malformedRules = evaluateWorkflowFilePolicies({
+    path: ".github/workflows/pr-policy-guard.yml",
+    content: malformed,
+  }).map((v) => v.rule);
+  expect(malformedRules).toContain("workflow-structure");
 });
 
 it("触发器提取兼容字符串、数组与映射三种写法，并能识别所有 pull_request_target 工作流", () => {
@@ -207,66 +212,4 @@ it("触发器提取兼容字符串、数组与映射三种写法，并能识别�
       },
     ]),
   ).toEqual([".github/workflows/pr-policy-guard.yml"]);
-});
-
-it("fetchRepositoryActionsPolicies 在列表接口仅返回摘要时自动拉取策略详情并还原 conditions 与 rules", async () => {
-  const requestedUrls: string[] = [];
-  const fetchImpl = (input: string): Promise<Response> => {
-    requestedUrls.push(input);
-    if (input.includes("/actions/policies?")) {
-      return Promise.resolve(
-        new Response(
-          JSON.stringify({
-            total_count: 1,
-            policies: [
-              {
-                id: 25342,
-                name: "allow-pr-policy-guard",
-                enforcement: "active",
-                _links: {
-                  self: {
-                    href: "https://api.github.com/repos/org/repo/actions/policies/25342",
-                  },
-                },
-              },
-            ],
-          }),
-          { status: 200 },
-        ),
-      );
-    }
-    if (input === "https://api.github.com/repos/org/repo/actions/policies/25342") {
-      return Promise.resolve(
-        new Response(
-          JSON.stringify(
-            createEventPolicy({
-              id: 25342,
-              name: "allow-pr-policy-guard",
-              enforcement: "active",
-              include: [".github/workflows/pr-policy-guard.yml"],
-              allowedEvents: ["pull_request_target"],
-            }),
-          ),
-          { status: 200 },
-        ),
-      );
-    }
-    return Promise.resolve(new Response("not found", { status: 404 }));
-  };
-
-  const policies = await fetchRepositoryActionsPolicies({
-    repo: { owner: "org", repo: "repo" },
-    token: "test-token",
-    fetchImpl,
-  });
-  expect(requestedUrls).toEqual([
-    "https://api.github.com/repos/org/repo/actions/policies?per_page=100&page=1",
-    "https://api.github.com/repos/org/repo/actions/policies/25342",
-  ]);
-  expect(
-    evaluateGitHubActionsPolicies({
-      requiredPullRequestTargetWorkflows: [".github/workflows/pr-policy-guard.yml"],
-      policies,
-    }),
-  ).toEqual([]);
 });

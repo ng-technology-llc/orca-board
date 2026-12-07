@@ -1,11 +1,16 @@
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, expect, it } from "vitest";
 import { checkWorkflows } from "./check-workflows.ts";
-import { resolveActionlintBinary } from "./workflows/actionlint-runner.ts";
+import { spawnCommand } from "./guard-test-helpers.ts";
+import {
+  resolveActionlintBinary,
+  runActionlintOnFiles,
+} from "./workflows/actionlint-runner.ts";
 
 const REPO_ROOT = resolve(import.meta.dirname, "..");
+const CHECK_WORKFLOWS_CLI = join(REPO_ROOT, "tools", "check-workflows.ts");
 const tempDirs: string[] = [];
 
 afterEach(async () => {
@@ -61,13 +66,99 @@ it("反例：会导致 GitHub Actions startup_failure 的语法/触发器/表达
   expect(rules.some((r) => r.startsWith("actionlint/"))).toBe(true);
 });
 
-it("缺少 actionlint 时绝不静默放行，明确报错提示安装", async () => {
-  const dir = await mkdtemp(join(tmpdir(), "orca-wf-nobin-"));
+it("审计 #2 复现：缺少、错版或假二进制（/bin/true）actionlint 一律报错，且隔离外部 shellcheck 环境漂移", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "orca-wf-bin-"));
   tempDirs.push(dir);
+
   await expect(
-    resolveActionlintBinary({
-      cwd: dir,
-      env: { PATH: "" },
-    }),
+    resolveActionlintBinary({ cwd: dir, env: { PATH: "" } }),
   ).rejects.toThrow(/install-actionlint\.sh/u);
+
+  const wrongVerBin = join(dir, "fake-old-actionlint");
+  await writeFile(wrongVerBin, "#!/usr/bin/env bash\necho 1.6.0\n", "utf8");
+  await chmod(wrongVerBin, 0o755);
+  await expect(
+    resolveActionlintBinary({ cwd: dir, explicitBin: wrongVerBin }),
+  ).rejects.toThrow(/版本不匹配|1\.7\.12/u);
+
+  const workflowsDir = join(dir, ".github", "workflows");
+  await mkdir(workflowsDir, { recursive: true });
+  const sampleRel = ".github/workflows/sample.yml";
+  await writeFile(
+    join(dir, sampleRel),
+    "name: sample\non: push\npermissions:\n  contents: read\njobs:\n  ok:\n    runs-on: ubuntu-24.04\n    steps:\n      - run: echo $UNQUOTED_VAR\n",
+    "utf8",
+  );
+
+  await expect(
+    runActionlintOnFiles({
+      cwd: dir,
+      workflowPaths: [sampleRel],
+      actionlintBin: "/bin/true",
+    }),
+  ).rejects.toThrow(/版本|空输出|无效|actionlint/u);
+
+  const emptyStdoutFake = join(dir, "fake-empty-actionlint");
+  await writeFile(
+    emptyStdoutFake,
+    '#!/usr/bin/env bash\nif [ "$1" = "-version" ]; then echo 1.7.12; exit 0; fi\nexit 0\n',
+    "utf8",
+  );
+  await chmod(emptyStdoutFake, 0o755);
+  await expect(
+    runActionlintOnFiles({
+      cwd: dir,
+      workflowPaths: [sampleRel],
+      actionlintBin: emptyStdoutFake,
+    }),
+  ).rejects.toThrow(/合法 JSON 空数组/u);
+
+  const realBin = await resolveActionlintBinary({ cwd: REPO_ROOT });
+  const isolatedViolations = await runActionlintOnFiles({
+    cwd: dir,
+    workflowPaths: [sampleRel],
+    actionlintBin: realBin,
+  });
+  expect(
+    isolatedViolations.some((v) => v.rule === "actionlint/shellcheck"),
+  ).toBe(false);
+});
+
+it("审计 #3 复现：CLI 拒绝未知参数，且工作流目录中的软链接或含 NUL 字节文件不得静默跳过", async () => {
+  const badArgRes = await spawnCommand({
+    bin: process.execPath,
+    args: [CHECK_WORKFLOWS_CLI, "--verify-github-policies"],
+    cwd: REPO_ROOT,
+    env: process.env,
+  });
+  expect(badArgRes.code).toBe(1);
+  expect(badArgRes.stderr).toContain("--verify-github-policies");
+
+  const dir = await mkdtemp(join(tmpdir(), "orca-wf-badfile-"));
+  tempDirs.push(dir);
+  const gitInit = await spawnCommand({
+    bin: "git",
+    args: ["init", "-b", "main"],
+    cwd: dir,
+    env: process.env,
+  });
+  expect(gitInit.code, gitInit.stderr).toBe(0);
+
+  const workflowsDir = join(dir, ".github", "workflows");
+  await mkdir(workflowsDir, { recursive: true });
+  await writeFile(join(dir, "target.yml"), "name: x\n", "utf8");
+  await symlink(join(dir, "target.yml"), join(workflowsDir, "link.yml"));
+  await writeFile(
+    join(workflowsDir, "nul.yml"),
+    Buffer.from("name: bad\0\non: push\n"),
+  );
+
+  const result = await checkWorkflows({ cwd: dir, skipActionlint: true });
+  expect(result.ok).toBe(false);
+  expect(result.violations.map((v) => v.path)).toContain(
+    ".github/workflows/link.yml",
+  );
+  expect(result.violations.map((v) => v.path)).toContain(
+    ".github/workflows/nul.yml",
+  );
 });

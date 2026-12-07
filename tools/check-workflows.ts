@@ -1,8 +1,10 @@
+import { lstat, readFile } from "node:fs/promises";
+import { join } from "node:path";
 import {
+  RepoRelativePathSchema,
   compareCodeUnitOrder,
   formatUnknownError,
   listGitWorkspaceFiles,
-  readRepoTrackedFileText,
   runCliIfMain,
 } from "./check-shared.ts";
 import { resolveGitHubCredentialsAndRepo } from "./stopgap-github.ts";
@@ -37,23 +39,85 @@ export interface WorkflowCheckResult {
   readonly violations: readonly WorkflowViolation[];
 }
 
-async function loadRepoWorkflowFiles(
+async function readStrictWorkflowFile(
   cwd: string,
-): Promise<readonly WorkflowFileInput[]> {
+  filePath: string,
+): Promise<
+  | { readonly ok: true; readonly file: WorkflowFileInput }
+  | { readonly ok: false; readonly violation: WorkflowViolation }
+> {
+  const validated = RepoRelativePathSchema.parse(filePath);
+  const fullPath = join(cwd, validated);
+  let stats;
+  try {
+    stats = await lstat(fullPath);
+  } catch (err: unknown) {
+    return {
+      ok: false,
+      violation: {
+        path: filePath,
+        rule: "workflow-invalid-file",
+        message: `无法读取工作流文件状态（${formatUnknownError(err)}），请修复后重试。`,
+      },
+    };
+  }
+  if (stats.isSymbolicLink() || !stats.isFile()) {
+    return {
+      ok: false,
+      violation: {
+        path: filePath,
+        rule: "workflow-invalid-file",
+        message:
+          "工作流文件必须是普通文本文件，禁止使用软链接或非常规文件（GitHub Actions 会直接 startup_failure）。",
+      },
+    };
+  }
+  const rawBuf = await readFile(fullPath);
+  if (rawBuf.includes(0)) {
+    return {
+      ok: false,
+      violation: {
+        path: filePath,
+        rule: "workflow-invalid-file",
+        message:
+          "工作流文件包含 NUL 二进制字节，禁止提交损坏或二进制工作流文件（GitHub Actions 会直接 startup_failure）。",
+      },
+    };
+  }
+  try {
+    const content = new TextDecoder("utf-8", { fatal: true }).decode(rawBuf);
+    return { ok: true, file: { path: filePath, content } };
+  } catch (err: unknown) {
+    return {
+      ok: false,
+      violation: {
+        path: filePath,
+        rule: "workflow-invalid-file",
+        message: `工作流文件不是合法 UTF-8 文本（${formatUnknownError(err)}）。`,
+      },
+    };
+  }
+}
+
+async function loadRepoWorkflowFiles(cwd: string): Promise<{
+  readonly files: readonly WorkflowFileInput[];
+  readonly invalidFileViolations: readonly WorkflowViolation[];
+}> {
   const allFiles = await listGitWorkspaceFiles(cwd);
   const workflowPaths = allFiles
     .filter((filePath) => WORKFLOW_FILE_RE.test(filePath))
     .sort(compareCodeUnitOrder);
-  const loaded: WorkflowFileInput[] = [];
+  const files: WorkflowFileInput[] = [];
+  const invalidFileViolations: WorkflowViolation[] = [];
   for (const filePath of workflowPaths) {
-    const content = await readRepoTrackedFileText(cwd, filePath, {
-      fatalUtf8: true,
-    });
-    if (content !== null) {
-      loaded.push({ path: filePath, content });
+    const loaded = await readStrictWorkflowFile(cwd, filePath);
+    if (loaded.ok) {
+      files.push(loaded.file);
+    } else {
+      invalidFileViolations.push(loaded.violation);
     }
   }
-  return loaded;
+  return { files, invalidFileViolations };
 }
 
 function compareViolations(a: WorkflowViolation, b: WorkflowViolation): number {
@@ -70,9 +134,18 @@ function compareViolations(a: WorkflowViolation, b: WorkflowViolation): number {
 export async function checkWorkflows(
   options: WorkflowCheckOptions,
 ): Promise<WorkflowCheckResult> {
-  const files =
-    options.workflowFiles ?? (await loadRepoWorkflowFiles(options.cwd));
   const violations: WorkflowViolation[] = [];
+  let files: readonly WorkflowFileInput[];
+  let totalCheckedCount: number;
+  if (options.workflowFiles !== undefined) {
+    files = options.workflowFiles;
+    totalCheckedCount = files.length;
+  } else {
+    const loaded = await loadRepoWorkflowFiles(options.cwd);
+    files = loaded.files;
+    violations.push(...loaded.invalidFileViolations);
+    totalCheckedCount = loaded.files.length + loaded.invalidFileViolations.length;
+  }
 
   for (const file of files) {
     violations.push(...evaluateWorkflowFilePolicies(file));
@@ -103,7 +176,7 @@ export async function checkWorkflows(
   violations.sort(compareViolations);
   return {
     ok: violations.length === 0,
-    checkedFiles: files.length,
+    checkedFiles: totalCheckedCount,
     pullRequestTargetWorkflows: prTargetWorkflows,
     violations,
   };
@@ -123,9 +196,24 @@ export function formatWorkflowViolations(
     .join("\n");
 }
 
+function parseCliArgs(argv: readonly string[]): {
+  readonly verifyGitHubPolicy: boolean;
+} {
+  let verifyGitHubPolicy = false;
+  for (const arg of argv) {
+    if (arg === "--verify-github-policy" && !verifyGitHubPolicy) {
+      verifyGitHubPolicy = true;
+      continue;
+    }
+    throw new Error(
+      `未知或重复参数 "${arg}"；用法：node tools/check-workflows.ts [--verify-github-policy]`,
+    );
+  }
+  return { verifyGitHubPolicy };
+}
+
 async function runCli(): Promise<void> {
-  const args = new Set(process.argv.slice(2));
-  const verifyGitHubPolicy = args.has("--verify-github-policy");
+  const { verifyGitHubPolicy } = parseCliArgs(process.argv.slice(2));
   const cwd = process.cwd();
 
   let githubPolicies: readonly GitHubActionsPolicy[] | undefined;
