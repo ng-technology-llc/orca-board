@@ -39,6 +39,7 @@ const WORKSPACE_COPY_DIRS = [
   "packages/charters",
   "packages/contract",
   "packages/i18n",
+  "packages/leak-scan",
 ] as const;
 
 export function isExcludedFromReleaseCopy(relPath: string): boolean {

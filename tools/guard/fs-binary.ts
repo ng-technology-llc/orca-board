@@ -1,57 +1,31 @@
 import { constants as fsConstants } from "node:fs";
-import { access, open, readFile, realpath, stat } from "node:fs/promises";
+import { access, open, realpath, stat } from "node:fs/promises";
 import { delimiter, isAbsolute, join, resolve } from "node:path";
 import {
-  captureCommand,
-  formatUnknownError,
-  getErrorCode,
-  isIgnorableFsProbeError,
-} from "./types.ts";
+  hasExecutableCommand,
+  inspectPrivateConfigReadable,
+  isExecutableFile,
+  verifyGitBinary as verifyGitBinaryCore,
+} from "@orca-board/leak-scan";
+import { isIgnorableFsProbeError } from "./types.ts";
+
+export { hasExecutableCommand, isExecutableFile };
 
 export async function checkPrivateConfigReadable(
   filePath: string,
 ): Promise<string | null> {
-  try {
-    const info = await stat(filePath);
-    if (!info.isFile()) return "路径不是普通文件";
-    await access(filePath, fsConstants.R_OK);
-    const content = await readFile(filePath, "utf8");
-    const hasRule = content
-      .split(/\r?\n/)
-      .some((line) => /^\s*\[\[rules\]\]\s*(?:#.*)?$/.test(line));
-    if (!hasRule) return "配置未包含任何 [[rules]] 规则";
-    return null;
-  } catch (err: unknown) {
-    return getErrorCode(err) === "ENOENT"
-      ? "文件不存在"
-      : formatUnknownError(err);
+  const res = await inspectPrivateConfigReadable(filePath);
+  if (res.ok) return null;
+  switch (res.code) {
+    case "not_found":
+      return "文件不存在";
+    case "not_file":
+      return "路径不是普通文件";
+    case "no_rules":
+      return "配置未包含任何 [[rules]] 规则";
+    case "io_error":
+      return res.detail ?? "读取配置失败";
   }
-}
-
-export async function isExecutableFile(filePath: string): Promise<boolean> {
-  try {
-    const info = await stat(filePath);
-    if (!info.isFile()) return false;
-    await access(filePath, fsConstants.X_OK);
-    return true;
-  } catch (err: unknown) {
-    if (isIgnorableFsProbeError(err)) return false;
-    throw err;
-  }
-}
-
-export async function hasExecutableCommand(
-  commandName: string,
-  env: Readonly<Record<string, string | undefined>>,
-): Promise<boolean> {
-  if (commandName.includes("/")) {
-    return isExecutableFile(commandName);
-  }
-  for (const dir of (env["PATH"] ?? "").split(delimiter)) {
-    if (dir.length === 0) continue;
-    if (await isExecutableFile(join(dir, commandName))) return true;
-  }
-  return false;
 }
 
 const WRAPPER_HEAD_BYTES = 4096;
@@ -164,9 +138,6 @@ export async function verifyGitBinary(
   cwd: string,
   env: Readonly<Record<string, string | undefined>>,
 ): Promise<string | null> {
-  const res = await captureCommand(gitBin, ["--version"], cwd, env);
-  if (res.exitCode !== 0 || !/^git version\b/i.test(res.stdout.trim())) {
-    return "指定的 git 可执行文件无效（--version 校验失败）";
-  }
-  return null;
+  const err = await verifyGitBinaryCore(gitBin, cwd, env);
+  return err !== null ? "指定的 git 可执行文件无效（--version 校验失败）" : null;
 }

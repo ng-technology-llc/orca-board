@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { buildScanPayload } from "./payload.ts";
+import { buildScanPayload } from "@orca-board/leak-scan";
 import {
   GIT_WRAPPER_MARKERS,
   REINSTALL_SHIMS_HINT,
@@ -33,7 +33,10 @@ export function assembleOutboundScanPayload(parts: readonly OutboundTextPart[]):
       lines.push({ location: `${part.label} 第 ${String(idx + 1)} 行`, text });
     }
   }
-  return buildScanPayload(lines);
+  return buildScanPayload(lines, {
+    unknownLocationLabel: "位置未知",
+    formatFallbackLine: (line) => `第 ${String(line)} 行`,
+  });
 }
 
 function appendOutboundFindingLines(

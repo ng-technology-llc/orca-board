@@ -6,7 +6,7 @@ import { scanLinesWithGitleaks } from "./guard-shared.ts";
 import { createIsolatedToolBin, spawnCommand } from "./guard-test-helpers.ts";
 
 const REPO_ROOT = resolve(import.meta.dirname, "..");
-const SOLE_GITLEAKS_RUNNER = "tools/guard/gitleaks-runner.ts";
+const SOLE_GITLEAKS_RUNNER = "packages/leak-scan/src/gitleaks-runner.ts";
 const TS_DIRECT_SPAWN_RE =
   /\b(?:spawn|spawnSync|exec|execSync|execFile|execFileSync)\s*\(\s*[^,)]*gitleaks/i;
 const SHELL_SCAN_RE =
@@ -58,7 +58,7 @@ function findDirectGitleaksScanViolations(
     if (file.path.endsWith(".ts")) {
       if (TS_DIRECT_SPAWN_RE.test(file.content)) {
         violations.push(
-          `${file.path} 直接调用了 gitleaks，请统一经 tools/guard-shared.ts`,
+          `${file.path} 直接调用了 gitleaks，请统一经 @orca-board/leak-scan`,
         );
       }
       continue;

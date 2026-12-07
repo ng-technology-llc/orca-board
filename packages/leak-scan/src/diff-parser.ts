@@ -2,9 +2,21 @@ import type { ScanSourceLine, ScanVirtualFile } from "./types.ts";
 
 const HUNK_RE = /^(@{2,})\s+((?:-\d+(?:,\d+)?\s+)+)\+(\d+)(?:,(\d+))?\s+\1/;
 
+export interface DiffLocationFormatter {
+  readonly filePrefix: (locationPrefix: string, filePath: string) => string;
+  readonly fileLine: (locationPrefix: string, filePath: string, lineNumber: number) => string;
+}
+
+const DEFAULT_DIFF_FORMATTER: DiffLocationFormatter = {
+  filePrefix: (prefix, filePath) => `${prefix}file ${filePath}`,
+  fileLine: (prefix, filePath, lineNumber) =>
+    `${prefix}file ${filePath} line ${String(lineNumber)}`,
+};
+
 interface DiffParseState {
   readonly files: ScanVirtualFile[];
   readonly locationPrefix: string;
+  readonly formatter: DiffLocationFormatter;
   currentFile: string | null;
   currentLines: ScanSourceLine[];
   pendingNewFile: string | null;
@@ -14,11 +26,32 @@ interface DiffParseState {
   remainingNew: number;
 }
 
+function extractDiffGitTargetPath(rawLine: string): string | null {
+  const rest = rawLine.slice("diff --git ".length);
+  if (!rest.startsWith("a/")) return null;
+  const separatorIdx = rest.indexOf(" b/");
+  if (separatorIdx === -1) return null;
+  // When both sides are identical ("a/<p> b/<p>"), splitting at exact midpoint handles paths containing " b/".
+  const halfLen = (rest.length - 1) / 2;
+  if (
+    Number.isInteger(halfLen) &&
+    rest[halfLen] === " " &&
+    rest.slice(halfLen + 1, halfLen + 3) === "b/" &&
+    rest.slice(2, halfLen) === rest.slice(halfLen + 3)
+  ) {
+    return rest.slice(halfLen + 3);
+  }
+  const lastSepIdx = rest.lastIndexOf(" b/");
+  return lastSepIdx === -1 ? null : rest.slice(lastSepIdx + 3);
+}
+
 function flushCurrentFile(state: DiffParseState): void {
   if (state.currentFile !== null) {
+    const safePrefix = state.locationPrefix.trim().replace(/[,，]\s*$/u, "");
     state.files.push({
       relPath: state.currentFile,
-      locationPrefix: `${state.locationPrefix}文件 ${state.currentFile}`,
+      locationPrefix: state.formatter.filePrefix(state.locationPrefix, state.currentFile),
+      ...(safePrefix.length > 0 ? { safeLocationPrefix: safePrefix } : {}),
       lines: state.currentLines,
     });
   }
@@ -43,7 +76,7 @@ function stepHunkLine(rawLine: string, state: DiffParseState): void {
   if (state.remainingNew > 0) state.remainingNew -= 1;
   if (prefix.includes("+") && state.currentFile !== null) {
     state.currentLines.push({
-      location: `${state.locationPrefix}文件 ${state.currentFile} 第 ${String(state.currentLine)} 行`,
+      location: state.formatter.fileLine(state.locationPrefix, state.currentFile, state.currentLine),
       text: content,
     });
   }
@@ -66,14 +99,21 @@ function stepHeaderOrHunk(rawLine: string, state: DiffParseState): void {
   if (rawLine.startsWith("diff --git ")) {
     flushCurrentFile(state);
     state.prefixLen = 0;
-    const match = /^diff --git a\/.+ b\/(.+)$/.exec(rawLine);
-    state.pendingNewFile = match?.[1] ?? null;
+    state.pendingNewFile = extractDiffGitTargetPath(rawLine);
     return;
   }
   if (rawLine.startsWith("diff --cc ")) {
     flushCurrentFile(state);
     state.prefixLen = 0;
     state.pendingNewFile = rawLine.slice("diff --cc ".length).trim();
+    return;
+  }
+  if (rawLine.startsWith("rename to ") || rawLine.startsWith("copy to ")) {
+    const target = rawLine.slice(rawLine.indexOf(" to ") + 4).trim();
+    if (target.length > 0) {
+      state.pendingNewFile = target;
+      state.currentFile = target;
+    }
     return;
   }
   if (rawLine.startsWith("new file mode ") && state.pendingNewFile !== null) {
@@ -96,16 +136,15 @@ function stepHeaderOrHunk(rawLine: string, state: DiffParseState): void {
   parseHunkHeader(rawLine, state);
 }
 
-/**
- * 从 unified diff / combined merge diff 中按文件提取新增行与触及文件路径（跳过删除行）。
- */
 export function parseDiffEntries(
   diffText: string,
   locationPrefix: string,
+  formatter: DiffLocationFormatter = DEFAULT_DIFF_FORMATTER,
 ): readonly ScanVirtualFile[] {
   const state: DiffParseState = {
     files: [],
     locationPrefix,
+    formatter,
     currentFile: null,
     currentLines: [],
     pendingNewFile: null,
@@ -133,6 +172,7 @@ export function parseDiffEntries(
 export function parseDiffAddedLines(
   diffText: string,
   locationPrefix: string,
+  formatter: DiffLocationFormatter = DEFAULT_DIFF_FORMATTER,
 ): readonly ScanSourceLine[] {
-  return parseDiffEntries(diffText, locationPrefix).flatMap((f) => f.lines);
+  return parseDiffEntries(diffText, locationPrefix, formatter).flatMap((f) => f.lines);
 }

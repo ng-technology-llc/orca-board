@@ -216,3 +216,13 @@ it("反例：生产代码引用受控测试辅助文件（*.integration-helper.t
   const rules = outcome.result.summary.violations.map((v) => v.rule.name);
   expect(rules).toContain("no-prod-import-test");
 });
+
+it("反例：packages/leak-scan 引用网络模块会被 leak-scan-no-outbound-network 拦下", async () => {
+  const outcome = await cruiseTempWorkspace({
+    "packages/leak-scan/src/index.ts":
+      'import { request } from "node:https";\nexport const send = request;\n',
+  });
+  expect(outcome.exitCode).not.toBe(0);
+  const rules = outcome.result.summary.violations.map((v) => v.rule.name);
+  expect(rules).toContain("leak-scan-no-outbound-network");
+});

@@ -10,8 +10,9 @@ import {
   extractGitCommitFiles,
   extractGitStagedFiles,
   extractPrePushFiles,
+  scanVirtualFilesWithGitleaks,
   type ExtractFilesOutcome,
-} from "./git-extract.ts";
+} from "./virtual-scan.ts";
 import {
   DEFAULT_GIT_GITLEAKS_TIMEOUT_MS,
   formatUnknownError,
@@ -22,7 +23,6 @@ import {
   type PrePushUpdate,
 } from "./types.ts";
 import { GIT_WRAPPER_MARKERS } from "./shim-config.ts";
-import { scanVirtualFilesWithGitleaks } from "./virtual-scan.ts";
 
 export const SCAN_GIT_USAGE =
   "用法：node tools/guard-shared.ts scan-git --staged|--pre-push|--all [--config <path>] [--private] [-- <remote>]\n";
