@@ -46,6 +46,7 @@ export const zhCnBoard = {
   "board.agent_activity": "{activity}",
   "board.machine_label": "{label}",
   "board.machine_unreachable": "那台电脑连不上",
+  "board.role_unisolated": "未隔离",
   "board.provider_claude_code": "Claude Code",
   "board.provider_agy": "agy",
   "board.provider_codex": "Codex",

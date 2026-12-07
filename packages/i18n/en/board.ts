@@ -56,6 +56,7 @@ export const enBoard = defineTranslation<typeof zhCnBoard>()({
   "board.agent_activity": "{activity}",
   "board.machine_label": "{label}",
   "board.machine_unreachable": "Machine unreachable",
+  "board.role_unisolated": "Unisolated",
   "board.provider_claude_code": "Claude Code",
   "board.provider_agy": "agy",
   "board.provider_codex": "Codex",

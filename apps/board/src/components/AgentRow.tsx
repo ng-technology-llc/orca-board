@@ -81,6 +81,11 @@ function AgentRowCells(props: {
             {t(locale, "board.machine_unreachable")}
           </span>
         ) : null}
+        {agent.isolationMode === "owner_account_degraded" ? (
+          <span className="unisolated-tag" data-testid="agent-unisolated-badge">
+            {t(locale, "board.role_unisolated")}
+          </span>
+        ) : null}
       </span>
       <span className="agent-cell agent-cell--provider">
         {formatProviderLabel(locale, agent.provider)}
