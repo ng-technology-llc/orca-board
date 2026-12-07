@@ -1,0 +1,33 @@
+# 主干信任根防改松守卫：在 pull_request_target 下仅运行默认分支（主干）上的只读检查脚本，
+# 绝不检出或执行 PR 代码；即使普通 PR 篡改了 .github/workflows/ci.yml 或 tools/ 也能拦下。
+name: pr-policy-guard
+
+on:
+  pull_request_target:
+    types: [opened, synchronize, reopened, edited]
+
+permissions:
+  contents: read
+  issues: read
+  pull-requests: read
+
+jobs:
+  guard:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+      - name: Install base branch dependencies without lifecycle scripts
+        run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Evaluate PR linked issues and protected files via GitHub API
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          node tools/run-with-ci-env.ts node tools/check-pr-guard.ts evaluate-api \
+            --pr-number "$PR_NUMBER"
