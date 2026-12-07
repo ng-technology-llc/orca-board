@@ -108,6 +108,57 @@ function validateProcedureRateLimit(
   }
 }
 
+function validateProcedureScope(
+  keyPath: string,
+  meta: unknown,
+  access: z.infer<typeof ProcedureAccessSchema> | null,
+  violations: ContractMetadataViolation[],
+): void {
+  const rawScope = readRecordProperty(meta, "scope");
+  if (rawScope === undefined) {
+    return;
+  }
+  const parsedScope = ProcedureScopeSchema.safeParse(rawScope);
+  if (!parsedScope.success) {
+    violations.push({
+      procedure: keyPath,
+      message: `Procedure "${keyPath}" declares invalid scope metadata; use ProcedureScopeSchema via defineProcedure`,
+    });
+    return;
+  }
+  if (access === null) {
+    return;
+  }
+  if (access.auth !== "bearer") {
+    violations.push({
+      procedure: keyPath,
+      message: `Procedure "${keyPath}" declares scope metadata with non-bearer auth; scope requires auth="bearer"`,
+    });
+    return;
+  }
+  const allowed = access.allowedIdentities;
+  if (!allowed.includes("owner")) {
+    violations.push({
+      procedure: keyPath,
+      message: `Procedure "${keyPath}" declares scope.owner but access.allowedIdentities does not include "owner"`,
+    });
+  }
+  const allowsRole = allowed.includes("role");
+  if (allowsRole !== (parsedScope.data.role !== undefined)) {
+    violations.push({
+      procedure: keyPath,
+      message: `Procedure "${keyPath}" scope.role must be declared if and only if access.allowedIdentities includes "role"`,
+    });
+  }
+  const allowsStandalone = allowed.includes("standalone_agent");
+  if (allowsStandalone !== (parsedScope.data.standaloneAgent !== undefined)) {
+    violations.push({
+      procedure: keyPath,
+      message: `Procedure "${keyPath}" scope.standaloneAgent must be declared if and only if access.allowedIdentities includes "standalone_agent"`,
+    });
+  }
+}
+
 function validateProcedureAllowedStatuses(
   keyPath: string,
   meta: unknown,
@@ -115,26 +166,20 @@ function validateProcedureAllowedStatuses(
   violations: ContractMetadataViolation[],
 ): void {
   const rawStatuses = readRecordProperty(meta, "allowedAgentStatuses");
-  if (rawStatuses !== undefined) {
-    if (!ProcedureAllowedAgentStatusesSchema.safeParse(rawStatuses).success) {
-      violations.push({
-        procedure: keyPath,
-        message: `Procedure "${keyPath}" declares invalid allowedAgentStatuses metadata; must be a non-empty unique subset of SENDABLE_AGENT_STATUSES`,
-      });
-    } else if (
-      readRecordProperty(errorMap, "AGENT_STATUS_NOT_SENDABLE") === undefined
-    ) {
-      violations.push({
-        procedure: keyPath,
-        message: `Procedure "${keyPath}" declares allowedAgentStatuses metadata but does not declare AGENT_STATUS_NOT_SENDABLE error in errorMap`,
-      });
-    }
+  if (rawStatuses === undefined) {
+    return;
   }
-  const rawScope = readRecordProperty(meta, "scope");
-  if (rawScope !== undefined && !ProcedureScopeSchema.safeParse(rawScope).success) {
+  if (!ProcedureAllowedAgentStatusesSchema.safeParse(rawStatuses).success) {
     violations.push({
       procedure: keyPath,
-      message: `Procedure "${keyPath}" declares invalid scope metadata; use ProcedureScopeSchema via defineProcedure`,
+      message: `Procedure "${keyPath}" declares invalid allowedAgentStatuses metadata; must be a non-empty unique subset of SENDABLE_AGENT_STATUSES`,
+    });
+  } else if (
+    readRecordProperty(errorMap, "AGENT_STATUS_NOT_SENDABLE") === undefined
+  ) {
+    violations.push({
+      procedure: keyPath,
+      message: `Procedure "${keyPath}" declares allowedAgentStatuses metadata but does not declare AGENT_STATUS_NOT_SENDABLE error in errorMap`,
     });
   }
 }
@@ -189,6 +234,12 @@ function validateSingleProcedure(
   const accessAuth = parsedAccess.success ? parsedAccess.data.auth : null;
   validateProcedureRateLimit(entry.keyPath, meta, accessAuth, errorMap, violations);
   validateProcedureAllowedStatuses(entry.keyPath, meta, errorMap, violations);
+  validateProcedureScope(
+    entry.keyPath,
+    meta,
+    parsedAccess.success ? parsedAccess.data : null,
+    violations,
+  );
 }
 
 export function validateContractMetadata(
