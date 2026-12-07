@@ -5,17 +5,7 @@ import { readAndValidatePinnedPublicKey } from "./release/crypto-helpers.ts";
 import { runReleaseSignGitHubTag } from "./release/sign-github.ts";
 import { runReleaseKeygen, runReleaseSignDirectory } from "./release/sign-ops.ts";
 
-function parsePositiveIntOption(
-  raw: string | undefined,
-  name: string,
-): number | undefined {
-  if (raw === undefined || raw.trim().length === 0) return undefined;
-  const trimmed = raw.trim();
-  if (!/^[1-9][0-9]*$/u.test(trimmed)) {
-    throw new Error(`${name} 必须是正整数（收到 "${trimmed}"）。`);
-  }
-  return Number.parseInt(trimmed, 10);
-}
+const DEFAULT_REPO_ROOT = resolve(import.meta.dirname, "..");
 
 async function handleKeygen(args: readonly string[], repoRoot: string): Promise<void> {
   const parsed = parseArgs({
@@ -58,7 +48,6 @@ function parseSignArgs(args: readonly string[]) {
       dir: { type: "string" },
       tag: { type: "string" },
       repo: { type: "string" },
-      seq: { type: "string" },
       "private-key": { type: "string" },
       "public-key": { type: "string" },
       "no-publish": { type: "boolean", default: false },
@@ -74,7 +63,6 @@ function parseSignArgs(args: readonly string[]) {
     dir,
     tag,
     repo: parsed.values.repo,
-    seqOverride: parsePositiveIntOption(parsed.values.seq, "--seq"),
     privateKeyPath: parsed.values["private-key"],
     publicKeyPath: parsed.values["public-key"],
     publish: !parsed.values["no-publish"],
@@ -85,7 +73,6 @@ async function handleSign(args: readonly string[], repoRoot: string): Promise<vo
   const parsed = parseSignArgs(args);
   const common = {
     repoRoot,
-    ...(parsed.seqOverride !== undefined ? { seqOverride: parsed.seqOverride } : {}),
     ...(parsed.privateKeyPath !== undefined
       ? { privateKeyPath: parsed.privateKeyPath }
       : {}),
@@ -138,17 +125,16 @@ function stripLeadingDoubleDash(args: readonly string[]): readonly string[] {
 async function runCli(): Promise<void> {
   const [subcommand, ...rawRest] = process.argv.slice(2);
   const rest = stripLeadingDoubleDash(rawRest);
-  const repoRoot = process.cwd();
   if (subcommand === "keygen") {
-    await handleKeygen(rest, repoRoot);
+    await handleKeygen(rest, DEFAULT_REPO_ROOT);
     return;
   }
   if (subcommand === "sign") {
-    await handleSign(rest, repoRoot);
+    await handleSign(rest, DEFAULT_REPO_ROOT);
     return;
   }
   if (subcommand === "fingerprint") {
-    await handleFingerprint(rest, repoRoot);
+    await handleFingerprint(rest, DEFAULT_REPO_ROOT);
     return;
   }
   throw new Error("用法：node tools/release-sign.ts <keygen|sign|fingerprint> [选项]");

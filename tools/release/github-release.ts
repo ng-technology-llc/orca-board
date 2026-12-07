@@ -1,14 +1,28 @@
-import { execFile } from "node:child_process";
-import { promisify } from "node:util";
+import { createHash, timingSafeEqual, verify } from "node:crypto";
 import {
-  GitCommitShaSchema,
+  RELEASE_CHECKSUMS_FILENAME,
   RELEASE_MANIFEST_FILENAME,
+  RELEASE_SIGNATURE_FILENAME,
+  RELEASE_TARGETS,
   ReleaseManifestSchema,
+  ReleaseSignatureFileSchema,
+  buildReleaseSigningPayload,
+  formatReleaseArchiveFilename,
   parseJson,
+  serializeReleaseManifest,
 } from "@orca-board/contract";
 import { z } from "zod";
+import type { ParsedEd25519PublicKey } from "./crypto-helpers.ts";
+import {
+  readGitFileAtCommit,
+  resolveGitCommitSha,
+  verifyCommitOnMainBranch,
+} from "./git-ops.ts";
 
-const execFileAsync = promisify(execFile);
+export { readGitFileAtCommit, resolveGitCommitSha, verifyCommitOnMainBranch };
+
+const MAX_RELEASE_PAGES = 100;
+const LINK_NEXT_RE = /<([^>]+)>;\s*rel="next"/u;
 
 const GitHubReleaseAssetSchema = z.object({
   name: z.string(),
@@ -22,75 +36,9 @@ const GitHubReleaseSummarySchema = z.object({
   assets: z.array(GitHubReleaseAssetSchema),
 });
 
+export type GitHubReleaseSummary = z.infer<typeof GitHubReleaseSummarySchema>;
+
 const GitHubReleasesListSchema = z.array(GitHubReleaseSummarySchema);
-
-export async function resolveGitCommitSha(
-  cwd: string,
-  refSpec: string,
-): Promise<string> {
-  const { stdout } = await execFileAsync(
-    "git",
-    ["rev-parse", "--verify", `${refSpec}^{commit}`],
-    { cwd },
-  );
-  return GitCommitShaSchema.parse(stdout.trim());
-}
-
-export async function verifyCommitOnMainBranch(params: {
-  readonly cwd: string;
-  readonly commitSha: string;
-  readonly mainRef?: string;
-}): Promise<
-  | { readonly ok: true; readonly mainRef: string }
-  | { readonly ok: false; readonly reason: string }
-> {
-  const validSha = GitCommitShaSchema.parse(params.commitSha);
-  const candidates =
-    params.mainRef !== undefined
-      ? [params.mainRef]
-      : ["refs/remotes/origin/main", "refs/heads/main"];
-
-  let resolvedMainRef: string | null = null;
-  for (const candidate of candidates) {
-    try {
-      await execFileAsync("git", ["rev-parse", "--verify", candidate], {
-        cwd: params.cwd,
-      });
-      resolvedMainRef = candidate;
-      break;
-    } catch (err: unknown) {
-      if (!(err instanceof Error)) throw err;
-    }
-  }
-  if (resolvedMainRef === null) {
-    return {
-      ok: false,
-      reason: `未找到主干引用（尝试过：${candidates.join("、")}），请使用 fetch-depth: 0 检出主干。`,
-    };
-  }
-  try {
-    await execFileAsync(
-      "git",
-      ["merge-base", "--is-ancestor", validSha, resolvedMainRef],
-      { cwd: params.cwd },
-    );
-    return { ok: true, mainRef: resolvedMainRef };
-  } catch (err: unknown) {
-    if (err instanceof Error) {
-      return {
-        ok: false,
-        reason: `提交 ${validSha} 不在主干 ${resolvedMainRef} 历史中（拒绝悬空提交或非主干分支上的标签）。`,
-      };
-    }
-    throw err;
-  }
-}
-
-export interface FindHighestSeqOptions {
-  readonly repo: string;
-  readonly token?: string;
-  readonly fetchImpl?: typeof fetch;
-}
 
 function buildGitHubHeaders(token?: string): Record<string, string> {
   return {
@@ -102,38 +50,211 @@ function buildGitHubHeaders(token?: string): Record<string, string> {
   };
 }
 
+function parseNextPageUrl(linkHeader: string | null): string | null {
+  if (linkHeader === null) return null;
+  const match = LINK_NEXT_RE.exec(linkHeader);
+  const nextUrl = match?.[1];
+  if (nextUrl === undefined) return null;
+  const parsed = new URL(nextUrl);
+  if (parsed.origin !== "https://api.github.com") {
+    throw new Error(
+      `GitHub Releases 分页链接指向非官方域名（${parsed.origin}），已拒绝。`,
+    );
+  }
+  return nextUrl;
+}
+
+export async function listAllGitHubReleases(options: {
+  readonly repo: string;
+  readonly token?: string;
+  readonly fetchImpl?: typeof fetch;
+}): Promise<readonly GitHubReleaseSummary[]> {
+  const fetchFn = options.fetchImpl ?? fetch;
+  const headers = buildGitHubHeaders(options.token);
+  const allReleases: GitHubReleaseSummary[] = [];
+  let nextUrl: string | null =
+    `https://api.github.com/repos/${options.repo}/releases?per_page=100&page=1`;
+  let pageCount = 0;
+
+  while (nextUrl !== null) {
+    pageCount += 1;
+    if (pageCount > MAX_RELEASE_PAGES) {
+      throw new Error(
+        `GitHub Releases 超过 ${String(MAX_RELEASE_PAGES)} 页上限，无法安全遍历。`,
+      );
+    }
+    const resp = await fetchFn(nextUrl, { headers });
+    if (!resp.ok) {
+      throw new Error(
+        `查询 GitHub Releases 列表失败（HTTP ${String(resp.status)} ${resp.statusText}）。`,
+      );
+    }
+    const pageItems = parseJson(await resp.text(), GitHubReleasesListSchema);
+    allReleases.push(...pageItems);
+    const linkedNext = parseNextPageUrl(resp.headers.get("link"));
+    nextUrl =
+      linkedNext ??
+      (pageItems.length === 100
+        ? `https://api.github.com/repos/${options.repo}/releases?per_page=100&page=${String(pageCount + 1)}`
+        : null);
+  }
+  return allReleases;
+}
+
+function hexEqual(aHex: string, bHex: string): boolean {
+  const aBuf = Buffer.from(aHex, "hex");
+  const bBuf = Buffer.from(bHex, "hex");
+  return aBuf.length === bBuf.length && timingSafeEqual(aBuf, bBuf);
+}
+
+async function fetchReleaseTextAsset(
+  fetchFn: typeof fetch,
+  url: string,
+  label: string,
+): Promise<string> {
+  const resp = await fetchFn(url, {
+    headers: { "User-Agent": "orca-board-release-tool" },
+  });
+  if (!resp.ok) {
+    throw new Error(`读取 ${label} 失败（HTTP ${String(resp.status)}）。`);
+  }
+  return resp.text();
+}
+
+async function verifyPublishedReleaseSeq(params: {
+  readonly release: GitHubReleaseSummary;
+  readonly fetchFn: typeof fetch;
+  readonly pinnedPublicKey?: ParsedEd25519PublicKey;
+}): Promise<number> {
+  const manifestAsset = params.release.assets.find(
+    (a) => a.name === RELEASE_MANIFEST_FILENAME,
+  );
+  if (manifestAsset === undefined) {
+    throw new Error(
+      `已公开版本 ${params.release.tag_name} 缺少 ${RELEASE_MANIFEST_FILENAME}，远端发布状态异常，已拒绝继续。`,
+    );
+  }
+  const sigAsset = params.release.assets.find(
+    (a) => a.name === RELEASE_SIGNATURE_FILENAME,
+  );
+  if (sigAsset === undefined) {
+    throw new Error(
+      `已公开版本 ${params.release.tag_name} 缺少 ${RELEASE_SIGNATURE_FILENAME}，存在未盖章公开版本，已拒绝继续。`,
+    );
+  }
+  const manifestText = await fetchReleaseTextAsset(
+    params.fetchFn,
+    manifestAsset.browser_download_url,
+    `${params.release.tag_name}/${RELEASE_MANIFEST_FILENAME}`,
+  );
+  const manifest = parseJson(manifestText, ReleaseManifestSchema);
+  if (manifestText !== serializeReleaseManifest(manifest)) {
+    throw new Error(
+      `已公开版本 ${params.release.tag_name} 的 ${RELEASE_MANIFEST_FILENAME} 不是规范格式，已拒绝继续。`,
+    );
+  }
+  const sigText = await fetchReleaseTextAsset(
+    params.fetchFn,
+    sigAsset.browser_download_url,
+    `${params.release.tag_name}/${RELEASE_SIGNATURE_FILENAME}`,
+  );
+  const sig = parseJson(sigText, ReleaseSignatureFileSchema);
+  const actualSha = createHash("sha256").update(manifestText, "utf8").digest("hex");
+  if (!hexEqual(sig.manifestSha256, actualSha)) {
+    throw new Error(
+      `已公开版本 ${params.release.tag_name} 的签名摘要与清单不一致，已拒绝继续。`,
+    );
+  }
+  if (
+    params.pinnedPublicKey !== undefined &&
+    hexEqual(sig.keyFingerprint, params.pinnedPublicKey.fingerprintHex)
+  ) {
+    const payload = Buffer.from(buildReleaseSigningPayload(manifestText), "utf8");
+    const sigBytes = Buffer.from(sig.signatureBase64, "base64");
+    if (!verify(null, payload, params.pinnedPublicKey.keyObject, sigBytes)) {
+      throw new Error(
+        `已公开版本 ${params.release.tag_name} 的 Ed25519 签名校验失败，远端可能被篡改，已拒绝继续。`,
+      );
+    }
+  }
+  return manifest.releaseSeq;
+}
+
+export interface FindHighestSeqOptions {
+  readonly repo: string;
+  readonly token?: string;
+  readonly pinnedPublicKey?: ParsedEd25519PublicKey;
+  readonly releases?: readonly GitHubReleaseSummary[];
+  readonly fetchImpl?: typeof fetch;
+}
+
 export async function findHighestPublishedReleaseSeq(
   options: FindHighestSeqOptions,
 ): Promise<number> {
   const fetchFn = options.fetchImpl ?? fetch;
-  const headers = buildGitHubHeaders(options.token);
-  const url = `https://api.github.com/repos/${options.repo}/releases?per_page=100`;
-  const resp = await fetchFn(url, { headers });
-  if (!resp.ok) {
-    throw new Error(
-      `查询 GitHub Releases 列表失败（HTTP ${String(resp.status)} ${resp.statusText}）。`,
-    );
-  }
-  const releases = parseJson(await resp.text(), GitHubReleasesListSchema);
+  const releases =
+    options.releases ??
+    (await listAllGitHubReleases({
+      repo: options.repo,
+      ...(options.token !== undefined ? { token: options.token } : {}),
+      fetchImpl: fetchFn,
+    }));
   let highestSeq = 0;
   for (const release of releases) {
     if (release.draft) continue;
-    const manifestAsset = release.assets.find(
-      (asset) => asset.name === RELEASE_MANIFEST_FILENAME,
-    );
-    if (manifestAsset === undefined) continue;
-    const manifestResp = await fetchFn(manifestAsset.browser_download_url, {
-      headers: { "User-Agent": "orca-board-release-tool" },
+    const seq = await verifyPublishedReleaseSeq({
+      release,
+      fetchFn,
+      ...(options.pinnedPublicKey !== undefined
+        ? { pinnedPublicKey: options.pinnedPublicKey }
+        : {}),
     });
-    if (!manifestResp.ok) {
-      throw new Error(
-        `读取已发布版本 ${release.tag_name} 的 ${RELEASE_MANIFEST_FILENAME} 失败（HTTP ${String(manifestResp.status)}）。`,
-      );
-    }
-    const manifest = parseJson(await manifestResp.text(), ReleaseManifestSchema);
-    if (manifest.releaseSeq > highestSeq) {
-      highestSeq = manifest.releaseSeq;
+    if (seq > highestSeq) {
+      highestSeq = seq;
     }
   }
   return highestSeq;
+}
+
+export function assertTargetDraftReleaseReady(params: {
+  readonly releases: readonly GitHubReleaseSummary[];
+  readonly tag: string;
+  readonly version: string;
+}): GitHubReleaseSummary {
+  const matches = params.releases.filter((r) => r.tag_name === params.tag);
+  if (matches.length === 0) {
+    throw new Error(
+      `未找到标签 ${params.tag} 对应的草稿 Release（draft: true），请先确认发版工作流已成功创建草稿。`,
+    );
+  }
+  if (matches.length > 1) {
+    throw new Error(
+      `标签 ${params.tag} 匹配到 ${String(matches.length)} 个 Release（状态异常），已拒绝盖章。`,
+    );
+  }
+  const target = matches[0];
+  if (target === undefined || !target.draft) {
+    throw new Error(
+      `标签 ${params.tag} 对应的 Release 已经处于公开状态（draft: false），可能已被提前公开或已发过版，已拒绝盖章。`,
+    );
+  }
+  const assetNames = new Set(target.assets.map((a) => a.name));
+  if (assetNames.has(RELEASE_SIGNATURE_FILENAME)) {
+    throw new Error(
+      `草稿 Release ${params.tag} 已存在 ${RELEASE_SIGNATURE_FILENAME}（状态异常），已拒绝重复盖章。`,
+    );
+  }
+  const requiredAssets = [
+    RELEASE_MANIFEST_FILENAME,
+    RELEASE_CHECKSUMS_FILENAME,
+    ...RELEASE_TARGETS.map((t) => formatReleaseArchiveFilename(params.version, t)),
+  ];
+  for (const name of requiredAssets) {
+    if (!assetNames.has(name)) {
+      throw new Error(
+        `草稿 Release ${params.tag} 缺少必需产物 ${name}，已拒绝盖章。`,
+      );
+    }
+  }
+  return target;
 }

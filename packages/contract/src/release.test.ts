@@ -1,6 +1,7 @@
 import { expect, it } from "vitest";
 import {
   InstalledReleaseMetadataSchema,
+  MAX_RELEASE_SEQ,
   RELEASE_SIGNING_DOMAIN,
   RELEASE_TARGETS,
   ReleaseManifestSchema,
@@ -59,6 +60,9 @@ it("validates a complete 4-target manifest and produces canonical JSON independe
     const zeroSeq = makeSampleManifest({ releaseSeq: 0 });
     expect(ReleaseManifestSchema.safeParse(zeroSeq).success).toBe(false);
 
+    const overflowSeq = makeSampleManifest({ releaseSeq: MAX_RELEASE_SEQ + 1 });
+    expect(ReleaseManifestSchema.safeParse(overflowSeq).success).toBe(false);
+
     const base = makeSampleManifest();
     const [first, , third, fourth] = base.artifacts;
     if (first === undefined || third === undefined || fourth === undefined) {
@@ -114,6 +118,7 @@ it("validates a complete 4-target manifest and produces canonical JSON independe
       InstalledReleaseMetadataSchema.safeParse({
         schemaVersion: 1,
         version: "0.1.0",
+        releaseSeq: 1,
         tag: "v0.1.0",
         commitSha: "d".repeat(40),
         target: "linux-x64",
@@ -125,6 +130,18 @@ it("validates a complete 4-target manifest and produces canonical JSON independe
       InstalledReleaseMetadataSchema.safeParse({
         schemaVersion: 1,
         version: "0.1.0",
+        tag: "v0.1.0",
+        commitSha: "d".repeat(40),
+        target: "linux-x64",
+        nodeVersion: "26.13.1",
+        builtAt: "2026-12-07T08:00:00.000Z",
+      }).success,
+    ).toBe(false);
+    expect(
+      InstalledReleaseMetadataSchema.safeParse({
+        schemaVersion: 1,
+        version: "0.1.0",
+        releaseSeq: 1,
         tag: "v0.2.0",
         commitSha: "d".repeat(40),
         target: "linux-x64",

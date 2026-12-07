@@ -1,9 +1,17 @@
-import { generateKeyPairSync } from "node:crypto";
+import {
+  createHash,
+  generateKeyPairSync,
+  sign,
+  type KeyObject,
+} from "node:crypto";
 import {
   RELEASE_MANIFEST_FILENAME,
+  RELEASE_SIGNATURE_FILENAME,
   RELEASE_TARGETS,
+  buildReleaseSigningPayload,
   formatReleaseArchiveFilename,
   serializeReleaseManifest,
+  serializeReleaseSignatureFile,
   type ReleaseManifest,
 } from "@orca-board/contract";
 import { expect, it } from "vitest";
@@ -129,49 +137,93 @@ it("parses Node.js official SHASUMS256.txt and filters release copy paths cleanl
   expect(launcher).toContain('exec "$SCRIPT_DIR/node"');
 });
 
-it("computes highest published release sequence while skipping draft releases", async () => {
+interface Ed25519Pair {
+  readonly publicKey: KeyObject;
+  readonly privateKey: KeyObject;
+}
+
+function signManifestWithKey(
+  manifestText: string,
+  kp: Ed25519Pair,
+): string {
+  const manifestSha256 = createHash("sha256").update(manifestText, "utf8").digest("hex");
+  const fp = createHash("sha256")
+    .update(kp.publicKey.export({ type: "spki", format: "der" }))
+    .digest("hex");
+  return serializeReleaseSignatureFile({
+    schemaVersion: 1,
+    algorithm: "ed25519",
+    keyFingerprint: fp,
+    manifestSha256,
+    signatureBase64: sign(
+      null,
+      Buffer.from(buildReleaseSigningPayload(manifestText), "utf8"),
+      kp.privateKey,
+    ).toString("base64"),
+    signedAt: "2026-12-07T08:05:00.000Z",
+  });
+}
+
+function createSignedReleasesFetch(kp: Ed25519Pair): typeof fetch {
   const m1 = serializeReleaseManifest(makeSampleManifest(2, "0.2.0"));
+  const s1 = signManifestWithKey(m1, kp);
   const m2 = serializeReleaseManifest(makeSampleManifest(5, "0.5.0"));
-  const fakeFetch: typeof fetch = (input) => {
+  const s2 = signManifestWithKey(m2, kp);
+  const assetsByUrl = new Map<string, string>([
+    ["https://example.test/m1.json", m1],
+    ["https://example.test/s1.json", s1],
+    ["https://example.test/m2.json", m2],
+    ["https://example.test/s2.json", s2],
+  ]);
+  const listJson = JSON.stringify([
+    {
+      tag_name: "v0.9.0",
+      draft: true,
+      prerelease: false,
+      assets: [{ name: RELEASE_MANIFEST_FILENAME, browser_download_url: "https://example.test/draft.json" }],
+    },
+    {
+      tag_name: "v0.2.0",
+      draft: false,
+      prerelease: false,
+      assets: [
+        { name: RELEASE_MANIFEST_FILENAME, browser_download_url: "https://example.test/m1.json" },
+        { name: RELEASE_SIGNATURE_FILENAME, browser_download_url: "https://example.test/s1.json" },
+      ],
+    },
+    {
+      tag_name: "v0.5.0",
+      draft: false,
+      prerelease: false,
+      assets: [
+        { name: RELEASE_MANIFEST_FILENAME, browser_download_url: "https://example.test/m2.json" },
+        { name: RELEASE_SIGNATURE_FILENAME, browser_download_url: "https://example.test/s2.json" },
+      ],
+    },
+  ]);
+  return (input) => {
     const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
     if (url.includes("/releases?")) {
-      return Promise.resolve(
-        new Response(
-          JSON.stringify([
-            {
-              tag_name: "v0.9.0",
-              draft: true,
-              prerelease: false,
-              assets: [{ name: RELEASE_MANIFEST_FILENAME, browser_download_url: "https://example.test/draft.json" }],
-            },
-            {
-              tag_name: "v0.2.0",
-              draft: false,
-              prerelease: false,
-              assets: [{ name: RELEASE_MANIFEST_FILENAME, browser_download_url: "https://example.test/m1.json" }],
-            },
-            {
-              tag_name: "v0.5.0",
-              draft: false,
-              prerelease: false,
-              assets: [{ name: RELEASE_MANIFEST_FILENAME, browser_download_url: "https://example.test/m2.json" }],
-            },
-          ]),
-          { status: 200 },
-        ),
-      );
+      return Promise.resolve(new Response(listJson, { status: 200 }));
     }
-    if (url === "https://example.test/m1.json") {
-      return Promise.resolve(new Response(m1, { status: 200 }));
-    }
-    if (url === "https://example.test/m2.json") {
-      return Promise.resolve(new Response(m2, { status: 200 }));
-    }
-    return Promise.resolve(new Response("not found", { status: 404 }));
+    const body = assetsByUrl.get(url);
+    return Promise.resolve(
+      body !== undefined
+        ? new Response(body, { status: 200 })
+        : new Response("not found", { status: 404 }),
+    );
   };
+}
+
+it("computes highest published release sequence while skipping draft releases and verifying signed manifests", async () => {
+  const kp = generateKeyPairSync("ed25519");
+  const pinnedPub = parseEd25519SpkiPublicKey(
+    kp.publicKey.export({ type: "spki", format: "pem" }),
+  );
   const highest = await findHighestPublishedReleaseSeq({
     repo: "ng-technology-llc/orca-board",
-    fetchImpl: fakeFetch,
+    pinnedPublicKey: pinnedPub,
+    fetchImpl: createSignedReleasesFetch(kp),
   });
   expect(highest).toBe(5);
 });

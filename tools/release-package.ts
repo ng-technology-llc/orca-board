@@ -12,6 +12,8 @@ import {
 } from "./release/bundle.ts";
 import { readAndValidatePinnedPublicKey } from "./release/crypto-helpers.ts";
 
+const DEFAULT_REPO_ROOT = resolve(import.meta.dirname, "..");
+
 function requireStringOption(value: string | undefined, name: string): string {
   const trimmed = value?.trim() ?? "";
   if (trimmed.length === 0) {
@@ -65,7 +67,7 @@ function parsePackageCliArgs(argv: readonly string[]) {
 }
 
 async function runCli(): Promise<void> {
-  const repoRoot = process.cwd();
+  const repoRoot = DEFAULT_REPO_ROOT;
   const args = parsePackageCliArgs(process.argv.slice(2));
   const pinnedKey = await readAndValidatePinnedPublicKey(
     repoRoot,

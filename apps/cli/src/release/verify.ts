@@ -1,5 +1,6 @@
 import { createHash, timingSafeEqual, verify } from "node:crypto";
 import {
+  MAX_RELEASE_SEQ,
   ReleaseManifestSchema,
   ReleaseSignatureFileSchema,
   buildReleaseSigningPayload,
@@ -23,6 +24,7 @@ export type ReleaseVerificationErrorCode =
   | "KEY_FINGERPRINT_MISMATCH"
   | "MANIFEST_HASH_MISMATCH"
   | "SIGNATURE_VERIFICATION_FAILED"
+  | "SEQUENCE_REQUIRED"
   | "SEQUENCE_ROLLBACK"
   | "VERSION_MISMATCH"
   | "TAG_MISMATCH"
@@ -53,7 +55,7 @@ export type VerifyReleaseManifestResult =
 export interface VerifySignedReleaseManifestOptions {
   readonly manifestBytes: Uint8Array | string;
   readonly signatureBytes: Uint8Array | string;
-  readonly currentReleaseSeq?: number;
+  readonly currentReleaseSeq: number;
   readonly expectedVersion?: string;
   readonly expectedTag?: string;
   readonly publicKeyPem?: string;
@@ -188,26 +190,27 @@ function verifyManifestMetadataConstraints(
       message: `Expected release tag ${options.expectedTag}, got ${manifest.tag}.`,
     };
   }
-  if (options.currentReleaseSeq !== undefined) {
-    if (
-      !Number.isSafeInteger(options.currentReleaseSeq) ||
-      options.currentReleaseSeq < 0
-    ) {
-      return {
-        ok: false,
-        code: "SEQUENCE_ROLLBACK",
-        message: `Invalid installed release sequence (${String(options.currentReleaseSeq)}).`,
-      };
-    }
-    if (manifest.releaseSeq <= options.currentReleaseSeq) {
-      return {
-        ok: false,
-        code: "SEQUENCE_ROLLBACK",
-        message: `Refusing release sequence ${String(manifest.releaseSeq)} because installed sequence is already ${String(options.currentReleaseSeq)}.`,
-        installedSeq: options.currentReleaseSeq,
-        candidateSeq: manifest.releaseSeq,
-      };
-    }
+  if (
+    typeof options.currentReleaseSeq !== "number" ||
+    !Number.isSafeInteger(options.currentReleaseSeq) ||
+    options.currentReleaseSeq < 0 ||
+    options.currentReleaseSeq > MAX_RELEASE_SEQ
+  ) {
+    return {
+      ok: false,
+      code: "SEQUENCE_REQUIRED",
+      message:
+        "currentReleaseSeq is required and must be a safe integer between 0 (fresh install) and MAX_RELEASE_SEQ; refusing to skip anti-rollback verification.",
+    };
+  }
+  if (manifest.releaseSeq <= options.currentReleaseSeq) {
+    return {
+      ok: false,
+      code: "SEQUENCE_ROLLBACK",
+      message: `Refusing release sequence ${String(manifest.releaseSeq)} because installed sequence is already ${String(options.currentReleaseSeq)}.`,
+      installedSeq: options.currentReleaseSeq,
+      candidateSeq: manifest.releaseSeq,
+    };
   }
   return null;
 }

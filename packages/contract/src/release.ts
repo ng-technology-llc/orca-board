@@ -13,6 +13,7 @@ export type ReleaseTarget = (typeof RELEASE_TARGETS)[number];
 export const RELEASE_MANIFEST_SCHEMA_VERSION = 1 as const;
 export const RELEASE_SIGNATURE_SCHEMA_VERSION = 1 as const;
 export const RELEASE_METADATA_SCHEMA_VERSION = 1 as const;
+export const MAX_RELEASE_SEQ = 1_000_000_000;
 export const RELEASE_SIGNING_DOMAIN = "orca-board-release-manifest-v1";
 export const RELEASE_MANIFEST_FILENAME = "release-manifest.json";
 export const RELEASE_SIGNATURE_FILENAME = "release-manifest.sig.json";
@@ -31,6 +32,7 @@ const ED25519_SIG_BASE64_RE = /^[A-Za-z0-9+/]{86}==$/u;
 export const ReleaseTargetSchema = z.enum(RELEASE_TARGETS);
 export const ReleaseVersionSchema = z.string().regex(SEMVER_CORE_RE);
 export const ReleaseTagSchema = z.string().regex(RELEASE_TAG_RE);
+export const ReleaseSeqSchema = z.number().int().min(1).max(MAX_RELEASE_SEQ);
 export const Ed25519SignatureBase64Schema = z
   .string()
   .regex(ED25519_SIG_BASE64_RE);
@@ -100,7 +102,7 @@ export const ReleaseManifestSchema = z
   .strictObject({
     schemaVersion: z.literal(RELEASE_MANIFEST_SCHEMA_VERSION),
     version: ReleaseVersionSchema,
-    releaseSeq: z.number().int().positive(),
+    releaseSeq: ReleaseSeqSchema,
     tag: ReleaseTagSchema,
     commitSha: GitCommitShaSchema,
     publishedAt: z.iso.datetime(),
@@ -136,6 +138,7 @@ export const InstalledReleaseMetadataSchema = z
   .strictObject({
     schemaVersion: z.literal(RELEASE_METADATA_SCHEMA_VERSION),
     version: ReleaseVersionSchema,
+    releaseSeq: ReleaseSeqSchema,
     tag: ReleaseTagSchema,
     commitSha: GitCommitShaSchema,
     target: ReleaseTargetSchema,

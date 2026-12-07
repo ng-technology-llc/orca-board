@@ -9,7 +9,7 @@ import {
   type KeyObject,
 } from "node:crypto";
 import { createReadStream } from "node:fs";
-import { readFile, realpath, stat } from "node:fs/promises";
+import { lstat, readFile, realpath } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import {
   RELEASE_PUBLIC_KEY_REPO_PATH,
@@ -38,7 +38,7 @@ export function isInsideAiTerminal(
 ): boolean {
   return HERDR_TERMINAL_ENV_VARS.some((key) => {
     const value = env[key];
-    return value !== undefined && value.trim().length > 0;
+    return value !== undefined && value.length > 0;
   });
 }
 
@@ -118,6 +118,17 @@ async function resolveExistingAncestor(targetPath: string): Promise<string> {
   }
 }
 
+async function tryLstat(targetPath: string) {
+  try {
+    return await lstat(targetPath);
+  } catch (err: unknown) {
+    if (err instanceof Error && "code" in err && err.code === "ENOENT") {
+      return null;
+    }
+    throw err;
+  }
+}
+
 export async function assertPrivateKeyOutsideRepo(
   privateKeyPath: string,
   repoRoot: string,
@@ -128,6 +139,12 @@ export async function assertPrivateKeyOutsideRepo(
   if (!directRel.startsWith("..") && !isAbsolute(directRel)) {
     throw new Error(
       `禁止把发版私钥放到仓库目录内（${privateKeyPath}）。请放到交办人账号的独立配置目录（例如 ~/.config/orca-board/release-keys/release-signing.key.pem）。`,
+    );
+  }
+  const keyLstat = await tryLstat(resolvedKey);
+  if (keyLstat !== null && keyLstat.isSymbolicLink()) {
+    throw new Error(
+      `发版私钥路径不得是符号链接（${privateKeyPath}），已拒绝（防止借悬空或指向仓内的符号链接绕过保护）。`,
     );
   }
   const ancestorReal = await resolveExistingAncestor(resolvedKey);
@@ -142,7 +159,10 @@ export async function assertPrivateKeyOutsideRepo(
 export async function assertPrivateKeyFileModeSafe(
   privateKeyPath: string,
 ): Promise<void> {
-  const fileStat = await stat(privateKeyPath);
+  const fileStat = await lstat(privateKeyPath);
+  if (fileStat.isSymbolicLink()) {
+    throw new Error(`发版私钥路径不得是符号链接：${privateKeyPath}`);
+  }
   if (!fileStat.isFile()) {
     throw new Error(`发版私钥路径不是普通文件：${privateKeyPath}`);
   }
