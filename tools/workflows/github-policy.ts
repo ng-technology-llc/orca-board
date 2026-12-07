@@ -22,6 +22,23 @@ const RestrictActionEventsParamsSchema = z.object({
   allowed_events: z.array(z.string()),
 });
 
+const GitHubActionsPolicySummarySchema = z.object({
+  id: z.number().int().positive(),
+  name: z.string().min(1),
+  enforcement: z.enum(["active", "evaluate", "disabled"]),
+  conditions: z
+    .object({
+      workflow_path: WorkflowPathConditionSchema.optional(),
+    })
+    .optional(),
+  rules: z.array(PolicyRuleSchema).optional(),
+  _links: z
+    .object({
+      self: z.object({ href: z.url() }).optional(),
+    })
+    .optional(),
+});
+
 const GitHubActionsPolicySchema = z.object({
   id: z.number().int().positive(),
   name: z.string().min(1),
@@ -36,7 +53,7 @@ const GitHubActionsPolicySchema = z.object({
 
 const GitHubActionsPoliciesResponseSchema = z.object({
   total_count: z.number().int().nonnegative().optional(),
-  policies: z.array(GitHubActionsPolicySchema),
+  policies: z.array(GitHubActionsPolicySummarySchema),
 });
 
 export type GitHubActionsPolicy = z.infer<typeof GitHubActionsPolicySchema>;
@@ -185,10 +202,41 @@ export function evaluateGitHubActionsPolicies(params: {
   return violations;
 }
 
+function resolvePolicyDetailUrl(
+  options: GitHubApiClientOptions,
+  summary: z.infer<typeof GitHubActionsPolicySummarySchema>,
+): string {
+  const selfHref = summary._links?.self?.href;
+  if (
+    selfHref !== undefined &&
+    selfHref.startsWith("https://api.github.com/")
+  ) {
+    return selfHref;
+  }
+  return `${repoApiBase(options.repo)}/actions/policies/${String(summary.id)}`;
+}
+
+async function fetchPolicyDetailsIfNeeded(
+  options: GitHubApiClientOptions,
+  summary: z.infer<typeof GitHubActionsPolicySummarySchema>,
+): Promise<GitHubActionsPolicy> {
+  if (summary.rules !== undefined) {
+    return GitHubActionsPolicySchema.parse(summary);
+  }
+  const detailUrl = resolvePolicyDetailUrl(options, summary);
+  const detailRes = await githubRequestText(options, detailUrl);
+  if (!detailRes.ok) {
+    throw new Error(
+      `读取 Actions Policy #${String(summary.id)} 详情失败：HTTP ${String(detailRes.status)}${extractApiErrorSuffix(detailRes.body)}`,
+    );
+  }
+  return parseJson(detailRes.body, GitHubActionsPolicySchema);
+}
+
 export async function fetchRepositoryActionsPolicies(
   options: GitHubApiClientOptions,
 ): Promise<readonly GitHubActionsPolicy[]> {
-  const policies: GitHubActionsPolicy[] = [];
+  const summaries: z.infer<typeof GitHubActionsPolicySummarySchema>[] = [];
   for (let page = 1; page <= 10; page += 1) {
     const url = `${repoApiBase(options.repo)}/actions/policies?per_page=100&page=${String(page)}`;
     const res = await githubRequestText(options, url);
@@ -203,10 +251,12 @@ export async function fetchRepositoryActionsPolicies(
       );
     }
     const parsed = parseJson(res.body, GitHubActionsPoliciesResponseSchema);
-    policies.push(...parsed.policies);
+    summaries.push(...parsed.policies);
     if (parsed.policies.length < 100) {
       break;
     }
   }
-  return policies;
+  return Promise.all(
+    summaries.map((summary) => fetchPolicyDetailsIfNeeded(options, summary)),
+  );
 }
