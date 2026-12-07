@@ -35,6 +35,7 @@ class HerdrClientImpl implements HerdrClientPort {
   private hasSyncedOnce = false;
   private syncingInitial = false;
   private bufferedSyncItems: BufferedSyncItem[] = [];
+  private lastDispatchedSeq: number | null = null;
   private dispatchTail: Promise<void> = Promise.resolve();
   private reconnectTimer: NodeJS.Timeout | null = null;
   private heartbeatTimer: NodeJS.Timeout | null = null;
@@ -89,29 +90,34 @@ class HerdrClientImpl implements HerdrClientPort {
     }, this.options.heartbeatTimeoutMs);
   }
 
+  private isStaleSeq(seq: number): boolean {
+    return this.lastDispatchedSeq !== null && seq <= this.lastDispatchedSeq;
+  }
+
+  private async dispatchFactEvent(gen: number, fact: HerdrFactEvent): Promise<void> {
+    if (this.isStale(gen) || this.isStaleSeq(fact.seq)) return;
+    await this.handlers?.onEvent(fact);
+    this.lastDispatchedSeq = fact.seq;
+  }
+
   private async dispatchMissedSnapshot(gen: number, seq: number, terminals: readonly HerdrTerminal[]): Promise<void> {
+    if (this.isStale(gen) || this.isStaleSeq(seq)) return;
     let machines: readonly HerdrMachineView[] = [];
     try {
       machines = await this.listMachines();
     } catch (err: unknown) {
       this.options.logger.warn("herdr_missed_machine_list_failed", { error: err });
     }
-    if (!this.isStale(gen)) {
-      await this.handlers?.onSnapshot({ source: "missed", seq, terminals, machines });
-    }
+    if (this.isStale(gen) || this.isStaleSeq(seq)) return;
+    await this.handlers?.onSnapshot({ source: "missed", seq, terminals, machines });
+    this.lastDispatchedSeq = seq;
   }
 
-  private async replayBufferedSyncItems(gen: number, initialSeq: number, items: readonly BufferedSyncItem[]): Promise<void> {
-    let lastSeq = initialSeq;
+  private async replayBufferedSyncItems(gen: number, items: readonly BufferedSyncItem[]): Promise<void> {
     for (const item of items) {
       if (this.isStale(gen)) return;
-      if (item.kind === "event" && item.fact.seq > lastSeq) {
-        await this.handlers?.onEvent(item.fact);
-        lastSeq = item.fact.seq;
-      } else if (item.kind === "missed" && item.seq > lastSeq) {
-        await this.dispatchMissedSnapshot(gen, item.seq, item.terminals);
-        lastSeq = item.seq;
-      }
+      if (item.kind === "event") await this.dispatchFactEvent(gen, item.fact);
+      else await this.dispatchMissedSnapshot(gen, item.seq, item.terminals);
     }
   }
 
@@ -146,7 +152,7 @@ class HerdrClientImpl implements HerdrClientPort {
       this.bufferedSyncItems.push({ kind: "event", fact });
       return;
     }
-    this.scheduleDispatch(gen, fact.type, () => this.handlers?.onEvent(fact));
+    this.scheduleDispatch(gen, fact.type, () => this.dispatchFactEvent(gen, fact));
   }
 
   private openLabeledConnection(label: string, extra: Pick<HerdrConnectionOptions, "onNotification" | "onClose">): HerdrConnection {
@@ -218,10 +224,11 @@ class HerdrClientImpl implements HerdrClientPort {
     this.syncingInitial = false;
     await this.enqueueDispatch(gen, "snapshot", async () => {
       const source = this.hasSyncedOnce ? "reconnect" : "initial";
-      this.options.logger.info("herdr_connected", { source, seq: subResult.seq, terminalCount: listResult.terminals.length, machineCount: listResult.machines.length, listDurationMs });
-      await this.handlers?.onSnapshot({ source, seq: subResult.seq, terminals: listResult.terminals, machines: listResult.machines, listDurationMs });
+      this.options.logger.info("herdr_connected", { source, seq: subResult.seq, terminalCount: subResult.terminals.length, machineCount: listResult.machines.length, listDurationMs });
+      await this.handlers?.onSnapshot({ source, seq: subResult.seq, terminals: subResult.terminals, machines: listResult.machines, listDurationMs });
       this.hasSyncedOnce = true;
-      await this.replayBufferedSyncItems(gen, subResult.seq, pending);
+      this.lastDispatchedSeq = subResult.seq;
+      await this.replayBufferedSyncItems(gen, pending);
     });
   }
 
@@ -229,6 +236,7 @@ class HerdrClientImpl implements HerdrClientPort {
     if (this.stopped) return;
     this.syncingInitial = false;
     this.bufferedSyncItems = [];
+    this.lastDispatchedSeq = null;
     this.setConnected(false);
     this.clearTimers();
     this.generation += 1;
@@ -250,6 +258,7 @@ class HerdrClientImpl implements HerdrClientPort {
   async start(handlers: HerdrClientHandlers): Promise<void> {
     this.handlers = handlers;
     this.stopped = false;
+    this.lastDispatchedSeq = null;
     this.generation += 1;
     const gen = this.generation;
     try {
@@ -294,6 +303,7 @@ class HerdrClientImpl implements HerdrClientPort {
   async close(): Promise<void> {
     this.stopped = true;
     this.generation += 1;
+    this.lastDispatchedSeq = null;
     this.clearTimers();
     this.setConnected(false);
     const closings: Promise<void>[] = [...this.remoteExecConns.values()].map((c) => c.close());
