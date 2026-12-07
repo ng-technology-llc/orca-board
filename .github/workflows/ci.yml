@@ -65,6 +65,15 @@ jobs:
         run: pnpm run typecheck
       - name: Lint
         run: pnpm run lint
+      - name: Cache Playwright chromium-headless-shell
+        id: playwright_cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: ${{ runner.os }}-playwright-headless-shell-${{ hashFiles('pnpm-workspace.yaml') }}
+      - name: Install Playwright chromium-headless-shell
+        if: steps.playwright_cache.outputs.cache-hit != 'true'
+        run: pnpm --filter @orca-board/server exec playwright-core install chromium-headless-shell --only-shell
       - name: Test
         run: pnpm run test
       - name: Check OpenAPI matches contract
