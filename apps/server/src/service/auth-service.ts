@@ -3,6 +3,7 @@ import {
   BearerTokenSchema,
   OneTimeCodeSchema,
   sha256Hex,
+  type AgentId,
   type CreateOneTimeCodeOutput,
   type ExchangeCodeOutput,
   type Identity,
@@ -10,7 +11,13 @@ import {
 } from "@orca-board/contract";
 import type { OwnerCredentialFilePort } from "../adapters/credential-file.ts";
 import type { ServerLogger } from "../adapters/logger.ts";
-import type { StoragePort } from "../adapters/sqlite-store.ts";
+import type {
+  AuthenticatedCredential,
+  CredentialOrigin,
+  StoragePort,
+} from "../adapters/sqlite-store.ts";
+
+export type { AuthenticatedCredential };
 
 export interface AuthServiceOptions {
   readonly store: StoragePort;
@@ -27,10 +34,35 @@ interface IssuedCredential {
   readonly expiresAt: string | null;
 }
 
+interface IssueCredentialOptions {
+  readonly origin?: CredentialOrigin;
+  readonly boundAgentId?: AgentId | null;
+}
+
+interface RegisterPreparedCredentialInput {
+  readonly token: string;
+  readonly identity: Identity;
+  readonly ttlSeconds?: number;
+  readonly origin: CredentialOrigin;
+  readonly boundAgentId?: AgentId | null;
+}
+
 export interface AuthService {
   ensureOwnerToken(): string;
-  issueCredential(identity: Identity, ttlSeconds?: number): IssuedCredential;
+  generateSecretToken(): string;
+  issueCredential(
+    identity: Identity,
+    ttlSeconds?: number,
+    options?: IssueCredentialOptions,
+  ): IssuedCredential;
+  registerPreparedCredential(
+    input: RegisterPreparedCredentialInput,
+  ): IssuedCredential;
   authenticateBearerHeader(authorizationHeader: string | undefined): Identity | null;
+  authenticateBearerHeaderWithMeta(
+    authorizationHeader: string | undefined,
+  ): AuthenticatedCredential | null;
+  revokeCredentialsForAgent(agentId: AgentId): number;
   createOneTimeCode(): CreateOneTimeCodeOutput;
   exchangeOneTimeCode(code: string): ExchangeCodeOutput | null;
 }
@@ -65,64 +97,122 @@ class AuthServiceImpl implements AuthService {
     token: string,
     identity: Identity,
     expiresAt: string | null,
+    origin: CredentialOrigin,
+    boundAgentId?: AgentId | null,
   ): void {
     this.options.store.saveCredential({
       tokenHash: sha256Hex(token),
       identity,
+      origin,
+      ...(boundAgentId !== undefined ? { boundAgentId } : {}),
       createdAt: this.now().toISOString(),
       expiresAt,
     });
+  }
+
+  generateSecretToken(): string {
+    return generateSecretToken();
   }
 
   ensureOwnerToken(): string {
     const ownerIdentity: OwnerIdentity = { kind: "owner" };
     if (this.options.ownerTokenOverride !== null) {
       const token = BearerTokenSchema.parse(this.options.ownerTokenOverride);
-      this.persistIdentityToken(token, ownerIdentity, null);
+      this.persistIdentityToken(token, ownerIdentity, null, "owner_env", null);
       return token;
     }
 
     if (this.options.credentialFileStore !== null) {
       const existing = this.options.credentialFileStore.readToken();
       if (existing.ok) {
-        this.persistIdentityToken(existing.token, ownerIdentity, null);
+        this.persistIdentityToken(existing.token, ownerIdentity, null, "owner_cli_file", null);
         return existing.token;
       }
       const token = generateSecretToken();
-      this.persistIdentityToken(token, ownerIdentity, null);
+      this.persistIdentityToken(token, ownerIdentity, null, "owner_cli_file", null);
       this.options.credentialFileStore.writeToken(token);
       this.options.logger.operation("owner_credential_initialized");
       return token;
     }
 
     const token = generateSecretToken();
-    this.persistIdentityToken(token, ownerIdentity, null);
+    this.persistIdentityToken(token, ownerIdentity, null, "owner_cli_file", null);
     return token;
   }
 
-  issueCredential(identity: Identity, ttlSeconds?: number): IssuedCredential {
+  issueCredential(
+    identity: Identity,
+    ttlSeconds?: number,
+    options?: IssueCredentialOptions,
+  ): IssuedCredential {
     const token = generateSecretToken();
+    const defaultOrigin: CredentialOrigin =
+      identity.kind === "owner"
+        ? "owner_env"
+        : identity.kind === "role"
+          ? "restricted_role"
+          : "restricted_hook";
+    return this.registerPreparedCredential({
+      token,
+      identity,
+      ...(ttlSeconds !== undefined ? { ttlSeconds } : {}),
+      origin: options?.origin ?? defaultOrigin,
+      ...(options?.boundAgentId !== undefined ? { boundAgentId: options.boundAgentId } : {}),
+    });
+  }
+
+  registerPreparedCredential(
+    input: RegisterPreparedCredentialInput,
+  ): IssuedCredential {
+    const token = BearerTokenSchema.parse(input.token);
     const expiresAt =
-      ttlSeconds !== undefined
-        ? new Date(this.now().getTime() + ttlSeconds * 1000).toISOString()
+      input.ttlSeconds !== undefined
+        ? new Date(this.now().getTime() + input.ttlSeconds * 1000).toISOString()
         : null;
-    this.persistIdentityToken(token, identity, expiresAt);
+    this.persistIdentityToken(
+      token,
+      input.identity,
+      expiresAt,
+      input.origin,
+      input.boundAgentId,
+    );
     this.options.logger.operation("credential_issued", {
-      identityKind: identity.kind,
+      identityKind: input.identity.kind,
+      origin: input.origin,
       hasExpiry: expiresAt !== null,
     });
-    return { token, identity, expiresAt };
+    return { token, identity: input.identity, expiresAt };
+  }
+
+  authenticateBearerHeaderWithMeta(
+    authorizationHeader: string | undefined,
+  ): AuthenticatedCredential | null {
+    const token = parseBearerHeader(authorizationHeader);
+    if (token === null) return null;
+    return this.options.store.findValidCredentialWithMeta(
+      sha256Hex(token),
+      this.now().toISOString(),
+    );
   }
 
   authenticateBearerHeader(
     authorizationHeader: string | undefined,
   ): Identity | null {
-    const token = parseBearerHeader(authorizationHeader);
-    if (token === null) return null;
-    return this.options.store.findValidCredential(
-      sha256Hex(token),
+    return this.authenticateBearerHeaderWithMeta(authorizationHeader)?.identity ?? null;
+  }
+
+  revokeCredentialsForAgent(agentId: AgentId): number {
+    const revoked = this.options.store.revokeCredentialsForAgent(
+      agentId,
       this.now().toISOString(),
     );
+    if (revoked > 0) {
+      this.options.logger.operation("agent_credentials_revoked", {
+        agentId,
+        revoked,
+      });
+    }
+    return revoked;
   }
 
   createOneTimeCode(): CreateOneTimeCodeOutput {
@@ -155,7 +245,7 @@ class AuthServiceImpl implements AuthService {
     }
     const ownerIdentity: OwnerIdentity = { kind: "owner" };
     const token = generateSecretToken();
-    this.persistIdentityToken(token, ownerIdentity, null);
+    this.persistIdentityToken(token, ownerIdentity, null, "board_device", null);
     this.options.logger.operation("one_time_code_exchanged");
     return { token, tokenType: "Bearer", identity: ownerIdentity, expiresAt: null };
   }

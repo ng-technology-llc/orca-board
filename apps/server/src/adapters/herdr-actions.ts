@@ -5,14 +5,17 @@ import {
   HerdrPutResultSchema,
   HerdrReadResultSchema,
   HerdrSendResultSchema,
+  HerdrTerminalSchema,
   type HerdrInterruptParams,
   type HerdrInterruptResult,
   type HerdrPutParams,
   type HerdrPutResult,
   type HerdrReadParams,
   type HerdrReadResult,
+  type HerdrRunParams,
   type HerdrSendParams,
   type HerdrSendResult,
+  type HerdrTerminal,
 } from "./herdr-types.ts";
 import { z as zod } from "zod";
 
@@ -114,5 +117,33 @@ export function callInterruptTerminal(
     },
     HerdrInterruptResultSchema,
     timeoutMs,
+  );
+}
+
+const RUN_CALL_TIMEOUT_MS = 30_000;
+
+export function callRunTerminal(
+  openDedicated: (label: string) => HerdrConnection,
+  params: HerdrRunParams,
+): Promise<HerdrTerminal> {
+  return callOnDedicatedConnection(
+    openDedicated,
+    "run",
+    "terminal.run",
+    {
+      argv: [...params.argv],
+      ...(params.cwd !== undefined ? { cwd: params.cwd } : {}),
+      ...(params.on !== undefined ? { on: params.on } : {}),
+      ...(params.name !== undefined ? { name: params.name } : {}),
+      ...(params.labels !== undefined ? { labels: { ...params.labels } } : {}),
+      ...(params.env !== undefined ? { env: { ...params.env } } : {}),
+      ...(params.noParent !== undefined ? { no_parent: params.noParent } : {}),
+      ...(params.outliveParent !== undefined
+        ? { outlive_parent: params.outliveParent }
+        : {}),
+      ...(params.noNotify !== undefined ? { no_notify: params.noNotify } : {}),
+    },
+    HerdrTerminalSchema,
+    RUN_CALL_TIMEOUT_MS,
   );
 }

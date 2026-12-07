@@ -191,7 +191,20 @@ export interface RemoteExecParams {
   readonly machineCode?: string;
   readonly argv: readonly string[];
   readonly cwd?: string;
+  readonly inputBase64?: string;
   readonly timeoutSeconds: number;
+}
+
+export interface HerdrRunParams {
+  readonly argv: readonly string[];
+  readonly cwd?: string;
+  readonly on?: string;
+  readonly name?: string;
+  readonly labels?: Readonly<Record<string, string>>;
+  readonly env?: Readonly<Record<string, string>>;
+  readonly noParent?: boolean;
+  readonly outliveParent?: boolean;
+  readonly noNotify?: boolean;
 }
 
 export interface HerdrSendParams {
@@ -225,6 +238,7 @@ export interface HerdrClientPort {
   sendToTerminal?(params: HerdrSendParams): Promise<HerdrSendResult>;
   putTerminalFile?(params: HerdrPutParams): Promise<HerdrPutResult>;
   interruptTerminal?(params: HerdrInterruptParams): Promise<HerdrInterruptResult>;
+  runTerminal?(params: HerdrRunParams): Promise<HerdrTerminal>;
   isConnected(): boolean;
   close(): Promise<void>;
 }

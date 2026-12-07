@@ -8,9 +8,11 @@ import { OpenAPIHandler } from "@orpc/openapi/fetch";
 import { ZodToJsonSchemaConverter } from "@orpc/zod/zod4";
 import { Hono, type MiddlewareHandler } from "hono";
 import type { AgentActionService } from "../service/agent-action-service.ts";
+import type { AgentLaunchService } from "../service/agent-launch-service.ts";
 import type { AuthService } from "../service/auth-service.ts";
 import type { BoardService } from "../service/board-service.ts";
 import type { ConversationService } from "../service/conversation-service.ts";
+import type { QuestionService } from "../service/question-service.ts";
 import {
   createOrpcRouter,
   normalizeOrpcError,
@@ -35,6 +37,8 @@ export interface CreateHttpAppOptions {
   readonly boardService: BoardService;
   readonly conversationService?: ConversationService;
   readonly agentActionService?: AgentActionService;
+  readonly questionService?: QuestionService;
+  readonly agentLaunchService?: AgentLaunchService;
   readonly logger: ApiLogger;
   readonly sseHeartbeatSeconds: number;
   readonly allowedHosts?: readonly string[];
@@ -136,6 +140,12 @@ function createConfiguredOpenApiHandler(
       : {}),
     ...(options.agentActionService !== undefined
       ? { agentActionService: options.agentActionService }
+      : {}),
+    ...(options.questionService !== undefined
+      ? { questionService: options.questionService }
+      : {}),
+    ...(options.agentLaunchService !== undefined
+      ? { agentLaunchService: options.agentLaunchService }
       : {}),
     logger: options.logger,
   });

@@ -91,6 +91,20 @@ export const SQLITE_MIGRATIONS: readonly SqliteMigration[] = [
       `);
     },
   },
+  {
+    version: 3,
+    name: "segment_5_credential_origin_and_revocation",
+    up(db: DatabaseSync): void {
+      db.exec(`
+        ALTER TABLE credentials
+          ADD COLUMN origin TEXT NOT NULL DEFAULT 'owner_cli_file';
+        ALTER TABLE credentials
+          ADD COLUMN bound_agent_id TEXT;
+        CREATE INDEX idx_credentials_bound_agent
+          ON credentials(bound_agent_id);
+      `);
+    },
+  },
 ];
 
 const UserVersionRowSchema = z.object({

@@ -1,33 +1,20 @@
 import {
-  CONTRACT_VERSION,
-  ProcedureAccessSchema,
-  Segment3BoardEventSchema,
-  SubscribeEventsInputSchema,
-  contract,
-  defineProcedure,
-  segment3Contract,
-  type Identity,
-  type Segment3BoardEvent,
+  CONTRACT_VERSION, ProcedureAccessSchema, Segment5BoardEventSchema, SubscribeEventsInputSchema,
+  contract, defineProcedure, segment3Contract, segment5Contract,
+  type Identity, type Segment5BoardEvent,
 } from "@orca-board/contract";
-import {
-  ORPCError,
-  ValidationError,
-  eventIterator,
-  implement,
-  withEventMeta,
-} from "@orpc/server";
+import { ORPCError, ValidationError, eventIterator, implement, withEventMeta } from "@orpc/server";
 import type { AgentActionService } from "../service/agent-action-service.ts";
-import type { AuthService } from "../service/auth-service.ts";
+import type { AgentLaunchService } from "../service/agent-launch-service.ts";
+import type { AuthenticatedCredential, AuthService } from "../service/auth-service.ts";
 import type { BoardService } from "../service/board-service.ts";
 import type { ConversationService } from "../service/conversation-service.ts";
+import type { QuestionService } from "../service/question-service.ts";
 import {
-  mapSegment3ValidationError,
-  requireService,
-  throwAgentActionError,
-  throwConversationError,
-  throwReadTerminalError,
-  wrapConversationEventStream,
+  mapSegment3ValidationError, requireService, throwAgentActionError,
+  throwConversationError, throwReadTerminalError, wrapConversationEventStream,
 } from "./segment3-handlers.ts";
+import { throwAgentLaunchError, throwQuestionServiceError } from "./segment5-handlers.ts";
 
 export interface ApiLogger {
   warn(event: string, fields?: Readonly<Record<string, unknown>>): void;
@@ -46,6 +33,8 @@ export interface CreateOrpcRouterOptions {
   readonly boardService: BoardService;
   readonly conversationService?: ConversationService;
   readonly agentActionService?: AgentActionService;
+  readonly questionService?: QuestionService;
+  readonly agentLaunchService?: AgentLaunchService;
   readonly logger: ApiLogger;
 }
 
@@ -59,18 +48,14 @@ const serverEventsSubscribeProcedure = defineProcedure({
   cli: { exposeToAiCli: false },
 })
   .input(SubscribeEventsInputSchema)
-  .output(eventIterator(Segment3BoardEventSchema));
+  .output(eventIterator(Segment5BoardEventSchema));
 
 const serverContract = {
-  agents: {
-    ...contract.agents,
-    ...segment3Contract.agents,
-  },
+  agents: { ...contract.agents, ...segment3Contract.agents, ...segment5Contract.agents },
   conversations: segment3Contract.conversations,
   terminals: segment3Contract.terminals,
-  events: {
-    subscribe: serverEventsSubscribeProcedure,
-  },
+  questions: segment5Contract.questions,
+  events: { subscribe: serverEventsSubscribeProcedure },
   auth: contract.auth,
 } as const;
 
@@ -149,39 +134,36 @@ function createGuardedImplementer(options: CreateOrpcRouterOptions) {
       });
     }
 
-    let resolvedIdentity: Identity | null = null;
+    let resolvedAuth: AuthenticatedCredential | null = null;
     if (parsedAccess.data.auth === "bearer") {
-      const identity = options.authService.authenticateBearerHeader(context.authorizationHeader);
-      if (identity === null) {
-        throw errors.UNAUTHORIZED({
-          data: { params: {}, retryable: false, aiHint: "check_credentials" },
-        });
+      const auth = options.authService.authenticateBearerHeaderWithMeta(context.authorizationHeader);
+      if (auth === null) {
+        throw errors.UNAUTHORIZED({ data: { params: {}, retryable: false, aiHint: "check_credentials" } });
       }
-      if (!parsedAccess.data.allowedIdentities.includes(identity.kind)) {
+      if (!parsedAccess.data.allowedIdentities.includes(auth.identity.kind)) {
         throw errors.FORBIDDEN({
-          data: {
-            params: { identity: identity.kind, procedure: path.join(".") },
-            retryable: false,
-            aiHint: "request_owner_action",
-          },
+          data: { params: { identity: auth.identity.kind, procedure: path.join(".") }, retryable: false, aiHint: "request_owner_action" },
         });
       }
-      resolvedIdentity = identity;
+      resolvedAuth = auth;
     }
 
-    return next({ context: { identity: resolvedIdentity } });
+    return next({ context: { identity: resolvedAuth?.identity ?? null, auth: resolvedAuth } });
   });
 }
 
 function requireIdentity(identity: Identity | null): Identity {
   if (identity === null) {
-    throw new ORPCError("INTERNAL_ERROR", {
-      status: 500,
-      message: "INTERNAL_ERROR",
-      data: { params: {}, retryable: false, aiHint: "report_internal_error" },
-    });
+    throw new ORPCError("INTERNAL_ERROR", { status: 500, message: "INTERNAL_ERROR", data: { params: {}, retryable: false, aiHint: "report_internal_error" } });
   }
   return identity;
+}
+
+function requireAuth(auth: AuthenticatedCredential | null): AuthenticatedCredential {
+  if (auth === null) {
+    throw new ORPCError("INTERNAL_ERROR", { status: 500, message: "INTERNAL_ERROR", data: { params: {}, retryable: false, aiHint: "report_internal_error" } });
+  }
+  return auth;
 }
 
 type GuardedImplementer = ReturnType<typeof createGuardedImplementer>;
@@ -215,41 +197,60 @@ function buildAgentHandlers(guarded: GuardedImplementer, options: CreateOrpcRout
       if (!res.ok) throwAgentActionError(res);
       return res.output;
     }),
+    launch: guarded.agents.launch.handler(async ({ input }) => {
+      const res = await requireService(options.agentLaunchService).launchAgent(input);
+      if (!res.ok) throwAgentLaunchError(res);
+      return res.output;
+    }),
+  };
+}
+
+function buildQuestionHandlers(guarded: GuardedImplementer, options: CreateOrpcRouterOptions) {
+  return {
+    register: guarded.questions.register.handler(({ input, context }) => {
+      const res = requireService(options.questionService).registerQuestion(requireIdentity(context.identity), input);
+      if (!res.ok) throwQuestionServiceError(res);
+      return res.output;
+    }),
+    wait: guarded.questions.wait.handler(async ({ input, context, signal }) => {
+      const res = await requireService(options.questionService).waitQuestion(requireIdentity(context.identity), input, signal ?? context.signal);
+      if (!res.ok) throwQuestionServiceError(res);
+      return res.output;
+    }),
+    cancel: guarded.questions.cancel.handler(({ input, context }) => {
+      const res = requireService(options.questionService).cancelQuestion(requireIdentity(context.identity), input);
+      if (!res.ok) throwQuestionServiceError(res);
+      return res.output;
+    }),
+    list: guarded.questions.list.handler(() => requireService(options.questionService).listQuestions()),
+    answer: guarded.questions.answer.handler(({ input, context }) => {
+      const res = requireService(options.questionService).answerQuestion(requireAuth(context.auth), input);
+      if (!res.ok) throwQuestionServiceError(res);
+      return res.output;
+    }),
   };
 }
 
 function buildConversationHandlers(guarded: GuardedImplementer, options: CreateOrpcRouterOptions) {
   return {
     get: guarded.conversations.get.handler(async ({ input, context }) => {
-      const res = await requireService(options.conversationService).getConversation(
-        requireIdentity(context.identity),
-        input,
-      );
+      const res = await requireService(options.conversationService).getConversation(requireIdentity(context.identity), input);
       if (!res.ok) throwConversationError(res);
       return res.output;
     }),
     listSessions: guarded.conversations.listSessions.handler(async ({ input, context }) => {
-      const res = await requireService(options.conversationService).listSessions(
-        requireIdentity(context.identity),
-        input.agentId,
-      );
+      const res = await requireService(options.conversationService).listSessions(requireIdentity(context.identity), input.agentId);
       if (!res.ok) throwConversationError(res);
       return res.output;
     }),
     getOutput: guarded.conversations.getOutput.handler(async ({ input, context }) => {
-      const res = await requireService(options.conversationService).getOutput(
-        requireIdentity(context.identity),
-        input,
-      );
+      const res = await requireService(options.conversationService).getOutput(requireIdentity(context.identity), input);
       if (!res.ok) throwConversationError(res);
       return res.output;
     }),
     subscribe: guarded.conversations.subscribe.handler(async function* ({ input, context, signal }) {
-      const afterSeq = parseOptionalAfterSeq(input.afterSeq, context.lastEventIdHeader);
       const res = requireService(options.conversationService).subscribeConversation(
-        input.agentId,
-        afterSeq,
-        signal ?? context.signal,
+        input.agentId, parseOptionalAfterSeq(input.afterSeq, context.lastEventIdHeader), signal ?? context.signal,
       );
       if (!res.ok) throwConversationError(res);
       yield* wrapConversationEventStream(res.stream);
@@ -262,6 +263,7 @@ function buildRouter(options: CreateOrpcRouterOptions) {
   return guarded.router({
     agents: buildAgentHandlers(guarded, options),
     conversations: buildConversationHandlers(guarded, options),
+    questions: buildQuestionHandlers(guarded, options),
     terminals: {
       readScreen: guarded.terminals.readScreen.handler(async ({ input }) => {
         const res = await options.boardService.readTerminalScreen(input.terminalId, input.lines);
@@ -274,7 +276,7 @@ function buildRouter(options: CreateOrpcRouterOptions) {
         input,
         context,
         signal,
-      }): AsyncGenerator<Segment3BoardEvent, void, void> {
+      }): AsyncGenerator<Segment5BoardEvent, void, void> {
         const afterSeq = parseOptionalAfterSeq(input.afterSeq, context.lastEventIdHeader);
         for await (const event of options.boardService.subscribeEvents(afterSeq, signal ?? context.signal)) {
           yield withEventMeta(event, { id: String(event.seq) });

@@ -17,39 +17,21 @@ import { PerMachineSerialQueue } from "./adapters/remote-file-slice-reader.ts";
 import { createSessionLocator } from "./adapters/session-locator.ts";
 import { createSqliteStore, type StoragePort } from "./adapters/sqlite-store.ts";
 import { API_PREFIX, createHttpApp } from "./api/http-app.ts";
-import {
-  attachPreStartupErrorHandlers,
-  attachProcessLifecycleHandlers,
-  buildServerSanitizerContext,
-  closeHttpServerGracefully,
-  isServiceModeEnv,
-  listenHttpServer,
-  recordStartupFailure,
-} from "./server-lifecycle.ts";
+import { attachPreStartupErrorHandlers, attachProcessLifecycleHandlers, buildServerSanitizerContext, closeHttpServerGracefully, isServiceModeEnv, listenHttpServer, recordStartupFailure } from "./server-lifecycle.ts";
 import { createAgentActionService, type AgentActionService } from "./service/agent-action-service.ts";
+import { createAgentLaunchService, type AgentLaunchService } from "./service/agent-launch-service.ts";
 import { createAuthService, type AuthService } from "./service/auth-service.ts";
 import { createBoardService, type BoardService } from "./service/board-service.ts";
 import { createConversationService, type ConversationService } from "./service/conversation-service.ts";
 import { createBoardEventBus, type BoardEventBus } from "./service/event-bus.ts";
+import { createQuestionService, type QuestionService } from "./service/question-service.ts";
 
 export {
-  API_PREFIX,
-  ConfigValidationError,
-  ServerAlreadyRunningError,
-  loadServerConfig,
-  type AgentActionService,
-  type AuthService,
-  type BoardEventBus,
-  type BoardService,
-  type ConversationService,
-  type FileSliceReaderPort,
-  type HerdrClientPort,
-  type LoadConfigOptions,
-  type ProjectResolverPort,
-  type ServerConfig,
-  type ServerLogger,
-  type SessionLocatorPort,
-  type StoragePort,
+  API_PREFIX, ConfigValidationError, ServerAlreadyRunningError, loadServerConfig,
+  type AgentActionService, type AgentLaunchService, type AuthService, type BoardEventBus,
+  type BoardService, type ConversationService, type FileSliceReaderPort, type HerdrClientPort,
+  type LoadConfigOptions, type ProjectResolverPort, type QuestionService, type ServerConfig,
+  type ServerLogger, type SessionLocatorPort, type StoragePort,
 };
 
 export interface StartServerOptions {
@@ -60,6 +42,8 @@ export interface StartServerOptions {
   readonly sessionLocator?: SessionLocatorPort;
   readonly localFileReader?: FileSliceReaderPort;
   readonly claudeHomeDir?: string;
+  readonly claudeBin?: string;
+  readonly agyBin?: string;
   readonly logger?: ServerLogger;
   readonly boardDistDir?: string;
   readonly now?: () => Date;
@@ -76,6 +60,8 @@ export interface RunningServer {
   readonly boardService: BoardService;
   readonly conversationService: ConversationService;
   readonly agentActionService: AgentActionService;
+  readonly questionService: QuestionService;
+  readonly agentLaunchService: AgentLaunchService;
   readonly store: StoragePort;
   readonly logger: ServerLogger;
   isShuttingDown(): boolean;
@@ -121,6 +107,9 @@ interface AssembledRuntime {
   readonly boardService: BoardService;
   readonly conversationService: ConversationService;
   readonly agentActionService: AgentActionService;
+  readonly questionService: QuestionService;
+  readonly agentLaunchService: AgentLaunchService;
+  readonly boundPortRef: { port: number };
 }
 
 function assembleRuntime(config: ServerConfig, logger: ServerLogger, options?: StartServerOptions): AssembledRuntime {
@@ -171,7 +160,16 @@ function assembleRuntime(config: ServerConfig, logger: ServerLogger, options?: S
     boardService, conversationService, herdrClient, logger, remoteQueue,
     remoteExecTimeoutSeconds: config.herdr.remote_exec_timeout_seconds, ...nowOpt,
   });
-  return { store, authService, ownerToken: authService.ensureOwnerToken(), boardService, conversationService, agentActionService };
+  const questionService = createQuestionService({ boardService, conversationService, store, logger, ...homeOpt, ...nowOpt });
+  const boundPortRef = { port: config.server.port };
+  const agentLaunchService = createAgentLaunchService({
+    authService, boardService, herdrClient, logger,
+    getLocalApiBaseUrl: () => `http://${config.server.host}:${String(boundPortRef.port)}${API_PREFIX}`,
+    remoteExecTimeoutSeconds: config.herdr.remote_exec_timeout_seconds,
+    ...(options?.claudeBin !== undefined ? { claudeBin: options.claudeBin } : {}),
+    ...(options?.agyBin !== undefined ? { agyBin: options.agyBin } : {}),
+  });
+  return { store, authService, ownerToken: authService.ensureOwnerToken(), boardService, conversationService, agentActionService, questionService, agentLaunchService, boundPortRef };
 }
 
 function createRunningServerHandle(params: {
@@ -188,6 +186,8 @@ function createRunningServerHandle(params: {
   const performStop = async (): Promise<void> => {
     params.shutdownState.shuttingDown = true;
     const httpClosePromise = closeHttpServerGracefully(params.httpServer, params.config.server.shutdown_grace_ms);
+    params.runtime.agentLaunchService.close();
+    params.runtime.questionService.close();
     params.runtime.agentActionService.close();
     params.runtime.conversationService.close();
     await params.runtime.boardService.stop();
@@ -202,6 +202,7 @@ function createRunningServerHandle(params: {
     startedAt: params.startedAt, ownerToken: params.runtime.ownerToken,
     authService: params.runtime.authService, boardService: params.runtime.boardService,
     conversationService: params.runtime.conversationService, agentActionService: params.runtime.agentActionService,
+    questionService: params.runtime.questionService, agentLaunchService: params.runtime.agentLaunchService,
     store: params.runtime.store, logger: params.logger,
     isShuttingDown(): boolean { return params.shutdownState.shuttingDown; },
     stop(): Promise<void> { stopPromise ??= performStop(); return stopPromise; },
@@ -238,23 +239,15 @@ export async function startServer(options?: StartServerOptions): Promise<Running
     await runtime.boardService.start();
     const readBoardStaticAsset = resolveBoardStaticReader(options);
     const app = createHttpApp({
-      authService: runtime.authService,
-      boardService: runtime.boardService,
-      conversationService: runtime.conversationService,
-      agentActionService: runtime.agentActionService,
-      logger,
-      sseHeartbeatSeconds: config.server.sse_heartbeat_seconds,
+      authService: runtime.authService, boardService: runtime.boardService,
+      conversationService: runtime.conversationService, agentActionService: runtime.agentActionService,
+      questionService: runtime.questionService, agentLaunchService: runtime.agentLaunchService,
+      logger, sseHeartbeatSeconds: config.server.sse_heartbeat_seconds,
       ...(readBoardStaticAsset !== undefined ? { readBoardStaticAsset } : {}),
-      isShuttingDown: () => shutdownState.shuttingDown,
-      pid: process.pid,
-      startedAt,
+      isShuttingDown: () => shutdownState.shuttingDown, pid: process.pid, startedAt,
     });
-    const listened = await listenHttpServer(
-      (req) => app.fetch(req),
-      config.server.host,
-      config.server.port,
-      () => shutdownState.shuttingDown,
-    );
+    const listened = await listenHttpServer((req) => app.fetch(req), config.server.host, config.server.port, () => shutdownState.shuttingDown);
+    runtime.boundPortRef.port = listened.boundPort;
     httpServer = listened.server;
     logger.operation("server_started", { host: config.server.host, port: listened.boundPort, isolated: config.paths.isolated });
     return createRunningServerHandle({
@@ -264,6 +257,8 @@ export async function startServer(options?: StartServerOptions): Promise<Running
     shutdownState.shuttingDown = true;
     if (httpServer !== null) await closeHttpServerGracefully(httpServer, config.server.shutdown_grace_ms);
     if (runtime !== null) {
+      runtime.agentLaunchService.close();
+      runtime.questionService.close();
       runtime.agentActionService.close();
       runtime.conversationService.close();
       await runtime.boardService.stop();

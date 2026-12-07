@@ -1,16 +1,10 @@
 import {
-  AgentIdSchema,
-  LOCAL_MACHINE_CODE,
-  groupAndSortProjectItems,
-  type AgentId,
-  type AgentSummary,
-  type MachineCode,
-  type PlainTerminalSummary,
-  type ProjectGroup,
-  type ProjectSummary,
-  type ReadTerminalScreenOutput,
-  type TerminalId,
-  type TerminalScreenIncompleteReason,
+  AgentIdSchema, LOCAL_MACHINE_CODE, groupAndSortProjectItems,
+  type AgentId, type AgentSummary, type Identity, type ListAgentsOutput,
+  type MachineCode, type MarkAgentReadOutput, type PlainTerminalSummary,
+  type ProjectGroup, type ProjectSummary, type QuestionId,
+  type QuestionsChangedEvent, type ReadTerminalScreenOutput,
+  type Segment5BoardEvent, type TerminalId, type TerminalScreenIncompleteReason,
 } from "@orca-board/contract";
 import { extractHerdrRpcErrorKind } from "../adapters/herdr-actions.ts";
 import type { KnownCommandRule } from "../adapters/config-schema.ts";
@@ -22,7 +16,6 @@ import { isLocalMachineCode, plainTerminalSummaryEquals, projectSummaryEquals } 
 import type { MachineRegistry, MachineRuntimeInfo, PublishedEntry } from "./board-machine-registry.ts";
 import { projectLivePlainTerminal, type ResolvedMachineTarget } from "./board-reconciler.ts";
 import type { BoardEventBus } from "./event-bus.ts";
-import type { Identity, ListAgentsOutput, MarkAgentReadOutput, Segment3BoardEvent } from "@orca-board/contract";
 
 export interface BoardServiceOptions {
   readonly herdrClient: HerdrClientPort;
@@ -48,13 +41,14 @@ export interface BoardService {
   stop(): Promise<void>;
   listAgents(identity: Identity): ListAgentsOutput;
   markAgentRead(agentId: AgentId, upToTurn?: number): MarkReadResult;
-  subscribeEvents(afterSeq: number | undefined, signal?: AbortSignal): AsyncGenerator<Segment3BoardEvent, void, void>;
+  subscribeEvents(afterSeq: number | undefined, signal?: AbortSignal): AsyncGenerator<Segment5BoardEvent, void, void>;
   listMachineStates(): readonly MachineRuntimeInfo[];
   pollMachinesOnce(): Promise<void>;
   pruneExpiredCrashesOnce(): void;
   getAgentRuntime(agentId: AgentId): AgentRuntimeTarget | null;
   getTerminalRuntime(terminalId: TerminalId): TerminalRuntimeTarget | null;
   notifyConversationUpdated(agentId: AgentId, conversationSeq: number): void;
+  notifyQuestionsChanged?(changeKind: QuestionsChangedEvent["changeKind"], questionId: QuestionId | null, pendingCount: number): void;
   onAgentLifecycleChange(listener: AgentLifecycleListener): () => void;
   readTerminalScreen(terminalId: TerminalId, lines?: number): Promise<ReadTerminalScreenResult>;
 }
@@ -80,7 +74,7 @@ export interface TerminalRuntimeTarget {
 }
 
 export type AgentLifecycleEvent =
-  | { readonly kind: "updated"; readonly agentId: AgentId; readonly status: AgentSummary["status"]; readonly turnSeq: number }
+  | { readonly kind: "updated"; readonly agentId: AgentId; readonly status: AgentSummary["status"]; readonly statusSince?: string; readonly turnSeq: number }
   | { readonly kind: "removed"; readonly agentId: AgentId };
 
 export type AgentLifecycleListener = (event: AgentLifecycleEvent) => void;

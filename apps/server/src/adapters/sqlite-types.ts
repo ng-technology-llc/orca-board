@@ -26,6 +26,31 @@ import {
 import { z } from "zod";
 import type { MigrationRunResult } from "./sqlite-migrations.ts";
 
+const CREDENTIAL_ORIGINS = [
+  "owner_cli_file",
+  "owner_env",
+  "board_device",
+  "restricted_hook",
+  "restricted_role",
+] as const;
+const CredentialOriginSchema = z.enum(CREDENTIAL_ORIGINS);
+export type CredentialOrigin = z.infer<typeof CredentialOriginSchema>;
+
+export interface AuthenticatedCredential {
+  readonly identity: Identity;
+  readonly origin: CredentialOrigin;
+  readonly boundAgentId: AgentId | null;
+}
+
+export interface SaveCredentialInput {
+  readonly tokenHash: string;
+  readonly identity: Identity;
+  readonly origin?: CredentialOrigin;
+  readonly boundAgentId?: AgentId | null;
+  readonly createdAt: string;
+  readonly expiresAt: string | null;
+}
+
 export interface StoredMachine {
   readonly machineCode: MachineCode;
   readonly hcMachineId: string;
@@ -131,13 +156,13 @@ export interface StoragePort {
     input: UpsertConversationSessionInput,
   ): StoredConversationSession;
   deleteConversationSessions(agentId: AgentId): void;
-  saveCredential(params: {
-    readonly tokenHash: string;
-    readonly identity: Identity;
-    readonly createdAt: string;
-    readonly expiresAt: string | null;
-  }): void;
+  saveCredential(params: SaveCredentialInput): void;
   findValidCredential(tokenHash: string, nowIso: string): Identity | null;
+  findValidCredentialWithMeta(
+    tokenHash: string,
+    nowIso: string,
+  ): AuthenticatedCredential | null;
+  revokeCredentialsForAgent(agentId: AgentId, nowIso: string): number;
   saveOneTimeCode(params: {
     readonly codeHash: string;
     readonly createdAt: string;
@@ -182,6 +207,8 @@ export const AgentRecordRowSchema = z.object({
 
 export const CredentialRowSchema = z.object({
   identity_json: z.string(),
+  origin: CredentialOriginSchema,
+  bound_agent_id: AgentIdSchema.nullable(),
 });
 
 export const BoardEventRowSchema = z.object({
