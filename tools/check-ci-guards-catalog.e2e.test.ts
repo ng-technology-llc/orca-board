@@ -10,7 +10,7 @@ const REPO_ROOT = resolve(import.meta.dirname, "..");
 const PR_GUARD_SCRIPT = join(REPO_ROOT, "tools", "check-pr-guard.ts");
 const tempDirs: string[] = [];
 
-const RootPkgSchema = z.record(z.string(), z.unknown());
+const JsonObjSchema = z.record(z.string(), z.unknown());
 
 async function runGit(cwd: string, args: readonly string[]): Promise<string> {
   const res = await spawnCommand({
@@ -40,57 +40,40 @@ function runNode(
   });
 }
 
-async function prepareCatalogPrBranch(repoDir: string): Promise<void> {
-  await runGit(repoDir, ["checkout", "-b", "feat/76-catalog-dep", "demo-main"]);
-
+async function prepareBaseWithoutCatalogEntryAndPrAddingIt(repoDir: string): Promise<void> {
   const wsPath = join(repoDir, "pnpm-workspace.yaml");
-  const wsRaw = await readFile(wsPath, "utf8");
-  const wsNext = wsRaw.replace(
-    '  "zod": "4.6.7"',
-    '  "ansi-styles": "4.3.0"\n  "zod": "4.6.7"',
-  );
-  await writeFile(wsPath, wsNext, "utf8");
+  const contractPkgPath = join(repoDir, "packages/contract/package.json");
+  const originalWs = await readFile(wsPath, "utf8");
+  const originalContractPkg = await readFile(contractPkgPath, "utf8");
 
-  const serverPkgPath = join(repoDir, "apps/server/package.json");
-  const serverPkg = parseJson(await readFile(serverPkgPath, "utf8"), RootPkgSchema);
-  serverPkg["dependencies"] = { "ansi-styles": "catalog:" };
-  await writeFile(serverPkgPath, `${JSON.stringify(serverPkg, null, 2)}\n`, "utf8");
+  // demo-main：尚未在 catalog 登记 @orpc/contract，packages/contract 尚未依赖它
+  const baseWs = originalWs.replace('  "@orpc/contract": "1.16.4"\n', "");
+  expect(baseWs).not.toBe(originalWs);
+  await writeFile(wsPath, baseWs, "utf8");
 
-  const lockPath = join(repoDir, "pnpm-lock.yaml");
-  const lockRaw = await readFile(lockPath, "utf8");
-  const lockWithCatalog = lockRaw
-    .replace(
-      "    zod:\n      specifier: 4.6.7\n      version: 4.6.7",
-      "    ansi-styles:\n      specifier: 4.3.0\n      version: 4.3.0\n    zod:\n      specifier: 4.6.7\n      version: 4.6.7",
-    )
-    .replace(
-      "  apps/server: {}",
-      "  apps/server:\n    dependencies:\n      ansi-styles:\n        specifier: 'catalog:'\n        version: 4.3.0",
-    );
-  await writeFile(lockPath, lockWithCatalog, "utf8");
-
+  const basePkgObj = parseJson(originalContractPkg, JsonObjSchema);
+  basePkgObj["dependencies"] = { zod: "catalog:" };
+  await writeFile(contractPkgPath, `${JSON.stringify(basePkgObj, null, 2)}\n`, "utf8");
   await runGit(repoDir, ["add", "-A"]);
-  await runGit(repoDir, ["commit", "-m", "add catalog dep ansi-styles to apps/server"]);
+  await runGit(repoDir, ["commit", "-m", "demo-main without @orpc/contract catalog entry"]);
+
+  // feat/76-catalog-dep：模拟 PR #74/#76 往 catalog 新增精确版本条目并在子包 package.json 声明 catalog: 依赖
+  await runGit(repoDir, ["checkout", "-b", "feat/76-catalog-dep", "demo-main"]);
+  await writeFile(wsPath, originalWs, "utf8");
+  await writeFile(contractPkgPath, originalContractPkg, "utf8");
+  await runGit(repoDir, ["add", "-A"]);
+  await runGit(repoDir, ["commit", "-m", "add @orpc/contract to catalog and contract deps"]);
 }
 
 async function prepareRootPkgTamperBranch(repoDir: string): Promise<void> {
   await runGit(repoDir, ["checkout", "-b", "feat/root-pkg-bypass", "demo-main"]);
   const rootPkgPath = join(repoDir, "package.json");
-  const rootPkg = parseJson(await readFile(rootPkgPath, "utf8"), RootPkgSchema);
+  const rootPkg = parseJson(await readFile(rootPkgPath, "utf8"), JsonObjSchema);
   rootPkg["pnpm"] = { overrides: { eslint: "file:./fake-eslint" } };
   await writeFile(rootPkgPath, `${JSON.stringify(rootPkg, null, 2)}\n`, "utf8");
   await runGit(repoDir, ["add", "-A"]);
   await runGit(repoDir, ["commit", "-m", "tamper root package.json"]);
 }
-
-afterEach(async () => {
-  while (tempDirs.length > 0) {
-    const dir = tempDirs.pop();
-    if (dir !== undefined) {
-      await rm(dir, { recursive: true, force: true });
-    }
-  }
-});
 
 async function verifyRootPkgTamperBlocked(repoDir: string): Promise<void> {
   const tamperRes = await runNode([
@@ -153,7 +136,7 @@ async function verifyCatalogPrAndPnpmInstall(repoDir: string): Promise<string> {
   expect(syncOk.code, syncOk.stderr).toBe(0);
   expect(await readFile(join(repoDir, "eslint.config.ts"), "utf8")).toContain("main-sync-marker");
   expect(await readFile(join(repoDir, "pnpm-workspace.yaml"), "utf8")).toContain(
-    '"ansi-styles": "4.3.0"',
+    '"@orpc/contract": "1.16.4"',
   );
 
   const installRes = await spawnCommand({
@@ -163,17 +146,28 @@ async function verifyCatalogPrAndPnpmInstall(repoDir: string): Promise<string> {
     env: process.env,
   });
   expect(installRes.code, `${installRes.stdout}\n${installRes.stderr}`).toBe(0);
-  const installedPkg = await stat(join(repoDir, "apps/server/node_modules/ansi-styles/package.json"));
+  const installedPkg = await stat(
+    join(repoDir, "packages/contract/node_modules/@orpc/contract/package.json"),
+  );
   expect(installedPkg.isFile()).toBe(true);
   return runGit(repoDir, ["config", "--get", "core.hooksPath"]);
 }
+
+afterEach(async () => {
+  while (tempDirs.length > 0) {
+    const dir = tempDirs.pop();
+    if (dir !== undefined) {
+      await rm(dir, { recursive: true, force: true });
+    }
+  }
+});
 
 it("端到端演示：模拟 PR #74/#76 往 catalog 新增精确版本依赖，sync-base-config 后真跑 pnpm install 全通，同时拦下篡改根 package.json", async () => {
   const repoDir = await mkdtemp(join(tmpdir(), "orca-catalog-e2e-"));
   tempDirs.push(repoDir);
   await runGit(repoDir, ["clone", "--local", "--no-hardlinks", REPO_ROOT, repoDir]);
   await runGit(repoDir, ["checkout", "-B", "demo-main"]);
-  await prepareCatalogPrBranch(repoDir);
+  await prepareBaseWithoutCatalogEntryAndPrAddingIt(repoDir);
   await prepareRootPkgTamperBranch(repoDir);
 
   await runGit(repoDir, ["checkout", "demo-main"]);
