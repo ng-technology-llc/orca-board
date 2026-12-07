@@ -17,11 +17,26 @@ import {
 } from "./identifiers.ts";
 import { OwnerIdentitySchema } from "./identity.ts";
 import {
+  checkConsistentMachineReachability,
+  checkUniqueProjects,
+  isAgentMachineReachable,
+} from "./project-checks.ts";
+import {
+  PlainTerminalSummarySchema,
+  checkProjectGroupTerminals,
+} from "./terminals.ts";
+import {
   AgentProviderSchema,
   AgentStatusSchema,
   NonWaitingAgentStatusSchema,
   WaitingKindSchema,
 } from "./vocabulary.ts";
+
+export {
+  checkConsistentMachineReachability,
+  checkUniqueProjects,
+  isAgentMachineReachable,
+};
 
 const AgentBaseFields = {
   id: AgentIdSchema,
@@ -39,6 +54,12 @@ const AgentBaseFields = {
   activity: z.string().min(1).max(500).nullable(),
   turnSeq: z.number().int().nonnegative(),
   /**
+   * Optional monotonic conversation sequence number (ADR 0015) carried on
+   * snapshots/summaries so the board detects new conversation updates without
+   * streaming full conversation blocks over the shared board SSE channel.
+   */
+  conversationSeq: EventSeqSchema.optional(),
+  /**
    * Optional remote machine reachability indicator (ADR 0014):
    * omitted or `true` means reachable; `false` means the remote machine is
    * currently unreachable and this agent shows its last known status.
@@ -46,12 +67,6 @@ const AgentBaseFields = {
    */
   machineReachable: z.boolean().optional(),
 } as const;
-
-export function isAgentMachineReachable(agent: {
-  readonly machineReachable?: boolean | undefined;
-}): boolean {
-  return agent.machineReachable !== false;
-}
 
 const WaitingAgentSummarySchema = z.strictObject({
   ...AgentBaseFields,
@@ -151,7 +166,8 @@ const RemoteRepoProjectGroupSchema = z.strictObject({
   id: RemoteRepoProjectIdSchema,
   machineCode: z.null(),
   name: z.string().min(1).max(200),
-  agents: z.array(AgentSummarySchema).min(1),
+  agents: z.array(AgentSummarySchema),
+  terminals: z.array(PlainTerminalSummarySchema).optional(),
 });
 
 const LocalProjectGroupSchema = z.strictObject({
@@ -159,7 +175,8 @@ const LocalProjectGroupSchema = z.strictObject({
   id: LocalProjectIdSchema,
   machineCode: MachineCodeSchema,
   name: z.string().min(1).max(200),
-  agents: z.array(AgentSummarySchema).min(1),
+  agents: z.array(AgentSummarySchema),
+  terminals: z.array(PlainTerminalSummarySchema).optional(),
 });
 
 function checkProjectGroupAgents(
@@ -208,6 +225,14 @@ export const ProjectGroupSchema = z
     LocalProjectGroupSchema,
   ])
   .superRefine((group, ctx) => {
+    const terminals = group.terminals ?? [];
+    if (group.agents.length === 0 && terminals.length === 0) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["agents"],
+        message: "project group must contain at least one agent or plain terminal",
+      });
+    }
     if (
       group.kind === "local" &&
       extractLocalProjectMachineCode(group.id) !== group.machineCode
@@ -218,61 +243,14 @@ export const ProjectGroupSchema = z
         message: "local project id must match machineCode",
       });
     }
-    checkProjectGroupAgents(
-      group.id,
-      group.kind === "local" ? group.machineCode : null,
-      group.agents,
-      ctx,
-    );
+    const reqMachine = group.kind === "local" ? group.machineCode : null;
+    checkProjectGroupAgents(group.id, reqMachine, group.agents, ctx);
+    if (terminals.length > 0) {
+      const agentTermIds = new Set(group.agents.map((a) => a.terminalId));
+      checkProjectGroupTerminals(group.id, reqMachine, agentTermIds, terminals, ctx);
+    }
   });
 export type ProjectGroup = z.infer<typeof ProjectGroupSchema>;
-
-export function checkUniqueProjects(
-  projects: readonly ProjectGroup[],
-  ctx: z.RefinementCtx,
-): void {
-  const seenProjectIds = new Set<string>();
-  for (let i = 0; i < projects.length; i += 1) {
-    const project = projects[i];
-    if (project === undefined) {
-      continue;
-    }
-    if (seenProjectIds.has(project.id)) {
-      ctx.addIssue({
-        code: "custom",
-        path: ["projects", i, "id"],
-        message: "duplicate project id in list",
-      });
-    }
-    seenProjectIds.add(project.id);
-  }
-}
-
-export function checkConsistentMachineReachability(
-  projects: readonly ProjectGroup[],
-  ctx: z.RefinementCtx,
-): void {
-  const seenByMachine = new Map<string, boolean>();
-  for (let p = 0; p < projects.length; p += 1) {
-    const project = projects[p];
-    if (project === undefined) continue;
-    for (let a = 0; a < project.agents.length; a += 1) {
-      const agent = project.agents[a];
-      if (agent === undefined) continue;
-      const reachable = isAgentMachineReachable(agent);
-      const prev = seenByMachine.get(agent.machineCode);
-      if (prev === undefined) {
-        seenByMachine.set(agent.machineCode, reachable);
-      } else if (prev !== reachable) {
-        ctx.addIssue({
-          code: "custom",
-          path: ["projects", p, "agents", a, "machineReachable"],
-          message: "all agents on the same machineCode must share machineReachable state",
-        });
-      }
-    }
-  }
-}
 
 export const ListAgentsOutputSchema = z
   .strictObject({

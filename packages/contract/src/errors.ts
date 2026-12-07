@@ -1,6 +1,13 @@
 import type { ErrorMap } from "@orpc/contract";
 import { z } from "zod";
 import { AgentIdSchema, DeviceIdSchema } from "./identifiers.ts";
+import {
+  SEGMENT3_AI_HINT_CODES,
+  SEGMENT3_AI_HINT_I18N_KEYS,
+  SEGMENT3_ERROR_CODES,
+  SEGMENT3_ERROR_EXIT_CATEGORIES,
+  SEGMENT3_ERROR_MESSAGE_I18N_KEYS,
+} from "./segment3-errors.ts";
 import { IdentityKindSchema } from "./vocabulary.ts";
 
 export const ERROR_CODES = [
@@ -25,6 +32,7 @@ export const SEGMENT2_ERROR_CODES = [
 export const ALL_ERROR_CODES = [
   ...ERROR_CODES,
   ...SEGMENT2_ERROR_CODES,
+  ...SEGMENT3_ERROR_CODES,
 ] as const;
 
 export const AllErrorCodeSchema = z.enum(ALL_ERROR_CODES);
@@ -49,6 +57,7 @@ export const SEGMENT2_AI_HINT_CODES = ["verify_device_id"] as const;
 export const ALL_AI_HINT_CODES = [
   ...AI_HINT_CODES,
   ...SEGMENT2_AI_HINT_CODES,
+  ...SEGMENT3_AI_HINT_CODES,
 ] as const;
 
 export const AllAiHintCodeSchema = z.enum(ALL_AI_HINT_CODES);
@@ -83,6 +92,7 @@ export const SEGMENT2_ERROR_MESSAGE_I18N_KEYS = {
 export const ALL_ERROR_MESSAGE_I18N_KEYS = {
   ...ERROR_MESSAGE_I18N_KEYS,
   ...SEGMENT2_ERROR_MESSAGE_I18N_KEYS,
+  ...SEGMENT3_ERROR_MESSAGE_I18N_KEYS,
 } as const satisfies Readonly<Record<AllErrorCode, `errors.message.${string}`>>;
 
 /**
@@ -111,6 +121,7 @@ export const SEGMENT2_AI_HINT_I18N_KEYS = {
 export const ALL_AI_HINT_I18N_KEYS = {
   ...AI_HINT_I18N_KEYS,
   ...SEGMENT2_AI_HINT_I18N_KEYS,
+  ...SEGMENT3_AI_HINT_I18N_KEYS,
 } as const satisfies Readonly<Record<AllAiHintCode, `errors.hint.${string}`>>;
 
 export const ERROR_EXIT_CATEGORY_VALUES = [
@@ -139,6 +150,7 @@ export const ERROR_EXIT_CATEGORIES = {
   RATE_LIMITED: "error",
   BACKEND_UNAVAILABLE: "backend_unavailable",
   INTERNAL_ERROR: "backend_error",
+  ...SEGMENT3_ERROR_EXIT_CATEGORIES,
 } as const satisfies Readonly<Record<AllErrorCode, ErrorExitCategory>>;
 
 export const ErrorParamValueSchema = z.union([

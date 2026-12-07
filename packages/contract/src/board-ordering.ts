@@ -1,4 +1,8 @@
 import type { AgentSummary, ProjectGroup, ProjectSummary } from "./schemas.ts";
+import {
+  comparePlainTerminalSummaries,
+  type PlainTerminalSummary,
+} from "./terminals.ts";
 
 function compareText(a: string, b: string): number {
   return a < b ? -1 : a > b ? 1 : 0;
@@ -48,7 +52,12 @@ export function compareProjectGroups(a: ProjectGroup, b: ProjectGroup): number {
 function buildProjectGroup(
   project: ProjectSummary,
   sortedAgents: AgentSummary[],
+  sortedTerminals?: PlainTerminalSummary[],
 ): ProjectGroup {
+  const terminalsField =
+    sortedTerminals !== undefined && sortedTerminals.length > 0
+      ? { terminals: sortedTerminals }
+      : {};
   if (project.kind === "remote_repo") {
     return {
       kind: "remote_repo",
@@ -56,6 +65,7 @@ function buildProjectGroup(
       machineCode: null,
       name: project.name,
       agents: sortedAgents,
+      ...terminalsField,
     };
   }
   return {
@@ -64,6 +74,7 @@ function buildProjectGroup(
     machineCode: project.machineCode,
     name: project.name,
     agents: sortedAgents,
+    ...terminalsField,
   };
 }
 
@@ -97,6 +108,49 @@ export function groupAndSortProjectAgents(
     groups.push(
       buildProjectGroup(project, [...projectAgents].sort(compareAgentSummaries)),
     );
+  }
+  groups.sort(compareProjectGroups);
+  return groups;
+}
+
+/**
+ * Segment 3 display ordering supporting projects with agents, plain terminals,
+ * or both (ADR 0015). Projects with waiting agents sort first; non-waiting
+ * projects and plain terminals keep stable name/id order.
+ */
+export function groupAndSortProjectItems(
+  projectsById: ReadonlyMap<string, ProjectSummary>,
+  agents: Iterable<AgentSummary>,
+  terminals: Iterable<PlainTerminalSummary>,
+): ProjectGroup[] {
+  const agentBuckets = new Map<string, AgentSummary[]>();
+  const terminalBuckets = new Map<string, PlainTerminalSummary[]>();
+  const projectIds = new Set<string>();
+  for (const agent of agents) {
+    projectIds.add(agent.projectId);
+    const list = agentBuckets.get(agent.projectId);
+    if (list === undefined) agentBuckets.set(agent.projectId, [agent]);
+    else list.push(agent);
+  }
+  for (const terminal of terminals) {
+    projectIds.add(terminal.projectId);
+    const list = terminalBuckets.get(terminal.projectId);
+    if (list === undefined) terminalBuckets.set(terminal.projectId, [terminal]);
+    else list.push(terminal);
+  }
+
+  const groups: ProjectGroup[] = [];
+  for (const projectId of projectIds) {
+    const project = projectsById.get(projectId);
+    if (project === undefined) continue;
+    const sortedAgents = [...(agentBuckets.get(projectId) ?? [])].sort(
+      compareAgentSummaries,
+    );
+    const sortedTerminals = [...(terminalBuckets.get(projectId) ?? [])].sort(
+      comparePlainTerminalSummaries,
+    );
+    if (sortedAgents.length === 0 && sortedTerminals.length === 0) continue;
+    groups.push(buildProjectGroup(project, sortedAgents, sortedTerminals));
   }
   groups.sort(compareProjectGroups);
   return groups;
