@@ -7,45 +7,42 @@ import type { KnownCommandRule } from "../adapters/config-schema.ts";
 import type { HerdrTerminal } from "../adapters/herdr-types.ts";
 
 const SHELL_EXECUTABLES: ReadonlySet<string> = new Set([
-  "sh",
-  "bash",
-  "zsh",
-  "fish",
-  "dash",
-  "ash",
-  "ksh",
-  "csh",
-  "tcsh",
-  "nu",
-  "elvish",
-  "pwsh",
-  "powershell",
-  "powershell.exe",
-  "cmd",
-  "cmd.exe",
+  "sh", "bash", "zsh", "fish", "dash", "ash", "ksh", "csh", "tcsh",
+  "nu", "elvish", "pwsh", "powershell", "powershell.exe", "cmd", "cmd.exe",
 ]);
 
-const RUNNER_EXECUTABLES: ReadonlySet<string> = new Set([
-  "env",
-  "node",
-  "nodejs",
-  "npx",
-  "pnpm",
-  "pnpx",
-  "npm",
-  "bun",
-  "bunx",
-  "deno",
-  "tsx",
-  "ts-node",
-  "python",
-  "python3",
-  "uv",
-  "uvx",
-  "timeout",
-  "nice",
-  "nohup",
-]);
+interface RunnerSpec {
+  readonly valueFlags?: ReadonlySet<string>;
+  readonly subcommands?: ReadonlySet<string>;
+  readonly skipEnvAssignments?: boolean;
+  readonly skipLeadingDuration?: boolean;
+}
+
+const NODE_LIKE_SPEC: RunnerSpec = {
+  valueFlags: new Set(["-r", "--require", "--import", "-e", "--eval", "-p", "--print", "-C", "--conditions", "--loader", "--env-file", "--tsconfig"]),
+};
+
+const RUNNER_SPECS: Readonly<Record<string, RunnerSpec>> = {
+  env: { valueFlags: new Set(["-u", "--unset", "-C", "--chdir", "-P", "-S", "--split-string"]), skipEnvAssignments: true },
+  timeout: { valueFlags: new Set(["-k", "--kill-after", "-s", "--signal"]), skipLeadingDuration: true },
+  nice: { valueFlags: new Set(["-n", "--adjustment"]) },
+  nohup: {},
+  pnpm: { valueFlags: new Set(["-F", "--filter", "--filter-prod", "-C", "--dir", "--reporter", "--loglevel", "--config", "--store-dir"]), subcommands: new Set(["exec", "dlx", "run"]) },
+  pnpx: { valueFlags: new Set(["-p", "--package", "-C", "--dir"]) },
+  npm: { valueFlags: new Set(["--prefix", "-C", "-w", "--workspace", "--loglevel", "--registry", "--cache", "--userconfig"]), subcommands: new Set(["exec", "run"]) },
+  npx: { valueFlags: new Set(["-p", "--package", "-c", "--call", "--prefix", "--cache"]) },
+  bun: { valueFlags: new Set(["--cwd", "-F", "--filter", "-c", "--config", "-e", "--eval", "--env-file", "-r", "--preload"]), subcommands: new Set(["x", "run", "exec"]) },
+  bunx: { valueFlags: new Set(["--cwd", "-p", "--package"]) },
+  node: NODE_LIKE_SPEC,
+  nodejs: NODE_LIKE_SPEC,
+  tsx: NODE_LIKE_SPEC,
+  "ts-node": NODE_LIKE_SPEC,
+  deno: { valueFlags: new Set(["-c", "--config", "--import-map", "--env-file", "-e", "--eval"]), subcommands: new Set(["run", "exec"]) },
+  python: { valueFlags: new Set(["-c", "-W", "-X"]) },
+  python3: { valueFlags: new Set(["-c", "-W", "-X"]) },
+  uv: { valueFlags: new Set(["--directory", "--project", "--python", "--with", "--from", "--index", "--cache-dir"]), subcommands: new Set(["run"]) },
+  uvx: { valueFlags: new Set(["--from", "--with", "--python", "--index"]) },
+};
 
 const DEFAULT_KNOWN_COMMANDS: readonly KnownCommandRule[] = [
   {
@@ -132,29 +129,71 @@ function matchExactCommandToken(
   return null;
 }
 
-function extractFirstCommandFromShellLine(commandLine: string): string | null {
-  const tokens = commandLine.trim().split(/\s+/u);
-  for (const raw of tokens) {
-    const tok = raw.replace(/^['"]|['"]$/gu, "");
-    if (tok.length === 0) continue;
-    if (tok === "exec" || /^[A-Za-z_][A-Za-z0-9_]*=.*$/u.test(tok)) continue;
-    return tok;
+function tokenizeShellLine(commandLine: string): string[] {
+  const rawTokens = commandLine.trim().split(/\s+/u).map((tok) => tok.replace(/^['"]|['"]$/gu, ""));
+  let start = 0;
+  while (start < rawTokens.length) {
+    const tok = rawTokens[start] ?? "";
+    if (tok.length === 0 || tok === "exec" || /^[A-Za-z_][A-Za-z0-9_]*=.*$/u.test(tok)) {
+      start += 1;
+      continue;
+    }
+    break;
+  }
+  return rawTokens.slice(start).filter((tok) => tok.length > 0);
+}
+
+function isSkippableRunnerPositional(
+  arg: string,
+  spec: RunnerSpec,
+  state: { skippedDuration: boolean; skippedSubcommand: boolean },
+): boolean {
+  if (spec.skipEnvAssignments === true && /^[A-Za-z_][A-Za-z0-9_]*=.*$/u.test(arg)) return true;
+  if (spec.skipLeadingDuration === true && !state.skippedDuration && /^\d+(?:\.\d+)?[smhd]?$/iu.test(arg)) {
+    state.skippedDuration = true;
+    return true;
+  }
+  if (!state.skippedSubcommand && spec.subcommands?.has(arg) === true) {
+    state.skippedSubcommand = true;
+    return true;
+  }
+  return false;
+}
+
+function findNextCommandIndex(
+  argv: readonly string[],
+  headIdx: number,
+  spec: RunnerSpec,
+): number | null {
+  let flagsEnded = false;
+  const state = { skippedDuration: false, skippedSubcommand: false };
+  for (let i = headIdx + 1; i < argv.length; i += 1) {
+    const arg = argv[i];
+    if (arg === undefined || arg.length === 0) continue;
+    if (!flagsEnded && arg === "--") { flagsEnded = true; continue; }
+    if (!flagsEnded && arg.startsWith("-")) {
+      if (!arg.includes("=") && spec.valueFlags?.has(arg) === true) i += 1;
+      continue;
+    }
+    if (isSkippableRunnerPositional(arg, spec, state)) continue;
+    return i;
   }
   return null;
 }
 
 function matchShellWrapperArgv(
   argv: readonly string[],
+  headIdx: number,
   rules: readonly KnownCommandRule[],
+  allowNestedLine: boolean,
 ): AgentProvider | null {
-  for (let i = 1; i < argv.length; i += 1) {
+  for (let i = headIdx + 1; i < argv.length; i += 1) {
     const arg = argv[i];
     if (arg === undefined) continue;
     if (isShellCommandFlag(arg)) {
       const cmdLine = argv[i + 1];
-      if (cmdLine === undefined) return null;
-      const firstCmd = extractFirstCommandFromShellLine(cmdLine);
-      return firstCmd !== null ? matchExactCommandToken(firstCmd, rules) : null;
+      if (cmdLine === undefined || !allowNestedLine) return null;
+      return matchArgvChain(tokenizeShellLine(cmdLine), rules, false);
     }
     if (!arg.startsWith("-")) {
       return matchExactCommandToken(arg, rules);
@@ -163,21 +202,26 @@ function matchShellWrapperArgv(
   return null;
 }
 
-function matchRunnerArgv(
+function matchArgvChain(
   argv: readonly string[],
   rules: readonly KnownCommandRule[],
+  allowNestedLine: boolean,
 ): AgentProvider | null {
-  for (let i = 1; i < argv.length; i += 1) {
-    const arg = argv[i];
-    if (arg === undefined || arg.length === 0) continue;
-    if (arg === "--" || arg.startsWith("-")) continue;
-    if (/^[A-Za-z_][A-Za-z0-9_]*=.*$/u.test(arg)) continue;
-    if (arg === "exec" || arg === "run" || arg === "dlx") continue;
-    const matched = matchExactCommandToken(arg, rules);
-    if (matched !== null) return matched;
-    // Stop at first resolved program token so ordinary arguments (e.g. filenames) are never scanned
-    const base = normalizeExecutableName(arg);
-    if (!RUNNER_EXECUTABLES.has(base)) return null;
+  let idx = 0;
+  for (let depth = 0; depth < 8 && idx < argv.length; depth += 1) {
+    const token = argv[idx];
+    if (token === undefined) return null;
+    const direct = matchExactCommandToken(token, rules);
+    if (direct !== null) return direct;
+    const name = normalizeExecutableName(token);
+    if (SHELL_EXECUTABLES.has(name)) {
+      return matchShellWrapperArgv(argv, idx, rules, allowNestedLine);
+    }
+    const spec = RUNNER_SPECS[name];
+    if (spec === undefined) return null;
+    const nextIdx = findNextCommandIndex(argv, idx, spec);
+    if (nextIdx === null) return null;
+    idx = nextIdx;
   }
   return null;
 }
@@ -191,19 +235,7 @@ function matchCommandRules(
     const directName = matchExactCommandToken(processName, rules);
     if (directName !== null) return directName;
   }
-  const head = argv[0];
-  if (head === undefined) return null;
-  const directHead = matchExactCommandToken(head, rules);
-  if (directHead !== null) return directHead;
-
-  const headName = normalizeExecutableName(head);
-  if (SHELL_EXECUTABLES.has(headName)) {
-    return matchShellWrapperArgv(argv, rules);
-  }
-  if (RUNNER_EXECUTABLES.has(headName)) {
-    return matchRunnerArgv(argv, rules);
-  }
-  return null;
+  return matchArgvChain(argv, rules, true);
 }
 
 function recognizeFromLabels(

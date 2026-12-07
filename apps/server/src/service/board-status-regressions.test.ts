@@ -3,7 +3,7 @@ import {
   deriveRemoteProjectId,
   type BoardEvent,
 } from "@orca-board/contract";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import type {
   HerdrClientHandlers,
   HerdrClientPort,
@@ -175,4 +175,54 @@ it("prunes removed remote terminals on fast full list while preserving them on s
 
   await svc.stop();
   store.close();
+});
+
+it("accepts turn(state:null), keeps status-clear grace window across turn, and avoids false idle on crash (review2 #2)", async () => {
+  vi.useFakeTimers();
+  const store = createSqliteStore({ dbFile: ":memory:", backupsDir: "" });
+  const nowMs = Date.parse("2026-12-06T10:00:00.000Z");
+  const herdr = new SimpleHerdrClient();
+  herdr.terminals = [
+    makeTerminal({ address: "t1", turn: 0, status: { state: "working", app: "claude-code" }, status_ms: nowMs }),
+    makeTerminal({ address: "t2", turn: 0, status: { state: "working", app: "claude-code" }, status_ms: nowMs }),
+  ];
+  const svc = createBoardService({
+    herdrClient: herdr,
+    projectResolver: makeRepoResolver(),
+    store,
+    eventBus: createBoardEventBus({ store, retentionMaxEvents: 100, retentionMaxHours: 24, now: () => new Date(nowMs) }),
+    logger: createNoopLogger(),
+    activityThrottleMs: 100,
+    crashedAgentRetentionHours: 24,
+    machinePollIntervalMs: 60_000,
+    now: () => new Date(nowMs),
+  });
+  try {
+    await svc.start();
+    const seqBeforeCrash = store.getEventRetentionBounds().latestSeq;
+    await herdr.handlers?.onEvent({ seq: 3, type: "status", terminal: "t1", data: { status: null, reported: true, status_ms: nowMs + 10 } });
+    await herdr.handlers?.onEvent({ seq: 4, type: "turn", terminal: "t1", data: { state: null, turn: 1 } });
+    await herdr.handlers?.onEvent({ seq: 5, type: "finished", terminal: "t1", data: { exit_code: 1, signal: null, reason: "exited", finished_ms: nowMs + 11 } });
+
+    const crashEvents = store
+      .listBoardEventsAfter(seqBeforeCrash)
+      .filter((ev) => ev.kind === "agent_upserted")
+      .filter((ev) => ev.agent.id === "m1:t1");
+    expect(crashEvents.map((ev) => `${ev.agent.status}:turn${String(ev.agent.turnSeq)}`)).toEqual(["error:turn1"]);
+
+    const seqBeforeClear = store.getEventRetentionBounds().latestSeq;
+    await herdr.handlers?.onEvent({ seq: 6, type: "status", terminal: "t2", data: { status: null, reported: true, status_ms: nowMs + 20 } });
+    await herdr.handlers?.onEvent({ seq: 7, type: "turn", terminal: "t2", data: { state: null, turn: 1 } });
+    expect(store.listBoardEventsAfter(seqBeforeClear)).toHaveLength(0);
+    await vi.advanceTimersByTimeAsync(60);
+    const liveIdleEvents = store
+      .listBoardEventsAfter(seqBeforeClear)
+      .filter((ev) => ev.kind === "agent_upserted")
+      .filter((ev) => ev.agent.id === "m1:t2");
+    expect(liveIdleEvents.map((ev) => `${ev.agent.status}:turn${String(ev.agent.turnSeq)}`)).toEqual(["idle:turn1"]);
+  } finally {
+    await svc.stop();
+    store.close();
+    vi.useRealTimers();
+  }
 });

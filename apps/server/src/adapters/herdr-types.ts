@@ -115,7 +115,7 @@ export const HerdrStatusEventDataSchema = z.object({
 
 export const HerdrTurnEventDataSchema = z.object({
   turn: z.number().int().nonnegative(),
-  state: z.string().optional(),
+  state: z.string().nullable().optional(),
 });
 
 export const HerdrTitleEventDataSchema = z.object({

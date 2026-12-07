@@ -90,14 +90,45 @@ function scrubHomeVariants(text: string, homeDir: string): string {
   return out;
 }
 
-function scrubTokenWord(text: string, rawToken: string, replacement: string): string {
+function scrubTokenWord(
+  text: string,
+  rawToken: string,
+  replacement: string,
+  minLength = 4,
+): string {
   const trimmed = rawToken.trim();
-  if (trimmed.length < 4) return text;
+  if (trimmed.length < minLength) return text;
   const lower = trimmed.toLowerCase();
   if (lower === "localhost" || lower === "127.0.0.1") return text;
   const pattern = new RegExp(
     `(?<![A-Za-z0-9_-])${escapeRegExp(trimmed)}(?![A-Za-z0-9_-])`,
     "giu",
+  );
+  return text.replace(pattern, replacement);
+}
+
+function extractHostFromTarget(target: string): string | null {
+  const stripped = target.trim().replace(/^[a-z][a-z0-9+.-]*:\/\//iu, "");
+  const atIdx = stripped.lastIndexOf("@");
+  if (atIdx < 0) return null;
+  const hostPart = stripped.slice(atIdx + 1).split("/")[0] ?? "";
+  const withoutPort = hostPart.startsWith("[")
+    ? hostPart
+    : (hostPart.split(":")[0] ?? "");
+  const trimmed = withoutPort.trim();
+  return trimmed.length > 0 ? trimmed : null;
+}
+
+function scrubShortAddressPrefix(
+  text: string,
+  rawName: string,
+  replacement: string,
+): string {
+  const trimmed = rawName.trim();
+  if (trimmed.length === 0 || trimmed.length >= 3) return text;
+  const pattern = new RegExp(
+    `(?<![A-Za-z0-9_./-])${escapeRegExp(trimmed)}(?=/t[0-9A-Za-z._:-]+)`,
+    "gu",
   );
   return text.replace(pattern, replacement);
 }
@@ -110,16 +141,23 @@ function scrubMachineNames(text: string, context: SanitizerContext): string {
   }
   const pairs: { readonly literal: string; readonly code: string }[] = [];
   for (const entry of remotes) {
-    for (const candidate of [entry.target, entry.host, entry.name]) {
+    const candidates = [
+      entry.target,
+      entry.host,
+      entry.name,
+      extractHostFromTarget(entry.target) ?? "",
+    ];
+    for (const candidate of candidates) {
       const trimmed = candidate.trim();
       if (trimmed.length >= 3) {
         pairs.push({ literal: trimmed, code: entry.machineCode });
       }
     }
+    out = scrubShortAddressPrefix(out, entry.name, entry.machineCode);
   }
   pairs.sort((a, b) => b.literal.length - a.literal.length);
   for (const pair of pairs) {
-    out = scrubTokenWord(out, pair.literal, pair.code);
+    out = scrubTokenWord(out, pair.literal, pair.code, 3);
   }
   return out;
 }

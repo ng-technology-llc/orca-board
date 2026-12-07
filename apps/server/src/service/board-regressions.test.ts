@@ -4,7 +4,7 @@ import {
   deriveRemoteProjectId,
   type ProjectSummary,
 } from "@orca-board/contract";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import type {
   HerdrClientHandlers,
   HerdrClientPort,
@@ -212,4 +212,50 @@ it("handles hc machine rename without deleting agents and resyncs projects on re
 
   await svc.stop();
   store.close();
+});
+
+it("tracks AI launched inside a pre-existing shell and re-launched after returning to shell (review2 #1)", async () => {
+  vi.useFakeTimers();
+  const store = createSqliteStore({ dbFile: ":memory:", backupsDir: "" });
+  const herdr = new ControllableHerdrClient();
+  const svc = createBoardService({
+    herdrClient: herdr,
+    projectResolver: makeStaticResolver(),
+    store,
+    eventBus: createBoardEventBus({ store, retentionMaxEvents: 100, retentionMaxHours: 24 }),
+    logger: createNoopLogger(),
+    activityThrottleMs: 100,
+    crashedAgentRetentionHours: 24,
+    machinePollIntervalMs: 60_000,
+  });
+  try {
+    await svc.start();
+    await herdr.handlers?.onEvent({
+      seq: 2,
+      type: "created",
+      terminal: "t2",
+      data: makeTerminal({ address: "t2", name: "shell", argv: ["bash"], status: null, reported: false, turn: 0, foreground: { pid: 10, name: "bash", argv: ["-bash"], cwd: "/repo/demo" } }),
+    });
+    expect(svc.listAgents({ kind: "owner" }).projects).toHaveLength(0);
+
+    await herdr.handlers?.onEvent({ seq: 3, type: "foreground", terminal: "t2", data: { pid: 20, name: "claude", argv: ["claude"], cwd: "/repo/demo" } });
+    await herdr.handlers?.onEvent({ seq: 4, type: "status", terminal: "t2", data: { status: { state: "working", app: "claude-code" }, reported: true, status_ms: Date.parse("2026-12-06T10:01:00.000Z") } });
+    expect(svc.listAgents({ kind: "owner" }).projects[0]?.agents[0]).toMatchObject({ id: "m1:t2", provider: "claude_code", status: "working" });
+
+    const seqBeforeReturn = store.getEventRetentionBounds().latestSeq;
+    await herdr.handlers?.onEvent({ seq: 5, type: "status", terminal: "t2", data: { status: null, reported: true, status_ms: Date.parse("2026-12-06T10:02:00.000Z") } });
+    await herdr.handlers?.onEvent({ seq: 6, type: "turn", terminal: "t2", data: { state: null, turn: 1 } });
+    await herdr.handlers?.onEvent({ seq: 7, type: "foreground", terminal: "t2", data: { pid: 10, name: "bash", argv: ["-bash"], cwd: "/repo/demo" } });
+    await vi.advanceTimersByTimeAsync(60);
+    expect(svc.listAgents({ kind: "owner" }).projects).toHaveLength(0);
+    expect(store.listBoardEventsAfter(seqBeforeReturn).map((ev) => ev.kind)).toEqual(["agent_removed"]);
+
+    await herdr.handlers?.onEvent({ seq: 8, type: "foreground", terminal: "t2", data: { pid: 30, name: "agy", argv: ["agy"], cwd: "/repo/demo" } });
+    await herdr.handlers?.onEvent({ seq: 9, type: "status", terminal: "t2", data: { status: { state: "working", app: "antigravity" }, reported: true, status_ms: Date.parse("2026-12-06T10:03:00.000Z") } });
+    expect(svc.listAgents({ kind: "owner" }).projects[0]?.agents[0]).toMatchObject({ id: "m1:t2", provider: "agy", status: "working" });
+  } finally {
+    await svc.stop();
+    store.close();
+    vi.useRealTimers();
+  }
 });

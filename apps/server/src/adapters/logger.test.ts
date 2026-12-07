@@ -125,6 +125,37 @@ it("redacts remote machine name/host/target, remote home paths, and herdr msg/ti
   expect(content).toContain("m2");
 });
 
+it("redacts 3-char remote names and host extracted from user@host target when host is empty (review2 #3)", () => {
+  const logDir = join(makeTempDir("orca-redact-short-"), "logs");
+  const logger = createFileLogger({
+    logDir,
+    maxDiagnosticFileBytes: 16384,
+    maxDiagnosticFiles: 2,
+    maxOperationFileBytes: 16384,
+    maxOperationFiles: 2,
+    maxUsageFileBytes: 16384,
+    maxUsageFiles: 2,
+    ringBufferSize: 10,
+    sanitizerContext: {
+      homeDir: "/home/alice",
+      hostName: "local-box",
+      remoteMachines: [
+        { machineCode: "m2", name: "box", host: "", target: "user@host.lan" },
+      ],
+    },
+  });
+
+  logger.error("remote_unreachable", {
+    detail: "Error on box/t3 while dialing host.lan via user@host.lan",
+  });
+
+  const content = readFileSync(join(logDir, "diagnostic.jsonl"), "utf8");
+  expect(content).not.toContain("box/t3");
+  expect(content).not.toContain("host.lan");
+  expect(content).not.toContain("user@host.lan");
+  expect(content).toContain("m2/t3");
+});
+
 it("enforces file size and file count rotation cap", () => {
   const logDir = join(makeTempDir("orca-rotate-"), "logs");
   const logger = createFileLogger({

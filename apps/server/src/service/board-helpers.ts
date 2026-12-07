@@ -55,6 +55,23 @@ export function isLocalMachineCode(code: MachineCode): boolean {
   return code === LOCAL_MACHINE_CODE;
 }
 
+const IMMEDIATE_EVENT_TYPES: ReadonlySet<string> = new Set([
+  "created",
+  "restarted",
+  "lost",
+]);
+
+export function shouldDeferDuringStatusClear(
+  eventType: string,
+  updated: HerdrTerminal,
+): boolean {
+  return (
+    updated.state === "live" &&
+    updated.status === null &&
+    !IMMEDIATE_EVENT_TYPES.has(eventType)
+  );
+}
+
 function applyStatusPatch(existing: HerdrTerminal, data: unknown): HerdrTerminal {
   const parsed = HerdrStatusEventDataSchema.safeParse(data);
   if (!parsed.success) return existing;

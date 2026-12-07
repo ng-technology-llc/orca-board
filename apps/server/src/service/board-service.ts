@@ -6,7 +6,7 @@ import type { ProjectResolverPort } from "../adapters/project-resolver.ts";
 import type { StoragePort } from "../adapters/sqlite-store.ts";
 import { createActivityThrottler, type ActivityThrottler } from "./activity-throttler.ts";
 import { recognizeAgentProvider } from "./agent-recognition.ts";
-import { applyFactEventToTerminal, buildScopedIds, durableSummaryEquals, filterProjectGroupsForIdentity, isLocalMachineCode, parseHerdrAddress, projectSummaryEquals } from "./board-helpers.ts";
+import { applyFactEventToTerminal, buildScopedIds, durableSummaryEquals, filterProjectGroupsForIdentity, isLocalMachineCode, parseHerdrAddress, projectSummaryEquals, shouldDeferDuringStatusClear } from "./board-helpers.ts";
 import { MachineRegistry, loadActiveCrashEntries, type MachineRuntimeInfo, type PublishedEntry } from "./board-machine-registry.ts";
 import { projectFinishedTerminal, projectLiveTerminal } from "./board-reconciler.ts";
 import type { BoardEventBus } from "./event-bus.ts";
@@ -29,9 +29,7 @@ interface BoardServiceOptions {
   readonly now?: () => Date;
 }
 
-type MarkReadResult =
-  | { readonly ok: true; readonly output: MarkAgentReadOutput }
-  | { readonly ok: false; readonly code: "AGENT_NOT_FOUND" };
+type MarkReadResult = { readonly ok: true; readonly output: MarkAgentReadOutput } | { readonly ok: false; readonly code: "AGENT_NOT_FOUND" };
 
 export interface BoardService {
   start(): Promise<void>;
@@ -69,9 +67,7 @@ class BoardServiceImpl implements BoardService {
     this.throttler = createActivityThrottler({
       throttleMs: options.activityThrottleMs,
       now: () => this.now().getTime(),
-      emit: (agentId, activity) => {
-        this.options.eventBus.publishActivity(agentId, activity);
-      },
+      emit: (agentId, activity) => { this.options.eventBus.publishActivity(agentId, activity); },
     });
     for (const rec of options.store.listAgentRecords()) this.preRestartAgentIds.add(rec.agentId);
     for (const restored of loadActiveCrashEntries(options.store, this.now().toISOString())) {
@@ -82,41 +78,34 @@ class BoardServiceImpl implements BoardService {
 
   private enqueueWork(work: () => Promise<void>): Promise<void> {
     const run = this.workQueue.then(work, work);
-    this.workQueue = run.catch((err: unknown) => {
-      this.options.logger.error("board_work_queue_failed", { error: err });
-    });
+    this.workQueue = run.catch((err: unknown) => { this.options.logger.error("board_work_queue_failed", { error: err }); });
     return run;
   }
 
   private scheduleWork(work: () => Promise<void>): void {
-    this.enqueueWork(work).catch((err: unknown) => {
-      this.options.logger.error("board_work_queue_unhandled", { error: err });
-    });
+    this.enqueueWork(work).catch((err: unknown) => { this.options.logger.error("board_work_queue_unhandled", { error: err }); });
   }
 
   private cancelStatusClearTimer(address: string): void {
     const timer = this.statusClearTimers.get(address);
-    if (timer === undefined) return;
-    clearTimeout(timer);
-    this.statusClearTimers.delete(address);
+    if (timer !== undefined) { clearTimeout(timer); this.statusClearTimers.delete(address); }
   }
 
   private removeAgentsForMachine(machineCode: MachineCode): void {
     const ids = new Set<AgentId>();
     for (const [id, entry] of this.publishedByAgentId.entries()) if (entry.summary.machineCode === machineCode) ids.add(id);
     for (const id of [...this.addressByAgentId.keys(), ...this.preRestartAgentIds]) if (id.startsWith(`${machineCode}:`)) ids.add(id);
-    for (const id of ids) this.removeByAgentId(id, true);
+    for (const id of ids) this.removeByAgentId(id, true, true);
   }
 
-  private removeByAgentId(agentId: AgentId, deletePersisted: boolean): void {
+  private removeByAgentId(agentId: AgentId, deletePersisted: boolean, dropTerminal = false): void {
     this.throttler.cancel(agentId);
     this.activitiesByAgentId.delete(agentId);
     this.preRestartAgentIds.delete(agentId);
     const addr = this.addressByAgentId.get(agentId);
     if (addr !== undefined) {
       this.cancelStatusClearTimer(addr);
-      this.addressByAgentId.delete(agentId);
-      this.terminalsByAddress.delete(addr);
+      if (dropTerminal) { this.addressByAgentId.delete(agentId); this.terminalsByAddress.delete(addr); }
     }
     const existing = this.publishedByAgentId.get(agentId);
     const persisted = this.options.store.getAgentRecord(agentId);
@@ -136,26 +125,27 @@ class BoardServiceImpl implements BoardService {
       if (machineInfo === null) return null;
     }
     const { agentId, terminalId } = buildScopedIds(machineInfo.machineCode, parseHerdrAddress(terminal.address).rawLocalId);
+    const prevAddr = this.addressByAgentId.get(agentId);
+    if (prevAddr !== undefined && prevAddr !== terminal.address) {
+      this.cancelStatusClearTimer(prevAddr);
+      this.terminalsByAddress.delete(prevAddr);
+    }
     this.terminalsByAddress.set(terminal.address, terminal);
     this.addressByAgentId.set(agentId, terminal.address);
     this.preRestartAgentIds.delete(agentId);
-
     const provider = recognizeAgentProvider({
       terminal,
       persistedProvider: this.options.store.getAgentRecord(agentId)?.provider ?? null,
       ...(this.options.extraKnownCommands !== undefined ? { extraCommands: this.options.extraKnownCommands } : {}),
     });
-    if (provider === null) {
-      this.removeByAgentId(agentId, true);
-      return agentId;
-    }
+    if (provider === null) { this.removeByAgentId(agentId, true, false); return agentId; }
     const nowDate = this.now();
     const shared = { terminal, machineInfo, agentId, terminalId, provider, projectResolver: this.options.projectResolver, store: this.options.store };
     const outcome =
       terminal.state === "finished"
         ? await projectFinishedTerminal({ ...shared, nowDate, crashedAgentRetentionHours: this.options.crashedAgentRetentionHours })
         : await projectLiveTerminal({ ...shared, prevSummary: this.publishedByAgentId.get(agentId)?.summary, nowIso: nowDate.toISOString() });
-    if (outcome.action === "remove") this.removeByAgentId(agentId, outcome.deletePersisted);
+    if (outcome.action === "remove") this.removeByAgentId(agentId, outcome.deletePersisted, false);
     else this.publishIfChanged(outcome.summary, outcome.project, outcome.activity);
     return agentId;
   }
@@ -184,6 +174,22 @@ class BoardServiceImpl implements BoardService {
     return seenMachines.has(code) || (snapshot.source !== "missed" && snapshot.listDurationMs !== undefined && snapshot.listDurationMs < REMOTE_LIST_SAFE_DURATION_MS);
   }
 
+  private resolveMissingMachineCode(agentId: AgentId): MachineCode | undefined {
+    const known = this.publishedByAgentId.get(agentId)?.summary.machineCode ?? this.options.store.getAgentRecord(agentId)?.machineCode;
+    if (known !== undefined) return known;
+    const addr = this.addressByAgentId.get(agentId);
+    return addr !== undefined ? this.machines.resolveForAddress(addr)?.machineCode : undefined;
+  }
+
+  private pruneMissingAfterSnapshot(snapshot: HerdrSnapshotPayload, seenAgentIds: ReadonlySet<AgentId>, seenMachines: ReadonlySet<MachineCode>): void {
+    const candidates = new Set<AgentId>([...this.publishedByAgentId.keys(), ...this.preRestartAgentIds, ...this.addressByAgentId.keys()]);
+    for (const agentId of candidates) {
+      if (seenAgentIds.has(agentId)) continue;
+      const code = this.resolveMissingMachineCode(agentId);
+      if (code !== undefined && this.canPruneMissingMachine(code, snapshot, seenMachines)) this.removeByAgentId(agentId, true, true);
+    }
+  }
+
   private async applySnapshotInternal(snapshot: HerdrSnapshotPayload): Promise<void> {
     if (snapshot.machines.length > 0 || snapshot.source !== "missed") {
       const diff = this.machines.sync(snapshot.machines, this.now().toISOString(), snapshot.source !== "missed");
@@ -195,17 +201,12 @@ class BoardServiceImpl implements BoardService {
     for (const terminal of snapshot.terminals) {
       this.cancelStatusClearTimer(terminal.address);
       const agentId = await this.reconcileTerminal(terminal);
-      if (agentId !== null) {
-        seenAgentIds.add(agentId);
-        const info = this.machines.resolveForAddress(terminal.address);
-        if (info !== null) seenMachines.add(info.machineCode);
-      }
+      if (agentId === null) continue;
+      seenAgentIds.add(agentId);
+      const info = this.machines.resolveForAddress(terminal.address);
+      if (info !== null) seenMachines.add(info.machineCode);
     }
-    for (const agentId of new Set<AgentId>([...this.publishedByAgentId.keys(), ...this.preRestartAgentIds])) {
-      if (seenAgentIds.has(agentId)) continue;
-      const code = this.publishedByAgentId.get(agentId)?.summary.machineCode ?? this.options.store.getAgentRecord(agentId)?.machineCode;
-      if (code !== undefined && this.canPruneMissingMachine(code, snapshot, seenMachines)) this.removeByAgentId(agentId, true);
-    }
+    this.pruneMissingAfterSnapshot(snapshot, seenAgentIds, seenMachines);
     this.preRestartAgentIds.clear();
     this.pruneExpiredCrashesOnce();
   }
@@ -215,7 +216,7 @@ class BoardServiceImpl implements BoardService {
     if (event.type === "removed") {
       this.cancelStatusClearTimer(event.terminal);
       const info = this.machines.resolveForAddress(event.terminal);
-      if (info !== null) this.removeByAgentId(buildScopedIds(info.machineCode, parseHerdrAddress(event.terminal).rawLocalId).agentId, true);
+      if (info !== null) this.removeByAgentId(buildScopedIds(info.machineCode, parseHerdrAddress(event.terminal).rawLocalId).agentId, true, true);
       this.terminalsByAddress.delete(event.terminal);
       return;
     }
@@ -233,6 +234,9 @@ class BoardServiceImpl implements BoardService {
         });
       }, this.statusClearGraceMs));
       return;
+    }
+    if (this.statusClearTimers.has(event.terminal) && shouldDeferDuringStatusClear(event.type, updated)) {
+      this.terminalsByAddress.set(event.terminal, updated); return;
     }
     this.cancelStatusClearTimer(event.terminal);
     await this.reconcileTerminal(updated);
@@ -258,10 +262,8 @@ class BoardServiceImpl implements BoardService {
   }
 
   async stop(): Promise<void> {
-    if (this.machinePollTimer !== null) clearInterval(this.machinePollTimer);
-    if (this.crashPruneTimer !== null) clearInterval(this.crashPruneTimer);
-    this.machinePollTimer = null;
-    this.crashPruneTimer = null;
+    if (this.machinePollTimer !== null) { clearInterval(this.machinePollTimer); this.machinePollTimer = null; }
+    if (this.crashPruneTimer !== null) { clearInterval(this.crashPruneTimer); this.crashPruneTimer = null; }
     for (const timer of this.statusClearTimers.values()) clearTimeout(timer);
     this.statusClearTimers.clear();
     this.throttler.close();
@@ -300,9 +302,7 @@ class BoardServiceImpl implements BoardService {
     return this.options.eventBus.subscribe(afterSeq, { getSnapshotProjects: () => this.buildOwnerProjectGroups(), getLiveActivities: () => new Map(this.activitiesByAgentId) }, signal);
   }
 
-  listMachineStates(): readonly MachineRuntimeInfo[] {
-    return this.machines.list();
-  }
+  listMachineStates(): readonly MachineRuntimeInfo[] { return this.machines.list(); }
 
   async pollMachinesOnce(): Promise<void> {
     await this.enqueueWork(async () => {
@@ -321,6 +321,4 @@ class BoardServiceImpl implements BoardService {
   }
 }
 
-export function createBoardService(options: BoardServiceOptions): BoardService {
-  return new BoardServiceImpl(options);
-}
+export function createBoardService(options: BoardServiceOptions): BoardService { return new BoardServiceImpl(options); }

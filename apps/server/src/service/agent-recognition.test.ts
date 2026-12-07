@@ -164,3 +164,42 @@ it("does not misclassify ordinary commands mentioning claude/agy/codex and recog
     }),
   ).toBe("agy");
 });
+
+it("handles runner option values and timeout durations accurately (review2 #3)", () => {
+  expect(
+    recognizeAgentProvider({
+      terminal: makeTerminal({ argv: ["pnpm", "--filter", "claude", "test"] }),
+      persistedProvider: null,
+    }),
+  ).toBeNull();
+  expect(
+    recognizeAgentProvider({
+      terminal: makeTerminal({ argv: ["pnpm", "-F", "agy", "run", "build"] }),
+      persistedProvider: null,
+    }),
+  ).toBeNull();
+  expect(
+    recognizeAgentProvider({
+      terminal: makeTerminal({ argv: ["env", "-u", "claude", "node", "app.js"] }),
+      persistedProvider: null,
+    }),
+  ).toBeNull();
+  expect(
+    recognizeAgentProvider({
+      terminal: makeTerminal({ argv: ["timeout", "30", "claude"] }),
+      persistedProvider: null,
+    }),
+  ).toBe("claude_code");
+  expect(
+    recognizeAgentProvider({
+      terminal: makeTerminal({ argv: ["timeout", "-s", "TERM", "30s", "npx", "-y", "@anthropic-ai/claude-code"] }),
+      persistedProvider: null,
+    }),
+  ).toBe("claude_code");
+  expect(
+    recognizeAgentProvider({
+      terminal: makeTerminal({ argv: ["nice", "-n", "10", "agy"] }),
+      persistedProvider: null,
+    }),
+  ).toBe("agy");
+});
