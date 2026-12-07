@@ -8,6 +8,7 @@ import {
   rewriteScriptShebang,
   shellSingleQuote,
 } from "./guard/shim-installer-render.ts";
+import { evaluateStatTrust, isExclusiveUpgFromEtc } from "./guard/shim-probes.ts";
 
 function requireErrorReason(result: AbsolutePathResult): string {
   if (result.ok) {
@@ -141,4 +142,52 @@ it("requireAbsoluteEnvPath 拒绝缺失、空白与相对路径并给出重装�
       "本机私人词配置",
     ),
   ).toEqual({ ok: true, path: "/abs/path.toml" });
+});
+
+it("UPG 权限判定：放行当前账号独占私有组 0775 与 root:root 0775，拒绝共享组 0775 与任意 other 写位", () => {
+  const etcGroupText = [
+    "root:x:0:",
+    "alice:x:1000:",
+    "shared:x:2000:alice,bob",
+    "bobgrp:x:1001:",
+  ].join("\n");
+  const etcPasswdText = [
+    "root:x:0:0:root:/root:/bin/bash",
+    "alice:x:1000:1000:Alice:/home/alice:/bin/bash",
+    "bob:x:1001:1001:Bob:/home/bob:/bin/bash",
+    "charlie:x:1002:2000:Charlie:/home/charlie:/bin/bash",
+  ].join("\n");
+
+  expect(
+    isExclusiveUpgFromEtc({ gid: 1000, currentUid: 1000, username: "alice", etcGroupText, etcPasswdText }),
+  ).toBe(true);
+  expect(
+    isExclusiveUpgFromEtc({ gid: 2000, currentUid: 1000, username: "alice", etcGroupText, etcPasswdText }),
+  ).toBe(false);
+  expect(
+    isExclusiveUpgFromEtc({ gid: 1001, currentUid: 1000, username: "alice", etcGroupText, etcPasswdText }),
+  ).toBe(false);
+
+  const policy = {
+    currentUid: 1000,
+    currentGid: 1000,
+    isExclusiveUserPrivateGroup: (gid: number): boolean =>
+      isExclusiveUpgFromEtc({ gid, currentUid: 1000, username: "alice", etcGroupText, etcPasswdText }),
+  };
+
+  expect(
+    evaluateStatTrust({ targetPath: "/home/alice/.local/bin", uid: 1000, gid: 1000, mode: 0o40775, kindLabel: "父目录", policy }),
+  ).toBeNull();
+  expect(
+    evaluateStatTrust({ targetPath: "/usr/local/bin", uid: 0, gid: 0, mode: 0o40775, kindLabel: "父目录", policy }),
+  ).toBeNull();
+  expect(
+    evaluateStatTrust({ targetPath: "/opt/shared/bin", uid: 1000, gid: 2000, mode: 0o40775, kindLabel: "父目录", policy }),
+  ).toContain("共享用户组写权限");
+  expect(
+    evaluateStatTrust({ targetPath: "/tmp", uid: 0, gid: 0, mode: 0o41777, kindLabel: "父目录", policy }),
+  ).toContain("other 写权限");
+  expect(
+    evaluateStatTrust({ targetPath: "/home/bob/bin", uid: 1001, gid: 1001, mode: 0o40755, kindLabel: "父目录", policy }),
+  ).toContain("属主不可信");
 });

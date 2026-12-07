@@ -6,7 +6,7 @@
 
 - **日常命令零感知**：安装脚本生成的 `git` 启动文件直接内联纯 bash 快速分流，不调用 `env`、`dirname`、`readlink` 等外部命令，也不读快照外部脚本；不是 `push`（如 `status`、`diff`、`log`、`commit`、`rev-parse`）以及帮助/版本命令，直接 `exec` 写死的真 `git` 绝对路径，不启动 Node。
 - **不依赖运行时的 `HOME` 与 `PATH`**：
-  - 安装脚本会在安装时从系统可信路径发现真 `git`、真 `gh`、`bash`、`node`、`gitleaks` 和本机私人词配置的绝对路径（不继承调用方的 `ORCA_BOARD_REAL_*` 环境变量，跳过相对路径段，核对属主为 root 或当前账号且无 group/other 写权限，并对 `git`、`gh`、`bash`、`gitleaks` 做版本/检出探针校验），全部写死进启动文件，启动文件与快照钩子的 shebang 也写死为真实 `bash` 绝对路径。
+  - 安装脚本会在安装时从系统可信路径发现真 `git`、真 `gh`、`bash`、`node`、`gitleaks` 和本机私人词配置的绝对路径（不继承调用方的 `ORCA_BOARD_REAL_*` 环境变量，跳过相对路径段，核对属主为 root 或当前账号且无 other 或共享组写权限，并对 `git`、`gh`、`bash`、`node`、`gitleaks` 做版本/检出探针校验），全部写死进启动文件，启动文件与快照钩子的 shebang 也写死为真实 `bash` 绝对路径。
   - 别的项目跑测试时换掉 `HOME`（例如指向空临时目录）或把 `PATH` 收窄到只剩替身目录，非推送命令仍照常执行，推送仍按写死的路径正常检查。
   - 启动文件缺了任何一项必需的绝对路径（`ORCA_BOARD_REAL_GIT`、`ORCA_BOARD_NODE_BIN`、`ORCA_BOARD_GITLEAKS_BIN`、`ORCA_BOARD_PRIVATE_GITLEAKS`）时，替身直接报错并提示重装，不会悄悄退回按 `HOME` 或 `PATH` 推导。
 - **版本化只读快照与完整性校验**：

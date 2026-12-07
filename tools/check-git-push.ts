@@ -7,14 +7,16 @@ import {
   stripInjectedHooksPathParam,
   type GitCommandPlan,
 } from "./guard/git-push-args.ts";
-import { captureStdout, spawnInherited } from "./guard/git-push-exec.ts";
+import { captureStdout, formatPrePushScanFailure, spawnInherited } from "./guard/git-push-exec.ts";
 import {
   GIT_WRAPPER_MARKERS,
   REINSTALL_SHIMS_HINT,
+  checkWrapperDepthLimit,
   formatPathForDisplay,
   requireAbsoluteEnvPath,
   resolvePinnedGitleaksBin,
   resolvePinnedRealBinary,
+  stripShimInternalEnv,
   type AbsolutePathResult,
 } from "./guard/shim-config.ts";
 import { verifyRuntimeSnapshotIntegrity } from "./guard/shim-integrity.ts";
@@ -153,9 +155,11 @@ export async function runGitWrapper(
   options?: RunOptions,
 ): Promise<number> {
   const ctx = resolveEnvContext(options);
-  const depth = Number(ctx.env["ORCA_BOARD_GIT_DEPTH"] ?? "0");
-  if (Number.isFinite(depth) && depth >= MAX_WRAPPER_DEPTH) {
-    ctx.writeStderr(`git 防泄露替身检测到递归调用，已中止。${REINSTALL_SHIMS_HINT}\n`);
+  const depthCheck = checkWrapperDepthLimit({
+    env: ctx.env, envVar: "ORCA_BOARD_GIT_DEPTH", label: "git 防泄露替身", maxDepth: MAX_WRAPPER_DEPTH,
+  });
+  if (!depthCheck.ok) {
+    ctx.writeStderr(`${depthCheck.reason}\n`);
     return 1;
   }
 
@@ -166,10 +170,9 @@ export async function runGitWrapper(
     return 127;
   }
   const realGit = realGitRes.path;
-
-  const nextDepth = String(Number.isFinite(depth) ? depth + 1 : 1);
+  const nextDepth = depthCheck.nextDepth;
   if (plan.kind === "passthrough") {
-    return spawnInherited(realGit, args, ctx.cwd, { ...ctx.env, ORCA_BOARD_GIT_DEPTH: nextDepth });
+    return spawnInherited(realGit, args, ctx.cwd, { ...stripShimInternalEnv(ctx.env), ORCA_BOARD_GIT_DEPTH: nextDepth });
   }
 
   const prereq = await checkPrerequisites(ctx);
@@ -228,7 +231,7 @@ async function chainRepoPrePushHook(
     throw err;
   }
 
-  const cleanEnv: Record<string, string | undefined> = { ...ctx.env };
+  const cleanEnv = stripShimInternalEnv(ctx.env);
   const injectedDir = ctx.env["ORCA_BOARD_INJECTED_HOOKS_DIR"];
   if (injectedDir !== undefined && injectedDir.length > 0) {
     const restored = stripInjectedHooksPathParam(cleanEnv["GIT_CONFIG_PARAMETERS"], injectedDir);
@@ -240,23 +243,6 @@ async function chainRepoPrePushHook(
   delete cleanEnv["ORCA_BOARD_PUSH_SKIP_REPO_HOOK"];
 
   return spawnInherited(origHook, hookArgs, ctx.cwd, cleanEnv, stdinBytes);
-}
-
-function formatPrePushScanFailure(
-  outcome: Awaited<ReturnType<typeof scanVirtualFilesWithGitleaks>>,
-): string | null {
-  if (outcome.kind === "clean") return null;
-  if (outcome.kind === "missing_binary") {
-    return `已拦下 git push：未找到 gitleaks，无法检查密钥和隐私。${REINSTALL_SHIMS_HINT}\n`;
-  }
-  if (outcome.kind === "error") {
-    return `已拦下 git push：${outcome.message}，不能查就不推。\n`;
-  }
-  return [
-    `已拦下 git push：gitleaks 检出 ${String(outcome.findings.length)} 处疑似密钥或隐私，请修改提交后再推：`,
-    ...outcome.findings,
-    "",
-  ].join("\n");
 }
 
 async function runPrePushHook(

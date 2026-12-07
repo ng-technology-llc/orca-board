@@ -14,6 +14,7 @@ import {
 import {
   GH_WRAPPER_MARKERS,
   REINSTALL_SHIMS_HINT,
+  checkWrapperDepthLimit,
   formatPathForDisplay,
   requireAbsoluteEnvPath,
   resolvePinnedGitleaksBin,
@@ -189,9 +190,14 @@ export async function runGhWrapper(
     process.stderr.write(text);
   },
 ): Promise<number> {
-  const depth = Number(deps.env["ORCA_BOARD_GH_DEPTH"] ?? "0");
-  if (Number.isFinite(depth) && depth >= MAX_WRAPPER_DEPTH) {
-    writeStderr(`防泄露替身检测到递归调用，已中止。${REINSTALL_SHIMS_HINT}\n`);
+  const depthCheck = checkWrapperDepthLimit({
+    env: deps.env,
+    envVar: "ORCA_BOARD_GH_DEPTH",
+    label: "防泄露替身",
+    maxDepth: MAX_WRAPPER_DEPTH,
+  });
+  if (!depthCheck.ok) {
+    writeStderr(`${depthCheck.reason}\n`);
     return 1;
   }
   const integrityErr = await verifyRuntimeSnapshotIntegrity({

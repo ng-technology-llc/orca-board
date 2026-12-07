@@ -43,7 +43,7 @@ function buildCliInstallArgs(): readonly string[] {
     "--install-dir", fx.installDir,
     "--real-git", fx.realGitPath,
     "--real-gh", fx.realGhPath,
-    "--node-bin", fx.nodePath,
+    "--node-bin", process.execPath,
     "--gitleaks-bin", fx.gitleaksPath,
     "--private-config", fx.privateConfigPath,
     "--bash-bin", fx.bashPath,
@@ -94,7 +94,7 @@ it("PATH 仅含替身目录时：非推送照常运行、推送照常检查，�
     installDir: fx.installDir,
     realGit: fx.realGitPath,
     realGh: fx.realGhPath,
-    nodeBin: fx.nodePath,
+    nodeBin: process.execPath,
     gitleaksBin: disposableGitleaks,
     privateConfig: fx.privateConfigPath,
     bashBin: fx.bashPath,
@@ -134,7 +134,7 @@ it("主检出 tools/ 换成引了没装依赖的版本后，推送与 gh 照样�
     installDir: fx.installDir,
     realGit: fx.realGitPath,
     realGh: fx.realGhPath,
-    nodeBin: fx.nodePath,
+    nodeBin: process.execPath,
     gitleaksBin: fx.gitleaksPath,
     privateConfig: fx.privateConfigPath,
     bashBin: fx.bashPath,
@@ -167,7 +167,7 @@ it("已有旧替身排在 PATH 前面时，再次运行安装脚本能自动跳�
     installDir: fx.installDir,
     realGit: fx.realGitPath,
     realGh: fx.realGhPath,
-    nodeBin: fx.nodePath,
+    nodeBin: process.execPath,
     gitleaksBin: fx.gitleaksPath,
     privateConfig: fx.privateConfigPath,
     bashBin: fx.bashPath,
@@ -177,16 +177,16 @@ it("已有旧替身排在 PATH 前面时，再次运行安装脚本能自动跳�
     sourceRoot: REPO_ROOT,
     binDir: fx.binDir,
     installDir: fx.installDir,
-    nodeBin: fx.nodePath,
-    gitleaksBin: fx.gitleaksPath,
     privateConfig: fx.privateConfigPath,
     env: {
-      PATH: [fx.binDir, fx.toolBinDir].join(delimiter),
-      HOME: join(fx.tempDir, "reinstall-home"),
+      PATH: [fx.binDir, process.env["PATH"] ?? ""].join(delimiter),
+      HOME: process.env["HOME"],
     },
   });
   expect(reinstall.resolvedPaths.realGit).not.toBe(join(fx.binDir, "git"));
   expect(reinstall.resolvedPaths.realGh).not.toBe(join(fx.binDir, "gh"));
+  expect(reinstall.resolvedPaths.nodeBin).toBe(process.execPath);
+  expect(reinstall.resolvedPaths.gitleaksBin).toContain("gitleaks");
   expect(reinstall.digest).toMatch(/^[0-9a-f]{64}$/u);
   expect(reinstall.releaseDir).toContain(firstInstall.installDir);
 });
