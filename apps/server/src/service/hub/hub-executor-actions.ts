@@ -59,6 +59,7 @@ export function recordRoleActionRetry(params: {
   readonly maxRetries: number;
   readonly retryBaseMs: number;
   readonly nowDate: Date;
+  readonly keepCooldownRetry?: boolean;
 }): void {
   const nowIso = params.nowDate.toISOString();
   const emitFailed = params.hubStore.runSyncTx(() => {
@@ -66,7 +67,9 @@ export function recordRoleActionRetry(params: {
     if (latest === null) return false;
     const nextCount = latest.actionRetryCount + 1;
     const nextRetryAt =
-      nextCount >= params.maxRetries ? null : computeBackoffIso(params.nowDate.getTime(), nextCount, params.retryBaseMs);
+      nextCount >= params.maxRetries && params.keepCooldownRetry !== true
+        ? null
+        : computeBackoffIso(params.nowDate.getTime(), nextCount, params.retryBaseMs);
     params.hubStore.upsertRole({
       ...latest, actionRetryCount: nextCount, nextActionRetryAt: nextRetryAt, updatedAt: nowIso,
     });
@@ -120,6 +123,17 @@ export async function executeStopRoleAction(params: {
   }
 }
 
+function alignLiveRoleConfirmedInTx(hubStore: HubStoragePort, roleSlotKey: string, nowIso: string): void {
+  hubStore.runSyncTx(() => {
+    const latest = hubStore.getRole(roleSlotKey);
+    if (latest !== null && latest.desiredState === "running") {
+      hubStore.upsertRole({
+        ...latest, confirmedState: "running", actionRetryCount: 0, nextActionRetryAt: null, updatedAt: nowIso,
+      });
+    }
+  });
+}
+
 export async function executeRespawnRoleAction(params: {
   readonly hubStore: HubStoragePort;
   readonly runtime: HubRoleRuntimePort;
@@ -129,7 +143,19 @@ export async function executeRespawnRoleAction(params: {
   readonly retryBaseMs: number;
   readonly now: () => Date;
 }): Promise<ActionOutcome> {
-  if (params.runtime.respawnLostRole === undefined) return { ok: false, reason: "no_respawn_handler" };
+  if (params.role.agentId !== null && params.runtime.getAgentRuntimeSnapshot(params.role.agentId) !== null) {
+    alignLiveRoleConfirmedInTx(params.hubStore, params.role.roleSlotKey, params.now().toISOString());
+    return { ok: true };
+  }
+  if (params.runtime.respawnLostRole === undefined) {
+    if (params.hubStore.listPendingInboxForSlot(params.role.roleSlotKey).length > 0) {
+      recordRoleActionRetry({
+        hubStore: params.hubStore, role: params.role, actionKind: "respawn_role",
+        maxRetries: params.maxRetries, retryBaseMs: params.retryBaseMs, nowDate: params.now(),
+      });
+    }
+    return { ok: false, reason: "no_respawn_handler" };
+  }
   try {
     const spawned = await params.runtime.respawnLostRole({
       roleSlotKey: params.role.roleSlotKey, projectId: params.role.projectId,

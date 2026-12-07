@@ -14,6 +14,7 @@ import {
 } from "./hub-processor-sabotage.ts";
 import {
   appendManagedRoleLostEventInTx,
+  defaultResetScopesForRole,
   restoreHaltedEntitiesAfterResetInTx,
 } from "./hub-processor-state.ts";
 import type { HubTestSabotage } from "./hub-service-types.ts";
@@ -100,6 +101,7 @@ function handleAlarmFactResultInTx(ctx: SyncStepContext, event: StoredHubEvent):
 function handleOwnerBreakerResetInTx(ctx: SyncStepContext, event: StoredHubEvent): void {
   const parsed = BreakerResetPayloadSchema.parse(event.payload);
   const role = ctx.hubStore.getRole(parsed.roleSlotKey);
+  let scopesToReset: readonly string[] = parsed.resetRuleScopeKeys ?? [];
   if (role !== null) {
     const timeoutMs = parsed.extendTimeoutMs ?? ctx.limits.roleTimeoutMs;
     const restoredRole = ctx.hubStore.upsertRole({
@@ -111,10 +113,11 @@ function handleOwnerBreakerResetInTx(ctx: SyncStepContext, event: StoredHubEvent
     });
     ctx.hubStore.unparkInboxForSlot(parsed.roleSlotKey);
     restoreHaltedEntitiesAfterResetInTx(ctx, restoredRole);
+    if (parsed.resetRuleScopeKeys === undefined) scopesToReset = defaultResetScopesForRole(restoredRole);
   } else {
     ctx.hubStore.unparkInboxForSlot(parsed.roleSlotKey);
   }
-  for (const scopeKey of parsed.resetRuleScopeKeys ?? []) {
+  for (const scopeKey of scopesToReset) {
     ctx.hubStore.resetRuleTriggerCounts(scopeKey);
   }
 }

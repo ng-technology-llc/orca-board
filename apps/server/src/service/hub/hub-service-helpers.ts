@@ -41,12 +41,8 @@ export function applyHerdrSignalToWatermark(
   const existing = hubStore.getTerminalWatermark(signal.agentId);
   const alive = signal.kind !== "finished" && signal.kind !== "removed";
   const lastTurn = signal.turn ?? existing?.lastTurn ?? 0;
-  const turnAdvancedWithoutStatus =
-    alive && signal.kind === "turn" && signal.status === undefined && lastTurn > (existing?.lastTurn ?? 0);
-  const status = !alive
-    ? "missing"
-    : (signal.status ?? (turnAdvancedWithoutStatus ? "working" : (existing?.status ?? "idle")));
-  const busy = !alive ? false : (signal.busy ?? (status === "working" ? true : (existing?.busy ?? false)));
+  const status = !alive ? "missing" : (signal.status ?? existing?.status ?? "idle");
+  const busy = !alive ? false : (signal.busy ?? existing?.busy ?? (status === "working"));
   const statusChangedAtMs =
     signal.statusChangedAtMs !== undefined ? signal.statusChangedAtMs : (existing?.statusChangedAtMs ?? null);
   hubStore.upsertTerminalWatermark({

@@ -1,10 +1,5 @@
 import type { DatabaseSync } from "node:sqlite";
-import type {
-  AgentId,
-  HubAlert,
-  RoleKind,
-  WorkGroupId,
-} from "@orca-board/contract";
+import { AgentIdSchema, TerminalIdSchema, type AgentId, type HubAlert, type RoleKind, type WorkGroupId } from "@orca-board/contract";
 import { SqliteHubRepo } from "../../adapters/sqlite-hub-store.ts";
 import type { HubStoragePort } from "../../adapters/sqlite-hub-types.ts";
 import type { HubTestSabotage } from "./hub-service-types.ts";
@@ -112,9 +107,11 @@ export class HubSimWorld {
   hub: HubService;
   herdrSeq = 10;
   factProbeCalls = 0;
+  respawnCalls = 0;
   herdrSnapshotGate: (() => Promise<void>) | null = null;
   factProbeGate: (() => Promise<void>) | null = null;
   dispatchWakeGate: (() => Promise<void>) | null = null;
+  confirmWakeReadGate: (() => Promise<void>) | null = null;
   failConfirmWakeRead = false;
   liveHandlers: {
     readonly onEvent: (event: HubEventInput) => Promise<void>;
@@ -141,6 +138,19 @@ export class HubSimWorld {
     }
     this.githubItems.set(SIM_IDS.wg1, { projectId: SIM_IDS.projectId, workGroupId: SIM_IDS.wg1, issueNumber: 101, prNumber: 501, headSha: "aaaa111", ciStatus: "pending", prMerged: false });
     this.githubItems.set(SIM_IDS.wg2, { projectId: SIM_IDS.projectId, workGroupId: SIM_IDS.wg2, issueNumber: 102, prNumber: 502, headSha: "bbbb222", ciStatus: "pending", prMerged: false });
+  }
+
+  private spawnReplacementTerminal(): { readonly agentId: AgentId; readonly terminalId: ReturnType<typeof TerminalIdSchema.parse>; readonly initialTurn: number } {
+    this.respawnCalls += 1;
+    const idStr = `m1:sim-respawn-${String(this.respawnCalls)}`;
+    const agentId = AgentIdSchema.parse(idStr);
+    const terminalId = TerminalIdSchema.parse(idStr);
+    this.terminals.set(agentId, {
+      agentId, terminalId, status: "idle", busy: false, alive: true, turn: 0,
+      statusChangedAtMs: this.clock.nowMsValue(), screenDigest: `scr:respawn:${String(this.respawnCalls)}`,
+      conversationLastWriteMs: this.clock.nowMsValue(), readWakeIds: new Set<string>(),
+    });
+    return { agentId, terminalId, initialTurn: 0 };
   }
 
   private createRuntimePort(): HubRoleRuntimePort {
@@ -176,6 +186,7 @@ export class HubSimWorld {
         return Promise.resolve({ delivered: true });
       },
       confirmWakeRead: async ({ agentId, wakeId }) => {
+        if (this.confirmWakeReadGate !== null) { const g = this.confirmWakeReadGate; this.confirmWakeReadGate = null; await g(); }
         if (this.failConfirmWakeRead) throw new Error("SIM_CONFIRM_READ_SSH_GLITCH");
         const term = this.terminals.get(agentId);
         return Promise.resolve(term !== undefined && term.readWakeIds.has(wakeId));
@@ -187,6 +198,7 @@ export class HubSimWorld {
         if (term !== undefined) { term.alive = false; term.busy = false; }
         return Promise.resolve();
       },
+      respawnLostRole: () => Promise.resolve(this.spawnReplacementTerminal()),
       getAgentRuntimeSnapshot: (agentId) => {
         const term = this.terminals.get(agentId);
         if (term === undefined || !term.alive) return null;

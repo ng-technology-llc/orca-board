@@ -19,6 +19,7 @@ import {
 } from "../../adapters/sqlite-hub-types.ts";
 import type { HubTestSabotage } from "./hub-service-types.ts";
 import type { HubEntityState, HubLimitsConfig, HubTransitionRule } from "./hub-types.ts";
+import { buildRuleScopeKey } from "./hub-wake-rules.ts";
 
 export interface SyncStepContext {
   readonly hubStore: HubStoragePort;
@@ -267,6 +268,18 @@ export function appendManagedRoleLostEventInTx(params: {
   });
 }
 
+export function defaultResetScopesForRole(role: StoredHubRole): readonly string[] {
+  const base = { projectId: role.projectId, workGroupId: role.workGroupId, issueNumber: role.issueNumber, targetRole: role.role };
+  const scopes = [buildRuleScopeKey({ scope: "role_slot", ...base })];
+  if (role.workGroupId !== null) {
+    scopes.push(buildRuleScopeKey({ scope: "work_group", ...base }));
+    if (role.issueNumber !== null) scopes.push(buildRuleScopeKey({ scope: "sub_task", ...base }));
+  } else {
+    scopes.push(buildRuleScopeKey({ scope: "project", ...base }));
+  }
+  return scopes;
+}
+
 export function confirmWakeDeliveredInTx(params: {
   readonly hubStore: HubStoragePort;
   readonly roleSlotKey: string;
@@ -280,7 +293,11 @@ export function confirmWakeDeliveredInTx(params: {
     const latest = params.hubStore.getRole(params.roleSlotKey);
     if (latest !== null) {
       params.hubStore.upsertRole({
-        ...latest, activeHubTurn: true, actionRetryCount: 0, nextActionRetryAt: null, updatedAt: nowIso,
+        ...latest,
+        activeHubTurn: latest.expectedHubTurns > 0 ? true : latest.activeHubTurn,
+        actionRetryCount: 0,
+        nextActionRetryAt: null,
+        updatedAt: nowIso,
       });
     }
     for (const alarm of params.hubStore.listAlarmsForSlot(params.roleSlotKey)) {

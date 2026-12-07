@@ -102,6 +102,7 @@ it("Repro #3a: Segment 5 approval (waiting -> working on same authorized turn) m
       workGroupId: SIM_IDS.wg1, issueNumber: 101, subjectKey: "501:sha-r6-3a",
     });
     const w1 = world.terminals.get(SIM_IDS.worker1);
+    await world.emitLiveSignal({ kind: "status", agentId: SIM_IDS.worker1, terminalId: w1?.terminalId ?? null, status: "working", busy: true });
     await world.emitLiveSignal({ kind: "turn", agentId: SIM_IDS.worker1, terminalId: w1?.terminalId ?? null, turn: 1 });
     if (w1 !== undefined) { w1.status = "waiting"; w1.busy = false; }
     await world.emitLiveSignal({ kind: "status", agentId: SIM_IDS.worker1, terminalId: w1?.terminalId ?? null, status: "waiting", busy: false });

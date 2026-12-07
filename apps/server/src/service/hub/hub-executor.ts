@@ -180,7 +180,6 @@ export class HubExecutor {
   }
 
   private async runPendingRespawns(): Promise<void> {
-    if (this.options.runtime.respawnLostRole === undefined) return;
     const candidates = this.options.hubStore.listRolesNeedingRespawn().filter((r) => this.isSlotReadyForAction(r));
     await this.runSlotActionBatch(candidates, (r) => r.roleSlotKey, (role) =>
       executeRespawnRoleAction({
@@ -251,6 +250,20 @@ export class HubExecutor {
     return collectSettledKeys(settled);
   }
 
+  private async drainFollowUpWakes(wokenSlots: string[]): Promise<void> {
+    for (let round = 0; round < 6 && !this.isStopped() && this.options.isGateOpen(); round += 1) {
+      if (this.options.hubStore.listPendingQueueKeys().length > 0) {
+        await this.options.onEventsAppended();
+        if (this.isStopped()) return;
+      }
+      await this.runPendingRespawns();
+      if (this.isStopped()) return;
+      const more = await this.runPendingWakes();
+      if (more.length === 0) break;
+      wokenSlots.push(...more);
+    }
+  }
+
   async runPass(): Promise<ExecutorPassResult> {
     if (this.isStopped() || !this.options.isGateOpen()) {
       return { stoppedRoles: [], wokenSlots: [], probedAlarms: [] };
@@ -267,11 +280,7 @@ export class HubExecutor {
     ]);
     wokenSlots.push(...confirmedWakes);
     if (this.isStopped()) return { stoppedRoles, wokenSlots, probedAlarms };
-    if (probedAlarms.length > 0 || this.options.hubStore.listPendingQueueKeys().length > 0) {
-      await this.options.onEventsAppended();
-      if (this.isStopped()) return { stoppedRoles, wokenSlots, probedAlarms };
-      wokenSlots.push(...(await this.runPendingWakes()));
-    }
+    await this.drainFollowUpWakes(wokenSlots);
     if (this.isStopped()) return { stoppedRoles, wokenSlots, probedAlarms };
     stoppedRoles.push(...(await this.runPendingStops()));
     if (!this.isStopped()) this.syncSingleTimer();

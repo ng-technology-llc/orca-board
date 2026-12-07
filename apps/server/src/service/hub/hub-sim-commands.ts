@@ -16,12 +16,13 @@ export interface HubSimModel {
   alarmArmed: boolean;
 }
 
-function makeIdle(world: HubSimWorld, agentId: AgentId): void {
-  const term = world.terminals.get(agentId);
-  if (term === undefined || !term.alive) return;
-  term.status = "idle";
-  term.busy = false;
-  term.statusChangedAtMs = world.clock.nowMsValue();
+function resolveCurrentAgentId(w: HubSimWorld, fallbackAgentId: AgentId): AgentId {
+  const byFallback = w.terminals.get(fallbackAgentId);
+  if (byFallback !== undefined && byFallback.alive) return fallbackAgentId;
+  if (fallbackAgentId === SIM_IDS.worker1) {
+    return w.repo.getRole(SIM_SLOTS.wg1Worker)?.agentId ?? fallbackAgentId;
+  }
+  return fallbackAgentId;
 }
 
 async function runCommandWithCrashPoint(
@@ -34,6 +35,34 @@ async function runCommandWithCrashPoint(
   w.crashController.disarm();
   w.faults.deliverWireThenCrashBeforeConfirm = false;
   w.assertAllInvariants();
+}
+
+function recordExpectedEventMatches(params: {
+  readonly w: HubSimWorld;
+  readonly eventId: string;
+  readonly wgId: typeof SIM_IDS.wg1;
+  readonly issue: number;
+  readonly trigger: HubTriggerEvent;
+  readonly subjectKey: string;
+}): void {
+  const wgBefore = params.w.repo.getWorkGroup(params.wgId);
+  if (wgBefore === null || wgBefore.queueHalted || wgBefore.state === "disbanded") return;
+  const effectiveState = wgBefore.state === "halted" ? (wgBefore.preHaltState ?? wgBefore.state) : wgBefore.state;
+  for (const rule of matchHubRules(DEFAULT_HUB_RULES, "work_group", effectiveState, params.trigger)) {
+    if (rule.targetRole === null) continue;
+    const scopeKey = buildRuleScopeKey({
+      scope: rule.counterScope, projectId: SIM_IDS.projectId,
+      workGroupId: params.wgId, issueNumber: params.issue, targetRole: rule.targetRole,
+    });
+    if (rule.maxTriggerCount !== null && params.w.repo.getRuleTriggerCount(scopeKey, rule.ruleId) >= rule.maxTriggerCount) {
+      continue;
+    }
+    const lockKey = buildWakeLockKey({ ruleId: rule.ruleId, scopeKey, subjectKey: params.subjectKey });
+    const roleSlotKey = buildRoleSlotKey({
+      projectId: SIM_IDS.projectId, workGroupId: params.wgId, issueNumber: params.issue, role: rule.targetRole,
+    });
+    params.w.expectedEvents.push({ eventId: params.eventId, workGroupId: params.wgId, scopeKey, lockKey, roleSlotKey, ruleId: rule.ruleId });
+  }
 }
 
 export class SimEventCmd implements fc.AsyncCommand<HubSimModel, HubSimWorld> {
@@ -67,23 +96,7 @@ export class SimEventCmd implements fc.AsyncCommand<HubSimModel, HubSimWorld> {
     const eventId = `sim:ev:${String(m.eventCounter)}`;
     const subjectKey = `${String(500 + this.wgIndex)}:s${String(this.subjectNum)}`;
 
-    const wgBefore = w.repo.getWorkGroup(wgId);
-    if (wgBefore !== null && !wgBefore.queueHalted && wgBefore.state !== "disbanded") {
-      const effectiveState = wgBefore.state === "halted" ? (wgBefore.preHaltState ?? wgBefore.state) : wgBefore.state;
-      for (const rule of matchHubRules(DEFAULT_HUB_RULES, "work_group", effectiveState, this.trigger)) {
-        if (rule.targetRole === null) continue;
-        const scopeKey = buildRuleScopeKey({
-          scope: rule.counterScope, projectId: SIM_IDS.projectId,
-          workGroupId: wgId, issueNumber: issue, targetRole: rule.targetRole,
-        });
-        const lockKey = buildWakeLockKey({ ruleId: rule.ruleId, scopeKey, subjectKey });
-        const roleSlotKey = buildRoleSlotKey({
-          projectId: SIM_IDS.projectId, workGroupId: wgId, issueNumber: issue, role: rule.targetRole,
-        });
-        w.expectedEvents.push({ eventId, workGroupId: wgId, scopeKey, lockKey, roleSlotKey, ruleId: rule.ruleId });
-      }
-    }
-
+    recordExpectedEventMatches({ w, eventId, wgId, issue, trigger: this.trigger, subjectKey });
     if (this.crashAfterWire) w.faults.deliverWireThenCrashBeforeConfirm = true;
     await runCommandWithCrashPoint(w, this.crashAfterCommit, async () => {
       await w.hub.handleEvent({
@@ -101,14 +114,15 @@ export class SimEventCmd implements fc.AsyncCommand<HubSimModel, HubSimWorld> {
 async function runTerminalSignalCmd(
   m: HubSimModel,
   w: HubSimWorld,
-  agentId: AgentId,
+  fallbackAgentId: AgentId,
   crashAfterCommit: number | null,
-  applyAndEmit: (term: NonNullable<ReturnType<HubSimWorld["terminals"]["get"]>>) => Promise<void>,
+  applyAndEmit: (agentId: AgentId, term: NonNullable<ReturnType<HubSimWorld["terminals"]["get"]>>) => Promise<void>,
 ): Promise<void> {
   m.step += 1;
+  const agentId = resolveCurrentAgentId(w, fallbackAgentId);
   const term = w.terminals.get(agentId);
   if (term === undefined || !term.alive) return;
-  await runCommandWithCrashPoint(w, crashAfterCommit, () => applyAndEmit(term));
+  await runCommandWithCrashPoint(w, crashAfterCommit, () => applyAndEmit(agentId, term));
 }
 
 export class SimTerminalStatusCmd implements fc.AsyncCommand<HubSimModel, HubSimWorld> {
@@ -125,14 +139,18 @@ export class SimTerminalStatusCmd implements fc.AsyncCommand<HubSimModel, HubSim
   check(): boolean { return true; }
 
   run(m: HubSimModel, w: HubSimWorld): Promise<void> {
-    return runTerminalSignalCmd(m, w, this.agentId, this.crashAfterCommit, (term) => {
+    return runTerminalSignalCmd(m, w, this.agentId, this.crashAfterCommit, async (agentId, term) => {
+      const wasWorking = term.status === "working";
       term.status = this.nextStatus;
       term.busy = this.nextStatus === "working";
       term.statusChangedAtMs = w.clock.nowMsValue();
-      return w.emitLiveSignal({
-        kind: "status", agentId: this.agentId, terminalId: term.terminalId,
+      await w.emitLiveSignal({
+        kind: "status", agentId, terminalId: term.terminalId,
         status: this.nextStatus, busy: term.busy, statusChangedAtMs: term.statusChangedAtMs,
       });
+      if (wasWorking && this.nextStatus === "idle") {
+        await w.emitLiveSignal({ kind: "turn", agentId, terminalId: term.terminalId, turn: term.turn });
+      }
     });
   }
 
@@ -149,9 +167,9 @@ export class SimBypassTurnCmd implements fc.AsyncCommand<HubSimModel, HubSimWorl
   check(): boolean { return true; }
 
   run(m: HubSimModel, w: HubSimWorld): Promise<void> {
-    return runTerminalSignalCmd(m, w, this.agentId, this.crashAfterCommit, (term) => {
+    return runTerminalSignalCmd(m, w, this.agentId, this.crashAfterCommit, (agentId, term) => {
       term.turn += 1;
-      return w.emitLiveSignal({ kind: "turn", agentId: this.agentId, terminalId: term.terminalId, turn: term.turn });
+      return w.emitLiveSignal({ kind: "turn", agentId, terminalId: term.terminalId, turn: term.turn });
     });
   }
 
@@ -205,10 +223,10 @@ export class SimAlarmTickCmd implements fc.AsyncCommand<HubSimModel, HubSimWorld
       });
     }
     if (this.makeProgress) {
-      const w1 = w.terminals.get(SIM_IDS.worker1);
-      if (w1 !== undefined && w1.alive) {
-        w1.screenDigest = `scr:simw1:${String(m.step)}`;
-        w1.conversationLastWriteMs = w.clock.nowMsValue() + this.advanceMs;
+      const currentW1 = w.terminals.get(resolveCurrentAgentId(w, SIM_IDS.worker1));
+      if (currentW1 !== undefined && currentW1.alive) {
+        currentW1.screenDigest = `scr:simw1:${String(m.step)}`;
+        currentW1.conversationLastWriteMs = w.clock.nowMsValue() + this.advanceMs;
       }
     }
     await runCommandWithCrashPoint(w, this.crashAfterCommit, async () => {
@@ -250,8 +268,6 @@ export class SimResetBreakerCmd implements fc.AsyncCommand<HubSimModel, HubSimWo
 
   async run(m: HubSimModel, w: HubSimWorld): Promise<void> {
     m.step += 1;
-    const w1 = w.terminals.get(SIM_IDS.worker1);
-    if (w1 !== undefined) { w1.alive = true; makeIdle(w, SIM_IDS.worker1); }
     await runCommandWithCrashPoint(w, this.crashAfterCommit, async () => {
       await w.hub.resetRoleBreaker({ roleSlotKey: SIM_SLOTS.wg1Worker });
     });
