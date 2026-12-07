@@ -1,4 +1,5 @@
 # 每次推送和 PR 在 GitHub 自带测试机上跑类型检查、代码检查、测试、目录骨架与边界检查、过渡做法记号检查、ADR 格式检查与词汇表禁用词检查，并核对装依赖后钩子已自动启用。
+# 本地 pnpm run check 与本工作流调用同一批经 tools/run-with-ci-env.ts 注入 CI=true GITHUB_ACTIONS=true 的脚本，请勿为了本地方便去掉环境变量包装（见 Issue #60）。
 name: ci
 
 on:

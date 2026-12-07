@@ -14,7 +14,6 @@ const PRE_COMMIT_HOOK = join(REPO_ROOT, ".githooks", "pre-commit");
 const PRE_PUSH_HOOK = join(REPO_ROOT, ".githooks", "pre-push");
 export const SECRETS_WORKFLOW = join(REPO_ROOT, ".github", "workflows", "secrets.yml");
 const GITLEAKS_TOML = join(REPO_ROOT, ".gitleaks.toml");
-export const E2E_TIMEOUT_MS = 30_000;
 
 export function extractSecretsScanRunCommand(workflowText: string): string {
   const match = workflowText.match(

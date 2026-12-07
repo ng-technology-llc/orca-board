@@ -109,6 +109,12 @@ export default defineConfig(
     },
   },
   {
+    files: ["tools/**/*.ts"],
+    rules: {
+      "orca/no-unbounded-test-compile": "error",
+    },
+  },
+  {
     files: ["**/*.test.{ts,tsx}"],
     plugins: {
       vitest,
@@ -121,6 +127,18 @@ export default defineConfig(
       "orca/no-fixed-sleep-in-test": "error",
       "orca/no-mock-own-modules": "error",
       "orca/no-test-retry": "error",
+      "orca/no-test-timeout-override": "error",
+      "orca/no-unbounded-test-compile": "error",
+    },
+  },
+  {
+    files: ["**/*.test.{ts,tsx}"],
+    ignores: [
+      "**/*.integration.test.{ts,tsx}",
+      "**/*.e2e.test.{ts,tsx}",
+    ],
+    rules: {
+      "orca/no-heavy-ops-in-unit-test": "error",
     },
   },
   {

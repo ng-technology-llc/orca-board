@@ -12,6 +12,10 @@ ruleTester.run("no-test-retry", noTestRetryRule, {
       filename: "vitest.config.ts",
       code: "export default defineConfig({ test: { retry: 0 } });",
     },
+    {
+      filename: "vitest.config.ts",
+      code: 'export default defineConfig({ test: { retry: 0, projects: [{ extends: true, test: { name: "unit", retry: 0 } }] } });',
+    },
   ],
   invalid: [
     {
@@ -42,6 +46,11 @@ ruleTester.run("no-test-retry", noTestRetryRule, {
     {
       filename: "vitest.config.ts",
       code: "export default defineConfig({ test: { retry: retries } });",
+      errors: [{ messageId: "noTestRetry" }],
+    },
+    {
+      filename: "vitest.config.ts",
+      code: 'export default defineConfig({ test: { retry: 0, projects: [{ extends: true, test: { name: "e2e", retry: 2 } }] } });',
       errors: [{ messageId: "noTestRetry" }],
     },
   ],

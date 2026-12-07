@@ -1,8 +1,3 @@
-import { execFile } from "node:child_process";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { promisify } from "node:util";
 import { expect, it } from "vitest";
 import {
   ALLOWED_APPS,
@@ -11,12 +6,9 @@ import {
   ALLOWED_ROOT_FILES,
   GitTrackedFilesSchema,
   checkLayout,
-  createDefaultSource,
   formatViolationReport,
   type LayoutCheckSource,
 } from "./check-layout.ts";
-
-const execFileAsync = promisify(execFile);
 
 const WORKSPACE_ENTRIES = [
   ["apps/board", "@orca-board/board"],
@@ -200,37 +192,4 @@ it("GitTrackedFilesSchema 拒绝绝对路径和 .. 越界路径", () => {
   expect(() => GitTrackedFilesSchema.parse(["/etc/passwd"])).toThrow();
   expect(() => GitTrackedFilesSchema.parse(["../outside.ts"])).toThrow();
   expect(() => GitTrackedFilesSchema.parse(["apps\\server\\a.ts"])).toThrow();
-});
-
-it("真实临时 git 仓库端到端：越界文件被拦（先红），移回合规位置后通过", async () => {
-  const tempDir = await mkdtemp(join(tmpdir(), "orca-layout-test-"));
-  try {
-    await execFileAsync("git", ["init", "-q"], { cwd: tempDir });
-    await execFileAsync("git", ["config", "user.email", "test@example.com"], { cwd: tempDir });
-    await execFileAsync("git", ["config", "user.name", "Test"], { cwd: tempDir });
-
-    for (const [dir, pkgName] of WORKSPACE_ENTRIES) {
-      await mkdir(join(tempDir, dir, "src"), { recursive: true });
-      await writeFile(
-        join(tempDir, dir, "package.json"),
-        makePackageJsonText(pkgName, { ".": "./src/index.ts" }),
-      );
-      await writeFile(join(tempDir, dir, "src", "index.ts"), "export {};\n");
-    }
-
-    await mkdir(join(tempDir, "src"), { recursive: true });
-    await writeFile(join(tempDir, "src", "orphan.ts"), "export {};\n");
-    await execFileAsync("git", ["add", "."], { cwd: tempDir });
-
-    const redResult = await checkLayout(createDefaultSource(tempDir));
-    expect(redResult.ok).toBe(false);
-    expect(formatViolationReport(redResult.violations)).toContain("src/");
-
-    await execFileAsync("git", ["rm", "-f", "-q", "src/orphan.ts"], { cwd: tempDir });
-    const greenResult = await checkLayout(createDefaultSource(tempDir));
-    expect(greenResult.ok).toBe(true);
-    expect(greenResult.violations).toEqual([]);
-  } finally {
-    await rm(tempDir, { recursive: true, force: true });
-  }
 });

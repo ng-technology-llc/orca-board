@@ -9,7 +9,7 @@ import {
   runGitWrapper,
   stripInjectedHooksPathParam,
 } from "./check-git-push.ts";
-import { writeExecutableScript } from "./guard-test-helpers.ts";
+import { writeExecutableScript } from "./guard/fs-test-utils.ts";
 
 const SHIM_SCRIPT_PATH = resolve(import.meta.dirname, "git-push-shim.sh");
 

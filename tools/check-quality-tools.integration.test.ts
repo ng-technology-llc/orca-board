@@ -2,6 +2,7 @@ import { execFile } from "node:child_process";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { runJscpd } from "jscpd";
 import { afterEach, expect, it } from "vitest";
 import {
   REPO_ROOT,
@@ -149,12 +150,18 @@ it("jscpd：最小样例存在复制粘贴时失败，消除重复后通过", as
   await writeFile(join(dir, "b.ts"), duplicatedBlock, "utf8");
 
   const configPath = join(REPO_ROOT, "tools", "jscpd.json");
-  const bad = await runBin("jscpd", ["--config", configPath, dir], REPO_ROOT);
-  expect(bad.exitCode).not.toBe(0);
+  const bad = runJscpd(["--config", configPath, dir], {
+    cwd: REPO_ROOT,
+    encoding: "utf8",
+  });
+  expect(bad.status).not.toBe(0);
 
   await writeFile(join(dir, "b.ts"), "export const uniqueFlag = true;\n", "utf8");
-  const good = await runBin("jscpd", ["--config", configPath, dir], REPO_ROOT);
-  expect(good.exitCode).toBe(0);
+  const good = runJscpd(["--config", configPath, dir], {
+    cwd: REPO_ROOT,
+    encoding: "utf8",
+  });
+  expect(good.status).toBe(0);
 });
 
 it("knip：最小样例存在死文件与未用导出时失败，清理后通过", async () => {

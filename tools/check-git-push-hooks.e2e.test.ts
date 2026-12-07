@@ -10,7 +10,6 @@ import {
   writeExecutableScript,
 } from "./guard-test-helpers.ts";
 import {
-  E2E_TIMEOUT_MS,
   GIT_PUSH_SHIM_SCRIPT,
   createGitPushFixture,
   type GitPushFixture,
@@ -91,7 +90,6 @@ it(
     expect(resC.stderr).toContain("REPO_HOOK_REJECTED");
     expect(await fx.remoteRef()).toBe(shaB);
   },
-  E2E_TIMEOUT_MS,
 );
 
 it(
@@ -125,7 +123,6 @@ it(
     expect(blockedPriv.stderr).not.toContain("fake-host-alpha-88");
     expect(await fx.remoteRef()).toBe(remoteBefore);
   },
-  E2E_TIMEOUT_MS,
 );
 
 it(
@@ -192,7 +189,6 @@ it(
     expect(blockedMsg.stderr).not.toContain(fakeStripe);
     expect(await fx.remoteRef()).toBe(remoteBefore);
   },
-  E2E_TIMEOUT_MS,
 );
 
 it(
@@ -240,5 +236,4 @@ it(
     expect(await fx.remoteRef("refs/heads/main", isolatedEnv)).toBe(cleanSha);
     await expect(access(hostShimCalled)).rejects.toThrow();
   },
-  E2E_TIMEOUT_MS,
 );

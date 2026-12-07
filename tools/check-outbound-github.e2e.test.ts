@@ -8,7 +8,6 @@ import {
   writeExecutableScript,
 } from "./guard-test-helpers.ts";
 import {
-  E2E_TIMEOUT_MS,
   OUTBOUND_GH_SCRIPT,
   createOutboundGhFixture,
   requireDeniedReason,
@@ -51,7 +50,6 @@ it(
       stdinBytes: Buffer.from("来自标准输入的干净正文\n", "utf8"),
     });
   },
-  E2E_TIMEOUT_MS,
 );
 
 it(
@@ -78,7 +76,6 @@ it(
     expect(privReason).toContain("本机私人词规则");
     expect(privReason).not.toContain("fake-host-alpha-88");
   },
-  E2E_TIMEOUT_MS,
 );
 
 it(
@@ -131,7 +128,6 @@ it(
       ),
     ).toContain("无法读取引用文件");
   },
-  E2E_TIMEOUT_MS,
 );
 
 it(
@@ -159,7 +155,6 @@ it(
       ),
     ).toContain("缺本机私人词配置");
   },
-  E2E_TIMEOUT_MS,
 );
 
 it(
@@ -220,5 +215,4 @@ it(
     expect(blocked.stderr).not.toContain("fake-private-codename-xyz99");
     expect((await readFile(recordFile, "utf8")).trim().split("\n").length).toBe(callsBeforeBlock);
   },
-  E2E_TIMEOUT_MS,
 );

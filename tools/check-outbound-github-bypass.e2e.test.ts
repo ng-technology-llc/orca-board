@@ -12,7 +12,6 @@ import {
   writeExecutableScript,
 } from "./guard-test-helpers.ts";
 import {
-  E2E_TIMEOUT_MS,
   OUTBOUND_GH_SCRIPT,
   createOutboundGhFixture,
   requireDeniedReason,
@@ -53,7 +52,6 @@ it(
     expect(privReason).toContain("fake-private-host");
     expect(privReason).not.toContain("fake-host-alpha-88");
   },
-  E2E_TIMEOUT_MS,
 );
 
 it(
@@ -109,7 +107,6 @@ it(
     expect(curlReason).toContain("curl-auth-header");
     expect(curlReason).not.toContain(fakeBearer);
   },
-  E2E_TIMEOUT_MS,
 );
 
 it(
@@ -160,7 +157,6 @@ it(
     expect(blockedRes.stderr).toContain("fake-private-host");
     await expect(access(hostShimCalled)).rejects.toThrow();
   },
-  E2E_TIMEOUT_MS,
 );
 
 it(
@@ -187,7 +183,6 @@ it(
       expect((await checkGhInvocation(args, deps)).action, `应拦：${args.join(" ")}`).toBe("deny");
     }
   },
-  E2E_TIMEOUT_MS,
 );
 
 async function setupFillRepo(fakeToken: string): Promise<{
@@ -264,5 +259,4 @@ it(
       (await checkGhInvocation(["pr", "create", "--fill", "--base", "main"], fillDeps)).action,
     ).toBe("allow");
   },
-  E2E_TIMEOUT_MS,
 );
