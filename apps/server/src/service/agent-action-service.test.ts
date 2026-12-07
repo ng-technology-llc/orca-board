@@ -11,6 +11,7 @@ import {
 } from "@orca-board/contract";
 import { expect, it, vi } from "vitest";
 import { HerdrRpcError } from "../adapters/herdr-connection.ts";
+import type { HerdrDispatchPort } from "../adapters/herdr-dispatch.ts";
 import type { HerdrClientPort, HerdrSendParams, HerdrTerminal } from "../adapters/herdr-types.ts";
 import { createNoopLogger } from "../adapters/logger.ts";
 import { createAgentActionService } from "./agent-action-service.ts";
@@ -79,7 +80,7 @@ function makeRuntime(params?: {
 
 function makeActionHarness(params?: {
   readonly runtimes?: ReadonlyMap<string, AgentRuntimeTarget>;
-  readonly sendToTerminal?: HerdrClientPort["sendToTerminal"];
+  readonly sendToTerminal?: HerdrDispatchPort["sendToTerminal"];
   readonly interruptTerminal?: HerdrClientPort["interruptTerminal"];
   readonly removeLocalFile?: (filePath: string) => Promise<void>;
   readonly now?: () => Date;
@@ -103,8 +104,12 @@ function makeActionHarness(params?: {
   );
   const herdrClient: HerdrClientPort = {
     start: vi.fn(), listMachines: vi.fn(), listTerminals: vi.fn(), readTerminalScreen: vi.fn(),
-    sendToTerminal: sendMock, putTerminalFile: putMock, interruptTerminal: interruptMock,
+    putTerminalFile: putMock, interruptTerminal: interruptMock,
     execOnMachine: execMock, isConnected: () => true, close: vi.fn(),
+  };
+  const herdrDispatch: HerdrDispatchPort = {
+    sendToTerminal: sendMock,
+    runTerminal: vi.fn(),
   };
   const boardService: BoardService = {
     start: vi.fn(), stop: vi.fn(), listAgents: vi.fn(), markAgentRead: vi.fn(),
@@ -122,7 +127,7 @@ function makeActionHarness(params?: {
     nudgeAfterSend: vi.fn(), trackOutboundMessage: vi.fn(), close: vi.fn(),
   };
   const service = createAgentActionService({
-    boardService, conversationService, herdrClient, logger: createNoopLogger(),
+    boardService, conversationService, herdrClient, herdrDispatch, logger: createNoopLogger(),
     cleanupIntervalMs: 0, unusedImageTtlMs: 1000, usedImageTtlMs: 2000,
     ...(params?.removeLocalFile !== undefined ? { removeLocalFile: params.removeLocalFile } : {}),
     ...(params?.now !== undefined ? { now: params.now } : {}),

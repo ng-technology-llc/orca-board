@@ -4,8 +4,14 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { afterEach, expect, it } from "vitest";
+import { z } from "zod";
 import { createHerdrClient } from "./herdr-client.ts";
-import type { HerdrSnapshotPayload } from "./herdr-types.ts";
+import {
+  HerdrDispatchDeniedError,
+  openHerdrConnection,
+  openHerdrDispatchConnection,
+} from "./herdr-connection.ts";
+import { HerdrSendResultSchema, type HerdrSnapshotPayload } from "./herdr-types.ts";
 import { createNoopLogger } from "./logger.ts";
 
 const tempDirs: string[] = [];
@@ -154,6 +160,7 @@ function writeFakeHcBinary(
     "  }",
     "  if (method === 'terminal.list') { writeMsg({ jsonrpc: '2.0', id, result: { terminals: [], hidden_finished: 0, machines: [machine] } }); return; }",
     "  if (method === 'machine.list') { writeMsg({ jsonrpc: '2.0', id, result: { machines: [machine] } }); return; }",
+    "  if (method === 'terminal.send') { writeMsg({ jsonrpc: '2.0', id, result: { started: true, status: 'working', turn: 1 } }); return; }",
     "  if (method === 'machine.exec') {",
     "    const slow = Array.isArray(params?.argv) && params.argv.includes('slow');",
     "    const reply = () => writeMsg({ jsonrpc: '2.0', id, result: { code: 0, signal: null, stdout: Buffer.from('ok').toString('base64'), stderr: '', truncated: false, timed_out: false, ms: 5 } });",
@@ -231,5 +238,35 @@ it("isolates slow remote machine.exec from main RPC channel and reconnects with 
   } finally {
     await client.close();
     await bridge.close();
+  }
+});
+
+it("denies terminal.send/run/keys on default openHerdrConnection and allows them on openHerdrDispatchConnection", async () => {
+  const dir = makeTempDir("orca-conn-guard-");
+  const bridge = await startControlBridge();
+  const fakeHc = writeFakeHcBinary(dir, join(dir, "sub-count.txt"), bridge.port);
+  const logger = createNoopLogger();
+  const defaultConn = openHerdrConnection({ bin: fakeHc, label: "default-rpc", logger });
+  const dispatchConn = openHerdrDispatchConnection({ bin: fakeHc, label: "dispatch", logger });
+  try {
+    await expect(
+      defaultConn.call("terminal.send", { terminal: "t1", text: "hi" }, HerdrSendResultSchema, 2000),
+    ).rejects.toThrow(HerdrDispatchDeniedError);
+    await expect(
+      defaultConn.call("terminal.run", { argv: ["claude"] }, z.unknown(), 2000),
+    ).rejects.toThrow(HerdrDispatchDeniedError);
+    await expect(
+      defaultConn.call("terminal.keys", { terminal: "t1", keys: ["Enter"] }, z.unknown(), 2000),
+    ).rejects.toThrow(HerdrDispatchDeniedError);
+
+    const sent = await dispatchConn.call(
+      "terminal.send",
+      { terminal: "t1", text: "hi" },
+      HerdrSendResultSchema,
+      2000,
+    );
+    expect(sent).toEqual({ started: true, status: "working", turn: 1 });
+  } finally {
+    await Promise.all([defaultConn.close(), dispatchConn.close(), bridge.close()]);
   }
 });

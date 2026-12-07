@@ -23,6 +23,21 @@ const JsonRpcMessageSchema = z.object({
 
 type JsonRpcMessage = z.infer<typeof JsonRpcMessageSchema>;
 
+const DISPATCH_RPC_METHODS = new Set<string>(["terminal.send", "terminal.run", "terminal.keys"]);
+
+export class HerdrDispatchDeniedError extends Error {
+  readonly method: string;
+  constructor(method: string, reason?: string) {
+    super(reason !== undefined ? `herdr dispatch method "${method}" denied: ${reason}` : `herdr dispatch method "${method}" is denied on non-dispatch connection`);
+    this.name = "HerdrDispatchDeniedError";
+    this.method = method;
+  }
+}
+
+export function assertHerdrRpcMethodAllowed(method: string, allowDispatch: boolean): void {
+  if (!allowDispatch && DISPATCH_RPC_METHODS.has(method)) throw new HerdrDispatchDeniedError(method);
+}
+
 export class HerdrRpcError extends Error {
   readonly code: number;
   readonly data: unknown;
@@ -104,6 +119,7 @@ function terminateChild(child: ChildStdio): Promise<void> {
 
 class HerdrConnectionImpl implements HerdrConnection {
   private readonly options: HerdrConnectionOptions;
+  private readonly allowDispatch: boolean;
   private readonly child: ChildStdio;
   private readonly rl: ReadlineInterface;
   private readonly pending = new Map<number, PendingRequest>();
@@ -112,8 +128,9 @@ class HerdrConnectionImpl implements HerdrConnection {
   private closeNotified = false;
   private queueTail: Promise<void> = Promise.resolve();
 
-  constructor(options: HerdrConnectionOptions) {
+  constructor(options: HerdrConnectionOptions, allowDispatch: boolean) {
     this.options = options;
+    this.allowDispatch = allowDispatch;
     this.child = spawn(options.bin, options.args ?? ["connect"], {
       stdio: ["pipe", "pipe", "pipe"],
       env: buildScrubbedSubprocessEnv(options.env ?? process.env),
@@ -123,73 +140,42 @@ class HerdrConnectionImpl implements HerdrConnection {
   }
 
   private bindEvents(): void {
-    this.rl.on("line", (line) => {
-      this.handleStdoutLine(line);
-    });
+    this.rl.on("line", (line) => { this.handleStdoutLine(line); });
     this.child.stderr.on("data", (chunk: Buffer) => {
       const text = chunk.toString("utf8").trim();
-      if (text.length > 0) {
-        this.options.logger.debug("herdr_connect_stderr", {
-          label: this.options.label,
-          text,
-        });
-      }
+      if (text.length > 0) this.options.logger.debug("herdr_connect_stderr", { label: this.options.label, text });
     });
     this.child.stdin.on("error", (err) => {
-      this.options.logger.debug("herdr_connect_stdin_error", {
-        label: this.options.label,
-        error: err,
-      });
+      this.options.logger.debug("herdr_connect_stdin_error", { label: this.options.label, error: err });
       this.markClosed(err.message);
     });
     this.child.on("error", (err) => {
-      this.options.logger.warn("herdr_connect_spawn_error", {
-        label: this.options.label,
-        error: err,
-      });
+      this.options.logger.warn("herdr_connect_spawn_error", { label: this.options.label, error: err });
       this.markClosed(err.message);
     });
-    this.child.on("close", (code, signal) => {
-      this.markClosed(`code=${String(code)} signal=${String(signal)}`);
-    });
+    this.child.on("close", (code, signal) => { this.markClosed(`code=${String(code)} signal=${String(signal)}`); });
   }
 
   private handleStdoutLine(line: string): void {
-    if (line.trim().length === 0) {
-      return;
-    }
+    if (line.trim().length === 0) return;
     const parsed = parseIncomingLine(line);
     if (!parsed.ok) {
-      this.options.logger.warn("herdr_rpc_malformed_line", {
-        label: this.options.label,
-        reason: parsed.reason,
-      });
+      this.options.logger.warn("herdr_rpc_malformed_line", { label: this.options.label, reason: parsed.reason });
       return;
     }
     const msg = parsed.message;
-    if (msg.id !== undefined) {
-      this.handleResponse(msg);
-    } else if (msg.method !== undefined) {
-      this.options.onNotification?.({ method: msg.method, params: msg.params });
-    }
+    if (msg.id !== undefined) this.handleResponse(msg);
+    else if (msg.method !== undefined) this.options.onNotification?.({ method: msg.method, params: msg.params });
   }
 
   private handleResponse(msg: JsonRpcMessage): void {
-    if (typeof msg.id !== "number") {
-      return;
-    }
+    if (typeof msg.id !== "number") return;
     const entry = this.pending.get(msg.id);
-    if (entry === undefined) {
-      return;
-    }
+    if (entry === undefined) return;
     this.pending.delete(msg.id);
-    if (entry.timer !== null) {
-      clearTimeout(entry.timer);
-    }
+    if (entry.timer !== null) clearTimeout(entry.timer);
     if (msg.error !== undefined) {
-      entry.reject(
-        new HerdrRpcError(msg.error.code, msg.error.message, msg.error.data),
-      );
+      entry.reject(new HerdrRpcError(msg.error.code, msg.error.message, msg.error.data));
       return;
     }
     entry.resolve(msg.result);
@@ -283,6 +269,9 @@ class HerdrConnectionImpl implements HerdrConnection {
     resultSchema: z.ZodType<T>,
     timeoutMs?: number,
   ): Promise<T> {
+    if (!this.allowDispatch && DISPATCH_RPC_METHODS.has(method)) {
+      return Promise.reject(new HerdrDispatchDeniedError(method));
+    }
     const run = (): Promise<T> =>
       this.sendSerialized(method, params, resultSchema, timeoutMs);
     const nextPromise = this.queueTail.then(run, run);
@@ -315,8 +304,10 @@ class HerdrConnectionImpl implements HerdrConnection {
   }
 }
 
-export function openHerdrConnection(
-  options: HerdrConnectionOptions,
-): HerdrConnection {
-  return new HerdrConnectionImpl(options);
+export function openHerdrConnection(options: HerdrConnectionOptions): HerdrConnection {
+  return new HerdrConnectionImpl(options, false);
+}
+
+export function openHerdrDispatchConnection(options: HerdrConnectionOptions): HerdrConnection {
+  return new HerdrConnectionImpl(options, true);
 }

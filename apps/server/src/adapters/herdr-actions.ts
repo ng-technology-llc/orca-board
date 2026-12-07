@@ -1,32 +1,163 @@
+import { basename } from "node:path";
 import type { z } from "zod";
 import { HerdrRpcError, type HerdrConnection } from "./herdr-connection.ts";
 import {
   HerdrInterruptResultSchema,
   HerdrPutResultSchema,
   HerdrReadResultSchema,
-  HerdrSendResultSchema,
-  HerdrTerminalSchema,
   type HerdrInterruptParams,
   type HerdrInterruptResult,
   type HerdrPutParams,
   type HerdrPutResult,
   type HerdrReadParams,
   type HerdrReadResult,
-  type HerdrRunParams,
-  type HerdrSendParams,
-  type HerdrSendResult,
-  type HerdrTerminal,
 } from "./herdr-types.ts";
 import { z as zod } from "zod";
 
 const RPC_CALL_TIMEOUT_MS = 10_000;
-const SEND_CALL_TIMEOUT_MS = 70_000;
 const PUT_CALL_TIMEOUT_MS = 30_000;
 const INTERRUPT_CALL_TIMEOUT_MS = 20_000;
 
 const HerdrRpcErrorDataSchema = zod.object({
   kind: zod.string().min(1),
 });
+
+const FORBIDDEN_REMOTE_EXEC_BINS = new Set<string>([
+  "claude",
+  "agy",
+  "antigravity",
+  "antigravity-cli",
+  "codex",
+  "hc",
+  "herdr",
+  "herdr-core",
+]);
+
+const ACCOUNT_POOL_BINS = new Set<string>(["cswap", "agy-swap"]);
+
+const ALLOWED_ACCOUNT_POOL_SUBCOMMANDS = new Set<string>([
+  "list",
+  "status",
+  "quota",
+  "usage",
+  "version",
+  "help",
+]);
+
+const ACCOUNT_POOL_INFO_FLAGS = new Set<string>(["-h", "--help", "-v", "-V", "--version"]);
+
+const SIMPLE_WRAPPERS = new Set<string>(["nohup", "command", "exec"]);
+const WRAPPER_VALUE_FLAGS: Readonly<Record<string, ReadonlySet<string>>> = {
+  env: new Set(["-u", "--unset", "-C", "--chdir", "-S", "--split-string"]),
+  nice: new Set(["-n", "--adjustment"]),
+  timeout: new Set(["-k", "--kill-after", "-s", "--signal"]),
+  stdbuf: new Set(["-i", "--input", "-o", "--output", "-e", "--error"]),
+  sudo: new Set(["-u", "--user", "-g", "--group", "-C", "--close-from", "-h", "--host", "-p", "--prompt", "-r", "--role", "-t", "--type", "-U", "--other-user"]),
+};
+
+export class RemoteExecCommandDeniedError extends Error {
+  readonly command: string;
+
+  constructor(command: string, reason: string) {
+    super(`Remote exec command "${command}" denied: ${reason}`);
+    this.name = "RemoteExecCommandDeniedError";
+    this.command = command;
+  }
+}
+
+function normalizeBinName(raw: string): string {
+  return basename(raw.trim()).toLowerCase();
+}
+
+function isEnvAssignment(wrapper: string, token: string): boolean {
+  return wrapper === "env" && !token.startsWith("-") && token.includes("=");
+}
+
+function stepWrapperToken(
+  token: string,
+  wrapper: string,
+  valueFlags: ReadonlySet<string> | undefined,
+): number | "done" | "after_next" {
+  if (token === "--") return "after_next";
+  if (isEnvAssignment(wrapper, token)) return 1;
+  if (token.startsWith("-")) return valueFlags?.has(token) === true ? 2 : 1;
+  return wrapper === "timeout" ? "after_next" : "done";
+}
+
+function advanceWrapperIndex(argv: readonly string[], startIdx: number, wrapper: string): number {
+  let idx = startIdx + 1;
+  const valueFlags = WRAPPER_VALUE_FLAGS[wrapper];
+  while (idx < argv.length) {
+    const token = argv[idx];
+    if (token === undefined) break;
+    const step = stepWrapperToken(token, wrapper, valueFlags);
+    if (step === "done") return idx;
+    if (step === "after_next") return idx + 1;
+    idx += step;
+  }
+  return idx;
+}
+
+function resolveEffectiveArgvIndex(argv: readonly string[]): number {
+  let idx = 0;
+  while (idx < argv.length) {
+    const raw = argv[idx];
+    if (raw === undefined) break;
+    const bin = normalizeBinName(raw);
+    if (SIMPLE_WRAPPERS.has(bin) || bin in WRAPPER_VALUE_FLAGS) {
+      const nextIdx = advanceWrapperIndex(argv, idx, bin);
+      if (nextIdx <= idx) break;
+      idx = nextIdx;
+      continue;
+    }
+    return idx;
+  }
+  return idx;
+}
+
+function assertAccountPoolSubcommandAllowed(bin: string, rest: readonly string[]): void {
+  let firstPositional: string | null = null;
+  let sawInfoFlag = false;
+  for (const token of rest) {
+    if (token === "--") {
+      throw new RemoteExecCommandDeniedError(bin, "process-spawning separator is forbidden");
+    }
+    if (token.startsWith("-")) {
+      if (ACCOUNT_POOL_INFO_FLAGS.has(token)) sawInfoFlag = true;
+      continue;
+    }
+    firstPositional = token.toLowerCase();
+    break;
+  }
+  if (firstPositional === null) {
+    if (sawInfoFlag) return;
+    throw new RemoteExecCommandDeniedError(bin, "missing read-only quota subcommand");
+  }
+  if (!ALLOWED_ACCOUNT_POOL_SUBCOMMANDS.has(firstPositional)) {
+    throw new RemoteExecCommandDeniedError(
+      `${bin} ${firstPositional}`,
+      "only read-only quota subcommands are allowed on remote exec",
+    );
+  }
+}
+
+export function assertRemoteExecCommandAllowed(argv: readonly string[]): void {
+  if (argv.length === 0) {
+    throw new RemoteExecCommandDeniedError("", "empty argv");
+  }
+  const cmdIdx = resolveEffectiveArgvIndex(argv);
+  const rawCmd = argv[cmdIdx];
+  if (rawCmd === undefined || rawCmd.trim().length === 0) {
+    throw new RemoteExecCommandDeniedError("", "missing executable after wrapper");
+  }
+  const bin = normalizeBinName(rawCmd);
+  if (FORBIDDEN_REMOTE_EXEC_BINS.has(bin)) {
+    throw new RemoteExecCommandDeniedError(bin, "AI/herdr binaries are forbidden on remote exec");
+  }
+  if (ACCOUNT_POOL_BINS.has(bin)) {
+    assertAccountPoolSubcommandAllowed(bin, argv.slice(cmdIdx + 1));
+  }
+}
 
 export function extractHerdrRpcErrorKind(err: unknown): string | null {
   if (!(err instanceof HerdrRpcError)) {
@@ -36,7 +167,7 @@ export function extractHerdrRpcErrorKind(err: unknown): string | null {
   return parsed.success ? parsed.data.kind : null;
 }
 
-async function callOnDedicatedConnection<T>(
+export async function callOnDedicatedConnection<T>(
   openDedicated: (label: string) => HerdrConnection,
   label: string,
   method: string,
@@ -64,24 +195,6 @@ export function callReadTerminalScreen(
     },
     HerdrReadResultSchema,
     RPC_CALL_TIMEOUT_MS,
-  );
-}
-
-export function callSendToTerminal(
-  openDedicated: (label: string) => HerdrConnection,
-  params: HerdrSendParams,
-): Promise<HerdrSendResult> {
-  return callOnDedicatedConnection(
-    openDedicated,
-    "send",
-    "terminal.send",
-    {
-      terminal: params.terminal,
-      text: params.text,
-      ...(params.ifStatus !== undefined ? { if: params.ifStatus } : {}),
-    },
-    HerdrSendResultSchema,
-    SEND_CALL_TIMEOUT_MS,
   );
 }
 
@@ -117,33 +230,5 @@ export function callInterruptTerminal(
     },
     HerdrInterruptResultSchema,
     timeoutMs,
-  );
-}
-
-const RUN_CALL_TIMEOUT_MS = 30_000;
-
-export function callRunTerminal(
-  openDedicated: (label: string) => HerdrConnection,
-  params: HerdrRunParams,
-): Promise<HerdrTerminal> {
-  return callOnDedicatedConnection(
-    openDedicated,
-    "run",
-    "terminal.run",
-    {
-      argv: [...params.argv],
-      ...(params.cwd !== undefined ? { cwd: params.cwd } : {}),
-      ...(params.on !== undefined ? { on: params.on } : {}),
-      ...(params.name !== undefined ? { name: params.name } : {}),
-      ...(params.labels !== undefined ? { labels: { ...params.labels } } : {}),
-      ...(params.env !== undefined ? { env: { ...params.env } } : {}),
-      ...(params.noParent !== undefined ? { no_parent: params.noParent } : {}),
-      ...(params.outliveParent !== undefined
-        ? { outlive_parent: params.outliveParent }
-        : {}),
-      ...(params.noNotify !== undefined ? { no_notify: params.noNotify } : {}),
-    },
-    HerdrTerminalSchema,
-    RUN_CALL_TIMEOUT_MS,
   );
 }

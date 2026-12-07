@@ -15,6 +15,7 @@ import {
 } from "@orca-board/contract";
 import { afterEach, expect, it, vi } from "vitest";
 import type { LocatedSession, SessionLocateResult } from "../adapters/conversation-types.ts";
+import type { HerdrDispatchPort } from "../adapters/herdr-dispatch.ts";
 import type { HerdrClientPort, HerdrTerminal } from "../adapters/herdr-types.ts";
 import { createNoopLogger } from "../adapters/logger.ts";
 import { PerMachineSerialQueue, RemoteMachineExecError } from "../adapters/remote-file-slice-reader.ts";
@@ -73,10 +74,10 @@ function makeHarness(params: {
   const sendMock = vi.fn().mockResolvedValue({ started: true, status: "working", turn: 2 });
   const herdrClient: HerdrClientPort = {
     start: vi.fn(), listMachines: vi.fn(), listTerminals: vi.fn(), readTerminalScreen: vi.fn(),
-    sendToTerminal: sendMock,
     putTerminalFile: vi.fn(({ name }: { readonly name: string }) => Promise.resolve({ path: `/tmp/staged/${name}`, bytes: 4 })),
     interruptTerminal: vi.fn(), execOnMachine: vi.fn(), isConnected: () => true, close: vi.fn(),
   };
+  const herdrDispatch: HerdrDispatchPort = { sendToTerminal: sendMock, runTerminal: vi.fn() };
   const boardService: BoardService = {
     start: vi.fn(), stop: vi.fn(), listAgents: vi.fn(), markAgentRead: vi.fn(),
     subscribeEvents: vi.fn(), listMachineStates: vi.fn(), pollMachinesOnce: vi.fn(),
@@ -93,7 +94,7 @@ function makeHarness(params: {
     homeDir: "/home/dev", now: () => new Date("2026-12-06T10:10:00.000Z"),
   });
   const actionService = createAgentActionService({
-    boardService, conversationService, herdrClient, logger: createNoopLogger(), cleanupIntervalMs: 0,
+    boardService, conversationService, herdrClient, herdrDispatch, logger: createNoopLogger(), cleanupIntervalMs: 0,
   });
   return {
     store, sendMock, conversationService, actionService,

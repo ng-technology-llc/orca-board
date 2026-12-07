@@ -88,7 +88,7 @@ function makeHarness(params: {
   const sessionLocator: SessionLocatorPort = { locate: locateSpy };
   const herdrClient: HerdrClientPort = {
     start: vi.fn(), listMachines: vi.fn(), listTerminals: vi.fn(), readTerminalScreen: vi.fn(),
-    sendToTerminal: vi.fn(), putTerminalFile: vi.fn(), interruptTerminal: vi.fn(),
+    putTerminalFile: vi.fn(), interruptTerminal: vi.fn(),
     execOnMachine: vi.fn(), isConnected: () => true, close: vi.fn(),
   };
   const boardService: BoardService = {

@@ -27,7 +27,6 @@ function makePlainHerdrClient(plainTerm: HerdrTerminal): {
     listMachines: vi.fn().mockResolvedValue([]),
     listTerminals: vi.fn().mockResolvedValue({ terminals: [plainTerm], hidden_finished: 0, machines: [] }),
     readTerminalScreen: vi.fn().mockResolvedValue({ text: "vim buffer", complete: true, how: "screen", why: null }),
-    sendToTerminal: vi.fn(),
     putTerminalFile: vi.fn(),
     interruptTerminal: vi.fn(),
     execOnMachine: vi.fn(),

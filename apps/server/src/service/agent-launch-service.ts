@@ -7,6 +7,7 @@ import {
   type LaunchAgentOutput,
   type MachineCode,
 } from "@orca-board/contract";
+import type { HerdrDispatchPort } from "../adapters/herdr-dispatch.ts";
 import type { HerdrClientPort } from "../adapters/herdr-types.ts";
 import {
   buildLaunchTerminalEnv,
@@ -25,6 +26,7 @@ export interface AgentLaunchServiceOptions {
   readonly authService: AuthService;
   readonly boardService: BoardService;
   readonly herdrClient: HerdrClientPort;
+  readonly herdrDispatch: HerdrDispatchPort;
   readonly store: StoragePort;
   readonly logger: ServerLogger;
   readonly getLocalApiBaseUrl: () => string;
@@ -246,9 +248,6 @@ class AgentLaunchServiceImpl implements AgentLaunchService {
   }
 
   async launchAgent(input: LaunchAgentInput): Promise<LaunchAgentResult> {
-    if (this.options.herdrClient.runTerminal === undefined) {
-      return { ok: false, code: "AGENT_LAUNCH_FAILED", reason: "herdr_run_unavailable" };
-    }
     const resolvedTarget = this.resolveTargetMachine(input.machine);
     if (!resolvedTarget.ok) return resolvedTarget;
     const urlRes = this.resolveHookBackendUrl(resolvedTarget.target, input);
@@ -262,7 +261,7 @@ class AgentLaunchServiceImpl implements AgentLaunchService {
       if (preparedToken !== null && urlRes.url !== null) {
         staged = await this.stageClaudeAssets({ target, token: preparedToken, backendUrl: urlRes.url, isWorkerRole: input.isWorkerRole });
       }
-      const terminal = await this.options.herdrClient.runTerminal({
+      const terminal = await this.options.herdrDispatch.runTerminal({
         argv: buildProviderArgv({
           provider: input.provider, claudeBin: this.options.claudeBin ?? "claude", agyBin: this.options.agyBin ?? "agy",
           extraArgs: input.args, settingsFilePath: staged?.settingsFilePath ?? null,

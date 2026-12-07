@@ -1,4 +1,4 @@
-import { callInterruptTerminal, callPutTerminalFile, callReadTerminalScreen, callRunTerminal, callSendToTerminal } from "./herdr-actions.ts";
+import { assertRemoteExecCommandAllowed, callInterruptTerminal, callPutTerminalFile, callReadTerminalScreen } from "./herdr-actions.ts";
 import { openHerdrConnection, type HerdrConnection, type HerdrConnectionOptions, type HerdrNotification } from "./herdr-connection.ts";
 import {
   HerdrEventNotificationParamsSchema, HerdrExecResultSchema, HerdrHeartbeatNotificationParamsSchema,
@@ -6,7 +6,7 @@ import {
   type HerdrClientHandlers, type HerdrClientPort, type HerdrExecResult, type HerdrFactEvent,
   type HerdrInterruptParams, type HerdrInterruptResult, type HerdrListResult, type HerdrMachineView,
   type HerdrPutParams, type HerdrPutResult, type HerdrReadParams, type HerdrReadResult,
-  type HerdrRunParams, type HerdrSendParams, type HerdrSendResult, type HerdrTerminal, type RemoteExecParams,
+  type HerdrTerminal, type RemoteExecParams,
 } from "./herdr-types.ts";
 import type { ServerLogger } from "./logger.ts";
 
@@ -282,6 +282,7 @@ class HerdrClientImpl implements HerdrClientPort {
   }
 
   async execOnMachine(params: RemoteExecParams): Promise<HerdrExecResult> {
+    assertRemoteExecCommandAllowed(params.argv);
     const conn = this.ensureRemoteExecConnection(params.machineName, params.machineCode);
     try {
       return await conn.call(
@@ -300,10 +301,8 @@ class HerdrClientImpl implements HerdrClientPort {
   }
 
   readTerminalScreen(params: HerdrReadParams): Promise<HerdrReadResult> { return callReadTerminalScreen(this.ensureRpcConnection(), params); }
-  sendToTerminal(params: HerdrSendParams): Promise<HerdrSendResult> { return callSendToTerminal((l) => this.openLabeledConnection(l, {}), params); }
   putTerminalFile(params: HerdrPutParams): Promise<HerdrPutResult> { return callPutTerminalFile((l) => this.openLabeledConnection(l, {}), params); }
   interruptTerminal(params: HerdrInterruptParams): Promise<HerdrInterruptResult> { return callInterruptTerminal((l) => this.openLabeledConnection(l, {}), params); }
-  runTerminal(params: HerdrRunParams): Promise<HerdrTerminal> { return callRunTerminal((l) => this.openLabeledConnection(l, {}), params); }
 
   isConnected(): boolean {
     return this.connected;

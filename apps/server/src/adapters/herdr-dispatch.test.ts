@@ -1,0 +1,159 @@
+import { expect, it, vi } from "vitest";
+import type { z } from "zod";
+import {
+  RemoteExecCommandDeniedError,
+  assertRemoteExecCommandAllowed,
+} from "./herdr-actions.ts";
+import { createHerdrClient } from "./herdr-client.ts";
+import {
+  HerdrDispatchDeniedError,
+  assertHerdrRpcMethodAllowed,
+  type HerdrConnection,
+  type HerdrConnectionOptions,
+} from "./herdr-connection.ts";
+import {
+  createDeniedHerdrDispatch,
+  createHerdrDispatch,
+} from "./herdr-dispatch.ts";
+import { createNoopLogger } from "./logger.ts";
+
+function makeFakeConnection(
+  onCall: (method: string, params: Record<string, unknown>) => unknown,
+): { readonly conn: HerdrConnection; readonly closeSpy: ReturnType<typeof vi.fn> } {
+  let closed = false;
+  const closeSpy = vi.fn(() => {
+    closed = true;
+    return Promise.resolve();
+  });
+  const conn: HerdrConnection = {
+    call<T>(
+      method: string,
+      params: Record<string, unknown>,
+      resultSchema: z.ZodType<T>,
+    ): Promise<T> {
+      return Promise.resolve(resultSchema.parse(onCall(method, params)));
+    },
+    isClosed(): boolean {
+      return closed;
+    },
+    close: closeSpy,
+  };
+  return { conn, closeSpy };
+}
+
+it("denies terminal.send, terminal.run, and terminal.keys on non-dispatch connections by default", () => {
+  for (const method of ["terminal.send", "terminal.run", "terminal.keys"]) {
+    expect(() => {
+      assertHerdrRpcMethodAllowed(method, false);
+    }).toThrow(HerdrDispatchDeniedError);
+    expect(() => {
+      assertHerdrRpcMethodAllowed(method, true);
+    }).not.toThrow();
+  }
+  for (const allowed of ["terminal.list", "terminal.read", "terminal.put", "terminal.interrupt", "machine.exec"]) {
+    expect(() => {
+      assertHerdrRpcMethodAllowed(allowed, false);
+    }).not.toThrow();
+  }
+});
+
+it("createHerdrDispatch routes sendToTerminal and runTerminal on dedicated connections and closes them", async () => {
+  const calls: { readonly label: string; readonly method: string; readonly params: Record<string, unknown> }[] = [];
+  const closeSpies: ReturnType<typeof vi.fn>[] = [];
+  const dispatch = createHerdrDispatch({
+    bin: "fake-hc",
+    logger: createNoopLogger(),
+    openConnection(opts: HerdrConnectionOptions): HerdrConnection {
+      const { conn, closeSpy } = makeFakeConnection((method, params) => {
+        calls.push({ label: opts.label, method, params });
+        if (method === "terminal.send") {
+          return { started: true, status: "working", turn: 3 };
+        }
+        return {
+          address: "t9", name: "w1", labels: {}, argv: ["claude"], cwd: "/work",
+          state: "live", created_ms: 1000, title: "", turn: 0, reported: false,
+          status: null, foreground: null,
+        };
+      });
+      closeSpies.push(closeSpy);
+      return conn;
+    },
+  });
+
+  const sendRes = await dispatch.sendToTerminal({ terminal: "t1", text: "hello", ifStatus: "idle" });
+  expect(sendRes).toEqual({ started: true, status: "working", turn: 3 });
+
+  const term = await dispatch.runTerminal({ argv: ["claude"], cwd: "/work", noParent: true });
+  expect(term.address).toBe("t9");
+
+  expect(calls.map((c) => `${c.label}:${c.method}`)).toEqual(["send:terminal.send", "run:terminal.run"]);
+  expect(closeSpies).toHaveLength(2);
+  expect(closeSpies[0]).toHaveBeenCalledTimes(1);
+  expect(closeSpies[1]).toHaveBeenCalledTimes(1);
+});
+
+it("createDeniedHerdrDispatch rejects sendToTerminal and runTerminal without touching herdr-core", async () => {
+  const denied = createDeniedHerdrDispatch("stub_only");
+  await expect(denied.sendToTerminal({ terminal: "t1", text: "hi" })).rejects.toThrow(HerdrDispatchDeniedError);
+  await expect(denied.runTerminal({ argv: ["claude"] })).rejects.toThrow(HerdrDispatchDeniedError);
+});
+
+it("blocks AI launchers, herdr binaries, and account-pool spawn subcommands while allowing quota queries", () => {
+  const forbiddenArgvs: readonly (readonly string[])[] = [
+    [], ["claude"], ["/usr/local/bin/claude", "--print"], ["agy", "--model", "fast"],
+    ["antigravity", "--help"], ["antigravity-cli"], ["codex", "exec"],
+    ["hc", "send", "t1", "hi"], ["/opt/bin/herdr", "run"], ["herdr-core"],
+    ["env", "FOO=1", "claude"], ["sudo", "-u", "ai", "hc", "run", "claude"],
+    ["nohup", "/bin/agy"], ["timeout", "-k", "5", "10", "codex"],
+    ["cswap"], ["cswap", "run", "1"], ["cswap", "auto", "--json"],
+    ["agy-swap"], ["agy-swap", "run", "13", "--", "agy"], ["agy-swap", "--", "agy"],
+  ];
+  for (const argv of forbiddenArgvs) {
+    expect(() => { assertRemoteExecCommandAllowed(argv); }).toThrow(RemoteExecCommandDeniedError);
+  }
+  const allowedArgvs: readonly (readonly string[])[] = [
+    ["cswap", "list", "--json"], ["cswap", "status", "--json"],
+    ["agy-swap", "list", "--json", "--cached"], ["agy-swap", "status", "--json"],
+    ["agy-swap", "quota", "--json"], ["cswap", "--version"],
+    ["git", "-C", "/work", "rev-parse", "--show-toplevel"], ["rm", "-f", "--", "/tmp/staged.png"],
+  ];
+  for (const argv of allowedArgvs) {
+    expect(() => { assertRemoteExecCommandAllowed(argv); }).not.toThrow();
+  }
+});
+
+it("enforces remote exec command policy inside HerdrClient.execOnMachine before opening a connection", async () => {
+  const openSpy = vi.fn(() =>
+    makeFakeConnection(() => ({
+      code: 0, signal: null, stdout: "{}", stderr: "", truncated: false, timed_out: false, ms: 2,
+    })).conn,
+  );
+  const client = createHerdrClient({
+    bin: "fake-hc",
+    reconnectInitialMs: 50,
+    reconnectMaxMs: 200,
+    heartbeatTimeoutMs: 10_000,
+    logger: createNoopLogger(),
+    openConnection: openSpy,
+  });
+
+  await expect(
+    client.execOnMachine({ machineName: "remote1", argv: ["claude"], timeoutSeconds: 5 }),
+  ).rejects.toThrow(RemoteExecCommandDeniedError);
+  await expect(
+    client.execOnMachine({ machineName: "remote1", argv: ["hc", "send", "t1", "x"], timeoutSeconds: 5 }),
+  ).rejects.toThrow(RemoteExecCommandDeniedError);
+  await expect(
+    client.execOnMachine({ machineName: "remote1", argv: ["agy-swap", "run", "1"], timeoutSeconds: 5 }),
+  ).rejects.toThrow(RemoteExecCommandDeniedError);
+  expect(openSpy).not.toHaveBeenCalled();
+
+  const quotaRes = await client.execOnMachine({
+    machineName: "remote1",
+    argv: ["agy-swap", "list", "--json"],
+    timeoutSeconds: 5,
+  });
+  expect(quotaRes.code).toBe(0);
+  expect(openSpy).toHaveBeenCalledTimes(1);
+  await client.close();
+});

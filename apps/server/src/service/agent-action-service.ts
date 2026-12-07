@@ -11,6 +11,7 @@ import {
   type UploadAgentImageOutput,
 } from "@orca-board/contract";
 import { extractHerdrRpcErrorKind } from "../adapters/herdr-actions.ts";
+import type { HerdrDispatchPort } from "../adapters/herdr-dispatch.ts";
 import type { HerdrClientPort } from "../adapters/herdr-types.ts";
 import type { ServerLogger } from "../adapters/logger.ts";
 import { inspectLocalProcess, type LocalProcessStatus } from "../adapters/process-tree.ts";
@@ -49,6 +50,7 @@ export interface AgentActionServiceOptions {
   readonly boardService: BoardService;
   readonly conversationService: ConversationService;
   readonly herdrClient: HerdrClientPort;
+  readonly herdrDispatch: HerdrDispatchPort;
   readonly logger: ServerLogger;
   readonly unusedImageTtlMs?: number;
   readonly usedImageTtlMs?: number;
@@ -182,9 +184,6 @@ class AgentActionServiceImpl implements AgentActionService {
     if (!resolvedImages.ok) {
       return { ok: false, code: "IMAGE_ATTACHMENT_NOT_FOUND", imageId: resolvedImages.missingImageId };
     }
-    if (this.options.herdrClient.sendToTerminal === undefined) {
-      return { ok: false, code: "MACHINE_UNREACHABLE", machineCode: runtime.summary.machineCode };
-    }
     const watermark = await this.options.conversationService.capturePreSendWatermark(input.agentId);
     const fresh = this.options.boardService.getAgentRuntime(input.agentId);
     if (fresh === null) return { ok: false, code: "AGENT_NOT_FOUND", agentId: input.agentId };
@@ -211,7 +210,7 @@ class AgentActionServiceImpl implements AgentActionService {
     });
     let sendRes;
     try {
-      sendRes = await this.options.herdrClient.sendToTerminal({
+      sendRes = await this.options.herdrDispatch.sendToTerminal({
         terminal: fresh.hcAddress,
         text: composeMessagePayload(input.text, imagePaths),
         ...(ifStatus !== undefined ? { ifStatus } : {}),

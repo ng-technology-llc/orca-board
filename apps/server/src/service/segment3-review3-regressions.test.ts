@@ -15,6 +15,7 @@ import {
 import { afterEach, expect, it, vi } from "vitest";
 import type { SessionLocateResult } from "../adapters/conversation-types.ts";
 import { HerdrRpcError } from "../adapters/herdr-connection.ts";
+import type { HerdrDispatchPort } from "../adapters/herdr-dispatch.ts";
 import type { HerdrClientPort, HerdrTerminal } from "../adapters/herdr-types.ts";
 import { createNoopLogger } from "../adapters/logger.ts";
 import { PerMachineSerialQueue } from "../adapters/remote-file-slice-reader.ts";
@@ -67,7 +68,7 @@ function makeRuntime(params?: {
 function makeFullHarness(params: {
   readonly runtime: AgentRuntimeTarget;
   readonly locate: () => Promise<SessionLocateResult>;
-  readonly sendToTerminal?: HerdrClientPort["sendToTerminal"];
+  readonly sendToTerminal?: HerdrDispatchPort["sendToTerminal"];
   readonly execOnMachine?: HerdrClientPort["execOnMachine"];
 }) {
   const store = createSqliteStore({ dbFile: ":memory:", backupsDir: "" });
@@ -80,9 +81,10 @@ function makeFullHarness(params: {
   );
   const herdrClient: HerdrClientPort = {
     start: vi.fn(), listMachines: vi.fn(), listTerminals: vi.fn(), readTerminalScreen: vi.fn(),
-    sendToTerminal: sendMock, putTerminalFile: vi.fn(), interruptTerminal: vi.fn(),
+    putTerminalFile: vi.fn(), interruptTerminal: vi.fn(),
     execOnMachine: execMock, isConnected: () => true, close: vi.fn(),
   };
+  const herdrDispatch: HerdrDispatchPort = { sendToTerminal: sendMock, runTerminal: vi.fn() };
   const boardService: BoardService = {
     start: vi.fn(), stop: vi.fn(), listAgents: vi.fn(), markAgentRead: vi.fn(),
     subscribeEvents: vi.fn(), listMachineStates: vi.fn(), pollMachinesOnce: vi.fn(),
@@ -98,7 +100,7 @@ function makeFullHarness(params: {
     homeDir: "/home/dev", now: () => new Date("2026-12-06T10:10:00.000Z"),
   });
   const actionService = createAgentActionService({
-    boardService, conversationService, herdrClient, logger: createNoopLogger(), cleanupIntervalMs: 0,
+    boardService, conversationService, herdrClient, herdrDispatch, logger: createNoopLogger(), cleanupIntervalMs: 0,
   });
   return {
     store, sendMock, execMock, conversationService, actionService,

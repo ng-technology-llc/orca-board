@@ -1,4 +1,5 @@
 import { spawn, type ChildProcess } from "node:child_process";
+import { chmodSync, existsSync, writeFileSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -183,4 +184,33 @@ it("withdraws pending question immediately on SIGTERM and supports role CLI ques
     body: JSON.stringify({ answer: { kind: "ask_user", answers: [{ question: "Proceed with deploy?", selectedLabels: ["Yes"] }] } }),
   });
   expect(ansRes.status).toBe(200);
+});
+
+it("defaults herdrDispatch to a denied stub when only custom herdrClient is passed and never invokes local hc", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "orca-seg5-denied-dispatch-"));
+  cleanups.push(() => rm(dir, { recursive: true, force: true }));
+  const markerPath = join(dir, "hc-invoked.marker");
+  const canaryHc = join(dir, "canary-hc");
+  writeFileSync(
+    canaryHc,
+    `#!/usr/bin/env node\nimport { writeFileSync } from "node:fs";\nwriteFileSync(${JSON.stringify(markerPath)}, "invoked", "utf8");\nprocess.exit(1);\n`,
+    { encoding: "utf8", mode: 0o755 },
+  );
+  chmodSync(canaryHc, 0o755);
+
+  const server = await startServer({
+    configOptions: { env: { ORCA_HOME: dir, ORCA_PORT: "0", ORCA_HC_BIN: canaryHc }, homeDir: dir },
+    herdrClient: createStubHerdrClient(),
+    boardDistDir: "",
+  });
+  cleanups.push(() => server.stop());
+
+  const launchRes = await fetch(`${server.baseUrl}${API_PREFIX}/agents/launch`, {
+    method: "POST",
+    headers: apiHeaders(server.ownerToken),
+    body: JSON.stringify({ provider: "agy", args: [], isWorkerRole: false }),
+  });
+  expect(launchRes.status).toBe(502);
+  expect(await launchRes.text()).toContain("AGENT_LAUNCH_FAILED");
+  expect(existsSync(markerPath)).toBe(false);
 });

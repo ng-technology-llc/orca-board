@@ -8,6 +8,7 @@ import { ConfigValidationError, loadServerConfig, type LoadConfigOptions, type S
 import type { SessionLocatorPort } from "./adapters/conversation-types.ts";
 import { createOwnerCredentialFileStore } from "./adapters/credential-file.ts";
 import { createHerdrClient } from "./adapters/herdr-client.ts";
+import { createDeniedHerdrDispatch, createHerdrDispatch, type HerdrDispatchPort } from "./adapters/herdr-dispatch.ts";
 import type { HerdrClientPort } from "./adapters/herdr-types.ts";
 import type { FileSliceReaderPort } from "./adapters/local-file-slice-reader.ts";
 import { ServerAlreadyRunningError, acquireExclusiveLock, type ExclusiveFileLock } from "./adapters/lock.ts";
@@ -30,8 +31,8 @@ export {
   API_PREFIX, ConfigValidationError, ServerAlreadyRunningError, loadServerConfig,
   type AgentActionService, type AgentLaunchService, type AuthService, type BoardEventBus,
   type BoardService, type ConversationService, type FileSliceReaderPort, type HerdrClientPort,
-  type LoadConfigOptions, type ProjectResolverPort, type QuestionService, type ServerConfig,
-  type ServerLogger, type SessionLocatorPort, type StoragePort,
+  type HerdrDispatchPort, type LoadConfigOptions, type ProjectResolverPort, type QuestionService,
+  type ServerConfig, type ServerLogger, type SessionLocatorPort, type StoragePort,
 };
 export * from "./service/hub/index.ts";
 
@@ -39,6 +40,7 @@ export interface StartServerOptions {
   readonly config?: ServerConfig;
   readonly configOptions?: LoadConfigOptions;
   readonly herdrClient?: HerdrClientPort;
+  readonly herdrDispatch?: HerdrDispatchPort;
   readonly projectResolver?: ProjectResolverPort;
   readonly sessionLocator?: SessionLocatorPort;
   readonly localFileReader?: FileSliceReaderPort;
@@ -91,14 +93,9 @@ function createDefaultLogger(config: ServerConfig, options?: StartServerOptions)
   });
 }
 
-function resolveHerdrEnv(
-  rawHerdrEnv: Readonly<Record<string, string | undefined>> | undefined,
-): Readonly<Record<string, string | undefined>> | undefined {
-  if (rawHerdrEnv === undefined) return undefined;
-  if (!("PATH" in rawHerdrEnv) && process.env["PATH"] !== undefined) {
-    return { PATH: process.env["PATH"], ...rawHerdrEnv };
-  }
-  return rawHerdrEnv;
+function resolveHerdrEnv(raw: Readonly<Record<string, string | undefined>> | undefined): Readonly<Record<string, string | undefined>> | undefined {
+  if (raw === undefined) return undefined;
+  return !("PATH" in raw) && process.env["PATH"] !== undefined ? { PATH: process.env["PATH"], ...raw } : raw;
 }
 
 interface AssembledRuntime {
@@ -113,6 +110,19 @@ interface AssembledRuntime {
   readonly boundPortRef: { port: number };
 }
 
+function resolveHerdrAdapters(config: ServerConfig, logger: ServerLogger, options?: StartServerOptions): { readonly herdrClient: HerdrClientPort; readonly herdrDispatch: HerdrDispatchPort } {
+  const herdrEnv = resolveHerdrEnv(options?.configOptions?.env);
+  const envOpt = herdrEnv !== undefined ? { env: herdrEnv } : {};
+  const herdrClient = options?.herdrClient ?? createHerdrClient({
+    bin: config.herdr.bin, ...envOpt, reconnectInitialMs: config.herdr.reconnect_initial_ms,
+    reconnectMaxMs: config.herdr.reconnect_max_ms, heartbeatTimeoutMs: config.herdr.heartbeat_timeout_ms, logger,
+  });
+  const herdrDispatch = options?.herdrDispatch ?? (options?.herdrClient !== undefined
+    ? createDeniedHerdrDispatch("herdrDispatch not provided with custom herdrClient")
+    : createHerdrDispatch({ bin: config.herdr.bin, ...envOpt, logger }));
+  return { herdrClient, herdrDispatch };
+}
+
 function assembleRuntime(config: ServerConfig, logger: ServerLogger, options?: StartServerOptions): AssembledRuntime {
   const nowOpt = options?.now !== undefined ? { now: options.now } : {};
   const homeDir = resolveEffectiveHomeDir(options);
@@ -125,12 +135,7 @@ function assembleRuntime(config: ServerConfig, logger: ServerLogger, options?: S
     oneTimeCodeTtlSeconds: config.server.one_time_code_ttl_seconds,
     ...nowOpt,
   });
-  const herdrEnv = resolveHerdrEnv(options?.configOptions?.env);
-  const herdrClient = options?.herdrClient ?? createHerdrClient({
-    bin: config.herdr.bin, ...(herdrEnv !== undefined ? { env: herdrEnv } : {}),
-    reconnectInitialMs: config.herdr.reconnect_initial_ms, reconnectMaxMs: config.herdr.reconnect_max_ms,
-    heartbeatTimeoutMs: config.herdr.heartbeat_timeout_ms, logger,
-  });
+  const { herdrClient, herdrDispatch } = resolveHerdrAdapters(config, logger, options);
   const projectResolver = options?.projectResolver ?? createProjectResolver({
     herdrClient, cacheTtlMs: config.herdr.project_cache_ttl_ms,
     remoteExecTimeoutSeconds: config.herdr.remote_exec_timeout_seconds, logger,
@@ -158,13 +163,13 @@ function assembleRuntime(config: ServerConfig, logger: ServerLogger, options?: S
     ...homeOpt, ...nowOpt,
   });
   const agentActionService = createAgentActionService({
-    boardService, conversationService, herdrClient, logger, remoteQueue,
+    boardService, conversationService, herdrClient, herdrDispatch, logger, remoteQueue,
     remoteExecTimeoutSeconds: config.herdr.remote_exec_timeout_seconds, ...nowOpt,
   });
   const questionService = createQuestionService({ boardService, conversationService, store, logger, ...homeOpt, ...nowOpt });
   const boundPortRef = { port: config.server.port };
   const agentLaunchService = createAgentLaunchService({
-    authService, boardService, herdrClient, store, logger,
+    authService, boardService, herdrClient, herdrDispatch, store, logger,
     getLocalApiBaseUrl: () => `http://${config.server.host}:${String(boundPortRef.port)}${API_PREFIX}`,
     remoteExecTimeoutSeconds: config.herdr.remote_exec_timeout_seconds,
     ...(options?.claudeBin !== undefined ? { claudeBin: options.claudeBin } : {}),
@@ -174,25 +179,24 @@ function assembleRuntime(config: ServerConfig, logger: ServerLogger, options?: S
   return { store, authService, ownerToken: authService.ensureOwnerToken(), boardService, conversationService, agentActionService, questionService, agentLaunchService, boundPortRef };
 }
 
+function stopRuntimeServices(runtime: AssembledRuntime): Promise<void> {
+  runtime.agentLaunchService.close();
+  runtime.questionService.close();
+  runtime.agentActionService.close();
+  runtime.conversationService.close();
+  return runtime.boardService.stop();
+}
+
 function createRunningServerHandle(params: {
-  readonly config: ServerConfig;
-  readonly boundPort: number;
-  readonly startedAt: string;
-  readonly runtime: AssembledRuntime;
-  readonly httpServer: ServerType;
-  readonly lock: ExclusiveFileLock;
-  readonly logger: ServerLogger;
-  readonly shutdownState: { shuttingDown: boolean };
+  readonly config: ServerConfig; readonly boundPort: number; readonly startedAt: string;
+  readonly runtime: AssembledRuntime; readonly httpServer: ServerType; readonly lock: ExclusiveFileLock;
+  readonly logger: ServerLogger; readonly shutdownState: { shuttingDown: boolean };
 }): RunningServer {
   let stopPromise: Promise<void> | null = null;
   const performStop = async (): Promise<void> => {
     params.shutdownState.shuttingDown = true;
     const httpClosePromise = closeHttpServerGracefully(params.httpServer, params.config.server.shutdown_grace_ms);
-    params.runtime.agentLaunchService.close();
-    params.runtime.questionService.close();
-    params.runtime.agentActionService.close();
-    params.runtime.conversationService.close();
-    await params.runtime.boardService.stop();
+    await stopRuntimeServices(params.runtime);
     const closeOutcome = await httpClosePromise;
     params.runtime.store.close();
     params.lock.release();
@@ -259,11 +263,7 @@ export async function startServer(options?: StartServerOptions): Promise<Running
     shutdownState.shuttingDown = true;
     if (httpServer !== null) await closeHttpServerGracefully(httpServer, config.server.shutdown_grace_ms);
     if (runtime !== null) {
-      runtime.agentLaunchService.close();
-      runtime.questionService.close();
-      runtime.agentActionService.close();
-      runtime.conversationService.close();
-      await runtime.boardService.stop();
+      await stopRuntimeServices(runtime);
       runtime.store.close();
     }
     lock.release();
