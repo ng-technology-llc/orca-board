@@ -6,6 +6,7 @@ import type { ComposerImageItem } from "../image-attachments.ts";
 export interface ComposerLockInfo {
   readonly reason: LocalizedText;
   readonly detail: LocalizedText | null;
+  readonly showQuestionsShortcut: boolean;
   readonly showTerminalShortcut: boolean;
   readonly showCurrentSessionShortcut: boolean;
 }
@@ -28,6 +29,7 @@ export function getComposerLockInfo(
     return {
       reason: t(locale, "conversation.lock_previous_session"),
       detail: null,
+      showQuestionsShortcut: false,
       showTerminalShortcut: false,
       showCurrentSessionShortcut: true,
     };
@@ -36,6 +38,7 @@ export function getComposerLockInfo(
     return {
       reason: t(locale, "conversation.lock_error"),
       detail: null,
+      showQuestionsShortcut: false,
       showTerminalShortcut: false,
       showCurrentSessionShortcut: false,
     };
@@ -44,6 +47,7 @@ export function getComposerLockInfo(
     return {
       reason: t(locale, "conversation.lock_unreachable"),
       detail: null,
+      showQuestionsShortcut: false,
       showTerminalShortcut: false,
       showCurrentSessionShortcut: false,
     };
@@ -56,6 +60,7 @@ export function getComposerLockInfo(
     return {
       reason: getWaitingLockReason(locale, agent.waitingKind),
       detail,
+      showQuestionsShortcut: true,
       showTerminalShortcut: true,
       showCurrentSessionShortcut: false,
     };
@@ -64,6 +69,7 @@ export function getComposerLockInfo(
     return {
       reason: t(locale, "conversation.lock_unreported"),
       detail: null,
+      showQuestionsShortcut: false,
       showTerminalShortcut: true,
       showCurrentSessionShortcut: false,
     };
@@ -76,6 +82,7 @@ export function ComposerLockBanner(props: {
   readonly lockInfo: ComposerLockInfo;
   readonly onBackToCurrentSession: () => void;
   readonly onOpenTerminalFallback: () => void;
+  readonly onOpenQuestions?: () => void;
 }): ReactElement {
   return (
     <div
@@ -90,6 +97,17 @@ export function ComposerLockBanner(props: {
         ) : null}
       </div>
       <div className="composer-lock-actions">
+        {props.lockInfo.showQuestionsShortcut &&
+        props.onOpenQuestions !== undefined ? (
+          <button
+            type="button"
+            className="primary-button"
+            data-testid="composer-go-questions-button"
+            onClick={props.onOpenQuestions}
+          >
+            {t(props.locale, "questions.go_answer_button")}
+          </button>
+        ) : null}
         {props.lockInfo.showCurrentSessionShortcut ? (
           <button
             type="button"

@@ -6,6 +6,7 @@ import {
   type ProjectGroup,
   type ProjectId,
   type ProjectSummary,
+  type Segment5BoardEvent,
 } from "@orca-board/contract";
 
 export function extractProjectSummary(group: ProjectGroup): ProjectSummary {
@@ -83,4 +84,25 @@ export function computeServerOffset(
 ): number {
   const serverMs = Date.parse(serverTimeIso);
   return Number.isFinite(serverMs) ? serverMs - localNowMs : fallbackOffsetMs;
+}
+
+export function durableEventAffectsQuestions(
+  event: Exclude<
+    Segment5BoardEvent,
+    { readonly kind: "agent_activity" | "conversation_updated" | "questions_changed" }
+  >,
+  previousAgent: AgentSummary | undefined,
+): boolean {
+  if (event.kind === "snapshot") return true;
+  if (event.kind === "agent_upserted") {
+    return (
+      event.agent.status === "waiting" ||
+      previousAgent?.status === "waiting" ||
+      event.agent.machineReachable !== previousAgent?.machineReachable
+    );
+  }
+  if (event.kind === "agent_removed") {
+    return previousAgent?.status === "waiting";
+  }
+  return false;
 }

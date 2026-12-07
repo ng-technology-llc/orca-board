@@ -1,0 +1,313 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { CONTRACT_VERSION, CONTRACT_VERSION_HEADER, parseJson } from "@orca-board/contract";
+import react from "@vitejs/plugin-react";
+import { chromium, type Browser, type Page } from "playwright-core";
+import { build as viteBuild } from "vite";
+import { afterEach, expect, it } from "vitest";
+import { z } from "zod";
+import { CHROMIUM_LAUNCH_ARGS, resolveBoardBrowserExecutable } from "./board-browser-test-fixture.ts";
+import {
+  SEG5_XSS_COMMAND,
+  cancelSeg5Question,
+  createSeg5BrowserFixture,
+  issueSeg5HookToken,
+  registerSeg5Question,
+  waitSeg5QuestionOnce,
+} from "./board-seg5-test-fixture.ts";
+import { startServer, type RunningServer } from "./index.ts";
+
+const REPO_ROOT = resolve(import.meta.dirname, "../../..");
+const BOARD_DIR = resolve(REPO_ROOT, "apps/board");
+const tempDirs: string[] = [];
+
+function makeTempDir(prefix: string): string {
+  const dir = mkdtempSync(join(tmpdir(), prefix));
+  tempDirs.push(dir);
+  return dir;
+}
+
+async function mintOneTimeCode(server: RunningServer): Promise<string> {
+  const res = await fetch(`${server.baseUrl}/api/auth/one-time-code`, {
+    method: "POST",
+    headers: {
+      [CONTRACT_VERSION_HEADER]: CONTRACT_VERSION,
+      authorization: `Bearer ${server.ownerToken}`,
+    },
+  });
+  expect(res.status).toBe(200);
+  return parseJson(await res.text(), z.object({ code: z.string() })).code;
+}
+
+async function readHtmlOverflow(page: Page): Promise<number> {
+  return z.number().parse(
+    await page.locator("html").evaluate((rawEl: unknown) => {
+      if (typeof rawEl === "object" && rawEl !== null && "scrollWidth" in rawEl && "clientWidth" in rawEl) {
+        return Number(rawEl.scrollWidth) - Number(rawEl.clientWidth);
+      }
+      return 9999;
+    }),
+  );
+}
+
+async function verifyDoubleClickAndXssAndDeviceAuth(
+  page: Page,
+  server: RunningServer,
+  hookToken: string,
+  approvalId: string,
+): Promise<void> {
+  const cliAttempt = await fetch(`${server.baseUrl}/api/questions/${encodeURIComponent(approvalId)}/answer`, {
+    method: "POST",
+    headers: {
+      [CONTRACT_VERSION_HEADER]: CONTRACT_VERSION,
+      authorization: `Bearer ${server.ownerToken}`,
+      "content-type": "application/json",
+    },
+    body: JSON.stringify({ answer: { kind: "approval", decision: "allow" } }),
+  });
+  expect(cliAttempt.status).toBe(403);
+
+  const card = page.getByTestId(`question-card-${approvalId}`);
+  await card.waitFor({ state: "visible" });
+  expect(await card.getByTestId("question-command-text").textContent()).toBe(SEG5_XSS_COMMAND);
+  const xssTriggered = await page.evaluate(() => Boolean(Reflect.get(globalThis, "__seg5Xss")));
+  expect(xssTriggered).toBe(false);
+  expect(await page.getByText(/全部批准|Approve all/iu).count()).toBe(0);
+
+  let answerPostCount = 0;
+  const routeGate = Promise.withResolvers<undefined>();
+  const matchAnswer = (url: URL): boolean =>
+    decodeURIComponent(url.pathname) === `/api/questions/${approvalId}/answer`;
+  await page.route(matchAnswer, async (route) => {
+    answerPostCount += 1;
+    await routeGate.promise;
+    await route.continue();
+  });
+
+  const waitPromise = waitSeg5QuestionOnce(server, hookToken, approvalId);
+  const suggestionBtn = page.getByTestId(`question-allow-suggestion-${approvalId}-0`);
+  await suggestionBtn.click();
+  await suggestionBtn.click({ force: true });
+  expect(await suggestionBtn.isDisabled()).toBe(true);
+  routeGate.resolve(undefined);
+
+  const waitRes = await waitPromise;
+  expect(waitRes.status).toBe("answered");
+  expect(answerPostCount).toBe(1);
+  await page.unroute(matchAnswer);
+  await card.waitFor({ state: "detached" });
+}
+
+async function verifyWithdrawnQuestionOnSubmit(
+  page: Page,
+  server: RunningServer,
+  hookToken: string,
+  withdrawnId: string,
+): Promise<void> {
+  const card = page.getByTestId(`question-card-${withdrawnId}`);
+  await card.waitFor({ state: "visible" });
+
+  let holdList = true;
+  const listGate = Promise.withResolvers<undefined>();
+  const matchList = (url: URL): boolean => url.pathname === "/api/questions";
+  await page.route(matchList, async (route) => {
+    if (holdList) {
+      holdList = false;
+      await listGate.promise;
+    }
+    await route.continue();
+  });
+
+  await cancelSeg5Question(server, hookToken, withdrawnId);
+  await page.getByTestId(`question-allow-once-${withdrawnId}`).click();
+  listGate.resolve(undefined);
+
+  await page
+    .getByTestId("questions-feedback-banner")
+    .filter({ hasText: "已被撤回" })
+    .waitFor({ state: "visible" });
+  await page.unroute(matchList);
+  await card.waitFor({ state: "detached" });
+}
+
+async function verifyMobileAskUserAndReadOnlyAndComposerJump(
+  page: Page,
+  server: RunningServer,
+  hookToken: string,
+  askId: string,
+): Promise<void> {
+  await page.setViewportSize({ width: 390, height: 844 });
+  expect(await readHtmlOverflow(page)).toBeLessThanOrEqual(1);
+
+  const askWait = waitSeg5QuestionOnce(server, hookToken, askId);
+  const submitBtn = page.getByTestId(`question-submit-ask-${askId}`);
+  expect(await submitBtn.isDisabled()).toBe(true);
+  await page.getByTestId(`ask-option-${askId}-0-0`).click();
+  await page.getByTestId(`ask-option-${askId}-1-1`).click();
+  await page.getByTestId(`ask-freetext-${askId}-1`).fill("PRIVATE_DRAFT_TOKEN_90");
+  expect(await submitBtn.isDisabled()).toBe(false);
+  await submitBtn.click();
+
+  const askResult = await askWait;
+  expect(askResult.status).toBe("answered");
+  await page.getByTestId(`question-card-${askId}`).waitFor({ state: "detached" });
+
+  const obsCard = page.getByTestId("question-card-q:obs_m1_t2");
+  expect(await obsCard.getByTestId("question-fallback-screen").textContent()).toBe("MANUAL_AGY_PROMPT\nAllow?");
+  expect(await obsCard.getByText("回终端答").count()).toBe(1);
+  const loginCard = page.getByTestId("question-card-q:login_m1_t3");
+  expect(await loginCard.getByText("去电脑登录").count()).toBe(1);
+  expect(await loginCard.getByTestId("question-fallback-screen").count()).toBe(0);
+  expect(await readHtmlOverflow(page)).toBeLessThanOrEqual(1);
+
+  await page.getByTestId("detail-back-button").click();
+  await page.getByTestId("agent-open-m1:t1").click();
+  await page.getByTestId("composer-go-questions-button").click();
+  await page.getByTestId("question-inbox-view").waitFor({ state: "visible" });
+}
+
+async function verifyReconnectSyncAndPrivacy(
+  page: Page,
+  server: RunningServer,
+  hookToken: string,
+): Promise<void> {
+  const beforeId = await registerSeg5Question(server, hookToken, {
+    source: "hook",
+    kind: "approval",
+    approval: { toolName: "Bash", summary: "Before drop", command: "echo BEFORE_DROP", inputPreview: null, suggestions: [] },
+  });
+  await page.getByTestId(`question-card-${beforeId}`).waitFor({ state: "visible" });
+
+  let sseAttempts = 0;
+  let afterId = "";
+  const matchEvents = (url: URL): boolean => url.pathname === "/api/events";
+  await page.route(matchEvents, async (route) => {
+    sseAttempts += 1;
+    if (sseAttempts === 1) {
+      await route.fulfill({ status: 200, contentType: "text/event-stream", body: "" });
+      return;
+    }
+    if (sseAttempts === 2) {
+      await cancelSeg5Question(server, hookToken, beforeId);
+      afterId = await registerSeg5Question(server, hookToken, {
+        source: "hook",
+        kind: "approval",
+        approval: { toolName: "Bash", summary: "After reconnect", command: "echo AFTER_RECONNECT", inputPreview: null, suggestions: [] },
+      });
+    }
+    await route.continue();
+  });
+
+  await page.reload();
+  await page.getByTestId("nav-questions-button").click();
+  await page.getByText("echo AFTER_RECONNECT").waitFor({ state: "visible" });
+  expect(sseAttempts).toBeGreaterThanOrEqual(2);
+  expect(afterId.length).toBeGreaterThan(0);
+  await page.getByTestId(`question-card-${beforeId}`).waitFor({ state: "detached" });
+  await page.unroute(matchEvents);
+
+  const storageState = await page.context().storageState();
+  const storageDump = `${page.url()}\n${JSON.stringify(storageState.origins)}`;
+  expect(storageDump).not.toContain("PRIVATE_DRAFT_TOKEN_90");
+  expect(storageDump).not.toContain("__seg5Xss");
+  expect(storageDump).not.toContain("AFTER_RECONNECT");
+
+  await page.getByTestId("locale-toggle").click();
+  await page.getByText("Pending Questions").waitFor({ state: "visible" });
+}
+
+async function seedInitialQuestions(server: RunningServer, hookToken: string) {
+  const approvalId = await registerSeg5Question(server, hookToken, {
+    source: "hook",
+    kind: "approval",
+    approval: {
+      toolName: "Bash",
+      summary: "Verify command safety",
+      command: SEG5_XSS_COMMAND,
+      inputPreview: null,
+      suggestions: [{
+        index: 0,
+        label: "Bash(echo safe)",
+        destination: "localSettings",
+        payload: { type: "addRules", rules: [{ toolName: "Bash", ruleContent: "echo safe" }], behavior: "allow", destination: "localSettings" },
+      }],
+    },
+  });
+  const withdrawnId = await registerSeg5Question(server, hookToken, {
+    source: "hook",
+    kind: "approval",
+    approval: { toolName: "Write", summary: "Temp file", command: "touch tmp.txt", inputPreview: null, suggestions: [] },
+  });
+  const askId = await registerSeg5Question(server, hookToken, {
+    source: "hook",
+    kind: "ask_user",
+    askUser: {
+      items: [
+        { question: "Pick mode?", multiSelect: false, allowFreeText: true, options: [{ label: "Fast", recommended: true }, { label: "Safe" }] },
+        { question: "Pick OS?", multiSelect: true, allowFreeText: true, options: [{ label: "Linux" }, { label: "macOS" }] },
+      ],
+    },
+  });
+  return { approvalId, withdrawnId, askId };
+}
+
+afterEach(() => {
+  while (tempDirs.length > 0) {
+    const dir = tempDirs.pop();
+    if (dir !== undefined) rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+it("verifies Segment 5 board desktop/mobile queue, XSS safety, double-click guard, withdrawn 409, reconnect sync, and memory-only privacy", async () => {
+  const rootDir = makeTempDir("orca-board-seg5-e2e-");
+  const distDir = join(rootDir, "board-dist");
+  const fixture = createSeg5BrowserFixture(rootDir);
+  await viteBuild({
+    root: BOARD_DIR,
+    plugins: [react()],
+    logLevel: "silent",
+    build: { outDir: distDir, emptyOutDir: true },
+  });
+
+  const server = await startServer({
+    boardDistDir: distDir,
+    configOptions: {
+      env: {
+        ORCA_HOME: fixture.orcaHome,
+        ORCA_PORT: "0",
+        ORCA_HC_BIN: fixture.fakeHcBin,
+        HC_SESSION: "isolated-board-seg5-e2e-90",
+        XDG_RUNTIME_DIR: join(rootDir, "xdg-rt"),
+        XDG_DATA_HOME: join(rootDir, "xdg-data"),
+      },
+    },
+  });
+
+  let browser: Browser | null = null;
+  try {
+    const hookToken = issueSeg5HookToken(server);
+    const { approvalId, withdrawnId, askId } = await seedInitialQuestions(server, hookToken);
+
+    const code = await mintOneTimeCode(server);
+    const executablePath = resolveBoardBrowserExecutable({ bundledExecutablePath: chromium.executablePath() });
+    browser = await chromium.launch({ executablePath, headless: true, args: [...CHROMIUM_LAUNCH_ARGS] });
+    const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, locale: "zh-CN" });
+    const page = await context.newPage();
+
+    await page.goto(`${server.baseUrl}/#code=${encodeURIComponent(code)}`);
+    await page.getByTestId("project-list").waitFor({ state: "visible" });
+    expect(page.url()).toBe(`${server.baseUrl}/`);
+
+    await page.getByTestId("nav-questions-button").click();
+    await page.getByTestId("question-inbox-view").waitFor({ state: "visible" });
+
+    await verifyDoubleClickAndXssAndDeviceAuth(page, server, hookToken, approvalId);
+    await verifyWithdrawnQuestionOnSubmit(page, server, hookToken, withdrawnId);
+    await verifyMobileAskUserAndReadOnlyAndComposerJump(page, server, hookToken, askId);
+    await verifyReconnectSyncAndPrivacy(page, server, hookToken);
+  } finally {
+    if (browser !== null) await browser.close();
+    await server.stop();
+  }
+});

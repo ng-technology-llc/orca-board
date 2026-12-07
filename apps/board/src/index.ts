@@ -4,6 +4,7 @@ export {
   boardClientContract,
   classifyApiError,
   createBoardApiClient,
+  extractAlreadyResolvedStatus,
   getErrorMessageKey,
   type BoardApiClientBundle,
   type BoardApiErrorCode,
@@ -64,6 +65,12 @@ export {
   persistLocale,
   toggleLocale,
 } from "./locale.ts";
+export {
+  createQuestionStore,
+  type QuestionFeedbackNotice,
+  type QuestionStore,
+  type QuestionStoreSnapshot,
+} from "./question-store.ts";
 export { BOARD_ROOT_ELEMENT_ID, mountBoardApp };
 
 if (typeof document !== "undefined") {

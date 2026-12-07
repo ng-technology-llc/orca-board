@@ -3,6 +3,7 @@ import { zhCnCli } from "./cli.ts";
 import { zhCnCommon } from "./common.ts";
 import { zhCnConversation } from "./conversation.ts";
 import { zhCnErrors } from "./errors.ts";
+import { zhCnQuestions } from "./questions.ts";
 
 export const zhCnMessages = {
   ...zhCnBoard,
@@ -10,4 +11,5 @@ export const zhCnMessages = {
   ...zhCnCommon,
   ...zhCnConversation,
   ...zhCnErrors,
+  ...zhCnQuestions,
 } as const;

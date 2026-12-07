@@ -14,6 +14,7 @@ import {
   type LocationHistoryLike,
 } from "./auth.ts";
 import { createBoardStore, type BoardStore } from "./board-store.ts";
+import { createQuestionStore, type QuestionStore } from "./question-store.ts";
 import {
   createOrpcConversationStreamAdapter,
   type ConversationStreamAdapter,
@@ -30,6 +31,7 @@ export interface BoardSessionOptions {
   readonly conversationStreamAdapter?: ConversationStreamAdapter;
   readonly credentialStore?: CredentialStore;
   readonly boardStore?: BoardStore;
+  readonly questionStore?: QuestionStore;
   readonly queryClient?: QueryClient;
   readonly locationHistory?: LocationHistoryLike;
 }
@@ -47,6 +49,7 @@ export interface PendingCodeAttempt {
 export interface BoardSessionSetup {
   readonly credentialStore: CredentialStore;
   readonly boardStore: BoardStore;
+  readonly questionStore: QuestionStore;
   readonly queryClient: QueryClient;
   readonly apiBundle: BoardApiClientBundle;
   readonly eventStreamAdapter: EventStreamAdapter;
@@ -81,6 +84,7 @@ export function initBoardSession(
   const credentialStore =
     options.credentialStore ?? createBrowserCredentialStore();
   const boardStore = options.boardStore ?? createBoardStore();
+  const questionStore = options.questionStore ?? createQuestionStore();
   const queryClient =
     options.queryClient ??
     new QueryClient({
@@ -114,6 +118,7 @@ export function initBoardSession(
   return {
     credentialStore,
     boardStore,
+    questionStore,
     queryClient,
     apiBundle,
     eventStreamAdapter,

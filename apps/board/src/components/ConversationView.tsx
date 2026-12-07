@@ -23,6 +23,7 @@ export interface ConversationViewProps {
   readonly agentId: AgentId;
   readonly agent: AgentSummary | null;
   readonly onBack: () => void;
+  readonly onOpenQuestions?: (agentId: AgentId) => void;
   readonly onUnauthorized: () => void;
   readonly onVersionMismatch: () => void;
 }
@@ -178,12 +179,12 @@ export function ConversationView(props: ConversationViewProps): ReactElement {
     onUnauthorized,
     onVersionMismatch,
   });
-  const openTerminal = (): void => {
-    setManualTerminalMode(true);
-  };
-  const backToCurrent = (): void => {
-    conv.selectSession(null);
-  };
+  const openTerminal = (): void => { setManualTerminalMode(true); };
+  const backToCurrent = (): void => { conv.selectSession(null); };
+  const openQuestionsForAgent =
+    props.onOpenQuestions !== undefined
+      ? (): void => { props.onOpenQuestions?.(agentId); }
+      : undefined;
 
   return (
     <section className="conversation-view" data-testid="conversation-view">
@@ -217,6 +218,7 @@ export function ConversationView(props: ConversationViewProps): ReactElement {
         locale={locale} apiBundle={apiBundle} agent={agent}
         viewingPreviousSession={conv.viewingSessionId !== null}
         onBackToCurrentSession={backToCurrent} onOpenTerminalFallback={openTerminal}
+        {...(openQuestionsForAgent !== undefined ? { onOpenQuestions: openQuestionsForAgent } : {})}
         onMessageSent={(output, sentText) => {
           conv.recordSentMessage(output, sentText);
           setScrollNonce((n) => n + 1);

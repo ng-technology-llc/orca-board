@@ -1,18 +1,19 @@
 import {
-  shouldApplySegment3BoardEvent,
+  shouldApplySegment5BoardEvent,
   type AgentId,
   type AgentSummary,
   type PlainTerminalSummary,
   type ProjectGroup,
   type ProjectId,
   type ProjectSummary,
-  type Segment3BoardEvent,
+  type Segment5BoardEvent,
   type SnapshotEvent,
   type TerminalId,
 } from "@orca-board/contract";
 import type { BoardApiErrorCode } from "./api-client.ts";
 import {
   computeServerOffset,
+  durableEventAffectsQuestions,
   extractProjectSummary,
   patchGroupAgent,
   summarizeProjectGroups,
@@ -39,12 +40,14 @@ export interface BoardStoreSnapshot {
   readonly totalAgentCount: number;
   readonly waitingAgentCount: number;
   readonly totalTerminalCount: number;
+  readonly questionsSyncTrigger: number;
+  readonly hintPendingQuestionCount: number | null;
 }
 
 export interface BoardStore {
   getSnapshot(): BoardStoreSnapshot;
   subscribe(listener: () => void): () => void;
-  applyEvent(event: Segment3BoardEvent, localNowMs?: number): BoardEventApplyStatus;
+  applyEvent(event: Segment5BoardEvent, localNowMs?: number): BoardEventApplyStatus;
   resetCursorForResync(): void;
   setConnectionState(state: BoardConnectionState, localNowMs?: number): void;
   setError(code: BoardApiErrorCode | null): void;
@@ -62,11 +65,13 @@ const EMPTY_SNAPSHOT: BoardStoreSnapshot = {
   totalAgentCount: 0,
   waitingAgentCount: 0,
   totalTerminalCount: 0,
+  questionsSyncTrigger: 0,
+  hintPendingQuestionCount: null,
 };
 
 type DurableBoardEvent = Exclude<
-  Segment3BoardEvent,
-  { readonly kind: "agent_activity" | "conversation_updated" }
+  Segment5BoardEvent,
+  { readonly kind: "agent_activity" | "conversation_updated" | "questions_changed" }
 >;
 
 class BoardStoreImpl extends ObservableState<BoardStoreSnapshot> implements BoardStore {
@@ -90,12 +95,8 @@ class BoardStoreImpl extends ObservableState<BoardStoreSnapshot> implements Boar
   }
 
   private pruneEmptyProject(projectId: ProjectId): void {
-    for (const agent of this.agentsById.values()) {
-      if (agent.projectId === projectId) return;
-    }
-    for (const terminal of this.terminalsById.values()) {
-      if (terminal.projectId === projectId) return;
-    }
+    for (const agent of this.agentsById.values()) if (agent.projectId === projectId) return;
+    for (const terminal of this.terminalsById.values()) if (terminal.projectId === projectId) return;
     this.projectsById.delete(projectId);
   }
 
@@ -103,32 +104,27 @@ class BoardStoreImpl extends ObservableState<BoardStoreSnapshot> implements Boar
     agentId: AgentId,
     serverTime: string,
     localNowMs: number,
+    bumpQuestionsOnWaiting: boolean,
     updater: (agent: AgentSummary) => AgentSummary,
   ): BoardEventApplyStatus {
     const existing = this.agentsById.get(agentId);
     if (existing === undefined) return "ignored";
-    const nextOffset = computeServerOffset(
-      serverTime,
-      localNowMs,
-      this.snapshot.serverTimeOffsetMs,
-    );
+    const nextOffset = computeServerOffset(serverTime, localNowMs, this.snapshot.serverTimeOffsetMs);
+    const shouldBump = bumpQuestionsOnWaiting && existing.status === "waiting";
+    const nextTrigger = shouldBump ? this.snapshot.questionsSyncTrigger + 1 : this.snapshot.questionsSyncTrigger;
     const updated = updater(existing);
     if (updated === existing) {
-      if (nextOffset !== this.snapshot.serverTimeOffsetMs) {
-        this.setSnapshot({ ...this.snapshot, serverTimeOffsetMs: nextOffset });
+      if (nextOffset !== this.snapshot.serverTimeOffsetMs || shouldBump) {
+        this.setSnapshot({ ...this.snapshot, serverTimeOffsetMs: nextOffset, questionsSyncTrigger: nextTrigger });
       }
       return "applied";
     }
     this.agentsById.set(agentId, updated);
     this.setSnapshot({
       ...this.snapshot,
-      projects: patchGroupAgent(
-        this.snapshot.projects,
-        existing.projectId,
-        agentId,
-        () => updated,
-      ),
+      projects: patchGroupAgent(this.snapshot.projects, existing.projectId, agentId, () => updated),
       serverTimeOffsetMs: nextOffset,
+      questionsSyncTrigger: nextTrigger,
       errorCode: null,
     });
     return "applied";
@@ -168,54 +164,57 @@ class BoardStoreImpl extends ObservableState<BoardStoreSnapshot> implements Boar
     }
   }
 
-  applyEvent(
-    event: Segment3BoardEvent,
-    localNowMs: number = Date.now(),
-  ): BoardEventApplyStatus {
-    const decision = shouldApplySegment3BoardEvent(
-      event,
-      this.snapshot.lastAppliedDurableSeq,
-    );
-    if (decision.resync) return "resync_required";
-    if (!decision.apply) return "ignored";
-    if (event.kind === "agent_activity") {
-      return this.applyEphemeralAgentPatch(
-        event.agentId,
-        event.serverTime,
-        localNowMs,
-        (a) => (a.activity === event.activity ? a : { ...a, activity: event.activity }),
-      );
-    }
-    if (event.kind === "conversation_updated") {
-      return this.applyEphemeralAgentPatch(
-        event.agentId,
-        event.serverTime,
-        localNowMs,
-        (a) =>
-          a.conversationSeq === event.conversationSeq
-            ? a
-            : { ...a, conversationSeq: event.conversationSeq },
-      );
-    }
+  private applyQuestionsChanged(serverTime: string, pendingCount: number, localNowMs: number): BoardEventApplyStatus {
+    this.setSnapshot({
+      ...this.snapshot,
+      serverTimeOffsetMs: computeServerOffset(serverTime, localNowMs, this.snapshot.serverTimeOffsetMs),
+      questionsSyncTrigger: this.snapshot.questionsSyncTrigger + 1,
+      hintPendingQuestionCount: pendingCount,
+      errorCode: null,
+    });
+    return "applied";
+  }
+
+  private applyDurableEvent(event: DurableBoardEvent, nextDurableSeq: number | null, localNowMs: number): BoardEventApplyStatus {
+    const previousAgent =
+      event.kind === "agent_upserted"
+        ? this.agentsById.get(event.agent.id)
+        : event.kind === "agent_removed"
+          ? this.agentsById.get(event.agentId)
+          : undefined;
+    const affectsQuestions = durableEventAffectsQuestions(event, previousAgent);
     this.applyDurablePayload(event);
-    const grouped = summarizeProjectGroups(
-      this.projectsById,
-      this.agentsById,
-      this.terminalsById,
-    );
+    const grouped = summarizeProjectGroups(this.projectsById, this.agentsById, this.terminalsById);
     this.setSnapshot({
       ...this.snapshot,
       ...grouped,
       hasSnapshot: this.snapshot.hasSnapshot || event.kind === "snapshot",
-      lastAppliedDurableSeq: decision.nextDurableSeq,
-      serverTimeOffsetMs: computeServerOffset(
-        event.serverTime,
-        localNowMs,
-        this.snapshot.serverTimeOffsetMs,
-      ),
+      lastAppliedDurableSeq: nextDurableSeq,
+      serverTimeOffsetMs: computeServerOffset(event.serverTime, localNowMs, this.snapshot.serverTimeOffsetMs),
+      questionsSyncTrigger: affectsQuestions ? this.snapshot.questionsSyncTrigger + 1 : this.snapshot.questionsSyncTrigger,
       errorCode: null,
     });
     return "applied";
+  }
+
+  applyEvent(event: Segment5BoardEvent, localNowMs: number = Date.now()): BoardEventApplyStatus {
+    const decision = shouldApplySegment5BoardEvent(event, this.snapshot.lastAppliedDurableSeq);
+    if (decision.resync) return "resync_required";
+    if (!decision.apply) return "ignored";
+    if (event.kind === "questions_changed") {
+      return this.applyQuestionsChanged(event.serverTime, event.pendingCount, localNowMs);
+    }
+    if (event.kind === "agent_activity") {
+      return this.applyEphemeralAgentPatch(event.agentId, event.serverTime, localNowMs, false, (a) =>
+        a.activity === event.activity ? a : { ...a, activity: event.activity },
+      );
+    }
+    if (event.kind === "conversation_updated") {
+      return this.applyEphemeralAgentPatch(event.agentId, event.serverTime, localNowMs, true, (a) =>
+        a.conversationSeq === event.conversationSeq ? a : { ...a, conversationSeq: event.conversationSeq },
+      );
+    }
+    return this.applyDurableEvent(event, decision.nextDurableSeq, localNowMs);
   }
 
   resetCursorForResync(): void {
@@ -223,14 +222,10 @@ class BoardStoreImpl extends ObservableState<BoardStoreSnapshot> implements Boar
     this.setSnapshot({ ...this.snapshot, lastAppliedDurableSeq: null });
   }
 
-  setConnectionState(
-    state: BoardConnectionState,
-    localNowMs: number = Date.now(),
-  ): void {
+  setConnectionState(state: BoardConnectionState, localNowMs: number = Date.now()): void {
+    const becameConnected = state === "connected" && this.snapshot.connectionState !== "connected";
     const disconnectedSinceMs =
-      state === "connected" || state === "idle"
-        ? null
-        : (this.snapshot.disconnectedSinceMs ?? localNowMs);
+      state === "connected" || state === "idle" ? null : (this.snapshot.disconnectedSinceMs ?? localNowMs);
     if (
       this.snapshot.connectionState === state &&
       this.snapshot.disconnectedSinceMs === disconnectedSinceMs &&
@@ -242,6 +237,7 @@ class BoardStoreImpl extends ObservableState<BoardStoreSnapshot> implements Boar
       ...this.snapshot,
       connectionState: state,
       disconnectedSinceMs,
+      questionsSyncTrigger: becameConnected ? this.snapshot.questionsSyncTrigger + 1 : this.snapshot.questionsSyncTrigger,
       ...(state === "connected" ? { errorCode: null } : {}),
     });
   }

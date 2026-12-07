@@ -14,13 +14,16 @@ import type {
 import type { BoardStoreSnapshot } from "../board-store.ts";
 import type { ConversationStreamAdapter } from "../conversation-stream.ts";
 import { formatBoardApiError } from "../labels.ts";
+import type { QuestionsController } from "../use-questions.ts";
 import { ConversationView } from "./ConversationView.tsx";
 import { ProjectSection } from "./ProjectSection.tsx";
+import { QuestionInboxView } from "./QuestionInboxView.tsx";
 import { PlainTerminalDetailView } from "./TerminalScreenView.tsx";
 
 export type BoardSelection =
   | { readonly kind: "agent"; readonly agentId: AgentId }
-  | { readonly kind: "terminal"; readonly terminalId: TerminalId };
+  | { readonly kind: "terminal"; readonly terminalId: TerminalId }
+  | { readonly kind: "questions"; readonly focusAgentId: AgentId | null };
 
 export interface BoardAlertsProps {
   readonly locale: Locale;
@@ -103,6 +106,7 @@ export interface BoardMainViewProps {
   readonly locale: Locale;
   readonly apiBundle: BoardApiClientBundle;
   readonly conversationStreamAdapter: ConversationStreamAdapter;
+  readonly questionsController: QuestionsController;
   readonly isExchanging: boolean;
   readonly isAuthenticated: boolean;
   readonly versionMismatch: boolean;
@@ -112,10 +116,41 @@ export interface BoardMainViewProps {
   readonly selection: BoardSelection | null;
   readonly onMarkRead: (agent: AgentSummary) => void;
   readonly onSelectAgent: (agent: AgentSummary) => void;
+  readonly onSelectAgentById: (agentId: AgentId) => void;
   readonly onSelectTerminal: (terminal: PlainTerminalSummary) => void;
+  readonly onOpenQuestions: (focusAgentId?: AgentId | null) => void;
   readonly onClearSelection: () => void;
   readonly onUnauthorized: () => void;
   readonly onVersionMismatch: () => void;
+}
+
+function PendingQuestionsSummaryBar(props: {
+  readonly locale: Locale;
+  readonly count: number;
+  readonly onOpenQuestions: () => void;
+}): ReactElement | null {
+  if (props.count <= 0) return null;
+  return (
+    <div
+      className="pending-questions-bar"
+      data-testid="pending-questions-bar"
+      role="status"
+    >
+      <span className="pending-questions-bar-text">
+        {t(props.locale, "questions.banner_pending_summary", {
+          count: props.count,
+        })}
+      </span>
+      <button
+        type="button"
+        className="primary-button"
+        data-testid="pending-questions-bar-button"
+        onClick={props.onOpenQuestions}
+      >
+        {t(props.locale, "questions.go_answer_button")}
+      </button>
+    </div>
+  );
 }
 
 function BoardProjectList(props: BoardMainViewProps): ReactElement {
@@ -123,23 +158,35 @@ function BoardProjectList(props: BoardMainViewProps): ReactElement {
     props.selection?.kind === "agent" ? props.selection.agentId : null;
   const selectedTerminalId =
     props.selection?.kind === "terminal" ? props.selection.terminalId : null;
+  const pendingCount = props.questionsController.snapshot.totalCount;
 
   return (
-    <div className="project-grid" data-testid="project-list">
-      {props.snapshot.projects.map((group) => (
-        <ProjectSection
-          key={group.id}
+    <div className="project-list-stack">
+      {props.selection === null ? (
+        <PendingQuestionsSummaryBar
           locale={props.locale}
-          group={group}
-          referenceNowMs={props.referenceNowMs}
-          markingAgentIds={props.markingAgentIds}
-          selectedAgentId={selectedAgentId}
-          selectedTerminalId={selectedTerminalId}
-          onMarkRead={props.onMarkRead}
-          onSelectAgent={props.onSelectAgent}
-          onSelectTerminal={props.onSelectTerminal}
+          count={pendingCount}
+          onOpenQuestions={() => {
+            props.onOpenQuestions(null);
+          }}
         />
-      ))}
+      ) : null}
+      <div className="project-grid" data-testid="project-list">
+        {props.snapshot.projects.map((group) => (
+          <ProjectSection
+            key={group.id}
+            locale={props.locale}
+            group={group}
+            referenceNowMs={props.referenceNowMs}
+            markingAgentIds={props.markingAgentIds}
+            selectedAgentId={selectedAgentId}
+            selectedTerminalId={selectedTerminalId}
+            onMarkRead={props.onMarkRead}
+            onSelectAgent={props.onSelectAgent}
+            onSelectTerminal={props.onSelectTerminal}
+          />
+        ))}
+      </div>
     </div>
   );
 }
@@ -149,6 +196,18 @@ function BoardDetailStage(props: {
   readonly selection: BoardSelection;
 }): ReactElement {
   const { main, selection } = props;
+  if (selection.kind === "questions") {
+    return (
+      <QuestionInboxView
+        locale={main.locale}
+        controller={main.questionsController}
+        referenceNowMs={main.referenceNowMs}
+        focusAgentId={selection.focusAgentId}
+        onBack={main.onClearSelection}
+        onOpenAgentConversation={main.onSelectAgentById}
+      />
+    );
+  }
   if (selection.kind === "agent") {
     return (
       <ConversationView
@@ -159,6 +218,9 @@ function BoardDetailStage(props: {
         agentId={selection.agentId}
         agent={findAgentInProjects(main.snapshot.projects, selection.agentId)}
         onBack={main.onClearSelection}
+        onOpenQuestions={(agentId) => {
+          main.onOpenQuestions(agentId);
+        }}
         onUnauthorized={main.onUnauthorized}
         onVersionMismatch={main.onVersionMismatch}
       />
@@ -211,11 +273,20 @@ export function BoardMainView(props: BoardMainViewProps): ReactElement {
   }
   if (props.snapshot.projects.length === 0 && props.selection === null) {
     return (
-      <StateCard
-        testId="board-empty"
-        title={t(props.locale, "board.empty_title")}
-        body={t(props.locale, "board.empty_body")}
-      />
+      <div className="project-list-stack">
+        <PendingQuestionsSummaryBar
+          locale={props.locale}
+          count={props.questionsController.snapshot.totalCount}
+          onOpenQuestions={() => {
+            props.onOpenQuestions(null);
+          }}
+        />
+        <StateCard
+          testId="board-empty"
+          title={t(props.locale, "board.empty_title")}
+          body={t(props.locale, "board.empty_body")}
+        />
+      </div>
     );
   }
   if (props.selection === null) {

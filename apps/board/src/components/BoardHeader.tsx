@@ -9,7 +9,39 @@ export interface BoardHeaderProps {
   readonly connectionState: BoardConnectionState;
   readonly totalAgentCount: number;
   readonly waitingAgentCount: number;
+  readonly pendingQuestionCount: number;
+  readonly isQuestionsOpen: boolean;
+  readonly onOpenQuestions: () => void;
   readonly onToggleLocale: () => void;
+}
+
+function QuestionsNavButton(props: {
+  readonly locale: Locale;
+  readonly pendingQuestionCount: number;
+  readonly isQuestionsOpen: boolean;
+  readonly onOpenQuestions: () => void;
+}): ReactElement {
+  return (
+    <button
+      type="button"
+      className={`secondary-button nav-questions-button${
+        props.isQuestionsOpen ? " secondary-button--active" : ""
+      }${props.pendingQuestionCount > 0 ? " nav-questions-button--pending" : ""}`}
+      data-testid="nav-questions-button"
+      aria-label={t(props.locale, "questions.nav_button_aria")}
+      aria-pressed={props.isQuestionsOpen}
+      onClick={props.onOpenQuestions}
+    >
+      <span>{t(props.locale, "questions.nav_button")}</span>
+      {props.pendingQuestionCount > 0 ? (
+        <span className="nav-questions-badge" data-testid="nav-questions-count">
+          {t(props.locale, "questions.nav_count", {
+            count: props.pendingQuestionCount,
+          })}
+        </span>
+      ) : null}
+    </button>
+  );
 }
 
 export function BoardHeader(props: BoardHeaderProps): ReactElement {
@@ -33,30 +65,28 @@ export function BoardHeader(props: BoardHeaderProps): ReactElement {
           </span>
         ) : null}
       </div>
-
       <div className="board-header-actions">
         {props.isAuthenticated ? (
-          <div className="board-summary-pills" data-testid="board-summary">
-            {props.waitingAgentCount > 0 ? (
-              <span
-                className="summary-pill summary-pill--waiting"
-                data-testid="waiting-count"
-              >
-                {t(props.locale, "board.summary_waiting", {
-                  count: props.waitingAgentCount,
-                })}
+          <>
+            <div className="board-summary-pills" data-testid="board-summary">
+              {props.waitingAgentCount > 0 ? (
+                <span className="summary-pill summary-pill--waiting" data-testid="waiting-count">
+                  {t(props.locale, "board.summary_waiting", { count: props.waitingAgentCount })}
+                </span>
+              ) : null}
+              <span className="summary-pill" data-testid="total-count">
+                {t(props.locale, "board.summary_total", { count: props.totalAgentCount })}
               </span>
-            ) : null}
-            <span className="summary-pill" data-testid="total-count">
-              {t(props.locale, "board.summary_total", {
-                count: props.totalAgentCount,
-              })}
-            </span>
-          </div>
+            </div>
+            <QuestionsNavButton
+              locale={props.locale}
+              pendingQuestionCount={props.pendingQuestionCount}
+              isQuestionsOpen={props.isQuestionsOpen}
+              onOpenQuestions={props.onOpenQuestions}
+            />
+          </>
         ) : null}
-
         <div className="board-header-slot" data-slot="future-header-actions" />
-
         <button
           type="button"
           className="locale-button"
