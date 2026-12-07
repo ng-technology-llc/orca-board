@@ -94,3 +94,53 @@ describe("packages/charters agy rendering", () => {
     expect(settings["toolPermission"]).toBe("request-review");
   });
 });
+
+describe("renderRoleLaunchAssets verifier tool permissions", () => {
+  it("allows verifier to write acceptance tests in unattended agy and claude modes while denying git push", () => {
+    const agyVerifier = renderRoleLaunchAssets({
+      provider: "agy",
+      role: "verifier",
+      model: "Gemini 4 Carbon (High)",
+      roleDirPath: "/private/zzzz-orca-role-3",
+      settingsFilePath: "/private/zzzz-orca-role-3/settings.json",
+      cwd: "/workspace/repo",
+    });
+    const agySettings = parseJson(agyVerifier.settingsJson, SettingsDocSchema);
+    const agyPerms = agySettings["permissions"];
+    expect(agyPerms).toEqual({
+      allow: [
+        "write_file",
+        "edit_file",
+        "command(orca *)",
+        "command(pnpm test*)",
+        "command(pnpm run test*)",
+      ],
+      deny: ["command(git push*)"],
+    });
+    expect(agySettings["toolPermission"]).toBe("request-review");
+
+    const claudeVerifier = renderRoleLaunchAssets({
+      provider: "claude_code",
+      role: "verifier",
+      model: "claude-opus-5-5",
+      effort: "high",
+      roleDirPath: "/private/orca-role-3",
+      settingsFilePath: "/private/orca-role-3/settings.json",
+      cwd: "/workspace/repo",
+    });
+    const claudeSettings = parseJson(claudeVerifier.settingsJson, SettingsDocSchema);
+    expect(claudeSettings["permissions"]).toEqual({
+      allow: [
+        "Read",
+        "Glob",
+        "Grep",
+        "Edit",
+        "Write",
+        "Bash(orca *)",
+        "Bash(pnpm test*)",
+        "Bash(pnpm run test*)",
+      ],
+      deny: ["Bash(git push*)"],
+    });
+  });
+});

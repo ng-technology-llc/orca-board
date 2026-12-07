@@ -130,6 +130,37 @@ export interface CreateAccountPoolQuotaAdapterOptions {
   readonly now?: () => Date;
 }
 
+async function runQuotaProbeCommand(params: {
+  readonly effectiveArgv: readonly string[];
+  readonly target: AccountPoolQuotaProbeTarget;
+  readonly herdrClient: HerdrClientPort | undefined;
+  readonly localRunner: LocalQuotaCommandRunner;
+  readonly timeoutMs: number;
+}): Promise<QuotaCommandExecResult> {
+  try {
+    if (params.target.machineName !== null && params.herdrClient !== undefined) {
+      const remoteRes = await params.herdrClient.execOnMachine({
+        machineName: params.target.machineName,
+        ...(params.target.machineCode !== undefined
+          ? { machineCode: params.target.machineCode }
+          : {}),
+        argv: params.effectiveArgv,
+        timeoutSeconds: Math.max(1, Math.ceil(params.timeoutMs / 1000)),
+      });
+      return {
+        code: remoteRes.code ?? null,
+        stdout: remoteRes.stdout,
+        timedOut: remoteRes.timed_out,
+        notFound: remoteRes.code === 127,
+      };
+    }
+    return await params.localRunner(params.effectiveArgv, params.timeoutMs);
+  } catch (err: unknown) {
+    const isTimeout = err instanceof Error && /timeout|timed\s*out/iu.test(err.message);
+    return { code: 1, stdout: "", timedOut: isTimeout, notFound: false };
+  }
+}
+
 export function createAccountPoolQuotaAdapter(
   options: CreateAccountPoolQuotaAdapterOptions = {},
 ): AccountPoolQuotaPort {
@@ -152,25 +183,13 @@ export function createAccountPoolQuotaAdapter(
         return buildQuotaProbeFailurePool(params.provider, true, checkedAtIso, "command_failed");
       }
 
-      let execRes: QuotaCommandExecResult;
-      if (params.target.machineName !== null && options.herdrClient !== undefined) {
-        const remoteRes = await options.herdrClient.execOnMachine({
-          machineName: params.target.machineName,
-          ...(params.target.machineCode !== undefined
-            ? { machineCode: params.target.machineCode }
-            : {}),
-          argv: effectiveArgv,
-          timeoutSeconds: Math.max(1, Math.ceil(timeoutMs / 1000)),
-        });
-        execRes = {
-          code: remoteRes.code ?? null,
-          stdout: remoteRes.stdout,
-          timedOut: remoteRes.timed_out,
-          notFound: remoteRes.code === 127,
-        };
-      } else {
-        execRes = await localRunner(effectiveArgv, timeoutMs);
-      }
+      const execRes = await runQuotaProbeCommand({
+        effectiveArgv,
+        target: params.target,
+        herdrClient: options.herdrClient,
+        localRunner,
+        timeoutMs,
+      });
 
       if (execRes.code !== 0 || execRes.timedOut || execRes.notFound) {
         return buildQuotaProbeFailurePool(

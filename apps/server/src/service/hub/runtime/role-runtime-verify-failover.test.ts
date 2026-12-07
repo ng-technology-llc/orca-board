@@ -77,7 +77,11 @@ function makeFakeBoardService(store: StoragePort, cwd: string): BoardService {
   };
 }
 
-function createFailoverHarness(transcriptsByAgent: Map<AgentId, string>, quotaAdapter: AccountPoolQuotaPort) {
+function createFailoverHarness(
+  transcriptsByAgent: Map<AgentId, string>,
+  quotaAdapter: AccountPoolQuotaPort,
+  customToml?: string,
+) {
   const dir = mkdtempSync(join(tmpdir(), "orca-role-failover-"));
   tempDirs.push(dir);
   let termSeq = 0;
@@ -107,12 +111,14 @@ function createFailoverHarness(transcriptsByAgent: Map<AgentId, string>, quotaAd
     store, logger, credentialFileStore: null, ownerTokenOverride: null,
     oneTimeCodeTtlSeconds: 60, now: () => new Date(NOW_ISO),
   });
-  const toml = [
-    "[providers.agy]",
-    'launch_command = ["agy-swap", "run", "{slot}", "--no-failover", "--"]',
-    'quota_command = ["agy-swap", "list", "--json"]',
-    '[[models]]\nrole = "worker"\nprovider = "agy"\nmodel = "Gemini 4 Neon (High)"',
-  ].join("\n");
+  const toml =
+    customToml ??
+    [
+      "[providers.agy]",
+      'launch_command = ["agy-swap", "run", "{slot}", "--no-failover", "--"]',
+      'quota_command = ["agy-swap", "list", "--json"]',
+      '[[models]]\nrole = "worker"\nprovider = "agy"\nmodel = "Gemini 4 Neon (High)"',
+    ].join("\n");
   const transcriptSource: RoleTranscriptSourcePort = {
     readTranscriptText: (req) => Promise.resolve(transcriptsByAgent.get(req.agentId) ?? null),
   };
@@ -121,6 +127,7 @@ function createFailoverHarness(transcriptsByAgent: Map<AgentId, string>, quotaAd
     boardService: makeFakeBoardService(store, dir), authService, store, logger,
     loadLiveConfig: () => loadServerConfig({ env: { ORCA_HOME: dir }, readFileText: () => toml }),
     getLocalApiBaseUrl: () => "http://127.0.0.1:47821/api",
+    resolveProjectCwd: () => dir,
     quotaAdapter, transcriptSource, homeDir: "/home/alice", now: () => new Date(NOW_ISO),
   });
   return { dir, store, runtime, runTerminal, sendToTerminal };
@@ -213,5 +220,78 @@ describe("HubRoleRuntime first-turn model verification and quota handoff", () =>
     expect(failover.handoffSummary).toContain("Finished step 1");
     expect(h.sendToTerminal).toHaveBeenCalledTimes(1);
     expect(h.sendToTerminal.mock.calls[0]?.[0].text).toContain("[ORCA HANDOFF]");
+  });
+});
+
+describe("HubRoleRuntime failover stop conditions", () => {
+  it("stops instead of restarting in-place when quota pool or {slot} template is absent", async () => {
+    const noPoolTranscripts = new Map<AgentId, string>();
+    const noPoolH = createFailoverHarness(
+      noPoolTranscripts,
+      makeAgyQuotaAdapter(),
+      '[[models]]\nrole = "worker"\nprovider = "agy"\nmodel = "Gemini 4 Neon (High)"\n',
+    );
+    const single = await noPoolH.runtime.spawnRole({
+      projectId: PROJECT_ID, role: "worker", workGroupId: WORK_GROUP_ID, issueNumber: 110, allowUnisolatedFallback: true,
+    });
+    if (!single.ok) throw new Error("spawn failed");
+    noPoolTranscripts.set(single.output.roleInstance.agentId, JSON.stringify({ type: "PLANNER_RESPONSE", model: "gemini-4-neon-low", content: "bad" }));
+    const exhaustedNoPool = await noPoolH.runtime.verifyRoleModelAfterFirstTurn(single.output.roleInstance.roleInstanceId);
+    expect(exhaustedNoPool.status).toBe("mismatched_exhausted");
+    expect(noPoolH.runTerminal).toHaveBeenCalledTimes(1);
+    expect(noPoolH.store.hub.listHubAlerts().some((a) => a.kind === "model_verification_mismatch")).toBe(true);
+
+    const noSlotH = createFailoverHarness(
+      new Map<AgentId, string>(),
+      makeAgyQuotaAdapter(),
+      '[providers.agy]\nlaunch_command = ["agy"]\nquota_command = ["agy-swap", "list", "--json"]\n[[models]]\nrole = "worker"\nprovider = "agy"\nmodel = "Gemini 4 Neon (High)"\n',
+    );
+    const noSlotSpawned = await noSlotH.runtime.spawnRole({
+      projectId: PROJECT_ID, role: "worker", workGroupId: WORK_GROUP_ID, issueNumber: 111, allowUnisolatedFallback: true,
+    });
+    if (!noSlotSpawned.ok) throw new Error("spawn failed");
+    const noSlotFailover = await noSlotH.runtime.handleRoleQuotaExhausted(noSlotSpawned.output.roleInstance.roleInstanceId);
+    expect(noSlotFailover.status).toBe("exhausted");
+    expect(noSlotH.runTerminal).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("HubRoleRuntime multi-round quota failover and probe errors", () => {
+  it("refreshes quota, accumulates exhausted slots without ping-pong, and halts on probe errors", async () => {
+    const refreshCalls: boolean[] = [];
+    let forceProbeError = false;
+    const baseAdapter = makeAgyQuotaAdapter();
+    const multiAdapter: AccountPoolQuotaPort = {
+      queryProviderQuota: (params) => {
+        refreshCalls.push(params.refresh === true);
+        if (forceProbeError) {
+          return Promise.resolve(ProviderQuotaPoolSchema.parse({
+            provider: params.provider, configured: true, activeAccountSlot: null, checkedAt: NOW_ISO,
+            probeError: "command_failed", accounts: [],
+          }));
+        }
+        return baseAdapter.queryProviderQuota(params);
+      },
+    };
+    const multiH = createFailoverHarness(new Map<AgentId, string>(), multiAdapter);
+    const s1 = await multiH.runtime.spawnRole({
+      projectId: PROJECT_ID, role: "worker", workGroupId: WORK_GROUP_ID, issueNumber: 112, allowUnisolatedFallback: true,
+    });
+    if (!s1.ok) throw new Error("spawn failed");
+    const f1 = await multiH.runtime.handleRoleQuotaExhausted(s1.output.roleInstance.roleInstanceId);
+    expect(f1.status).toBe("restarted");
+    expect(f1.replacementRoleInstance?.accountSlot).toBe(14);
+    expect(refreshCalls.at(-1)).toBe(true);
+
+    if (f1.replacementRoleInstance === null) throw new Error("expected slot 14");
+    const f2 = await multiH.runtime.handleRoleQuotaExhausted(f1.replacementRoleInstance.roleInstanceId);
+    expect(f2.status).toBe("exhausted");
+    expect(multiH.runTerminal).toHaveBeenCalledTimes(2);
+
+    forceProbeError = true;
+    const sProbe = await multiH.runtime.spawnRole({
+      projectId: PROJECT_ID, role: "worker", workGroupId: WORK_GROUP_ID, issueNumber: 113, allowUnisolatedFallback: true,
+    });
+    expect(sProbe).toEqual({ ok: false, code: "QUOTA_POOL_EXHAUSTED", provider: "agy" });
   });
 });

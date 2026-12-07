@@ -3,6 +3,7 @@ import { homedir } from "node:os";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { ServerType } from "@hono/node-server";
+import type { MachineCode, ProjectId } from "@orca-board/contract";
 import type { AccountPoolQuotaPort } from "./adapters/account-pool-quota.ts";
 import { createBoardStaticAssetReader } from "./adapters/board-static.ts";
 import { ConfigValidationError, loadServerConfig, type LoadConfigOptions, type ServerConfig } from "./adapters/config.ts";
@@ -23,11 +24,8 @@ import { API_PREFIX, createHttpApp } from "./api/http-app.ts";
 import { createFrontGateRouteHandler } from "./api/front-gate-route.ts";
 import { createOwnerLaunchRouteHandler } from "./api/owner-launch-route.ts";
 import { createOwnerSendRouteHandler } from "./api/owner-send-route.ts";
-<<<<<<< HEAD
 import { assembleFrontGateService, reloadFrontGateOwnerQuotes, type FrontGateOutboundPorts, type FrontGateService, type FrontGateStoragePort } from "./front-gate-assembly.ts";
-=======
 import { assembleRoleRuntime, type AssembledRoleRuntime } from "./role-runtime-assembly.ts";
->>>>>>> 54b98fe (feat(charters,server): implement Segment 7 role spawning, capabilities, verification, and account-pool failover (#110))
 import { attachPreStartupErrorHandlers, attachProcessLifecycleHandlers, buildServerSanitizerContext, closeHttpServerGracefully, isServiceModeEnv, listenHttpServer, recordStartupFailure } from "./server-lifecycle.ts";
 import { createAgentActionService, type AgentActionService } from "./service/agent-action-service.ts";
 import type { AgentLaunchService } from "./service/agent-launch-service.ts";
@@ -59,6 +57,7 @@ export interface StartServerOptions {
   readonly claudeHomeDir?: string; readonly claudeBin?: string; readonly agyBin?: string;
   readonly quotaAdapter?: AccountPoolQuotaPort; readonly isolationChecker?: IsolationCheckerPort;
   readonly transcriptSource?: RoleTranscriptSourcePort;
+  readonly resolveProjectCwd?: (projectId: ProjectId, machineCode: MachineCode) => string | null;
   readonly logger?: ServerLogger; readonly boardDistDir?: string; readonly now?: () => Date;
 }
 
@@ -102,22 +101,14 @@ function resolveHerdrEnv(raw: Readonly<Record<string, string | undefined>> | und
 }
 
 interface AssembledRuntime {
-  readonly store: StoragePort;
-  readonly hubStateWriter: SqliteStoreBundle["stateWriter"];
-  readonly frontGateStore: FrontGateStoragePort;
-  readonly herdrClient: HerdrClientPort;
-  readonly remoteQueue: PerMachineSerialQueue;
-  readonly authService: AuthService;
-  readonly ownerToken: string;
-  readonly boardService: BoardService;
-  readonly conversationService: ConversationService;
-  readonly agentActionService: AgentActionService;
-  readonly ownerSendService: OwnerSendService;
-  readonly questionService: QuestionService;
-  readonly agentLaunchService: AgentLaunchService;
-  readonly frontGateService: FrontGateService;
-  readonly roleRuntimeBundle: AssembledRoleRuntime;
-  readonly boundPortRef: { port: number };
+  readonly store: StoragePort; readonly hubStateWriter: SqliteStoreBundle["stateWriter"];
+  readonly frontGateStore: FrontGateStoragePort; readonly herdrClient: HerdrClientPort;
+  readonly remoteQueue: PerMachineSerialQueue; readonly authService: AuthService;
+  readonly ownerToken: string; readonly boardService: BoardService;
+  readonly conversationService: ConversationService; readonly agentActionService: AgentActionService;
+  readonly ownerSendService: OwnerSendService; readonly questionService: QuestionService;
+  readonly agentLaunchService: AgentLaunchService; readonly frontGateService: FrontGateService;
+  readonly roleRuntimeBundle: AssembledRoleRuntime; readonly boundPortRef: { port: number };
 }
 
 function resolveHerdrAdapters(config: ServerConfig, logger: ServerLogger, options?: StartServerOptions): { readonly herdrClient: HerdrClientPort; readonly herdrDispatch: HerdrDispatchPort } {
@@ -181,26 +172,20 @@ function assembleRuntime(config: ServerConfig, logger: ServerLogger, options?: S
   });
   const boundPortRef = { port: config.server.port };
   const roleRuntimeBundle = assembleRoleRuntime({
-    staticConfig: config, herdrDispatch, herdrClient, boardService, authService, store,
-    sessionLocator, remoteQueue, logger, homeDir,
+    staticConfig: config, useStaticConfigOnly: options?.config !== undefined,
+    herdrDispatch, herdrClient, boardService, authService, store, sessionLocator, remoteQueue, logger, homeDir,
     getLocalApiBaseUrl: () => `http://${config.server.host}:${String(boundPortRef.port)}${API_PREFIX}`,
-    ...(options?.configOptions !== undefined ? { configOptions: options.configOptions } : {}),
-    ...(options?.localFileReader !== undefined ? { localFileReader: options.localFileReader } : {}),
-    ...(options?.quotaAdapter !== undefined ? { quotaAdapter: options.quotaAdapter } : {}),
-    ...(options?.isolationChecker !== undefined ? { isolationChecker: options.isolationChecker } : {}),
-    ...(options?.transcriptSource !== undefined ? { transcriptSource: options.transcriptSource } : {}),
-    ...(options?.claudeBin !== undefined ? { claudeBin: options.claudeBin } : {}),
-    ...(options?.agyBin !== undefined ? { agyBin: options.agyBin } : {}), ...nowOpt,
+    ...(options?.configOptions !== undefined ? { configOptions: options.configOptions } : {}), ...(options?.localFileReader !== undefined ? { localFileReader: options.localFileReader } : {}),
+    ...(options?.quotaAdapter !== undefined ? { quotaAdapter: options.quotaAdapter } : {}), ...(options?.isolationChecker !== undefined ? { isolationChecker: options.isolationChecker } : {}),
+    ...(options?.transcriptSource !== undefined ? { transcriptSource: options.transcriptSource } : {}), ...(options?.resolveProjectCwd !== undefined ? { resolveProjectCwd: options.resolveProjectCwd } : {}),
+    ...(options?.claudeBin !== undefined ? { claudeBin: options.claudeBin } : {}), ...(options?.agyBin !== undefined ? { agyBin: options.agyBin } : {}), ...nowOpt,
   });
   return { store, hubStateWriter, frontGateStore, herdrClient, remoteQueue, authService, ownerToken: authService.ensureOwnerToken(), boardService, conversationService, agentActionService, ownerSendService, questionService, agentLaunchService: roleRuntimeBundle.agentLaunchService, frontGateService, roleRuntimeBundle, boundPortRef };
 }
 
 function stopRuntimeServices(runtime: AssembledRuntime): Promise<void> {
-  runtime.roleRuntimeBundle.roleRuntime.close();
-  runtime.agentLaunchService.close();
-  runtime.questionService.close();
-  runtime.agentActionService.close();
-  runtime.conversationService.close();
+  runtime.roleRuntimeBundle.roleRuntime.close(); runtime.agentLaunchService.close();
+  runtime.questionService.close(); runtime.agentActionService.close(); runtime.conversationService.close();
   return runtime.boardService.stop();
 }
 

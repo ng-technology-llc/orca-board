@@ -40,7 +40,8 @@ export type RoleRuntimeError =
   | { readonly ok: false; readonly code: "ISOLATION_CHECK_FAILED"; readonly machineCode: MachineCode; readonly checkName: CapabilityName }
   | { readonly ok: false; readonly code: "OWNER_ACCOUNT_DEGRADED_REQUIRED"; readonly machineCode: MachineCode }
   | { readonly ok: false; readonly code: "QUOTA_POOL_EXHAUSTED"; readonly provider: AgentProvider }
-  | { readonly ok: false; readonly code: "MACHINE_UNREACHABLE"; readonly machineCode: MachineCode };
+  | { readonly ok: false; readonly code: "MACHINE_UNREACHABLE"; readonly machineCode: MachineCode }
+  | { readonly ok: false; readonly code: "PROJECT_DIRECTORY_NOT_FOUND"; readonly projectId: ProjectId; readonly machineCode: MachineCode };
 
 export type SpawnRoleResult =
   | { readonly ok: true; readonly output: SpawnRoleOutput }
@@ -73,6 +74,7 @@ export interface RoleTranscriptSourcePort {
     readonly provider: AgentProvider;
     readonly machineCode: MachineCode;
     readonly hcMachineName: string | null;
+    readonly window?: "tail" | "head_and_tail";
   }): Promise<string | null>;
   readAuxiliaryTextFile?(params: {
     readonly location: "local" | "remote";
@@ -84,6 +86,8 @@ export interface RoleTranscriptSourcePort {
 export interface SpawnRoleExtraContext {
   readonly cwd?: string;
   readonly excludedSlots?: ReadonlySet<number>;
+  readonly requireAccountSwitch?: boolean;
+  readonly refreshQuota?: boolean;
   readonly handoffSummary?: string;
   readonly planSummary?: string | null;
   readonly progressNote?: string | null;

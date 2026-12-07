@@ -149,7 +149,7 @@ export async function projectFinishedTerminal(params: {
     lastName: displayName,
     updatedAt: nowIso,
   });
-  const isolationMode = extractTerminalIsolationMode(params.terminal);
+  const isolationMode = extractTerminalIsolationMode(params.terminal, params.store, params.agentId);
   const summary: AgentSummary = {
     id: params.agentId, terminalId: params.terminalId, machineCode: params.machineInfo.machineCode,
     machineLabel: params.machineInfo.hcMachineName, projectId: project.id, name: displayName,
@@ -160,11 +160,17 @@ export async function projectFinishedTerminal(params: {
   return { action: "publish", summary, project, activity: null };
 }
 
-function extractTerminalIsolationMode(terminal: HerdrTerminal): RoleIsolationMode | undefined {
+function extractTerminalIsolationMode(
+  terminal: HerdrTerminal,
+  store: StoragePort,
+  agentId: AgentId,
+): RoleIsolationMode | undefined {
   const raw = terminal.labels["orca.isolation"];
-  if (raw === undefined) return undefined;
-  const parsed = RoleIsolationModeSchema.safeParse(raw);
-  return parsed.success ? parsed.data : undefined;
+  if (raw !== undefined) {
+    const parsed = RoleIsolationModeSchema.safeParse(raw);
+    if (parsed.success) return parsed.data;
+  }
+  return store.roleRuntime.getRoleInstanceByAgentId(agentId)?.roleInstance.isolationMode;
 }
 
 function buildLiveSummary(params: {
@@ -253,7 +259,7 @@ export async function projectLiveTerminal(params: {
     statusSince,
     activity,
     turnSeq: params.terminal.turn,
-    isolationMode: extractTerminalIsolationMode(params.terminal),
+    isolationMode: extractTerminalIsolationMode(params.terminal, params.store, params.agentId),
   });
   return { action: "publish", summary, project, activity };
 }

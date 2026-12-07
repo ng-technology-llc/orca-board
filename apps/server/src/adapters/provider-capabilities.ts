@@ -219,16 +219,21 @@ export function resolveLiveRoleModelConfig(
 }
 
 /**
- * Cross-provider checker pairings from ADR 0009 and ADR 0020:
- * verifier != worker, plan_reviewer != planner, auditor != planner,
- * panel_synthesizer != planner.
+ * Bidirectional cross-provider checker pairings from ADR 0009 and ADR 0020:
+ * verifier <-> worker, and planner <-> plan_reviewer / auditor / panel_synthesizer.
  */
-export const CHECKER_TO_CHECKED_ROLE: Readonly<Partial<Record<RoleKind, RoleKind>>> = {
-  verifier: "worker",
-  plan_reviewer: "planner",
-  auditor: "planner",
-  panel_synthesizer: "planner",
+const CROSS_PROVIDER_PEER_ROLES: Readonly<Partial<Record<RoleKind, readonly RoleKind[]>>> = {
+  verifier: ["worker"],
+  worker: ["verifier"],
+  plan_reviewer: ["planner"],
+  auditor: ["planner"],
+  panel_synthesizer: ["planner"],
+  planner: ["plan_reviewer", "auditor", "panel_synthesizer"],
 };
+
+export function getCrossProviderPeerRoles(role: RoleKind): readonly RoleKind[] {
+  return CROSS_PROVIDER_PEER_ROLES[role] ?? [];
+}
 
 /**
  * Normalizes model names into a canonical slug (spike #108: agy accepts
@@ -254,14 +259,28 @@ function stripDateSuffix(slug: string): string {
   return slug.replace(/-\d{8}$/u, "");
 }
 
+const AGY_TIER_SUFFIX_PATTERN = /-(?:minimal|low|medium|high|max)$/u;
+
+function stripAgyTierSuffix(slug: string): string {
+  return slug.replace(AGY_TIER_SUFFIX_PATTERN, "");
+}
+
 export function doModelsMatch(
   provider: AgentProvider,
   expectedModel: string,
   actualModel: string,
+  expectedEffort?: RoleEffortLevel,
 ): boolean {
   const exp = normalizeModelSlug(expectedModel);
   const act = normalizeModelSlug(actualModel);
   if (exp.length === 0 || act.length === 0) return false;
+  if (provider === "agy") {
+    if (AGY_TIER_SUFFIX_PATTERN.test(exp)) return exp === act;
+    if (expectedEffort !== undefined) {
+      return `${exp}-${expectedEffort.toLowerCase()}` === act;
+    }
+    return exp === act || stripAgyTierSuffix(act) === exp;
+  }
   if (exp === act) return true;
   if (provider === "claude_code") {
     return stripDateSuffix(exp) === stripDateSuffix(act);

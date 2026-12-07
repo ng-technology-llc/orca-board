@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import {
-  HubAlertIdSchema, HubAlertSchema,
+  HubAlertIdSchema, HubAlertSchema, extractLocalProjectMachineCode,
   type AgentId, type AgentProvider, type MachineCode, type ProjectId, type QuotaProvider,
   type RoleHandoffReason, type RoleInstanceId, type SpawnRoleInput, type WorkGroupId,
 } from "@orca-board/contract";
@@ -21,8 +21,24 @@ export function buildFallbackScopeKey(projectId: ProjectId, workGroupId: WorkGro
   return workGroupId !== null ? `wg:${workGroupId}` : `proj:${projectId}`;
 }
 
+export function resolveRestartMachineCode(rec: StoredRoleInstanceRecord): MachineCode | undefined {
+  const r = rec.roleInstance;
+  if (r.isolationMode === "owner_account_degraded" && extractLocalProjectMachineCode(r.projectId) === null) {
+    return undefined;
+  }
+  return r.machineCode;
+}
+
 function isQuotaProvider(provider: AgentProvider): provider is QuotaProvider {
   return provider === "claude_code" || provider === "agy" || provider === "codex";
+}
+
+function buildAccumulatedExcludedSlots(rec: StoredRoleInstanceRecord): ReadonlySet<number> {
+  const slots = new Set<number>(rec.exhaustedSlots ?? []);
+  if (rec.roleInstance.accountSlot !== null) {
+    slots.add(rec.roleInstance.accountSlot);
+  }
+  return slots;
 }
 
 function saveModelMismatchAlert(params: {
@@ -80,12 +96,17 @@ export interface VerificationFailoverDeps {
   readonly resolveMachineName: (machineCode: MachineCode) => string | null;
 }
 
-async function readTranscriptForRecord(deps: VerificationFailoverDeps, rec: StoredRoleInstanceRecord): Promise<string | null> {
+export async function readTranscriptForRecord(
+  deps: Pick<VerificationFailoverDeps, "transcriptSource" | "resolveMachineName">,
+  rec: StoredRoleInstanceRecord,
+  window: "tail" | "head_and_tail" = "tail",
+): Promise<string | null> {
   if (deps.transcriptSource === undefined) return null;
   const r = rec.roleInstance;
   return deps.transcriptSource.readTranscriptText({
     agentId: r.agentId, provider: r.provider, machineCode: r.machineCode,
     hcMachineName: rec.stagedMachineName ?? deps.resolveMachineName(r.machineCode),
+    window,
   });
 }
 
@@ -129,20 +150,31 @@ async function handleModelMismatchAndRestart(params: {
   }
   await deps.stopRole({ roleInstanceId: r.roleInstanceId, reason: "model_mismatch" });
 
+  if (r.accountSlot === null) {
+    saveModelMismatchAlert({ store: deps.store, record: rec, actualModel: normalizedActual, blacklistedSlot: null, nowIso });
+    return {
+      status: "mismatched_exhausted", expectedModel: r.configuredModel, actualModel: normalizedActual,
+      blacklistedSlot: null, replacementRoleInstance: null,
+    };
+  }
   const handoffSummary = buildRoleHandoffSummary({
     role: r.role, reason: "model_mismatch_retry", issueNumber: r.issueNumber,
     previousProvider: r.provider, previousTranscriptText: params.rawTranscript,
     ...(deps.homeDir !== undefined ? { homeDir: deps.homeDir } : {}),
   });
-  const excludedSlots = r.accountSlot !== null ? new Set([r.accountSlot]) : undefined;
+  const restartMachine = resolveRestartMachineCode(rec);
   const restarted = await deps.spawnRole(
     {
       projectId: r.projectId, role: r.role, workGroupId: r.workGroupId, issueNumber: r.issueNumber,
-      machineCode: r.machineCode,
+      ...(restartMachine !== undefined ? { machineCode: restartMachine } : {}),
       allowUnisolatedFallback: r.isolationMode === "owner_account_degraded",
       handoffReason: "model_mismatch_retry",
     },
-    { ...(excludedSlots !== undefined ? { excludedSlots } : {}), handoffSummary },
+    {
+      excludedSlots: buildAccumulatedExcludedSlots(rec),
+      requireAccountSwitch: true,
+      handoffSummary,
+    },
   );
   if (restarted.ok) {
     return {
@@ -166,14 +198,20 @@ export async function runVerifyRoleModelAfterFirstTurn(
     return { status: "pending", expectedModel: "", actualModel: null, blacklistedSlot: null, replacementRoleInstance: null };
   }
   const r = rec.roleInstance;
-  const rawTranscript = await readTranscriptForRecord(deps, rec);
+  if (r.modelVerificationStatus === "matched") {
+    return { status: "matched", expectedModel: r.configuredModel, actualModel: r.verifiedModel, blacklistedSlot: null, replacementRoleInstance: null };
+  }
+  if (r.modelVerificationStatus === "mismatched") {
+    return { status: "mismatched_exhausted", expectedModel: r.configuredModel, actualModel: r.verifiedModel, blacklistedSlot: r.accountSlot, replacementRoleInstance: null };
+  }
+  const rawTranscript = await readTranscriptForRecord(deps, rec, "head_and_tail");
   const observed = rawTranscript !== null ? inspectRoleTranscriptText(r.provider, rawTranscript).observedModel : null;
   if (rawTranscript === null || observed === null) {
     return { status: "pending", expectedModel: r.configuredModel, actualModel: null, blacklistedSlot: null, replacementRoleInstance: null };
   }
   const nowIso = deps.now().toISOString();
   const normalizedActual = toContractModelName(observed);
-  if (doModelsMatch(r.provider, rec.configuredModelRaw, observed)) {
+  if (doModelsMatch(r.provider, rec.configuredModelRaw, observed, rec.configuredEffort ?? undefined)) {
     deps.store.roleRuntime.updateRoleVerification({ roleInstanceId, status: "matched", verifiedModel: normalizedActual, updatedAt: nowIso });
     return { status: "matched", expectedModel: r.configuredModel, actualModel: normalizedActual, blacklistedSlot: null, replacementRoleInstance: null };
   }
@@ -190,7 +228,7 @@ export async function runRoleQuotaExhaustedFailover(
     return { status: "not_found", previousRoleInstanceId: roleInstanceId, replacementRoleInstance: null, handoffSummary: null };
   }
   const r = rec.roleInstance;
-  const rawTranscript = await readTranscriptForRecord(deps, rec);
+  const rawTranscript = await readTranscriptForRecord(deps, rec, "tail");
   await deps.stopRole({ roleInstanceId, reason: "quota_exhausted" });
 
   const handoffSummary = buildRoleHandoffSummary({
@@ -200,17 +238,25 @@ export async function runRoleQuotaExhaustedFailover(
     previousProvider: r.provider, previousTranscriptText: rawTranscript,
     ...(deps.homeDir !== undefined ? { homeDir: deps.homeDir } : {}),
   });
-  const excludedSlots = r.accountSlot !== null ? new Set([r.accountSlot]) : undefined;
-  const restarted = await deps.spawnRole(
-    {
-      projectId: r.projectId, role: r.role, workGroupId: r.workGroupId, issueNumber: r.issueNumber,
-      machineCode: r.machineCode, allowUnisolatedFallback: r.isolationMode === "owner_account_degraded",
-      handoffReason: context?.reason ?? "quota_failover",
-    },
-    { ...(excludedSlots !== undefined ? { excludedSlots } : {}), handoffSummary },
-  );
-  if (restarted.ok) {
-    return { status: "restarted", previousRoleInstanceId: roleInstanceId, replacementRoleInstance: restarted.output.roleInstance, handoffSummary };
+  if (r.accountSlot !== null) {
+    const restartMachine = resolveRestartMachineCode(rec);
+    const restarted = await deps.spawnRole(
+      {
+        projectId: r.projectId, role: r.role, workGroupId: r.workGroupId, issueNumber: r.issueNumber,
+        ...(restartMachine !== undefined ? { machineCode: restartMachine } : {}),
+        allowUnisolatedFallback: r.isolationMode === "owner_account_degraded",
+        handoffReason: context?.reason ?? "quota_failover",
+      },
+      {
+        excludedSlots: buildAccumulatedExcludedSlots(rec),
+        requireAccountSwitch: true,
+        refreshQuota: true,
+        handoffSummary,
+      },
+    );
+    if (restarted.ok) {
+      return { status: "restarted", previousRoleInstanceId: roleInstanceId, replacementRoleInstance: restarted.output.roleInstance, handoffSummary };
+    }
   }
   if (isQuotaProvider(r.provider)) {
     saveQuotaExhaustedAlert({
@@ -248,6 +294,6 @@ export async function detectRoleQuotaExhausted(
     const logText = await readAuxiliaryFileForRecord(deps, rec, rec.logFilePath);
     if (logText !== null && detectAgyLogQuotaExhausted(logText)) return true;
   }
-  const transcript = await readTranscriptForRecord(deps, rec);
+  const transcript = await readTranscriptForRecord(deps, rec, "tail");
   return transcript !== null && inspectRoleTranscriptText(r.provider, transcript).quotaExhaustedSignal;
 }

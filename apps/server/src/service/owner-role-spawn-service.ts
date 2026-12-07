@@ -7,6 +7,7 @@ import type {
   SpawnRoleInput,
   StopRoleInput,
 } from "@orca-board/contract";
+import { ConfigValidationError } from "../adapters/config.ts";
 import type {
   HubRoleRuntimeService,
   RoleRuntimeError,
@@ -16,6 +17,10 @@ import type {
 } from "./hub/runtime/index.ts";
 
 export type { RoleRuntimeError };
+
+export function isConfigValidationError(err: unknown): err is Error {
+  return err instanceof ConfigValidationError;
+}
 
 export interface OwnerRoleSpawnService {
   listRoles(identity: Identity, input: ListRolesInput): ListRolesOutput;

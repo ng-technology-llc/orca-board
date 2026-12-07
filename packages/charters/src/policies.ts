@@ -21,13 +21,28 @@ const VERIFIER_CLAUDE: RoleToolPolicy["claude"] = {
   tools: ["Read", "Glob", "Grep", "Edit", "Write", "Bash"],
   disallowedTools: ["NotebookEdit"],
   permissionMode: "default",
-  allow: ["Read", "Glob", "Grep", "Bash(orca *)", "Bash(pnpm test*)", "Bash(pnpm run test*)"],
+  allow: [
+    "Read",
+    "Glob",
+    "Grep",
+    "Edit",
+    "Write",
+    "Bash(orca *)",
+    "Bash(pnpm test*)",
+    "Bash(pnpm run test*)",
+  ],
   deny: ["Bash(git push*)"],
 };
 
 const VERIFIER_AGY: RoleToolPolicy["agy"] = {
   tools: ["read_file", "find_by_name", "grep_search", "write_file", "edit_file", "run_command"],
-  allow: ["command(orca *)", "command(pnpm test*)", "command(pnpm run test*)"],
+  allow: [
+    "write_file",
+    "edit_file",
+    "command(orca *)",
+    "command(pnpm test*)",
+    "command(pnpm run test*)",
+  ],
   deny: ["command(git push*)"],
   agentMode: "",
   toolPermission: "request-review",

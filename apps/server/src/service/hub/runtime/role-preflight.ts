@@ -1,12 +1,12 @@
 import { randomBytes } from "node:crypto";
-import type { SupportedRoleProvider } from "@orca-board/charters";
+import type { RoleEffortLevel, SupportedRoleProvider } from "@orca-board/charters";
 import {
   HubAlertIdSchema, HubAlertSchema,
   type AgentProvider, type ProjectId, type RoleKind, type SpawnRoleInput, type WorkGroupId,
 } from "@orca-board/contract";
 import type { ServerConfig } from "../../../adapters/config.ts";
 import {
-  CHECKER_TO_CHECKED_ROLE, checkProviderCapabilitiesForRole, doModelsMatch,
+  checkProviderCapabilitiesForRole, doModelsMatch, getCrossProviderPeerRoles,
   listConfiguredRoleCapableProviders, resolveLiveRoleModelConfig, type ResolvedRoleModelConfig,
 } from "../../../adapters/provider-capabilities.ts";
 import type { StoredRoleInstanceRecord } from "../../../adapters/sqlite-role-runtime.ts";
@@ -40,23 +40,31 @@ function countActiveConcurrentForScope(
   return count;
 }
 
-function findCheckedPeerAssignment(params: {
-  readonly checkedRole: RoleKind;
-  readonly input: Pick<SpawnRoleInput, "projectId" | "workGroupId" | "issueNumber">;
+function findPeerAssignment(params: {
+  readonly peerRole: RoleKind;
+  readonly input: Pick<SpawnRoleInput, "projectId" | "role" | "workGroupId" | "issueNumber">;
   readonly allRecords: readonly StoredRoleInstanceRecord[];
   readonly config: Pick<ServerConfig, "models" | "providers">;
-}): { readonly provider: AgentProvider; readonly model: string } {
+}): { readonly provider: AgentProvider; readonly model: string; readonly effort: RoleEffortLevel | undefined } {
+  const scopeByIssue =
+    (params.peerRole === "worker" && params.input.role === "verifier") ||
+    (params.peerRole === "verifier" && params.input.role === "worker");
   const matched = params.allRecords.find((rec) => {
     const r = rec.roleInstance;
-    if (r.role !== params.checkedRole || r.projectId !== params.input.projectId) return false;
+    if (r.modelVerificationStatus === "mismatched") return false;
+    if (r.role !== params.peerRole || r.projectId !== params.input.projectId) return false;
     if (r.workGroupId !== params.input.workGroupId) return false;
-    return params.checkedRole !== "worker" || r.issueNumber === params.input.issueNumber;
+    return !scopeByIssue || r.issueNumber === params.input.issueNumber;
   });
   if (matched !== undefined) {
-    return { provider: matched.roleInstance.provider, model: matched.configuredModelRaw };
+    return {
+      provider: matched.roleInstance.provider,
+      model: matched.configuredModelRaw,
+      effort: matched.configuredEffort ?? undefined,
+    };
   }
-  const configured = resolveLiveRoleModelConfig(params.checkedRole, params.config);
-  return { provider: configured.provider, model: configured.model };
+  const configured = resolveLiveRoleModelConfig(params.peerRole, params.config);
+  return { provider: configured.provider, model: configured.model, effort: configured.effort };
 }
 
 function saveCapabilityMissingAlert(params: {
@@ -106,33 +114,53 @@ function checkCrossProviderRule(params: {
   readonly input: SpawnRoleInput;
   readonly provider: SupportedRoleProvider;
   readonly model: string;
+  readonly effort: RoleEffortLevel | undefined;
   readonly config: Pick<ServerConfig, "models" | "providers">;
   readonly store: StoragePort;
   readonly nowIso: string;
 }): { readonly ok: true; readonly singleProviderFallback: boolean } | RoleRuntimeError {
-  const checkedRole = CHECKER_TO_CHECKED_ROLE[params.input.role];
-  if (checkedRole === undefined) return { ok: true, singleProviderFallback: false };
+  const peerRoles = getCrossProviderPeerRoles(params.input.role);
+  if (peerRoles.length === 0) return { ok: true, singleProviderFallback: false };
   const allRecords = params.store.roleRuntime.listRoleInstances(true);
-  const peer = findCheckedPeerAssignment({ checkedRole, input: params.input, allRecords, config: params.config });
-  if (peer.provider !== params.provider) return { ok: true, singleProviderFallback: false };
-
   const configuredProviders = listConfiguredRoleCapableProviders(params.config);
-  const canFallbackSameProvider =
-    configuredProviders.length <= 1 && !doModelsMatch(params.provider, peer.model, params.model);
-  if (!canFallbackSameProvider) {
-    return { ok: false, code: "CROSS_PROVIDER_REQUIRED", role: params.input.role, conflictingProvider: peer.provider };
+  let usedSingleProviderFallback = false;
+
+  for (const peerRole of peerRoles) {
+    const peer = findPeerAssignment({ peerRole, input: params.input, allRecords, config: params.config });
+    if (peer.provider !== params.provider) continue;
+    const sameModel =
+      doModelsMatch(params.provider, peer.model, params.model, peer.effort) ||
+      doModelsMatch(params.provider, params.model, peer.model, params.effort);
+    if (configuredProviders.length > 1 || sameModel) {
+      return { ok: false, code: "CROSS_PROVIDER_REQUIRED", role: params.input.role, conflictingProvider: peer.provider };
+    }
+    usedSingleProviderFallback = true;
   }
-  saveSingleProviderFallbackAlert({
-    store: params.store, projectId: params.input.projectId, workGroupId: params.input.workGroupId,
-    issueNumber: params.input.issueNumber, provider: params.provider, role: params.input.role, nowIso: params.nowIso,
-  });
-  return { ok: true, singleProviderFallback: true };
+
+  if (usedSingleProviderFallback) {
+    saveSingleProviderFallbackAlert({
+      store: params.store, projectId: params.input.projectId, workGroupId: params.input.workGroupId,
+      issueNumber: params.input.issueNumber, provider: params.provider, role: params.input.role, nowIso: params.nowIso,
+    });
+  }
+  return { ok: true, singleProviderFallback: usedSingleProviderFallback };
+}
+
+export function buildConcurrencyScopeKey(
+  input: Pick<SpawnRoleInput, "projectId" | "role" | "workGroupId" | "issueNumber">,
+): string {
+  if (input.role === "liaison") return `proj:${input.projectId}:liaison`;
+  if (input.role === "verifier") {
+    return `wg:${input.workGroupId ?? input.projectId}:verifier:${String(input.issueNumber ?? 0)}`;
+  }
+  return `wg:${input.workGroupId ?? input.projectId}:${input.role}`;
 }
 
 export function runRoleSpawnPreflight(params: {
   readonly input: SpawnRoleInput;
   readonly config: Pick<ServerConfig, "models" | "providers">;
   readonly store: StoragePort;
+  readonly reservedInFlightCount?: number;
   readonly nowIso: string;
 }): RolePreflightSuccess | RoleRuntimeError {
   const modelConfig = resolveLiveRoleModelConfig(params.input.role, params.config);
@@ -149,15 +177,16 @@ export function runRoleSpawnPreflight(params: {
       provider: modelConfig.provider, role: params.input.role, missingCapability: missing,
     };
   }
-  const activeCountBeforeSpawn = countActiveConcurrentForScope(
+  const dbActiveCount = countActiveConcurrentForScope(
     params.store.roleRuntime.listRoleInstances(false),
     params.input,
   );
+  const activeCountBeforeSpawn = dbActiveCount + (params.reservedInFlightCount ?? 0);
   if (activeCountBeforeSpawn >= modelConfig.maxConcurrent) {
     return { ok: false, code: "ROLE_CONCURRENCY_LIMIT_REACHED", role: params.input.role, limit: modelConfig.maxConcurrent };
   }
   const crossCheck = checkCrossProviderRule({
-    input: params.input, provider: modelConfig.provider, model: modelConfig.model,
+    input: params.input, provider: modelConfig.provider, model: modelConfig.model, effort: modelConfig.effort,
     config: params.config, store: params.store, nowIso: params.nowIso,
   });
   if (!crossCheck.ok) return crossCheck;

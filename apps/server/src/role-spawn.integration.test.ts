@@ -46,14 +46,19 @@ function apiFetch(server: RunningServer, token: string, method: "GET" | "POST", 
   });
 }
 
-function buildFakeHerdr(orcaHome: string) {
+function buildFakeHerdr(projectDir: string) {
   const liveTerminals = new Map<string, HerdrTerminal>();
+  const seedTerm: HerdrTerminal = {
+    address: "seed-1", labels: {}, argv: ["bash"], cwd: projectDir,
+    state: "live", created_ms: Date.now() - 1000, title: "shell", turn: 0, reported: true,
+  };
+  liveTerminals.set(seedTerm.address, seedTerm);
   let seq = 0;
   let emitEvent: ((ev: { readonly seq: number; readonly type: string; readonly terminal: string | null; readonly data: unknown }) => Promise<void>) | null = null;
   const herdrClient: HerdrClientPort = {
     start: (handlers) => {
       emitEvent = async (ev) => { await handlers.onEvent(ev); };
-      return Promise.resolve(handlers.onSnapshot({ source: "initial", seq: 0, terminals: [], machines: [] }));
+      return Promise.resolve(handlers.onSnapshot({ source: "initial", seq: 0, terminals: [seedTerm], machines: [] }));
     },
     close: () => Promise.resolve(),
     isConnected: () => true,
@@ -68,24 +73,25 @@ function buildFakeHerdr(orcaHome: string) {
       return Promise.resolve({ outcome: "exited", key: "ctrl_c" });
     },
   };
+  const runTerminal = vi.fn<HerdrDispatchPort["runTerminal"]>().mockImplementation(async (params) => {
+    seq += 1;
+    const addr = `t-${String(seq)}`;
+    const term: HerdrTerminal = {
+      address: addr, labels: params.labels ?? {}, argv: [...params.argv], cwd: params.cwd ?? projectDir,
+      state: "live", created_ms: Date.now(), title: params.name ?? "role", turn: 0, reported: true,
+    };
+    liveTerminals.set(addr, term);
+    if (emitEvent !== null) await emitEvent({ seq, type: "created", terminal: addr, data: term });
+    return term;
+  });
   const herdrDispatch: HerdrDispatchPort = {
-    runTerminal: vi.fn<HerdrDispatchPort["runTerminal"]>().mockImplementation(async (params) => {
-      seq += 1;
-      const addr = `t-${String(seq)}`;
-      const term: HerdrTerminal = {
-        address: addr, labels: params.labels ?? {}, argv: [...params.argv], cwd: params.cwd ?? orcaHome,
-        state: "live", created_ms: Date.now(), title: params.name ?? "role", turn: 0, reported: true,
-      };
-      liveTerminals.set(addr, term);
-      if (emitEvent !== null) await emitEvent({ seq, type: "created", terminal: addr, data: term });
-      return term;
-    }),
+    runTerminal,
     sendToTerminal: vi.fn(() => Promise.resolve({ turn: 1 })),
   };
-  return { herdrClient, herdrDispatch };
+  return { herdrClient, herdrDispatch, runTerminal };
 }
 
-async function startRoleTestServer(orcaHome: string) {
+async function startRoleTestServer(orcaHome: string, projectDir: string) {
   const fakeAgySwap = writeFakeQuotaBin(orcaHome, "agy-swap", {
     schemaVersion: 1,
     activeAccountNumber: 13,
@@ -94,7 +100,7 @@ async function startRoleTestServer(orcaHome: string) {
       { number: 14, email: "hidden2@example.com", active: false, disabled: false, quarantined: false, usageStatus: "ok", usage: { "gemini-5h": { usedPct: 10, resetsAt: "2026-12-07T18:00:00Z" } } },
     ],
   });
-  const { herdrClient, herdrDispatch } = buildFakeHerdr(orcaHome);
+  const { herdrClient, herdrDispatch, runTerminal } = buildFakeHerdr(projectDir);
   const server = await startServer({
     configOptions: { env: { ORCA_HOME: orcaHome, ORCA_PORT: "0" } },
     herdrClient,
@@ -116,14 +122,16 @@ async function startRoleTestServer(orcaHome: string) {
     ].join("\n"),
     "utf8",
   );
-  return server;
+  return { server, runTerminal };
 }
 
 describe("Segment 7 role spawn, quota pool, and board unisolated badge integration", () => {
-  it("runs spawn/stop/list/quota over HTTP, exposes unisolated badge on board, and blocks role credentials", async () => {
+  it("runs spawn/stop/list/quota over HTTP, resolves real project cwd, enforces allowedRoles, and blocks role credentials", async () => {
     const orcaHome = mkdtempSync(join(tmpdir(), "orca-role-e2e-"));
     tempDirs.push(orcaHome);
-    const server = await startRoleTestServer(orcaHome);
+    const projectDir = join(orcaHome, "repo-copy");
+    mkdirSync(projectDir, { recursive: true });
+    const { server, runTerminal } = await startRoleTestServer(orcaHome, projectDir);
 
     const deniedRes = await apiFetch(server, server.ownerToken, "POST", "/roles/spawn", {
       projectId: PROJECT_ID, role: "worker", workGroupId: WORK_GROUP_ID, issueNumber: 110,
@@ -137,6 +145,7 @@ describe("Segment 7 role spawn, quota pool, and board unisolated badge integrati
     const spawned = parseJson(await spawnRes.text(), SpawnRoleOutputSchema);
     expect(spawned.roleInstance.isolationMode).toBe("owner_account_degraded");
     expect(spawned.roleInstance.accountSlot).toBe(14);
+    expect(runTerminal).toHaveBeenCalledWith(expect.objectContaining({ cwd: projectDir }));
 
     const agentsOut = parseJson(await (await apiFetch(server, server.ownerToken, "GET", "/agents")).text(), ListAgentsOutputSchema);
     const boardAgent = agentsOut.projects[0]?.agents.find((a) => a.id === spawned.roleInstance.agentId);
@@ -152,10 +161,17 @@ describe("Segment 7 role spawn, quota pool, and board unisolated badge integrati
       kind: "role", role: "worker", machineCode: "m1", projectId: PROJECT_ID,
       workGroupId: WORK_GROUP_ID, issueNumber: 110, roleInstanceId: spawned.roleInstance.roleInstanceId,
     });
+    expect((await apiFetch(server, roleCred.token, "GET", "/roles")).status).toBe(403);
     expect((await apiFetch(server, roleCred.token, "GET", "/quota")).status).toBe(403);
     expect((await apiFetch(server, roleCred.token, "POST", "/roles/spawn", {
       projectId: PROJECT_ID, role: "worker", workGroupId: WORK_GROUP_ID, issueNumber: 111, allowUnisolatedFallback: true,
     })).status).toBe(403);
+
+    const plannerCred = server.authService.issueCredential({
+      kind: "role", role: "planner", machineCode: "m1", projectId: PROJECT_ID,
+      workGroupId: WORK_GROUP_ID, issueNumber: 110, roleInstanceId: spawned.roleInstance.roleInstanceId,
+    });
+    expect((await apiFetch(server, plannerCred.token, "GET", "/roles")).status).toBe(200);
 
     const stopRes = await apiFetch(server, server.ownerToken, "POST", `/roles/${encodeURIComponent(spawned.roleInstance.roleInstanceId)}/stop`, { reason: "owner_requested" });
     expect(stopRes.status).toBe(200);
