@@ -2,9 +2,10 @@ import { segment7Contract, type Identity } from "@orca-board/contract";
 import { OpenAPIHandler } from "@orpc/openapi/fetch";
 import { ORPCError, implement } from "@orpc/server";
 import type { AuthService } from "../service/auth-service.ts";
-import type {
-  OwnerRoleSpawnService,
-  RoleRuntimeError,
+import {
+  isConfigValidationError,
+  type OwnerRoleSpawnService,
+  type RoleRuntimeError,
 } from "../service/owner-role-spawn-service.ts";
 import {
   buildOpenApiHandlerOptions,
@@ -35,7 +36,22 @@ function throwRoleRuntimeError(err: RoleRuntimeError): never {
       throw buildOrpcError("QUOTA_POOL_EXHAUSTED", 503, { provider: err.provider }, true, "retry_with_backoff");
     case "MACHINE_UNREACHABLE":
       throw buildOrpcError("MACHINE_UNREACHABLE", 503, { machineCode: err.machineCode }, true, "retry_with_backoff");
+    case "PROJECT_DIRECTORY_NOT_FOUND":
+      throw buildOrpcError(
+        "INVALID_INPUT",
+        400,
+        { field: "projectId", projectId: err.projectId, machineCode: err.machineCode },
+        false,
+        "fix_input",
+      );
   }
+}
+
+function mapLiveConfigError(err: unknown): never {
+  if (isConfigValidationError(err)) {
+    throw buildOrpcError("INVALID_INPUT", 400, { field: "config.toml", reason: err.message }, false, "fix_input");
+  }
+  throw err;
 }
 
 function requireIdentity(identity: Identity | null): Identity {
@@ -72,20 +88,32 @@ export function createOwnerRoleSpawnRouteHandler(
         options.ownerRoleSpawnService.listRoles(requireIdentity(context.identity), input),
       ),
       spawn: guarded.roles.spawn.handler(async ({ input }) => {
-        const res = await options.ownerRoleSpawnService.spawnRole(input);
-        if (!res.ok) throwRoleRuntimeError(res);
-        return res.output;
+        try {
+          const res = await options.ownerRoleSpawnService.spawnRole(input);
+          if (!res.ok) throwRoleRuntimeError(res);
+          return res.output;
+        } catch (err: unknown) {
+          mapLiveConfigError(err);
+        }
       }),
       stop: guarded.roles.stop.handler(async ({ input }) => {
-        const res = await options.ownerRoleSpawnService.stopRole(input);
-        if (!res.ok) throwRoleRuntimeError(res);
-        return res.output;
+        try {
+          const res = await options.ownerRoleSpawnService.stopRole(input);
+          if (!res.ok) throwRoleRuntimeError(res);
+          return res.output;
+        } catch (err: unknown) {
+          mapLiveConfigError(err);
+        }
       }),
     },
     quota: {
-      list: guarded.quota.list.handler(({ input }) =>
-        options.ownerRoleSpawnService.listQuota(input),
-      ),
+      list: guarded.quota.list.handler(async ({ input }) => {
+        try {
+          return await options.ownerRoleSpawnService.listQuota(input);
+        } catch (err: unknown) {
+          mapLiveConfigError(err);
+        }
+      }),
     },
   });
   return new OpenAPIHandler(router, buildOpenApiHandlerOptions({ logger: options.logger }));

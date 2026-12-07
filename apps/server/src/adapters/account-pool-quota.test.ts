@@ -104,6 +104,37 @@ it("maps probe failures and rejects unsafe non-readonly subcommands", async () =
     target: { machineName: null }, blacklistedSlots: new Set(),
   });
   expect(timedOut.probeError).toBe("timeout");
+
+  const execOnMachine = vi.fn()
+    .mockRejectedValueOnce(new Error("remote ssh channel dropped"))
+    .mockRejectedValueOnce(new Error("remote exec timed out after 10s"));
+  const remoteAdapter = createAccountPoolQuotaAdapter({
+    herdrClient: {
+      start: vi.fn(() => Promise.resolve()),
+      close: vi.fn(() => Promise.resolve()),
+      isConnected: () => true,
+      listTerminals: vi.fn(() => Promise.resolve({ terminals: [], hidden_finished: 0, machines: [] })),
+      listMachines: vi.fn(() => Promise.resolve([])),
+      readTerminalScreen: vi.fn(() => Promise.resolve({ text: "", complete: true, how: "pty" })),
+      putTerminalFile: vi.fn(() => Promise.resolve({ path: "", bytes: 0 })),
+      execOnMachine,
+    },
+    now: () => new Date(NOW_ISO),
+  });
+  const remoteFailed = await remoteAdapter.queryProviderQuota({
+    provider: "agy",
+    quotaCommand: ["agy-swap", "list", "--json"],
+    target: { machineName: "orca-ai", machineCode: "m2" },
+    blacklistedSlots: new Set(),
+  });
+  expect(remoteFailed.probeError).toBe("command_failed");
+  const remoteTimeout = await remoteAdapter.queryProviderQuota({
+    provider: "agy",
+    quotaCommand: ["agy-swap", "list", "--json"],
+    target: { machineName: "orca-ai", machineCode: "m2" },
+    blacklistedSlots: new Set(),
+  });
+  expect(remoteTimeout.probeError).toBe("timeout");
 });
 
 it("expands launch command templates with selected account slot", () => {

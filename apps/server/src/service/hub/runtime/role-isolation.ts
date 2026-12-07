@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import {
-  HubAlertIdSchema, HubAlertSchema, LOCAL_MACHINE_CODE,
+  HubAlertIdSchema, HubAlertSchema, LOCAL_MACHINE_CODE, MachineCodeSchema,
   type HubAlert, type MachineAccountKind, type MachineCode,
   type ProjectId, type RoleIsolationMode, type WorkGroupId,
 } from "@orca-board/contract";
@@ -19,14 +19,21 @@ export interface ResolvedRoleTargetMachine {
 
 const AI_ACCOUNT_HINT_PATTERN = /(?:^|[-_.@])orca[-_]?ai(?:$|[-_.])/iu;
 
+function normalizeConfiguredAiMachine(raw: string | undefined): string | null {
+  const trimmed = raw?.trim();
+  return trimmed !== undefined && trimmed.length > 0 ? trimmed : null;
+}
+
 function defaultClassifyMachineKind(
   machine: { readonly machineCode: MachineCode; readonly hcMachineName: string | null; readonly host: string | null },
   configuredAiMachine: string | undefined,
 ): MachineAccountKind {
   if (machine.machineCode === LOCAL_MACHINE_CODE) return "owner_account";
-  if (configuredAiMachine !== undefined && configuredAiMachine.trim().length > 0) {
-    const trimmed = configuredAiMachine.trim();
-    if (machine.machineCode === trimmed || machine.hcMachineName === trimmed) return "ai_account";
+  const configured = normalizeConfiguredAiMachine(configuredAiMachine);
+  if (configured !== null) {
+    return machine.machineCode === configured || machine.hcMachineName === configured
+      ? "ai_account"
+      : "owner_account";
   }
   if (machine.hcMachineName !== null && AI_ACCOUNT_HINT_PATTERN.test(machine.hcMachineName)) return "ai_account";
   if (machine.host !== null && AI_ACCOUNT_HINT_PATTERN.test(machine.host)) return "ai_account";
@@ -34,7 +41,7 @@ function defaultClassifyMachineKind(
 }
 
 function classifyMachine(
-  info: MachineRuntimeInfo | null,
+  info: { readonly hcMachineName: string | null; readonly host: string | null } | null,
   machineCode: MachineCode,
   configuredAiMachine: string | undefined,
   checker: IsolationCheckerPort | undefined,
@@ -43,6 +50,47 @@ function classifyMachine(
   return checker?.classifyMachineAccountKind !== undefined
     ? checker.classifyMachineAccountKind(params)
     : defaultClassifyMachineKind(params, configuredAiMachine);
+}
+
+export function resolveConnectedAiAccountMachine(params: {
+  readonly machines: readonly MachineRuntimeInfo[];
+  readonly configuredAiMachine: string | undefined;
+  readonly checker: IsolationCheckerPort | undefined;
+}): MachineRuntimeInfo | null {
+  for (const machine of params.machines) {
+    if (machine.state !== "connected") continue;
+    const kind = classifyMachine(machine, machine.machineCode, params.configuredAiMachine, params.checker);
+    if (kind === "ai_account") return machine;
+  }
+  return null;
+}
+
+function findOfflineRegisteredAiMachineCode(params: {
+  readonly machines: readonly MachineRuntimeInfo[];
+  readonly store: StoragePort;
+  readonly configuredAiMachine: string | undefined;
+  readonly checker: IsolationCheckerPort | undefined;
+}): MachineCode | null {
+  for (const machine of params.machines) {
+    if (machine.state === "connected") continue;
+    const kind = classifyMachine(machine, machine.machineCode, params.configuredAiMachine, params.checker);
+    if (kind === "ai_account") return machine.machineCode;
+  }
+  for (const stored of params.store.listMachines()) {
+    const kind = classifyMachine(
+      { hcMachineName: stored.lastHcName, host: null },
+      stored.machineCode,
+      params.configuredAiMachine,
+      params.checker,
+    );
+    if (kind === "ai_account") return stored.machineCode;
+  }
+  const configured = normalizeConfiguredAiMachine(params.configuredAiMachine);
+  if (configured !== null) {
+    const parsedCode = MachineCodeSchema.safeParse(configured);
+    return parsedCode.success ? parsedCode.data : MachineCodeSchema.parse("m2");
+  }
+  return null;
 }
 
 function createUnisolatedAlert(params: {
@@ -70,6 +118,7 @@ function createUnisolatedAlert(params: {
 function pickCandidateMachine(params: {
   readonly requestedMachineCode: MachineCode | undefined;
   readonly machines: readonly MachineRuntimeInfo[];
+  readonly store: StoragePort;
   readonly configuredAiMachine: string | undefined;
   readonly checker: IsolationCheckerPort | undefined;
 }):
@@ -88,12 +137,22 @@ function pickCandidateMachine(params: {
       accountKind: classifyMachine(found, found.machineCode, params.configuredAiMachine, params.checker),
     };
   }
-  for (const machine of params.machines) {
-    if (machine.state !== "connected") continue;
-    const kind = classifyMachine(machine, machine.machineCode, params.configuredAiMachine, params.checker);
-    if (kind === "ai_account") {
-      return { ok: true, machineCode: machine.machineCode, info: machine, accountKind: "ai_account" };
-    }
+  const connectedAi = resolveConnectedAiAccountMachine({
+    machines: params.machines,
+    configuredAiMachine: params.configuredAiMachine,
+    checker: params.checker,
+  });
+  if (connectedAi !== null) {
+    return { ok: true, machineCode: connectedAi.machineCode, info: connectedAi, accountKind: "ai_account" };
+  }
+  const offlineAiCode = findOfflineRegisteredAiMachineCode({
+    machines: params.machines,
+    store: params.store,
+    configuredAiMachine: params.configuredAiMachine,
+    checker: params.checker,
+  });
+  if (offlineAiCode !== null) {
+    return { ok: false, code: "MACHINE_UNREACHABLE", machineCode: offlineAiCode };
   }
   return { ok: true, machineCode: LOCAL_MACHINE_CODE, info: null, accountKind: "owner_account" };
 }
@@ -170,6 +229,7 @@ export function resolveAndCheckRoleIsolation(params: {
   const picked = pickCandidateMachine({
     requestedMachineCode: params.requestedMachineCode,
     machines: params.boardService.listMachineStates(),
+    store: params.store,
     configuredAiMachine: params.config.isolation.ai_account_machine,
     checker: params.isolationChecker,
   });

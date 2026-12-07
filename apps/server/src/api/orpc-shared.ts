@@ -1,4 +1,10 @@
-import { CONTRACT_VERSION, ProcedureAccessSchema, type Identity } from "@orca-board/contract";
+import {
+  CONTRACT_VERSION,
+  ProcedureAccessSchema,
+  canIdentityCallProcedureAccess,
+  type Identity,
+  type ProcedureAccess,
+} from "@orca-board/contract";
 import { SmartCoercionPlugin } from "@orpc/json-schema";
 import type { OpenAPIHandlerOptions } from "@orpc/openapi/fetch";
 import { ORPCError, os, ValidationError } from "@orpc/server";
@@ -70,6 +76,39 @@ function normalizeOrpcError(error: unknown, logger: ApiLogger): Error {
   });
 }
 
+function toTypedBearerAccess(
+  data: Extract<ReturnType<typeof ProcedureAccessSchema.parse>, { readonly auth: "bearer" }>,
+): ProcedureAccess | null {
+  const [firstId, ...restIds] = data.allowedIdentities;
+  if (firstId === undefined) return null;
+  if (data.allowedRoles === undefined) {
+    return { auth: "bearer", allowedIdentities: [firstId, ...restIds] };
+  }
+  const [firstRole, ...restRoles] = data.allowedRoles;
+  if (firstRole === undefined) return null;
+  return {
+    auth: "bearer",
+    allowedIdentities: [firstId, ...restIds],
+    allowedRoles: [firstRole, ...restRoles],
+  };
+}
+
+function buildForbiddenOrpcError(identity: Identity, path: readonly string[]): ORPCError<string, unknown> {
+  return new ORPCError("FORBIDDEN", {
+    status: 403,
+    message: "FORBIDDEN",
+    data: {
+      params: {
+        identity: identity.kind,
+        ...(identity.kind === "role" ? { role: identity.role } : {}),
+        procedure: path.join("."),
+      },
+      retryable: false,
+      aiHint: "request_owner_action",
+    },
+  });
+}
+
 function enforceContractAuth(params: {
   readonly context: RequestContext;
   readonly path: readonly string[];
@@ -113,16 +152,9 @@ function enforceContractAuth(params: {
         data: { params: {}, retryable: false, aiHint: "check_credentials" },
       });
     }
-    if (!parsedAccess.data.allowedIdentities.includes(auth.identity.kind)) {
-      throw new ORPCError("FORBIDDEN", {
-        status: 403,
-        message: "FORBIDDEN",
-        data: {
-          params: { identity: auth.identity.kind, procedure: params.path.join(".") },
-          retryable: false,
-          aiHint: "request_owner_action",
-        },
-      });
+    const typedAccess = toTypedBearerAccess(parsedAccess.data);
+    if (typedAccess === null || !canIdentityCallProcedureAccess(auth.identity, typedAccess)) {
+      throw buildForbiddenOrpcError(auth.identity, params.path);
     }
     resolvedAuth = auth;
   }

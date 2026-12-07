@@ -1,5 +1,10 @@
-import { readFileSync } from "node:fs";
-import { LOCAL_MACHINE_CODE, type AgentId, type AgentProvider, type MachineCode } from "@orca-board/contract";
+import {
+  LOCAL_MACHINE_CODE,
+  type AgentId,
+  type AgentProvider,
+  type MachineCode,
+  type ProjectId,
+} from "@orca-board/contract";
 import { createAccountPoolQuotaAdapter, type AccountPoolQuotaPort } from "./adapters/account-pool-quota.ts";
 import { loadServerConfig, type LoadConfigOptions, type ServerConfig } from "./adapters/config.ts";
 import type { SessionLocatorPort } from "./adapters/conversation-types.ts";
@@ -22,7 +27,9 @@ import {
 } from "./service/hub/runtime/index.ts";
 import { createOwnerRoleSpawnService, type OwnerRoleSpawnService } from "./service/owner-role-spawn-service.ts";
 
-const MAX_TRANSCRIPT_INSPECT_BYTES = 2 * 1024 * 1024;
+const MAX_TAIL_WINDOW_BYTES = 2 * 1024 * 1024;
+const HEAD_WINDOW_BYTES = 512 * 1024;
+const DUAL_TAIL_WINDOW_BYTES = 1536 * 1024;
 
 interface TranscriptSourceDeps {
   readonly boardService: BoardService;
@@ -34,11 +41,49 @@ interface TranscriptSourceDeps {
   readonly localFileReader: FileSliceReaderPort;
 }
 
-async function readSliceUtf8(reader: FileSliceReaderPort, filePath: string): Promise<string | null> {
+function alignTailToLineBoundary(text: string, startedMidFile: boolean): string {
+  if (!startedMidFile) return text;
+  const firstNewline = text.indexOf("\n");
+  return firstNewline >= 0 ? text.slice(firstNewline + 1) : text;
+}
+
+function alignHeadToLineBoundary(text: string, truncatedAtEnd: boolean): string {
+  if (!truncatedAtEnd) return text;
+  const lastNewline = text.lastIndexOf("\n");
+  return lastNewline >= 0 ? text.slice(0, lastNewline) : text;
+}
+
+async function readTailWindowUtf8(
+  reader: FileSliceReaderPort,
+  filePath: string,
+  maxBytes: number = MAX_TAIL_WINDOW_BYTES,
+): Promise<string | null> {
   const info = await reader.statFile(filePath);
   if (!info.exists || info.sizeBytes === 0) return null;
-  const slice = await reader.readRange(filePath, 0, Math.min(info.sizeBytes, MAX_TRANSCRIPT_INSPECT_BYTES));
-  return slice.exists ? slice.bytes.toString("utf8") : null;
+  const startOffset = Math.max(0, info.sizeBytes - maxBytes);
+  const length = info.sizeBytes - startOffset;
+  const slice = await reader.readRange(filePath, startOffset, length);
+  if (!slice.exists) return null;
+  return alignTailToLineBoundary(slice.bytes.toString("utf8"), startOffset > 0);
+}
+
+async function readHeadAndTailWindowUtf8(
+  reader: FileSliceReaderPort,
+  filePath: string,
+): Promise<string | null> {
+  const info = await reader.statFile(filePath);
+  if (!info.exists || info.sizeBytes === 0) return null;
+  if (info.sizeBytes <= HEAD_WINDOW_BYTES + DUAL_TAIL_WINDOW_BYTES) {
+    const whole = await reader.readRange(filePath, 0, info.sizeBytes);
+    return whole.exists ? whole.bytes.toString("utf8") : null;
+  }
+  const headSlice = await reader.readRange(filePath, 0, HEAD_WINDOW_BYTES);
+  const tailOffset = info.sizeBytes - DUAL_TAIL_WINDOW_BYTES;
+  const tailSlice = await reader.readRange(filePath, tailOffset, DUAL_TAIL_WINDOW_BYTES);
+  const headText = headSlice.exists ? alignHeadToLineBoundary(headSlice.bytes.toString("utf8"), true) : "";
+  const tailText = tailSlice.exists ? alignTailToLineBoundary(tailSlice.bytes.toString("utf8"), true) : "";
+  const combined = `${headText}\n${tailText}`.trim();
+  return combined.length > 0 ? combined : null;
 }
 
 function pickReaderForMachine(
@@ -59,10 +104,20 @@ function pickReaderForMachine(
 
 async function readRoleTranscriptText(
   deps: TranscriptSourceDeps,
-  req: { readonly agentId: AgentId; readonly provider: AgentProvider; readonly machineCode: MachineCode; readonly hcMachineName: string | null },
+  req: {
+    readonly agentId: AgentId;
+    readonly provider: AgentProvider;
+    readonly machineCode: MachineCode;
+    readonly hcMachineName: string | null;
+    readonly window?: "tail" | "head_and_tail";
+  },
 ): Promise<string | null> {
   const reader = pickReaderForMachine(deps, req.machineCode, req.hcMachineName);
   if (reader === null) return null;
+  const readWindow = (filePath: string): Promise<string | null> =>
+    req.window === "head_and_tail"
+      ? readHeadAndTailWindowUtf8(reader, filePath)
+      : readTailWindowUtf8(reader, filePath);
   const runtime = deps.boardService.getAgentRuntime(req.agentId);
   if (runtime !== null && runtime.terminal !== null && runtime.terminal.state === "live") {
     const located = await deps.sessionLocator.locate({
@@ -75,12 +130,12 @@ async function readRoleTranscriptText(
       cwd: runtime.terminal.foreground?.cwd ?? runtime.terminal.cwd,
     });
     if (located.kind === "located" && located.session.fileExists) {
-      return readSliceUtf8(reader, located.session.filePath);
+      return readWindow(located.session.filePath);
     }
   }
   const persisted = deps.store.listConversationSessions(req.agentId);
   const latest = persisted.find((s) => s.isCurrent) ?? persisted[persisted.length - 1];
-  return latest?.filePath !== undefined && latest.filePath !== null ? readSliceUtf8(reader, latest.filePath) : null;
+  return latest?.filePath !== undefined && latest.filePath !== null ? readWindow(latest.filePath) : null;
 }
 
 async function readRoleAuxFile(
@@ -88,12 +143,7 @@ async function readRoleAuxFile(
   req: { readonly location: "local" | "remote"; readonly machineName: string | null; readonly filePath: string },
 ): Promise<string | null> {
   if (req.location === "local") {
-    try {
-      return readFileSync(req.filePath, "utf8");
-    } catch (err: unknown) {
-      if (err instanceof Error) return null;
-      throw err;
-    }
+    return readTailWindowUtf8(deps.localFileReader, req.filePath);
   }
   if (req.machineName === null) return null;
   const remoteReader = createRemoteFileSliceReader({
@@ -103,7 +153,7 @@ async function readRoleAuxFile(
     timeoutSeconds: deps.remoteExecTimeoutSeconds,
     queue: deps.remoteQueue,
   });
-  return readSliceUtf8(remoteReader, req.filePath);
+  return readTailWindowUtf8(remoteReader, req.filePath);
 }
 
 function createDefaultTranscriptSource(deps: TranscriptSourceDeps): RoleTranscriptSourcePort {
@@ -113,8 +163,47 @@ function createDefaultTranscriptSource(deps: TranscriptSourceDeps): RoleTranscri
   };
 }
 
+function findLiveProjectCwd(
+  boardService: BoardService,
+  projectId: ProjectId,
+  machineCode: MachineCode,
+): string | null {
+  const group = boardService.listAgents({ kind: "owner" }).projects.find((item) => item.id === projectId);
+  if (group === undefined) return null;
+  for (const agent of group.agents) {
+    if (agent.machineCode !== machineCode) continue;
+    const term = boardService.getAgentRuntime(agent.id)?.terminal;
+    if (term !== undefined && term !== null && term.cwd.trim().length > 0) return term.cwd.trim();
+  }
+  for (const termSummary of group.terminals ?? []) {
+    if (termSummary.machineCode !== machineCode) continue;
+    const term = boardService.getTerminalRuntime(termSummary.id)?.terminal;
+    if (term !== undefined && term !== null && term.cwd.trim().length > 0) return term.cwd.trim();
+  }
+  return null;
+}
+
+function createDefaultProjectCwdResolver(
+  boardService: BoardService,
+  store: StoragePort,
+): (projectId: ProjectId, machineCode: MachineCode) => string | null {
+  return (projectId, machineCode) => {
+    const liveCwd = findLiveProjectCwd(boardService, projectId, machineCode);
+    if (liveCwd !== null) return liveCwd;
+    const previous = store.roleRuntime.listRoleInstances(true).find(
+      (rec) =>
+        rec.roleInstance.projectId === projectId &&
+        rec.roleInstance.machineCode === machineCode &&
+        typeof rec.workingDir === "string" &&
+        rec.workingDir.trim().length > 0,
+    );
+    return previous?.workingDir ?? null;
+  };
+}
+
 export interface AssembleRoleRuntimeOptions {
   readonly staticConfig: ServerConfig;
+  readonly useStaticConfigOnly?: boolean;
   readonly configOptions?: LoadConfigOptions;
   readonly herdrDispatch: HerdrDispatchPort;
   readonly herdrClient: HerdrClientPort;
@@ -127,6 +216,7 @@ export interface AssembleRoleRuntimeOptions {
   readonly quotaAdapter?: AccountPoolQuotaPort;
   readonly isolationChecker?: IsolationCheckerPort;
   readonly transcriptSource?: RoleTranscriptSourcePort;
+  readonly resolveProjectCwd?: (projectId: ProjectId, machineCode: MachineCode) => string | null;
   readonly claudeBin?: string;
   readonly agyBin?: string;
   readonly logger: ServerLogger;
@@ -152,15 +242,10 @@ export function assembleRoleRuntime(options: AssembleRoleRuntimeOptions): Assemb
     ...(options.agyBin !== undefined ? { agyBin: options.agyBin } : {}),
     ...(options.now !== undefined ? { now: options.now } : {}),
   });
-  const loadLiveConfig = (): ServerConfig => {
-    if (options.configOptions === undefined) return options.staticConfig;
-    try {
-      return loadServerConfig(options.configOptions);
-    } catch (err: unknown) {
-      options.logger.warn("role_live_config_reload_failed", { error: err });
-      return options.staticConfig;
-    }
-  };
+  const loadLiveConfig = (): ServerConfig =>
+    options.useStaticConfigOnly === true
+      ? options.staticConfig
+      : loadServerConfig(options.configOptions);
   const transcriptSource =
     options.transcriptSource ??
     createDefaultTranscriptSource({
@@ -175,11 +260,13 @@ export function assembleRoleRuntime(options: AssembleRoleRuntimeOptions): Assemb
       herdrClient: options.herdrClient,
       ...(options.now !== undefined ? { now: options.now } : {}),
     });
+  const resolveProjectCwd =
+    options.resolveProjectCwd ?? createDefaultProjectCwdResolver(options.boardService, options.store);
   const roleRuntime = createHubRoleRuntime({
     herdrDispatch: options.herdrDispatch, herdrClient: options.herdrClient,
     boardService: options.boardService, authService: options.authService,
     store: options.store, logger: options.logger, loadLiveConfig,
-    getLocalApiBaseUrl: options.getLocalApiBaseUrl, quotaAdapter,
+    getLocalApiBaseUrl: options.getLocalApiBaseUrl, quotaAdapter, resolveProjectCwd,
     ...(options.isolationChecker !== undefined ? { isolationChecker: options.isolationChecker } : {}),
     transcriptSource, homeDir: options.homeDir,
     ...(options.now !== undefined ? { now: options.now } : {}),

@@ -1,18 +1,26 @@
 import type { DatabaseSync } from "node:sqlite";
+import type { RoleEffortLevel } from "@orca-board/charters";
 import {
   AgentIdSchema, AgentProviderSchema, MachineCodeSchema, ModelNameSchema,
   ModelVerificationStatusSchema, ProjectIdSchema, QuotaProviderSchema,
   RoleInstanceIdSchema, RoleInstanceSchema, RoleIsolationModeSchema,
   RoleKindSchema, RoleLifecycleStateSchema, TerminalIdSchema, WorkGroupIdSchema,
+  parseJson,
   type AgentId, type ModelVerificationStatus, type QuotaProvider,
   type RoleInstance, type RoleInstanceId, type RoleLifecycleState,
 } from "@orca-board/contract";
 import { z } from "zod";
 
+const RoleEffortSchema = z.enum(["low", "medium", "high", "max"]);
+const ExhaustedSlotsSchema = z.array(z.number().int().min(1).max(10000));
+
 export interface StoredRoleInstanceRecord {
   readonly roleInstance: RoleInstance;
   readonly roleSlotKey: string;
   readonly configuredModelRaw: string;
+  readonly configuredEffort?: RoleEffortLevel | null;
+  readonly exhaustedSlots?: readonly number[];
+  readonly workingDir?: string | null;
   readonly stagedLocation: "local" | "remote";
   readonly stagedMachineName: string | null;
   readonly stagedDirPath: string;
@@ -70,9 +78,11 @@ const RoleInstanceRowSchema = z.object({
   provider: AgentProviderSchema,
   configured_model: ModelNameSchema,
   configured_model_raw: z.string().min(1),
+  configured_effort: RoleEffortSchema.nullable(),
   verified_model: ModelNameSchema.nullable(),
   model_verification_status: ModelVerificationStatusSchema,
   account_slot: z.number().int().min(1).max(10000).nullable(),
+  exhausted_slots_json: z.string(),
   single_provider_fallback: z.number().int().min(0).max(1),
   lifecycle_state: RoleLifecycleStateSchema,
   wake_count: z.number().int().nonnegative(),
@@ -81,6 +91,7 @@ const RoleInstanceRowSchema = z.object({
   max_bypass_turn_count: z.number().int().min(1),
   started_at: z.string(),
   stopped_at: z.string().nullable(),
+  working_dir: z.string().nullable(),
   staged_location: z.enum(["local", "remote"]),
   staged_machine_name: z.string().nullable(),
   staged_dir_path: z.string(),
@@ -96,20 +107,23 @@ const BlacklistSlotRowSchema = z.object({
 const UPSERT_ROLE_INSTANCE_SQL = `INSERT INTO hub_role_instances (
   role_instance_id, role_slot_key, agent_id, terminal_id, machine_code, isolation_mode,
   project_id, role, work_group_id, issue_number, provider, configured_model, configured_model_raw,
-  verified_model, model_verification_status, account_slot, single_provider_fallback,
-  lifecycle_state, wake_count, max_wake_count, bypass_turn_count, max_bypass_turn_count,
-  started_at, stopped_at, staged_location, staged_machine_name, staged_dir_path,
-  log_file_path, stop_failure_file_path, updated_at
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  configured_effort, verified_model, model_verification_status, account_slot, exhausted_slots_json,
+  single_provider_fallback, lifecycle_state, wake_count, max_wake_count, bypass_turn_count,
+  max_bypass_turn_count, started_at, stopped_at, working_dir, staged_location, staged_machine_name,
+  staged_dir_path, log_file_path, stop_failure_file_path, updated_at
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT(role_instance_id) DO UPDATE SET
   role_slot_key = excluded.role_slot_key, agent_id = excluded.agent_id,
   terminal_id = excluded.terminal_id, machine_code = excluded.machine_code,
-  isolation_mode = excluded.isolation_mode, verified_model = excluded.verified_model,
+  isolation_mode = excluded.isolation_mode, configured_effort = excluded.configured_effort,
+  verified_model = excluded.verified_model,
   model_verification_status = excluded.model_verification_status, account_slot = excluded.account_slot,
+  exhausted_slots_json = excluded.exhausted_slots_json,
   single_provider_fallback = excluded.single_provider_fallback, lifecycle_state = excluded.lifecycle_state,
   wake_count = excluded.wake_count, max_wake_count = excluded.max_wake_count,
   bypass_turn_count = excluded.bypass_turn_count, max_bypass_turn_count = excluded.max_bypass_turn_count,
-  stopped_at = excluded.stopped_at, staged_location = excluded.staged_location,
+  stopped_at = excluded.stopped_at, working_dir = excluded.working_dir,
+  staged_location = excluded.staged_location,
   staged_machine_name = excluded.staged_machine_name, staged_dir_path = excluded.staged_dir_path,
   log_file_path = excluded.log_file_path, stop_failure_file_path = excluded.stop_failure_file_path,
   updated_at = excluded.updated_at`;
@@ -151,8 +165,12 @@ function mapRowToRecord(
     bypassTurnCount: row.bypass_turn_count, maxBypassTurnCount: row.max_bypass_turn_count,
     startedAt: row.started_at, stoppedAt: row.stopped_at,
   });
+  const exhaustedSlots = parseJson(row.exhausted_slots_json, ExhaustedSlotsSchema);
   return {
     roleInstance, roleSlotKey: row.role_slot_key, configuredModelRaw: row.configured_model_raw,
+    configuredEffort: row.configured_effort,
+    exhaustedSlots,
+    workingDir: row.working_dir,
     stagedLocation: row.staged_location, stagedMachineName: row.staged_machine_name,
     stagedDirPath: row.staged_dir_path, logFilePath: row.log_file_path,
     stopFailureFilePath: row.stop_failure_file_path, updatedAt: row.updated_at,
@@ -168,14 +186,16 @@ export class SqliteRoleRuntimeRepo implements RoleRuntimeStoragePort {
 
   upsertRoleInstance(input: UpsertRoleInstanceRecordInput): StoredRoleInstanceRecord {
     const r = input.roleInstance;
+    const exhaustedJson = JSON.stringify(input.exhaustedSlots ?? []);
     this.db.prepare(UPSERT_ROLE_INSTANCE_SQL).run(
       r.roleInstanceId, input.roleSlotKey, r.agentId, r.terminalId, r.machineCode, r.isolationMode,
       r.projectId, r.role, r.workGroupId, r.issueNumber, r.provider, r.configuredModel,
-      input.configuredModelRaw, r.verifiedModel, r.modelVerificationStatus, r.accountSlot,
+      input.configuredModelRaw, input.configuredEffort ?? null, r.verifiedModel,
+      r.modelVerificationStatus, r.accountSlot, exhaustedJson,
       r.singleProviderFallback ? 1 : 0, r.lifecycleState, r.wakeCount, r.maxWakeCount,
-      r.bypassTurnCount, r.maxBypassTurnCount, r.startedAt, r.stoppedAt, input.stagedLocation,
-      input.stagedMachineName, input.stagedDirPath, input.logFilePath, input.stopFailureFilePath,
-      input.updatedAt,
+      r.bypassTurnCount, r.maxBypassTurnCount, r.startedAt, r.stoppedAt, input.workingDir ?? null,
+      input.stagedLocation, input.stagedMachineName, input.stagedDirPath, input.logFilePath,
+      input.stopFailureFilePath, input.updatedAt,
     );
     const saved = this.getRoleInstance(r.roleInstanceId);
     if (saved === null) {

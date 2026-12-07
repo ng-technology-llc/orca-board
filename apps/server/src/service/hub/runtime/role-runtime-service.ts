@@ -5,10 +5,11 @@ import {
   type RoleInstance, type RoleInstanceId, type SpawnRoleInput, type StopRoleInput,
 } from "@orca-board/contract";
 import { createAccountPoolQuotaAdapter, type AccountPoolQuotaPort } from "../../../adapters/account-pool-quota.ts";
-import { inspectRoleTranscriptText } from "../../../adapters/role-transcript-inspector.ts";
+import { buildRoleHandoffSummary, inspectRoleTranscriptText } from "../../../adapters/role-transcript-inspector.ts";
 import type { StoredRoleInstanceRecord } from "../../../adapters/sqlite-role-runtime.ts";
-import type { AgentLifecycleEvent } from "../../board-service.ts";
 import type { HubAgentRuntimeSnapshot, HubCoalescedWakeBatch, HubWakeDispatchResult } from "../hub-types.ts";
+import { resolveConnectedAiAccountMachine } from "./role-isolation.ts";
+import { RoleLifecycleCoordinator } from "./role-lifecycle-coordinator.ts";
 import type {
   CreateHubRoleRuntimeOptions, HubRoleRuntimeService, QuotaFailoverOutcome,
   SpawnRoleExtraContext, SpawnRoleResult, StopRoleResult, VerifyRoleModelOutcome,
@@ -16,8 +17,8 @@ import type {
 import { executeSpawnRole } from "./role-spawn-executor.ts";
 import { cleanupStagedRoleDir } from "./role-staging.ts";
 import {
-  detectRoleQuotaExhausted, runRoleQuotaExhaustedFailover,
-  runVerifyRoleModelAfterFirstTurn, type VerificationFailoverDeps,
+  detectRoleQuotaExhausted, readTranscriptForRecord, resolveRestartMachineCode,
+  runRoleQuotaExhaustedFailover, runVerifyRoleModelAfterFirstTurn, type VerificationFailoverDeps,
 } from "./role-verification-failover.ts";
 
 function formatWakeMessageText(batch: HubCoalescedWakeBatch): string {
@@ -28,6 +29,8 @@ class HubRoleRuntimeServiceImpl implements HubRoleRuntimeService {
   private readonly options: CreateHubRoleRuntimeOptions;
   private readonly quotaAdapter: AccountPoolQuotaPort;
   private readonly now: () => Date;
+  private readonly inFlightReservations = new Map<string, number>();
+  private readonly lifecycle: RoleLifecycleCoordinator;
   private readonly unsubscribeLifecycle: () => void;
 
   constructor(options: CreateHubRoleRuntimeOptions) {
@@ -36,8 +39,15 @@ class HubRoleRuntimeServiceImpl implements HubRoleRuntimeService {
     this.quotaAdapter =
       options.quotaAdapter ??
       createAccountPoolQuotaAdapter({ herdrClient: options.herdrClient, now: this.now });
+    this.lifecycle = new RoleLifecycleCoordinator({
+      options,
+      now: this.now,
+      verifyRoleModelAfterFirstTurn: (id) => this.verifyRoleModelAfterFirstTurn(id),
+      detectRoleQuotaExhaustedSignal: (id) => this.detectRoleQuotaExhaustedSignal(id),
+      handleRoleQuotaExhausted: (id) => this.handleRoleQuotaExhausted(id),
+    });
     this.unsubscribeLifecycle = options.boardService.onAgentLifecycleChange((ev) => {
-      this.handleBoardLifecycleEvent(ev);
+      this.lifecycle.handleEvent(ev);
     });
   }
 
@@ -56,28 +66,11 @@ class HubRoleRuntimeServiceImpl implements HubRoleRuntimeService {
     };
   }
 
-  private handleBoardLifecycleEvent(ev: AgentLifecycleEvent): void {
-    if (ev.kind !== "removed" && ev.kind !== "terminal_finished") return;
-    const rec = this.options.store.roleRuntime.getRoleInstanceByAgentId(ev.agentId);
-    if (rec === null) return;
-    const state = rec.roleInstance.lifecycleState;
-    if (state === "stopped" || state === "failed" || state === "replaced") return;
-    this.options.authService.revokeCredentialsForAgent(ev.agentId);
-    const nowIso = this.now().toISOString();
-    this.options.store.roleRuntime.updateRoleLifecycle({
-      roleInstanceId: rec.roleInstance.roleInstanceId, lifecycleState: "stopped", stoppedAt: nowIso, updatedAt: nowIso,
-    });
-    const timeoutSec = this.options.loadLiveConfig().herdr.remote_exec_timeout_seconds;
-    void cleanupStagedRoleDir({
-      location: rec.stagedLocation, machineName: rec.stagedMachineName, dirPath: rec.stagedDirPath,
-      herdrClient: this.options.herdrClient, timeoutSeconds: timeoutSec,
-    }).catch((err: unknown) => {
-      this.options.logger.debug("role_staged_dir_cleanup_failed", { agentId: ev.agentId, error: err });
-    });
-  }
-
   spawnRole(input: SpawnRoleInput, extra?: SpawnRoleExtraContext): Promise<SpawnRoleResult> {
-    return executeSpawnRole({ options: this.options, quotaAdapter: this.quotaAdapter, now: this.now, input, extra });
+    return executeSpawnRole({
+      options: this.options, quotaAdapter: this.quotaAdapter,
+      inFlightReservations: this.inFlightReservations, now: this.now, input, extra,
+    });
   }
 
   async stopRole(input: StopRoleInput): Promise<StopRoleResult> {
@@ -89,10 +82,8 @@ class HubRoleRuntimeServiceImpl implements HubRoleRuntimeService {
     const wasActive = r.lifecycleState === "starting" || r.lifecycleState === "running";
     const runtimeTarget = this.options.boardService.getAgentRuntime(r.agentId);
     if (
-      runtimeTarget !== null &&
-      runtimeTarget.terminal !== null &&
-      runtimeTarget.terminal.state === "live" &&
-      this.options.herdrClient.interruptTerminal !== undefined
+      runtimeTarget !== null && runtimeTarget.terminal !== null &&
+      runtimeTarget.terminal.state === "live" && this.options.herdrClient.interruptTerminal !== undefined
     ) {
       await this.options.herdrClient
         .interruptTerminal({ terminal: runtimeTarget.terminal.address, timeoutSeconds: 5 })
@@ -141,12 +132,14 @@ class HubRoleRuntimeServiceImpl implements HubRoleRuntimeService {
     const config = this.options.loadLiveConfig();
     const providersToQuery: readonly QuotaProvider[] =
       input.provider !== undefined ? [input.provider] : ["claude_code", "agy", "codex"];
-    const aiMachine = this.options.boardService
-      .listMachineStates()
-      .find((m) => m.state === "connected" && m.hcMachineName === config.isolation.ai_account_machine);
+    const aiMachine = resolveConnectedAiAccountMachine({
+      machines: this.options.boardService.listMachineStates(),
+      configuredAiMachine: config.isolation.ai_account_machine,
+      checker: this.options.isolationChecker,
+    });
     const target = {
       machineName: aiMachine?.hcMachineName ?? null,
-      ...(aiMachine !== undefined ? { machineCode: aiMachine.machineCode } : {}),
+      ...(aiMachine !== null ? { machineCode: aiMachine.machineCode } : {}),
     };
     const pools: ProviderQuotaPool[] = [];
     for (const provider of providersToQuery) {
@@ -189,7 +182,7 @@ class HubRoleRuntimeServiceImpl implements HubRoleRuntimeService {
     if (rec === null || this.options.transcriptSource === undefined) return false;
     const raw = await this.options.transcriptSource.readTranscriptText({
       agentId: params.agentId, provider: rec.roleInstance.provider,
-      machineCode: rec.roleInstance.machineCode, hcMachineName: rec.stagedMachineName,
+      machineCode: rec.roleInstance.machineCode, hcMachineName: rec.stagedMachineName, window: "tail",
     });
     return raw !== null && inspectRoleTranscriptText(rec.roleInstance.provider, raw).seenWakeIds.includes(params.wakeId);
   }
@@ -210,12 +203,25 @@ class HubRoleRuntimeServiceImpl implements HubRoleRuntimeService {
     const prev = this.options.store.roleRuntime
       .listRoleInstances(true)
       .find((rec: StoredRoleInstanceRecord) => rec.roleSlotKey === params.roleSlotKey);
-    const res = await this.spawnRole({
-      projectId: params.projectId, role: params.role, workGroupId: params.workGroupId, issueNumber: params.issueNumber,
-      ...(prev !== undefined ? { machineCode: prev.roleInstance.machineCode } : {}),
-      allowUnisolatedFallback: prev?.roleInstance.isolationMode === "owner_account_degraded",
-      handoffReason: "stuck_restart",
-    });
+    const restartMachine = prev !== undefined ? resolveRestartMachineCode(prev) : undefined;
+    const prevTranscript = prev !== undefined ? await readTranscriptForRecord(this.getFailoverDeps(), prev, "tail") : null;
+    const handoffSummary =
+      prev !== undefined
+        ? buildRoleHandoffSummary({
+            role: params.role, reason: "stuck_restart", issueNumber: params.issueNumber,
+            previousProvider: prev.roleInstance.provider, previousTranscriptText: prevTranscript,
+            ...(this.options.homeDir !== undefined ? { homeDir: this.options.homeDir } : {}),
+          })
+        : undefined;
+    const res = await this.spawnRole(
+      {
+        projectId: params.projectId, role: params.role, workGroupId: params.workGroupId, issueNumber: params.issueNumber,
+        ...(restartMachine !== undefined ? { machineCode: restartMachine } : {}),
+        allowUnisolatedFallback: prev?.roleInstance.isolationMode === "owner_account_degraded",
+        handoffReason: "stuck_restart",
+      },
+      handoffSummary !== undefined ? { handoffSummary } : undefined,
+    );
     if (!res.ok) return null;
     return { agentId: res.output.roleInstance.agentId, terminalId: res.output.roleInstance.terminalId, initialTurn: 0 };
   }
@@ -231,6 +237,7 @@ class HubRoleRuntimeServiceImpl implements HubRoleRuntimeService {
   }
 
   close(): void {
+    this.lifecycle.close();
     this.unsubscribeLifecycle();
   }
 }

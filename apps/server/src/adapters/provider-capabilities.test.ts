@@ -60,11 +60,17 @@ describe("provider capability table, live model table, and model slug matching",
     expect(worker.provider).toBe("agy");
     expect(worker.maxConcurrent).toBe(3);
   });
+});
 
-  it("normalizes agy display labels to transcript slugs and catches silent fallback to weaker models", () => {
+describe("provider model normalization and matching", () => {
+  it("normalizes agy display labels and effort tiers to transcript slugs and catches silent fallback", () => {
     expect(normalizeModelSlug("Gemini 4 Neon (High)")).toBe("gemini-4-neon-high");
     expect(toContractModelName("Gemini 4 Carbon (High)")).toBe("gemini-4-carbon-high");
     expect(doModelsMatch("agy", "Gemini 4 Neon (High)", "gemini-4-neon-high")).toBe(true);
+    expect(doModelsMatch("agy", "Gemini 4 Carbon", "gemini-4-carbon-high")).toBe(true);
+    expect(doModelsMatch("agy", "Gemini 4 Carbon", "gemini-4-carbon-high", "high")).toBe(true);
+    expect(doModelsMatch("agy", "Gemini 4 Carbon", "gemini-4-carbon-low", "high")).toBe(false);
+    expect(doModelsMatch("agy", "Gemini 4 Carbon", "gemini-4-neon-high")).toBe(false);
     expect(doModelsMatch("agy", "Claude Sonnet 4.6", "gemini-4-neon-high")).toBe(false);
     expect(doModelsMatch("agy", "Gemini 4 Neon (High)", "gemini-4-neon-low")).toBe(false);
     expect(doModelsMatch("claude_code", "claude-opus-5-5", "claude-opus-5-5-20261101")).toBe(true);

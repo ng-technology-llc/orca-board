@@ -129,6 +129,7 @@ function buildTestHarness(opts: {
     herdrDispatch: { runTerminal, sendToTerminal }, herdrClient,
     boardService: makeBoardStub(store, opts.machines ?? [], dir), authService, store, logger, loadLiveConfig,
     getLocalApiBaseUrl: () => "http://127.0.0.1:47821/api",
+    resolveProjectCwd: () => dir,
     ...(opts.isolationChecker !== undefined ? { isolationChecker: opts.isolationChecker } : {}),
     ...(opts.quotaAdapter !== undefined ? { quotaAdapter: opts.quotaAdapter } : {}),
     now: () => new Date(NOW_ISO),
