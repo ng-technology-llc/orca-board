@@ -10,6 +10,7 @@ sse_heartbeat_seconds = 20
 sse_retention_max_events = 5000
 sse_retention_max_hours = 24
 crashed_agent_retention_hours = 24
+shutdown_grace_ms = 5000
 
 [herdr]
 bin = "hc"

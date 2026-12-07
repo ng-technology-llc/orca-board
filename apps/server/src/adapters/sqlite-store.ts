@@ -75,11 +75,13 @@ function configurePragmas(db: DatabaseSync, isMemory: boolean): void {
 
 class SqliteStorage implements StoragePort {
   private readonly db: DatabaseSync;
+  private readonly isMemory: boolean;
   private readonly authEvents: SqliteAuthAndEventRepo;
   private readonly migrationResult: MigrationRunResult;
 
   constructor(options: CreateSqliteStoreOptions) {
     const isMemory = options.dbFile === ":memory:";
+    this.isMemory = isMemory;
     if (!isMemory) {
       mkdirSync(dirname(options.dbFile), { recursive: true, mode: 0o700 });
     }
@@ -276,7 +278,13 @@ class SqliteStorage implements StoragePort {
   }
 
   close(): void {
-    this.db.close();
+    try {
+      if (!this.isMemory) {
+        this.db.exec("PRAGMA wal_checkpoint(TRUNCATE)");
+      }
+    } finally {
+      this.db.close();
+    }
   }
 }
 
