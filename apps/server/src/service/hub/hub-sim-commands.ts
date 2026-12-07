@@ -45,9 +45,9 @@ function recordExpectedEventMatches(params: {
   readonly trigger: HubTriggerEvent;
   readonly subjectKey: string;
 }): void {
-  const wgBefore = params.w.repo.getWorkGroup(params.wgId);
-  if (wgBefore === null || wgBefore.queueHalted || wgBefore.state === "disbanded") return;
-  const effectiveState = wgBefore.state === "halted" ? (wgBefore.preHaltState ?? wgBefore.state) : wgBefore.state;
+  if (params.w.shadow.isWorkGroupQueueHaltedOrDisbanded(params.wgId)) return;
+  const effectiveState = params.w.shadow.getProjectedWorkGroupState(params.wgId);
+  if (effectiveState === null) return;
   for (const rule of matchHubRules(DEFAULT_HUB_RULES, "work_group", effectiveState, params.trigger)) {
     if (rule.targetRole === null) continue;
     const scopeKey = buildRuleScopeKey({
@@ -61,7 +61,10 @@ function recordExpectedEventMatches(params: {
     const roleSlotKey = buildRoleSlotKey({
       projectId: SIM_IDS.projectId, workGroupId: params.wgId, issueNumber: params.issue, role: rule.targetRole,
     });
-    params.w.expectedEvents.push({ eventId: params.eventId, workGroupId: params.wgId, scopeKey, lockKey, roleSlotKey, ruleId: rule.ruleId });
+    params.w.expectedEvents.push({
+      eventId: params.eventId, projectId: SIM_IDS.projectId, workGroupId: params.wgId,
+      scopeKey, lockKey, roleSlotKey, ruleId: rule.ruleId,
+    });
   }
 }
 

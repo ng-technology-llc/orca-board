@@ -1,4 +1,5 @@
 import type { HubInboxMessage, HubStoragePort } from "../../adapters/sqlite-hub-types.ts";
+import type { ShadowVerificationView } from "./hub-sim-drop-check.ts";
 import {
   assertFinalLivenessInvariants,
   checkStepConsistency,
@@ -11,19 +12,22 @@ import type { HubCoalescedWakeBatch, HubEntityState, HubTransitionRule } from ".
 export { assertFinalLivenessInvariants };
 export type { ExpectedMatchedEvent, InvariantViolation, SimWakeAudit };
 
-function readEntityStateForRule(
+function readEntityVersionForRule(
   repo: HubStoragePort,
   rule: HubTransitionRule,
   batch: HubCoalescedWakeBatch,
-): HubEntityState | null {
+): { readonly state: HubEntityState; readonly epoch: number } | null {
   if (rule.layer === "work_group" && batch.workGroupId !== null) {
-    return repo.getWorkGroup(batch.workGroupId)?.state ?? null;
+    const wg = repo.getWorkGroup(batch.workGroupId);
+    return wg !== null ? { state: wg.state, epoch: wg.stateEpoch } : null;
   }
   if (rule.layer === "sub_task" && batch.workGroupId !== null && batch.issueNumber !== null) {
-    return repo.getSubTask(batch.workGroupId, batch.issueNumber)?.state ?? null;
+    const st = repo.getSubTask(batch.workGroupId, batch.issueNumber);
+    return st !== null ? { state: st.state, epoch: st.stateEpoch } : null;
   }
   if (rule.layer === "liaison") {
-    return repo.getLiaison(batch.projectId)?.state ?? null;
+    const l = repo.getLiaison(batch.projectId);
+    return l !== null ? { state: l.state, epoch: l.stateEpoch } : null;
   }
   return null;
 }
@@ -42,14 +46,19 @@ function auditSingleBatchMessage(params: {
   }
   const rule = rules.find((r) => r.ruleId === msg.ruleId);
   if (rule === undefined) return;
-  const state = readEntityStateForRule(repo, rule, batch);
-  if (state === null) return;
-  if (state === "halted" || state === "disbanded") {
-    violations.push({ code: "INV3_WAKE_OUT_OF_STATE", detail: `woke ${batch.roleSlotKey} for ${rule.ruleId} while entity state=${state}` });
-  } else if (rule.toState !== rule.fromState && state !== rule.toState) {
-    violations.push({ code: "INV3_STATE_WAKE_MISMATCH", detail: `rule ${rule.ruleId} expected state ${rule.toState}, got ${state}` });
-  } else if (rule.toState === rule.fromState && state !== rule.fromState) {
-    violations.push({ code: "INV3_WAKE_OUT_OF_STATE", detail: `self-loop rule ${rule.ruleId} expected state ${rule.fromState}, got ${state}` });
+  const actual = readEntityVersionForRule(repo, rule, batch);
+  if (actual === null) return;
+  if (actual.state === "halted" || actual.state === "disbanded") {
+    violations.push({ code: "INV3_WAKE_OUT_OF_STATE", detail: `woke ${batch.roleSlotKey} for ${rule.ruleId} while entity state=${actual.state}` });
+  } else if (rule.toState !== rule.fromState && actual.state !== rule.toState) {
+    violations.push({ code: "INV3_STATE_WAKE_MISMATCH", detail: `rule ${rule.ruleId} expected state ${rule.toState}, got ${actual.state}` });
+  } else if (rule.toState === rule.fromState && actual.state !== rule.fromState) {
+    violations.push({ code: "INV3_WAKE_OUT_OF_STATE", detail: `self-loop rule ${rule.ruleId} expected state ${rule.fromState}, got ${actual.state}` });
+  } else if (actual.epoch !== msg.entityStateEpoch) {
+    violations.push({
+      code: "INV3_WAKE_OUT_OF_STATE",
+      detail: `ABA stale wake for ${rule.ruleId}: expected epoch=${String(msg.entityStateEpoch)}, got ${String(actual.epoch)} in state ${actual.state}`,
+    });
   }
 }
 
@@ -97,9 +106,10 @@ export function assertStepInvariants(params: {
   readonly factProbeCalls: number;
   readonly readLockKeys: ReadonlySet<string>;
   readonly wakeAudit: readonly SimWakeAudit[];
+  readonly shadow: ShadowVerificationView;
   readonly violations: InvariantViolation[];
 }): void {
-  const { repo, rules, activeTimerCount, factProbeCalls, readLockKeys, wakeAudit, violations } = params;
+  const { repo, rules, activeTimerCount, factProbeCalls, readLockKeys, wakeAudit, shadow, violations } = params;
   if (activeTimerCount > 1) {
     violations.push({ code: "INV2_MULTIPLE_TIMERS", detail: `expected <= 1 active timer, got ${String(activeTimerCount)}` });
   }
@@ -121,7 +131,7 @@ export function assertStepInvariants(params: {
       violations.push({ code: "INV5_COUNTER_EXCEEDED_CAP", detail: `rule ${counter.ruleId} scope ${counter.scopeKey} count=${String(counter.triggerCount)} > ${String(rule.maxTriggerCount)}` });
     }
   }
-  checkStepConsistency({ repo, readLockKeys, wakeAudit, violations });
+  checkStepConsistency({ repo, rules, readLockKeys, wakeAudit, shadow, violations });
   if (violations.length > 0) {
     throw new Error(violations.map((v) => `${v.code}: ${v.detail}`).join("; "));
   }

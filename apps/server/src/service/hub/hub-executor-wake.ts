@@ -16,12 +16,18 @@ import {
   recordRoleActionRetry,
   type ActionOutcome,
 } from "./hub-executor-actions.ts";
+import {
+  emitDroppedInboxAuditLogs,
+  reconcilePendingInboxInTx,
+  type InboxDropAuditEntry,
+} from "./hub-inbox-validity.ts";
 import { confirmWakeDeliveredInTx } from "./hub-role-state.ts";
 import type { HubTestSabotage } from "./hub-service-types.ts";
 import type {
   HubAgentRuntimeSnapshot,
   HubCoalescedWakeBatch,
   HubRoleRuntimePort,
+  HubTransitionRule,
 } from "./hub-types.ts";
 
 export interface HubTripRoleSlotInTxInput {
@@ -41,6 +47,7 @@ export interface WakeExecContext {
   readonly hubStore: HubStoragePort;
   readonly runtime: HubRoleRuntimePort;
   readonly logger: ServerLogger;
+  readonly rules: readonly HubTransitionRule[];
   readonly maxRetries: number;
   readonly retryBaseMs: number;
   readonly now: () => Date;
@@ -52,6 +59,13 @@ export interface WakeExecContext {
 function isSendableSnapshot(snap: HubAgentRuntimeSnapshot | null): snap is HubAgentRuntimeSnapshot {
   if (snap === null || snap.busy) return false;
   return snap.status === "idle" || snap.status === "new_reply";
+}
+
+function isEntityHalted(hubStore: HubStoragePort, role: StoredHubRole): boolean {
+  if (role.workGroupId !== null) {
+    return hubStore.getWorkGroup(role.workGroupId)?.state === "halted";
+  }
+  return hubStore.getLiaison(role.projectId)?.state === "halted";
 }
 
 function isEntityHaltedOrDisbanded(hubStore: HubStoragePort, role: StoredHubRole): boolean {
@@ -83,17 +97,27 @@ function buildWakeBatch(
   };
 }
 
-function rollbackFailedWake(ctx: WakeExecContext, role: StoredHubRole, wakeId: string): void {
+function rollbackFailedWake(
+  ctx: WakeExecContext,
+  role: StoredHubRole,
+  wakeId: string,
+  targetAgentId: AgentId,
+): void {
   const nowDate = ctx.now();
   const nowIso = nowDate.toISOString();
-  const nextCount = role.actionRetryCount + 1;
-  const nextRetryAt = computeBackoffIso(nowDate.getTime(), nextCount, ctx.retryBaseMs);
-  ctx.hubStore.rollbackDispatchingWake({ roleSlotKey: role.roleSlotKey, wakeId, nowIso, nextRetryAt });
-  if (nextCount === ctx.maxRetries) {
+  const latest = ctx.hubStore.getRole(role.roleSlotKey) ?? role;
+  const agentChanged = latest.agentId !== targetAgentId;
+  const nextCount = agentChanged ? 0 : latest.actionRetryCount + 1;
+  const nextRetryAt = agentChanged ? null : computeBackoffIso(nowDate.getTime(), nextCount, ctx.retryBaseMs);
+  const targetStatus = latest.trippedReason !== null || isEntityHalted(ctx.hubStore, latest) ? "parked" : "pending";
+  ctx.hubStore.rollbackDispatchingWake({
+    roleSlotKey: latest.roleSlotKey, wakeId, nowIso, nextRetryAt, resetRetries: agentChanged, targetStatus,
+  });
+  if (!agentChanged && nextCount === ctx.maxRetries) {
     appendActionFailedEvent({
-      hubStore: ctx.hubStore, nowIso, projectId: role.projectId,
-      workGroupId: role.workGroupId, issueNumber: role.issueNumber,
-      actionKind: "dispatch_wake", targetKey: role.roleSlotKey,
+      hubStore: ctx.hubStore, nowIso, projectId: latest.projectId,
+      workGroupId: latest.workGroupId, issueNumber: latest.issueNumber,
+      actionKind: "dispatch_wake", targetKey: latest.roleSlotKey,
     });
   }
 }
@@ -117,14 +141,22 @@ function checkLimitsAndClaimWake(
   roleSlotKey: string,
 ): { readonly batch: HubCoalescedWakeBatch; readonly role: StoredHubRole } | null {
   const emittedAlerts: HubAlert[] = [];
+  const droppedEntries: InboxDropAuditEntry[] = [];
   const nowDate = ctx.now();
   const nowIso = nowDate.toISOString();
   const skipBreaker = ctx.testSabotage?.skipCircuitBreaker === true;
   const result = ctx.hubStore.runSyncTx(() => {
     const role = ctx.hubStore.getRole(roleSlotKey);
-    if (!checkRoleEligibility(ctx, role, nowDate) || role === null || role.agentId === null) return null;
     const pending = ctx.hubStore.listPendingInboxForSlot(roleSlotKey);
     if (pending.length === 0) return null;
+
+    const reconciled = reconcilePendingInboxInTx({
+      hubStore: ctx.hubStore, rules: ctx.rules, pending, nowIso,
+      ...(ctx.testSabotage !== undefined ? { testSabotage: ctx.testSabotage } : {}),
+    });
+    droppedEntries.push(...reconciled.droppedEntries);
+    if (reconciled.valid.length === 0) return null;
+    if (!checkRoleEligibility(ctx, role, nowDate) || role === null || role.agentId === null) return null;
 
     if (!skipBreaker && role.wakeCount >= role.maxWakeCount) {
       ctx.tripRoleSlotInTx({
@@ -146,7 +178,7 @@ function checkLimitsAndClaimWake(
     if (!isSendableSnapshot(snap)) return null;
 
     const wakeId = `wake:${randomBytes(9).toString("hex")}`;
-    const selected = ctx.testSabotage?.uncoalescedWakes === true ? pending.slice(0, 1) : pending;
+    const selected = ctx.testSabotage?.uncoalescedWakes === true ? reconciled.valid.slice(0, 1) : reconciled.valid;
     const batch = buildWakeBatch(role, wakeId, selected, snap.terminalId);
     if (batch === null) return null;
     const claimed = ctx.hubStore.claimPendingInboxForWake({
@@ -154,6 +186,7 @@ function checkLimitsAndClaimWake(
     });
     return claimed > 0 ? { batch, role } : null;
   });
+  if (droppedEntries.length > 0) emitDroppedInboxAuditLogs(ctx.logger, droppedEntries, nowIso);
   if (emittedAlerts.length > 0) ctx.pushAlerts(emittedAlerts);
   return result;
 }
@@ -166,16 +199,18 @@ function rollbackSentWake(
 ): void {
   const nowDate = ctx.now();
   const nowIso = nowDate.toISOString();
-  const nextCount = resetRetries ? 0 : role.actionRetryCount + 1;
+  const latest = ctx.hubStore.getRole(role.roleSlotKey) ?? role;
+  const nextCount = resetRetries ? 0 : latest.actionRetryCount + 1;
   const nextRetryAt = resetRetries ? null : computeBackoffIso(nowDate.getTime(), nextCount, ctx.retryBaseMs);
+  const targetStatus = latest.trippedReason !== null || isEntityHalted(ctx.hubStore, latest) ? "parked" : "pending";
   ctx.hubStore.rollbackDispatchingWake({
-    roleSlotKey: role.roleSlotKey, wakeId, nowIso, nextRetryAt, includeSent: true, resetRetries,
+    roleSlotKey: latest.roleSlotKey, wakeId, nowIso, nextRetryAt, includeSent: true, resetRetries, targetStatus,
   });
   if (!resetRetries && nextCount === ctx.maxRetries) {
     appendActionFailedEvent({
-      hubStore: ctx.hubStore, nowIso, projectId: role.projectId,
-      workGroupId: role.workGroupId, issueNumber: role.issueNumber,
-      actionKind: "confirm_wake", targetKey: role.roleSlotKey,
+      hubStore: ctx.hubStore, nowIso, projectId: latest.projectId,
+      workGroupId: latest.workGroupId, issueNumber: latest.issueNumber,
+      actionKind: "confirm_wake", targetKey: latest.roleSlotKey,
     });
   }
 }
@@ -183,25 +218,27 @@ function rollbackSentWake(
 async function confirmSentWakeOrBackoff(
   ctx: WakeExecContext,
   role: StoredHubRole,
+  targetAgentId: AgentId,
   wakeId: string,
 ): Promise<ActionOutcome> {
-  if (role.agentId === null) return { ok: false, reason: "missing_agent" };
+  const latest = ctx.hubStore.getRole(role.roleSlotKey) ?? role;
+  const agentChanged = latest.agentId !== targetAgentId;
   try {
-    const confirmed = await ctx.runtime.confirmWakeRead({ agentId: role.agentId, wakeId });
+    const confirmed = await ctx.runtime.confirmWakeRead({ agentId: targetAgentId, wakeId });
     if (confirmed) {
-      confirmWakeDeliveredInTx({ hubStore: ctx.hubStore, roleSlotKey: role.roleSlotKey, wakeId, nowDate: ctx.now() });
+      confirmWakeDeliveredInTx({ hubStore: ctx.hubStore, roleSlotKey: latest.roleSlotKey, wakeId, nowDate: ctx.now() });
       return { ok: true };
     }
-    if (role.actionRetryCount + 1 >= ctx.maxRetries) {
-      rollbackSentWake(ctx, role, wakeId, false);
-      return { ok: false, reason: "sent_unconfirmed_rolled_back" };
+    if (agentChanged || latest.actionRetryCount + 1 >= ctx.maxRetries) {
+      rollbackSentWake(ctx, latest, wakeId, agentChanged);
+      return { ok: false, reason: agentChanged ? "reverted_stale_target" : "sent_unconfirmed_rolled_back" };
     }
   } catch (err: unknown) {
     if (isSimulatedKillError(err)) throw err;
-    ctx.logger.warn("hub_executor_confirm_wake_read_failed", { roleSlotKey: role.roleSlotKey, wakeId, error: err });
+    ctx.logger.warn("hub_executor_confirm_wake_read_failed", { roleSlotKey: latest.roleSlotKey, wakeId, error: err });
   }
   recordRoleActionRetry({
-    hubStore: ctx.hubStore, role, actionKind: "confirm_wake",
+    hubStore: ctx.hubStore, role: latest, actionKind: "confirm_wake",
     maxRetries: ctx.maxRetries, retryBaseMs: ctx.retryBaseMs, nowDate: ctx.now(), keepCooldownRetry: true,
   });
   return { ok: false, reason: "confirm_wake_pending" };
@@ -213,15 +250,15 @@ export async function executeWakeSlot(ctx: WakeExecContext, roleSlotKey: string)
   try {
     const dispatchRes = await ctx.runtime.dispatchWake(claimed.batch);
     if (!dispatchRes.delivered) {
-      rollbackFailedWake(ctx, claimed.role, claimed.batch.wakeId);
+      rollbackFailedWake(ctx, claimed.role, claimed.batch.wakeId, claimed.batch.targetAgentId);
       return { ok: false, reason: dispatchRes.reason ?? "deferred" };
     }
     ctx.hubStore.markInboxSentByWakeId(claimed.batch.wakeId);
-    return await confirmSentWakeOrBackoff(ctx, claimed.role, claimed.batch.wakeId);
+    return await confirmSentWakeOrBackoff(ctx, claimed.role, claimed.batch.targetAgentId, claimed.batch.wakeId);
   } catch (err: unknown) {
     if (isSimulatedKillError(err)) throw err;
     ctx.logger.error("hub_executor_wake_failed", { roleSlotKey, error: err });
-    rollbackFailedWake(ctx, claimed.role, claimed.batch.wakeId);
+    rollbackFailedWake(ctx, claimed.role, claimed.batch.wakeId, claimed.batch.targetAgentId);
     return { ok: false, reason: "dispatch_error", error: err };
   }
 }

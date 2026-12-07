@@ -5,6 +5,7 @@ import type {
   StoredHubEvent, StoredHubRole, StoredLiaison, StoredSubTask, StoredWorkGroup,
 } from "../../adapters/sqlite-hub-types.ts";
 import { HubExecutor } from "./hub-executor.ts";
+import { emitDroppedInboxAuditLogs } from "./hub-inbox-validity.ts";
 import {
   fetchGitHubSnapshotSafely, fetchHerdrSnapshotWithTimeout, settleDispatchingWakesViaConversation,
 } from "./hub-reconciler.ts";
@@ -70,7 +71,7 @@ class HubServiceImpl implements HubService {
 
     this.executor = new HubExecutor({
       hubStore: options.hubStore, runtime: options.runtime, factProbe: options.factProbe,
-      limits: options.limits, logger: options.logger, now: this.now,
+      limits: options.limits, rules: this.rules, logger: options.logger, now: this.now,
       scheduler: options.scheduler ?? createNodeTimerScheduler(),
       ...(options.boardPush !== undefined ? { boardPush: options.boardPush } : {}),
       ...(options.testSabotage !== undefined ? { testSabotage: options.testSabotage } : {}),
@@ -117,11 +118,15 @@ class HubServiceImpl implements HubService {
 
   private runProcessingAndPush(): Promise<number> {
     if (!this.isGateOpen()) return Promise.resolve(0);
+    const nowIso = this.now().toISOString();
     const res = runHubProcessingLoopSync({
       hubStore: this.options.hubStore, stateWriter: this.options.stateWriter, rules: this.rules,
-      limits: this.options.limits, nowIso: this.now().toISOString(),
+      limits: this.options.limits, nowIso,
       ...(this.options.testSabotage !== undefined ? { testSabotage: this.options.testSabotage } : {}),
     });
+    if (res.droppedInboxEntries.length > 0) {
+      emitDroppedInboxAuditLogs(this.options.logger, res.droppedInboxEntries, nowIso);
+    }
     const workDone = res.processedEvents + res.processedWatermarks;
     if (res.emittedAlerts.length > 0 || workDone > 0) this.executor.pushBoardUpdates(res.emittedAlerts);
     return Promise.resolve(workDone);
@@ -172,6 +177,7 @@ class HubServiceImpl implements HubService {
         hubStore: this.options.hubStore, stateWriter: this.options.stateWriter, rules: this.rules, limits: this.options.limits,
         round, snapshotSeq: herdr.seq, terminals: herdr.terminals, githubItems: github.items,
         nowIso: this.now().toISOString(),
+        ...(this.options.testSabotage !== undefined ? { testSabotage: this.options.testSabotage } : {}),
       });
       this.completedRound = round;
       if (committed.emittedAlerts.length > 0) this.executor.pushBoardUpdates(committed.emittedAlerts);
@@ -281,7 +287,7 @@ class HubServiceImpl implements HubService {
   }
 
   listPendingInboxForSlot(roleSlotKey: string): readonly HubInboxMessage[] { return this.options.hubStore.listPendingInboxForSlot(roleSlotKey); }
-  discardInboxForSlot(params: { readonly roleSlotKey: string; readonly releaseWakeLocks: boolean }): number { return this.options.hubStore.discardInboxForSlot(params); }
+  discardInboxForSlot(params: { readonly roleSlotKey: string; readonly releaseWakeLocks: boolean }): number { return this.options.hubStore.discardInboxForSlot({ ...params, droppedAtIso: this.now().toISOString() }); }
 
   armTaskAlarm(input: HubArmAlarmInput): StoredHubAlarm {
     const saved = upsertArmedTaskAlarm({

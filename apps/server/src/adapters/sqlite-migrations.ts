@@ -2,7 +2,10 @@ import { chmodSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
-import { MIGRATION_V4_HUB_SQL } from "./sqlite-hub-schema.ts";
+import {
+  MIGRATION_V4_HUB_SQL,
+  MIGRATION_V5_HUB_INBOX_DROP_AUDIT_SQL,
+} from "./sqlite-hub-schema.ts";
 
 export interface SqliteMigration {
   readonly version: number;
@@ -121,6 +124,13 @@ export const SQLITE_MIGRATIONS: readonly SqliteMigration[] = [
     name: "segment_7_hub_state",
     up(db: DatabaseSync): void {
       db.exec(MIGRATION_V4_HUB_SQL);
+    },
+  },
+  {
+    version: 5,
+    name: "segment_7_hub_inbox_drop_audit",
+    up(db: DatabaseSync): void {
+      db.exec(MIGRATION_V5_HUB_INBOX_DROP_AUDIT_SQL);
     },
   },
 ];

@@ -30,6 +30,17 @@ export function computeBackoffIso(nowMs: number, retryCount: number, baseMs: num
   return new Date(nowMs + Math.min(delay, 60_000)).toISOString();
 }
 
+function computeAlarmProbeBackoffIso(
+  nowMs: number,
+  retryCount: number,
+  baseMs: number,
+  alarmDurationMs: number,
+): string {
+  const delay = baseMs * Math.pow(2, Math.max(0, retryCount - 1));
+  const capMs = Math.max(baseMs, Math.min(60_000, alarmDurationMs));
+  return new Date(nowMs + Math.min(delay, capMs)).toISOString();
+}
+
 export function appendActionFailedEvent(params: {
   readonly hubStore: HubStoragePort;
   readonly nowIso: string;
@@ -198,10 +209,18 @@ function recordAlarmProbeFailure(params: {
   readonly maxRetries: number;
   readonly retryBaseMs: number;
   readonly nowDate: Date;
+  readonly abandonOnFailure?: boolean;
 }): void {
   const nextCount = params.alarm.probeRetryCount + 1;
   const nextProbeAt =
-    nextCount >= params.maxRetries ? null : computeBackoffIso(params.nowDate.getTime(), nextCount, params.retryBaseMs);
+    params.abandonOnFailure === true && nextCount >= params.maxRetries
+      ? null
+      : computeAlarmProbeBackoffIso(
+          params.nowDate.getTime(),
+          nextCount,
+          params.retryBaseMs,
+          params.alarm.durationMs,
+        );
   params.hubStore.recordAlarmProbeRetry(
     params.alarm.alarmKey, params.alarm.generation, nextCount, nextProbeAt, params.nowDate.toISOString(),
   );
@@ -227,6 +246,7 @@ export async function executeAlarmProbeAction(params: {
   readonly isStopped: () => boolean;
   readonly isGateOpen: () => boolean;
   readonly getDesiredRound: () => number;
+  readonly abandonOnFailure?: boolean;
 }): Promise<ActionOutcome> {
   if (params.role.agentId === null) return { ok: false, reason: "missing_agent" };
   const roundBefore = params.getDesiredRound();
@@ -260,10 +280,14 @@ export async function executeAlarmProbeAction(params: {
   } catch (err: unknown) {
     if (isSimulatedKillError(err)) throw err;
     if (params.isStopped()) return { ok: false, reason: "stopped_during_probe", error: err };
+    if (!params.isGateOpen() || params.getDesiredRound() !== roundBefore) {
+      return { ok: false, reason: "reconciling_aborted_probe", error: err };
+    }
     params.logger.error("hub_executor_fact_probe_failed", { alarmKey: params.alarm.alarmKey, error: err });
     recordAlarmProbeFailure({
       hubStore: params.hubStore, alarm: params.alarm, maxRetries: params.maxRetries,
       retryBaseMs: params.retryBaseMs, nowDate: params.now(),
+      ...(params.abandonOnFailure === true ? { abandonOnFailure: true } : {}),
     });
     return { ok: false, reason: "fact_probe_error", error: err };
   }

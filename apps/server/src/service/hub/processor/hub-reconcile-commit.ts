@@ -2,6 +2,7 @@ import type { AgentId, HubAlert, HubTriggerEvent } from "@orca-board/contract";
 import type { HubStateWritePort } from "../../../adapters/sqlite-hub-state-writer.ts";
 import type { HubRuleLayer, HubStoragePort, StoredHubRole } from "../../../adapters/sqlite-hub-types.ts";
 import { appendManagedRoleLostEventInTx, transitionRolePhaseInTx } from "../hub-role-state.ts";
+import type { HubTestSabotage } from "../hub-service-types.ts";
 import type {
   HubGitHubWorkItemSnapshot,
   HubHerdrTerminalSnapshot,
@@ -129,6 +130,7 @@ export function commitReconcileBaselineInTx(params: {
   readonly terminals: readonly HubHerdrTerminalSnapshot[];
   readonly githubItems: readonly HubGitHubWorkItemSnapshot[];
   readonly nowIso: string;
+  readonly testSabotage?: HubTestSabotage;
 }): { readonly skippedStaleWatermarks: number; readonly emittedAlerts: readonly HubAlert[] } {
   const emittedAlerts: HubAlert[] = [];
   const skippedStaleWatermarks = params.hubStore.runSyncTx(() => {
@@ -137,6 +139,9 @@ export function commitReconcileBaselineInTx(params: {
       params.terminals,
       params.snapshotSeq,
     );
+    if (params.testSabotage?.abandonProbeOnFailure !== true) {
+      params.hubStore.resetArmedAlarmProbeRetries(params.nowIso);
+    }
     appendGitHubSnapshotEventsInTx(params.hubStore, params.githubItems, params.nowIso);
     const skipped = params.hubStore.skipWatermarksUpToSeq(params.snapshotSeq);
     params.hubStore.completeReconcileRound(params.round, params.snapshotSeq, params.nowIso);

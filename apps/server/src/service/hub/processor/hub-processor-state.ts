@@ -18,6 +18,7 @@ import {
   type StoredHubRole,
   type StoredKnownFact,
 } from "../../../adapters/sqlite-hub-types.ts";
+import type { InboxDropAuditEntry } from "../hub-inbox-validity.ts";
 import type { HubTestSabotage } from "../hub-service-types.ts";
 import type { HubEntityState, HubLimitsConfig, HubTransitionRule } from "../hub-types.ts";
 
@@ -28,6 +29,7 @@ export interface SyncStepContext {
   readonly limits: HubLimitsConfig;
   readonly nowIso: string;
   readonly emittedAlerts: HubAlert[];
+  readonly droppedInboxEntries?: InboxDropAuditEntry[];
   readonly testSabotage?: HubTestSabotage;
 }
 
@@ -121,6 +123,31 @@ export function readCurrentEntityState(
   return null;
 }
 
+export function readCurrentEntityStateEpoch(
+  hubStore: HubStoragePort,
+  params: BusinessTriggerParams,
+): number {
+  if (params.layer === "work_group" && params.workGroupId !== null) {
+    return hubStore.getWorkGroup(params.workGroupId)?.stateEpoch ?? 1;
+  }
+  if (params.layer === "sub_task" && params.workGroupId !== null && params.issueNumber !== null) {
+    return hubStore.getSubTask(params.workGroupId, params.issueNumber)?.stateEpoch ?? 1;
+  }
+  if (params.layer === "liaison") {
+    return hubStore.getLiaison(params.projectId)?.stateEpoch ?? 1;
+  }
+  return 1;
+}
+
+function writeLiaisonStateInTx(ctx: SyncStepContext, projectId: ProjectId, nextState: HubLiaisonState): void {
+  const liaison = ctx.hubStore.getLiaison(projectId);
+  const nextEpoch = liaison === null ? 1 : (liaison.state !== nextState ? liaison.stateEpoch + 1 : liaison.stateEpoch);
+  ctx.stateWriter.saveLiaison({
+    projectId, state: nextState, stateEpoch: nextEpoch, preHaltState: liaison?.preHaltState ?? null,
+    queueHalted: liaison?.queueHalted ?? false, haltedReason: liaison?.haltedReason ?? null, updatedAt: ctx.nowIso,
+  });
+}
+
 export function writeEntityStateInTx(
   ctx: SyncStepContext,
   params: BusinessTriggerParams,
@@ -130,7 +157,7 @@ export function writeEntityStateInTx(
     const wg = ctx.hubStore.getWorkGroup(params.workGroupId);
     const parsed = WorkGroupStateSchema.safeParse(nextState);
     if (wg !== null && parsed.success && wg.state !== parsed.data) {
-      ctx.stateWriter.updateWorkGroup({ ...wg, state: parsed.data, updatedAt: ctx.nowIso });
+      ctx.stateWriter.updateWorkGroup({ ...wg, state: parsed.data, stateEpoch: wg.stateEpoch + 1, updatedAt: ctx.nowIso });
     }
     return;
   }
@@ -138,16 +165,12 @@ export function writeEntityStateInTx(
     const st = ctx.hubStore.getSubTask(params.workGroupId, params.issueNumber);
     const parsed = SubTaskStateSchema.safeParse(nextState);
     if (st !== null && parsed.success && st.state !== parsed.data) {
-      ctx.stateWriter.updateSubTask({ ...st, state: parsed.data, updatedAt: ctx.nowIso });
+      ctx.stateWriter.updateSubTask({ ...st, state: parsed.data, stateEpoch: st.stateEpoch + 1, updatedAt: ctx.nowIso });
     }
     return;
   }
   if (params.layer === "liaison" && isLiaisonState(nextState)) {
-    const liaison = ctx.hubStore.getLiaison(params.projectId);
-    ctx.stateWriter.saveLiaison({
-      projectId: params.projectId, state: nextState, preHaltState: liaison?.preHaltState ?? null,
-      queueHalted: liaison?.queueHalted ?? false, haltedReason: liaison?.haltedReason ?? null, updatedAt: ctx.nowIso,
-    });
+    writeLiaisonStateInTx(ctx, params.projectId, nextState);
   }
 }
 
@@ -184,6 +207,7 @@ function haltWorkGroupEntitiesInTx(
   for (const r of ctx.hubStore.listRoles()) {
     if (r.workGroupId === workGroupId) ctx.hubStore.parkPendingInboxForSlot(r.roleSlotKey);
   }
+  ctx.hubStore.parkPendingInboxForWorkGroup(workGroupId);
 }
 
 export function haltEntitiesForTrippedRoleInTx(
@@ -232,6 +256,7 @@ function restoreWorkGroupEntitiesInTx(
       ctx.hubStore.unparkInboxForSlot(r.roleSlotKey);
     }
   }
+  ctx.hubStore.unparkInboxForWorkGroup(workGroupId);
 }
 
 export function restoreHaltedEntitiesAfterResetInTx(ctx: SyncStepContext, role: StoredHubRole): void {

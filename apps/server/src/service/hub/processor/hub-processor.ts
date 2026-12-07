@@ -3,20 +3,13 @@ import { z } from "zod";
 import type { HubStateWritePort } from "../../../adapters/sqlite-hub-state-writer.ts";
 import type { HubStoragePort, StoredHubAlarm, StoredHubEvent } from "../../../adapters/sqlite-hub-types.ts";
 import { evaluateStuckFacts } from "../hub-alarm-eval.ts";
+import type { InboxDropAuditEntry } from "../hub-inbox-validity.ts";
 import { appendManagedRoleLostEventInTx, defaultResetScopesForRole, transitionRolePhaseInTx } from "../hub-role-state.ts";
 import type { HubTestSabotage } from "../hub-service-types.ts";
 import type { HubLimitsConfig, HubTransitionRule } from "../hub-types.ts";
 import { isRegisteredHubTriggerEvent } from "../hub-wake-rules.ts";
-import {
-  applyBusinessTriggerInTx,
-  createHubAlertId,
-  type SyncStepContext,
-} from "./hub-processor-rules.ts";
-import {
-  AlarmProbePayloadSchema,
-  BreakerResetPayloadSchema,
-  runSabotagedEventTxIfMatched,
-} from "./hub-processor-sabotage.ts";
+import { applyBusinessTriggerInTx, createHubAlertId, type SyncStepContext } from "./hub-processor-rules.ts";
+import { AlarmProbePayloadSchema, BreakerResetPayloadSchema, runSabotagedEventTxIfMatched } from "./hub-processor-sabotage.ts";
 import { restoreHaltedEntitiesAfterResetInTx } from "./hub-processor-state.ts";
 import { processUnprocessedWatermarksSync } from "./hub-watermark-processor.ts";
 
@@ -132,7 +125,8 @@ function handleWorkGroupDisbandedInTx(ctx: SyncStepContext, event: StoredHubEven
   if (event.workGroupId === null) return;
   const wg = ctx.hubStore.getWorkGroup(event.workGroupId);
   if (wg !== null) {
-    ctx.stateWriter.updateWorkGroup({ ...wg, state: "disbanded", archivedAt: ctx.nowIso, updatedAt: ctx.nowIso });
+    const nextEpoch = wg.state !== "disbanded" ? wg.stateEpoch + 1 : wg.stateEpoch;
+    ctx.stateWriter.updateWorkGroup({ ...wg, state: "disbanded", stateEpoch: nextEpoch, archivedAt: ctx.nowIso, updatedAt: ctx.nowIso });
   }
   const deadAgentIds: AgentId[] = [];
   for (const role of ctx.hubStore.listRoles()) {
@@ -140,6 +134,16 @@ function handleWorkGroupDisbandedInTx(ctx: SyncStepContext, event: StoredHubEven
     transitionRolePhaseInTx({ hubStore: ctx.hubStore, role, desiredState: "stopped", activeHubTurn: false, nowIso: ctx.nowIso });
     ctx.hubStore.cancelAlarmsForSlot(role.roleSlotKey, ctx.nowIso);
     if (role.agentId !== null) deadAgentIds.push(role.agentId);
+  }
+  if (ctx.testSabotage?.skipStaleWakeCheck !== true) {
+    const dropped = ctx.hubStore.dropInboxForWorkGroup({
+      workGroupId: event.workGroupId, dropReason: "work_group_disbanded", droppedAtIso: ctx.nowIso,
+    });
+    for (const msg of dropped) {
+      ctx.droppedInboxEntries?.push({
+        message: msg, dropReason: "work_group_disbanded", expectedState: null, actualState: "disbanded",
+      });
+    }
   }
   ctx.hubStore.deleteTerminalWatermarks(deadAgentIds);
   ctx.hubStore.archiveProcessedEventsForQueue(event.queueKey);
@@ -149,8 +153,7 @@ function handleActionFailedInTx(ctx: SyncStepContext, event: StoredHubEvent): vo
   const alert: HubAlert = {
     alertId: createHubAlertId(), kind: "circuit_breaker_tripped", severity: "critical",
     projectId: event.projectId, workGroupId: event.workGroupId, issueNumber: event.issueNumber,
-    agentId: null, createdAt: ctx.nowIso, resolvedAt: null,
-    params: { reason: "stuck_after_restart", count: 1, limit: 1 },
+    agentId: null, createdAt: ctx.nowIso, resolvedAt: null, params: { reason: "stuck_after_restart", count: 1, limit: 1 },
   };
   ctx.hubStore.saveHubAlert(alert);
   ctx.emittedAlerts.push(alert);
@@ -230,6 +233,7 @@ export interface ProcessLoopResult {
   readonly haltedEvents: number;
   readonly processedWatermarks: number;
   readonly emittedAlerts: readonly HubAlert[];
+  readonly droppedInboxEntries: readonly InboxDropAuditEntry[];
 }
 
 function runSingleEventTx(params: {
@@ -288,9 +292,10 @@ export function runHubProcessingLoopSync(params: {
   readonly testSabotage?: HubTestSabotage;
 }): ProcessLoopResult {
   const emittedAlerts: HubAlert[] = [];
+  const droppedInboxEntries: InboxDropAuditEntry[] = [];
   const makeCtx = (): SyncStepContext => ({
     hubStore: params.hubStore, stateWriter: params.stateWriter, rules: params.rules, limits: params.limits,
-    nowIso: params.nowIso, emittedAlerts,
+    nowIso: params.nowIso, emittedAlerts, droppedInboxEntries,
     ...(params.testSabotage !== undefined ? { testSabotage: params.testSabotage } : {}),
   });
   const processedWatermarks = processUnprocessedWatermarksSync(params.hubStore, makeCtx);
@@ -305,5 +310,5 @@ export function runHubProcessingLoopSync(params: {
     processedEvents += res.processed;
     haltedEvents += res.halted;
   }
-  return { processedEvents, haltedEvents, processedWatermarks, emittedAlerts };
+  return { processedEvents, haltedEvents, processedWatermarks, emittedAlerts, droppedInboxEntries };
 }

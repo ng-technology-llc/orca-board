@@ -194,3 +194,12 @@ export const MIGRATION_V4_HUB_SQL = `
   CREATE INDEX idx_hub_alarms_slot ON hub_alarms(role_slot_key);
   CREATE INDEX idx_hub_alerts_project_resolved ON hub_alerts(project_id, resolved_at, created_at);
 `;
+
+export const MIGRATION_V5_HUB_INBOX_DROP_AUDIT_SQL = `
+  ALTER TABLE hub_inbox_messages ADD COLUMN drop_reason TEXT;
+  ALTER TABLE hub_inbox_messages ADD COLUMN dropped_at TEXT;
+  ALTER TABLE hub_inbox_messages ADD COLUMN entity_state_epoch INTEGER NOT NULL DEFAULT 1;
+  ALTER TABLE hub_work_groups ADD COLUMN state_epoch INTEGER NOT NULL DEFAULT 1;
+  ALTER TABLE hub_sub_tasks ADD COLUMN state_epoch INTEGER NOT NULL DEFAULT 1;
+  ALTER TABLE hub_liaisons ADD COLUMN state_epoch INTEGER NOT NULL DEFAULT 1;
+`;

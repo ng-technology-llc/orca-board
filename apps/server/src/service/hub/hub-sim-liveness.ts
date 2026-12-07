@@ -1,48 +1,19 @@
-import type { AgentId, HubTriggerEvent, RoleKind, WorkGroupId, WorkGroupState } from "@orca-board/contract";
-import type { HubStoragePort, StoredHubAlarm, StoredHubRole } from "../../adapters/sqlite-hub-types.ts";
+import type { AgentId } from "@orca-board/contract";
+import type { HubInboxMessage, HubStoragePort, StoredHubRole } from "../../adapters/sqlite-hub-types.ts";
+import {
+  checkAllDroppedMessagesValid,
+  checkFiredAlarmsConsistency,
+  checkHubMatchesShadowState,
+  isLegitimatelyDroppedAtVersion,
+  type ExpectedMatchedEvent,
+  type InvariantViolation,
+  type ShadowVerificationView,
+  type SimWakeAudit,
+} from "./hub-sim-drop-check.ts";
 import type { FakeTerminalState } from "./hub-sim-env.ts";
 import type { HubTransitionRule } from "./hub-types.ts";
 
-export interface InvariantViolation {
-  readonly code:
-    | "INV1_DUPLICATE_WAKE"
-    | "INV1_MULTI_WAKE_ON_IDLE"
-    | "INV2_TIMER_DIRECT_WAKE"
-    | "INV2_MULTIPLE_TIMERS"
-    | "INV3_WAKE_WHILE_RECONCILING"
-    | "INV3_WAKE_OUT_OF_STATE"
-    | "INV3_WAKE_TRIPPED_ROLE"
-    | "INV3_STATE_WAKE_MISMATCH"
-    | "INV4_EVENT_UNSETTLED"
-    | "INV5_COUNTER_EXCEEDED_CAP"
-    | "INV6_STUCK_AI_UNDETECTED"
-    | "INV7_SLOT_LIVELOCK";
-  readonly detail: string;
-}
-
-export interface SimWakeAudit {
-  readonly atMs: number;
-  readonly wakeId: string;
-  readonly roleSlotKey: string;
-  readonly targetAgentId: AgentId;
-  readonly role: RoleKind;
-  readonly workGroupId: WorkGroupId | null;
-  readonly issueNumber: number | null;
-  readonly wgStateAtWake: WorkGroupState | null;
-  readonly whileReconciling: boolean;
-  readonly ruleIds: readonly string[];
-  readonly triggerEvents: readonly HubTriggerEvent[];
-  readonly lockKeys: readonly string[];
-}
-
-export interface ExpectedMatchedEvent {
-  readonly eventId: string;
-  readonly workGroupId: WorkGroupId;
-  readonly scopeKey: string;
-  readonly lockKey: string;
-  readonly roleSlotKey: string;
-  readonly ruleId: string;
-}
+export type { ExpectedMatchedEvent, InvariantViolation, SimWakeAudit };
 
 function isSendableTerminal(term: FakeTerminalState | undefined): boolean {
   return term !== undefined && term.alive && !term.busy && (term.status === "idle" || term.status === "new_reply");
@@ -85,51 +56,26 @@ function checkHaltAndParkedConsistency(repo: HubStoragePort, violations: Invaria
   }
 }
 
-function isFiredAlarmHandled(
-  repo: HubStoragePort,
-  alarm: StoredHubAlarm,
-  wakeAudit: readonly SimWakeAudit[],
-  queuedLocks: ReadonlySet<string>,
-): boolean {
-  const suffix = `|${alarm.alarmKey}:${alarm.dueAt}`;
-  if (wakeAudit.some((w) => w.lockKeys.some((k) => k.endsWith(suffix)))) return true;
-  if ([...queuedLocks].some((k) => k.endsWith(suffix))) return true;
-  const role = repo.getRole(alarm.roleSlotKey);
-  if (role?.trippedReason !== null) return true;
-  const wg = alarm.workGroupId !== null ? repo.getWorkGroup(alarm.workGroupId) : null;
-  return wg?.state === "halted" || wg?.state === "disbanded" || wg?.queueHalted === true;
-}
-
-function checkFiredAlarmsConsistency(
-  repo: HubStoragePort,
-  wakeAudit: readonly SimWakeAudit[],
-  violations: InvariantViolation[],
-): void {
-  const queuedLocks = new Set<string>([
-    ...repo.listInboxByStatus("pending").map((m) => m.lockKey),
-    ...repo.listInboxByStatus("parked").map((m) => m.lockKey),
-    ...repo.listDispatchingInbox().map((m) => m.lockKey),
-  ]);
-  for (const alarm of repo.listAllAlarms()) {
-    if (alarm.state === "fired" && !isFiredAlarmHandled(repo, alarm, wakeAudit, queuedLocks)) {
-      violations.push({ code: "INV6_STUCK_AI_UNDETECTED", detail: `fired alarm ${alarm.alarmKey}@${alarm.dueAt} produced neither diagnostician wake nor breaker trip` });
-    }
-  }
-}
-
 export function checkStepConsistency(params: {
   readonly repo: HubStoragePort;
+  readonly rules: readonly HubTransitionRule[];
   readonly readLockKeys: ReadonlySet<string>;
   readonly wakeAudit: readonly SimWakeAudit[];
+  readonly shadow: ShadowVerificationView;
   readonly violations: InvariantViolation[];
 }): void {
   checkDeliveredReads(params.repo, params.readLockKeys, params.violations);
+  checkAllDroppedMessagesValid({ repo: params.repo, rules: params.rules, shadow: params.shadow, violations: params.violations });
+  checkHubMatchesShadowState({ repo: params.repo, shadow: params.shadow, violations: params.violations });
   const pendingEvents = params.repo.listEventsByStatus("pending");
   if (!pendingEvents.some((e) => e.triggerEvent === "owner_breaker_reset")) {
     checkHaltAndParkedConsistency(params.repo, params.violations);
   }
   if (!pendingEvents.some((e) => e.triggerEvent === "alarm_fact_check_result")) {
-    checkFiredAlarmsConsistency(params.repo, params.wakeAudit, params.violations);
+    checkFiredAlarmsConsistency({
+      repo: params.repo, rules: params.rules, wakeAudit: params.wakeAudit,
+      shadow: params.shadow, violations: params.violations,
+    });
   }
 }
 
@@ -210,36 +156,62 @@ function isRuleAtTriggerCap(
   return rule !== undefined && rule.maxTriggerCount !== null && repo.getRuleTriggerCount(exp.scopeKey, rule.ruleId) >= rule.maxTriggerCount;
 }
 
+function verifySingleExpectedEvent(params: {
+  readonly exp: ExpectedMatchedEvent;
+  readonly repo: HubStoragePort;
+  readonly rules: readonly HubTransitionRule[];
+  readonly terminals: ReadonlyMap<AgentId, FakeTerminalState>;
+  readonly readLockKeys: ReadonlySet<string>;
+  readonly queuedLocks: ReadonlySet<string>;
+  readonly droppedByLockKey: ReadonlyMap<string, HubInboxMessage>;
+  readonly shadow: ShadowVerificationView;
+  readonly violations: InvariantViolation[];
+}): void {
+  const { exp, repo, rules, terminals, readLockKeys, queuedLocks, droppedByLockKey, shadow, violations } = params;
+  const droppedMsg = droppedByLockKey.get(exp.lockKey);
+  if (droppedMsg !== undefined) {
+    const verdict = isLegitimatelyDroppedAtVersion({ msg: droppedMsg, rules, shadow });
+    if (!verdict.ok) {
+      violations.push({ code: "INV4_EVENT_UNSETTLED", detail: `event ${exp.eventId} (lock=${exp.lockKey}) dropped invalidly: ${verdict.reason}` });
+    }
+    return;
+  }
+  const blocked = shadow.isWorkGroupBlockedInShadow(exp.workGroupId) ||
+    shadow.isRoleTrippedInShadow(exp.roleSlotKey, exp.workGroupId, exp.projectId);
+  if (blocked) return;
+  if (!repo.hasWakeLock(exp.lockKey)) {
+    if (!isRuleAtTriggerCap(repo, rules, exp)) {
+      violations.push({ code: "INV4_EVENT_UNSETTLED", detail: `committed event ${exp.eventId} (rule=${exp.ruleId}) vanished without wake lock or breaker trip` });
+    }
+    return;
+  }
+  if (readLockKeys.has(exp.lockKey)) return;
+  const role = repo.getRole(exp.roleSlotKey);
+  const term = role !== null && role.agentId !== null ? terminals.get(role.agentId) : undefined;
+  if (isSendableTerminal(term) || !queuedLocks.has(exp.lockKey)) {
+    violations.push({ code: "INV4_EVENT_UNSETTLED", detail: `event ${exp.eventId} (lock=${exp.lockKey}) was never externally read by fake terminal` });
+  }
+}
+
 function checkExpectedEventsLiveness(params: {
   readonly repo: HubStoragePort;
   readonly rules: readonly HubTransitionRule[];
   readonly terminals: ReadonlyMap<AgentId, FakeTerminalState>;
   readonly readLockKeys: ReadonlySet<string>;
+  readonly shadow: ShadowVerificationView;
   readonly expectedEvents: readonly ExpectedMatchedEvent[];
   readonly violations: InvariantViolation[];
 }): void {
-  const { repo, rules, terminals, readLockKeys, expectedEvents, violations } = params;
   const queuedLocks = new Set<string>([
-    ...repo.listInboxByStatus("pending").map((m) => m.lockKey),
-    ...repo.listInboxByStatus("parked").map((m) => m.lockKey),
-    ...repo.listDispatchingInbox().map((m) => m.lockKey),
+    ...params.repo.listInboxByStatus("pending").map((m) => m.lockKey),
+    ...params.repo.listInboxByStatus("parked").map((m) => m.lockKey),
+    ...params.repo.listDispatchingInbox().map((m) => m.lockKey),
   ]);
-  for (const exp of expectedEvents) {
-    const wg = repo.getWorkGroup(exp.workGroupId);
-    const role = repo.getRole(exp.roleSlotKey);
-    const blocked = wg?.queueHalted === true || wg?.state === "halted" || wg?.state === "disbanded" || role?.trippedReason !== null;
-    if (blocked) continue;
-    if (!repo.hasWakeLock(exp.lockKey)) {
-      if (!isRuleAtTriggerCap(repo, rules, exp)) {
-        violations.push({ code: "INV4_EVENT_UNSETTLED", detail: `committed event ${exp.eventId} (rule=${exp.ruleId}) vanished without wake lock or breaker trip` });
-      }
-      continue;
-    }
-    if (readLockKeys.has(exp.lockKey)) continue;
-    const term = role.agentId !== null ? terminals.get(role.agentId) : undefined;
-    if (isSendableTerminal(term) || !queuedLocks.has(exp.lockKey)) {
-      violations.push({ code: "INV4_EVENT_UNSETTLED", detail: `event ${exp.eventId} (lock=${exp.lockKey}) was never externally read by fake terminal` });
-    }
+  const droppedByLockKey = new Map<string, HubInboxMessage>(
+    params.repo.listInboxByStatus("dropped").map((m) => [m.lockKey, m]),
+  );
+  for (const exp of params.expectedEvents) {
+    verifySingleExpectedEvent({ ...params, exp, queuedLocks, droppedByLockKey });
   }
 }
 
@@ -271,19 +243,26 @@ export function assertFinalLivenessInvariants(params: {
   readonly terminals: ReadonlyMap<AgentId, FakeTerminalState>;
   readonly readLockKeys: ReadonlySet<string>;
   readonly wakeAudit: readonly SimWakeAudit[];
+  readonly shadow: ShadowVerificationView;
   readonly expectedEvents: readonly ExpectedMatchedEvent[];
   readonly nowMs: number;
   readonly violations: InvariantViolation[];
 }): void {
   checkEventQueueLiveness(params.repo, params.violations);
   checkDeliveredReads(params.repo, params.readLockKeys, params.violations);
+  checkAllDroppedMessagesValid({ repo: params.repo, rules: params.rules, shadow: params.shadow, violations: params.violations });
+  checkHubMatchesShadowState({ repo: params.repo, shadow: params.shadow, violations: params.violations });
   checkHaltAndParkedConsistency(params.repo, params.violations);
   checkSendableRolesDrained(params.repo, params.terminals, params.violations);
   checkExpectedEventsLiveness({
     repo: params.repo, rules: params.rules, terminals: params.terminals,
-    readLockKeys: params.readLockKeys, expectedEvents: params.expectedEvents, violations: params.violations,
+    readLockKeys: params.readLockKeys, shadow: params.shadow,
+    expectedEvents: params.expectedEvents, violations: params.violations,
   });
-  checkFiredAlarmsConsistency(params.repo, params.wakeAudit, params.violations);
+  checkFiredAlarmsConsistency({
+    repo: params.repo, rules: params.rules, wakeAudit: params.wakeAudit,
+    shadow: params.shadow, violations: params.violations,
+  });
   checkArmedAlarmsOverdue(params.repo, params.terminals, params.nowMs, params.violations);
   if (params.violations.length > 0) {
     throw new Error(params.violations.map((v) => `${v.code}: ${v.detail}`).join("; "));

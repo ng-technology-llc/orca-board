@@ -78,7 +78,7 @@ it("ensureLiaison inserts once and preserves existing persistent liaison row unc
       queueHalted: false, haltedReason: null, updatedAt: "2026-12-07T12:00:00.000Z",
     });
     expect(afterRestart).toEqual({
-      projectId: PROJECT_1, state: "halted", preHaltState: "active",
+      projectId: PROJECT_1, state: "halted", stateEpoch: 1, preHaltState: "active",
       queueHalted: true, haltedReason: "rework_limit", updatedAt: NOW_2,
     });
   } finally {
