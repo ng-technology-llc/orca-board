@@ -240,47 +240,7 @@ export {
 } from "./schemas.ts";
 export { sha256Hex } from "./sha256.ts";
 export { computeContractVersion } from "./version.ts";
-export {
-  AGENT_PROVIDERS,
-  AGENT_STATUSES,
-  AgentProviderSchema,
-  AgentStatusSchema,
-  EVENT_KINDS,
-  EventKindSchema,
-  GLOSSARY_TERMS,
-  IDENTITY_KINDS,
-  IdentityKindSchema,
-  NON_SENDABLE_AGENT_STATUSES,
-  NON_WAITING_AGENT_STATUSES,
-  NonSendableAgentStatusSchema,
-  NonWaitingAgentStatusSchema,
-  PROJECT_KINDS,
-  ProjectKindSchema,
-  ROLE_KINDS,
-  RoleKindSchema,
-  SENDABLE_AGENT_STATUSES,
-  SNAPSHOT_REASONS,
-  SendableAgentStatusSchema,
-  SnapshotReasonSchema,
-  WAITING_KINDS,
-  WaitingKindSchema,
-  WORK_GROUP_ROLE_KINDS,
-  WorkGroupRoleKindSchema,
-  type AgentProvider,
-  type AgentStatus,
-  type EventKind,
-  type GlossaryMachineName,
-  type GlossaryTermKey,
-  type IdentityKind,
-  type NonSendableAgentStatus,
-  type NonWaitingAgentStatus,
-  type ProjectKind,
-  type RoleKind,
-  type SendableAgentStatus,
-  type SnapshotReason,
-  type WaitingKind,
-  type WorkGroupRoleKind,
-} from "./vocabulary.ts";
+export * from "./vocabulary.ts";
 export * from "./segment3-identifiers.ts";
 export * from "./segment3-errors.ts";
 export * from "./terminals.ts";
