@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { chmod, mkdir, rename, unlink, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import { parseJson } from "@orca-board/contract";
 import { z } from "zod";
@@ -25,6 +25,7 @@ export interface ServicePlatformAdapter {
     timeoutMs: number,
   ): Promise<CommandExecResult>;
   writeFileAtomic(filePath: string, content: string, mode: number): Promise<void>;
+  readFileIfExists(filePath: string): Promise<string | null>;
   removeFileIfExists(filePath: string): Promise<boolean>;
   fileExists(filePath: string): Promise<boolean>;
   readonly fetchImpl: CliFetchFn;
@@ -39,6 +40,21 @@ export interface HealthProbeResult {
   readonly pid: number | null;
   readonly startedAt: string | null;
   readonly contractVersion: string | null;
+  readonly error: string | null;
+}
+
+export interface ManagerRuntimeSnapshot {
+  readonly running: boolean;
+  readonly pid: number | null;
+  readonly state: string;
+}
+
+export interface ServiceReadyOutcome {
+  readonly ready: boolean;
+  readonly health: HealthProbeResult;
+  readonly managerPid: number | null;
+  readonly managerState: string;
+  readonly reason: string | null;
 }
 
 const HealthPayloadSchema = z.object({
@@ -70,12 +86,8 @@ function defaultRunCommand(
       timedOut = true;
       child.kill("SIGKILL");
     }, timeoutMs);
-    child.stdout.on("data", (chunk: Buffer) => {
-      stdout += chunk.toString("utf8");
-    });
-    child.stderr.on("data", (chunk: Buffer) => {
-      stderr += chunk.toString("utf8");
-    });
+    child.stdout.on("data", (chunk: Buffer) => { stdout += chunk.toString("utf8"); });
+    child.stderr.on("data", (chunk: Buffer) => { stderr += chunk.toString("utf8"); });
     child.once("error", (err: NodeJS.ErrnoException) => {
       finish({
         exitCode: null,
@@ -114,6 +126,17 @@ async function defaultWriteFileAtomic(
   }
 }
 
+async function defaultReadFileIfExists(filePath: string): Promise<string | null> {
+  try {
+    return await readFile(filePath, "utf8");
+  } catch (err: unknown) {
+    if (err instanceof Error && "code" in err && err.code === "ENOENT") {
+      return null;
+    }
+    throw err;
+  }
+}
+
 async function defaultRemoveFileIfExists(filePath: string): Promise<boolean> {
   try {
     await unlink(filePath);
@@ -137,6 +160,7 @@ export function createDefaultServicePlatformAdapter(
       (() => (typeof process.getuid === "function" ? process.getuid() : null)),
     runCommand: overrides?.runCommand ?? defaultRunCommand,
     writeFileAtomic: overrides?.writeFileAtomic ?? defaultWriteFileAtomic,
+    readFileIfExists: overrides?.readFileIfExists ?? defaultReadFileIfExists,
     removeFileIfExists: overrides?.removeFileIfExists ?? defaultRemoveFileIfExists,
     fileExists: overrides?.fileExists ?? defaultFileExists,
     fetchImpl: overrides?.fetchImpl ?? fetch,
@@ -154,33 +178,75 @@ export async function probeServerHealth(
   baseUrl: string,
   fetchImpl: CliFetchFn,
 ): Promise<HealthProbeResult> {
+  let res: Response;
   try {
     const req = new Request(`${baseUrl}/health`, {
       method: "GET",
       signal: AbortSignal.timeout(1500),
     });
-    const res = await fetchImpl(req);
-    const text = await res.text();
-    const parsed = parseJson(text, HealthPayloadSchema);
-    return {
-      reachable: true,
-      ok: res.status === 200 && parsed.ok,
-      shuttingDown: parsed.shuttingDown ?? false,
-      pid: parsed.pid ?? null,
-      startedAt: parsed.startedAt ?? null,
-      contractVersion: parsed.contractVersion ?? null,
-    };
+    res = await fetchImpl(req);
   } catch (err: unknown) {
-    const unreachable = err instanceof Error ? err.message : String(err);
     return {
-      reachable: unreachable.length < 0,
+      reachable: false,
       ok: false,
       shuttingDown: false,
       pid: null,
       startedAt: null,
       contractVersion: null,
+      error: err instanceof Error ? err.message : String(err),
     };
   }
+  try {
+    const parsed = parseJson(await res.text(), HealthPayloadSchema);
+    const ok = res.status === 200 && parsed.ok;
+    return {
+      reachable: true,
+      ok,
+      shuttingDown: parsed.shuttingDown ?? false,
+      pid: parsed.pid ?? null,
+      startedAt: parsed.startedAt ?? null,
+      contractVersion: parsed.contractVersion ?? null,
+      error: ok ? null : `HTTP ${String(res.status)}`,
+    };
+  } catch (err: unknown) {
+    const parseErr = err instanceof Error ? err.message : String(err);
+    return {
+      reachable: true,
+      ok: false,
+      shuttingDown: false,
+      pid: null,
+      startedAt: null,
+      contractVersion: null,
+      error: `HTTP ${String(res.status)} invalid health JSON: ${parseErr}`,
+    };
+  }
+}
+
+function describeNotReadyReason(params: {
+  readonly manager: ManagerRuntimeSnapshot;
+  readonly probe: HealthProbeResult;
+  readonly previousPid: number | null;
+  readonly timeoutMs: number;
+}): string {
+  const { manager, probe, previousPid, timeoutMs } = params;
+  if (!manager.running || manager.pid === null) {
+    const squatter =
+      probe.reachable && probe.pid !== null
+        ? `; /health answered by different pid ${String(probe.pid)}`
+        : "";
+    return `service is not running (state=${manager.state}, pid=${String(manager.pid)})${squatter} after ${String(timeoutMs)}ms`;
+  }
+  if (!probe.ok || probe.shuttingDown) {
+    const detail = probe.shuttingDown ? "shutting_down" : (probe.error ?? "unhealthy");
+    return `health probe failed (${detail}) for service pid ${String(manager.pid)} after ${String(timeoutMs)}ms`;
+  }
+  if (probe.pid !== manager.pid) {
+    return `port appears occupied by pid ${String(probe.pid)} instead of service pid ${String(manager.pid)}`;
+  }
+  if (previousPid !== null && probe.pid === previousPid) {
+    return `service pid did not advance from ${String(previousPid)} within ${String(timeoutMs)}ms`;
+  }
+  return `service did not become ready within ${String(timeoutMs)}ms`;
 }
 
 export async function waitForServiceReady(params: {
@@ -188,80 +254,44 @@ export async function waitForServiceReady(params: {
   readonly adapter: ServicePlatformAdapter;
   readonly timeoutMs: number;
   readonly previousPid: number | null;
-}): Promise<HealthProbeResult> {
+  readonly readManagerState: () => Promise<ManagerRuntimeSnapshot>;
+}): Promise<ServiceReadyOutcome> {
   const deadline = params.adapter.nowMs() + params.timeoutMs;
   for (;;) {
-    const probe = await probeServerHealth(params.baseUrl, params.adapter.fetchImpl);
+    const [manager, probe] = await Promise.all([
+      params.readManagerState(),
+      probeServerHealth(params.baseUrl, params.adapter.fetchImpl),
+    ]);
+    const pidMatchesManager =
+      manager.running &&
+      manager.pid !== null &&
+      probe.pid !== null &&
+      probe.pid === manager.pid;
     const pidAdvanced =
       params.previousPid === null || (probe.pid !== null && probe.pid !== params.previousPid);
-    if (probe.ok && !probe.shuttingDown && pidAdvanced) {
-      return probe;
+    if (probe.ok && !probe.shuttingDown && pidMatchesManager && pidAdvanced) {
+      return {
+        ready: true,
+        health: probe,
+        managerPid: manager.pid,
+        managerState: manager.state,
+        reason: null,
+      };
     }
     if (params.adapter.nowMs() >= deadline) {
-      return probe;
+      return {
+        ready: false,
+        health: probe,
+        managerPid: manager.pid,
+        managerState: manager.state,
+        reason: describeNotReadyReason({
+          manager,
+          probe,
+          previousPid: params.previousPid,
+          timeoutMs: params.timeoutMs,
+        }),
+      };
     }
     await params.adapter.sleep(100);
   }
-}
-
-export interface ParsedSystemdShow {
-  readonly loadState: string;
-  readonly activeState: string;
-  readonly subState: string;
-  readonly unitFileState: string;
-  readonly mainPid: number | null;
-  readonly execMainStatus: number | null;
-}
-
-export function parseSystemctlShowOutput(stdout: string): ParsedSystemdShow {
-  const map = new Map<string, string>();
-  for (const rawLine of stdout.split(/\r?\n/u)) {
-    const eqIdx = rawLine.indexOf("=");
-    if (eqIdx <= 0) continue;
-    map.set(rawLine.slice(0, eqIdx).trim(), rawLine.slice(eqIdx + 1).trim());
-  }
-  const parsedPid = Number.parseInt(map.get("MainPID") ?? "", 10);
-  const parsedExit = Number.parseInt(map.get("ExecMainStatus") ?? "", 10);
-  return {
-    loadState: map.get("LoadState") ?? "unknown",
-    activeState: map.get("ActiveState") ?? "unknown",
-    subState: map.get("SubState") ?? "unknown",
-    unitFileState: map.get("UnitFileState") ?? "unknown",
-    mainPid: Number.isInteger(parsedPid) && parsedPid > 0 ? parsedPid : null,
-    execMainStatus: Number.isInteger(parsedExit) ? parsedExit : null,
-  };
-}
-
-export function parseLingerOutput(stdout: string): boolean | null {
-  for (const rawLine of stdout.split(/\r?\n/u)) {
-    const trimmed = rawLine.trim();
-    if (trimmed === "Linger=yes") return true;
-    if (trimmed === "Linger=no") return false;
-  }
-  return null;
-}
-
-export interface ParsedLaunchctlPrint {
-  readonly state: string;
-  readonly pid: number | null;
-  readonly lastExitCode: number | null;
-}
-
-export function parseLaunchctlPrintOutput(stdout: string): ParsedLaunchctlPrint {
-  let state = "unknown";
-  let pid: number | null = null;
-  let lastExitCode: number | null = null;
-  for (const rawLine of stdout.split(/\r?\n/u)) {
-    const trimmed = rawLine.trim();
-    if (state === "unknown" && trimmed.startsWith("state = ")) {
-      state = trimmed.slice("state = ".length).trim();
-    } else if (pid === null && trimmed.startsWith("pid = ")) {
-      const parsed = Number.parseInt(trimmed.slice("pid = ".length).trim(), 10);
-      if (Number.isInteger(parsed) && parsed > 0) pid = parsed;
-    } else if (lastExitCode === null && trimmed.startsWith("last exit code = ")) {
-      const val = trimmed.slice("last exit code = ".length).trim();
-      if (/^-?\d+$/u.test(val)) lastExitCode = Number.parseInt(val, 10);
-    }
-  }
-  return { state, pid, lastExitCode };
 }

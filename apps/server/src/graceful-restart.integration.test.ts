@@ -5,6 +5,7 @@ import { CONTRACT_VERSION, CONTRACT_VERSION_HEADER, parseJson } from "@orca-boar
 import { afterEach, expect, it } from "vitest";
 import { z } from "zod";
 import { startServer } from "./index.ts";
+import { closeHttpServerGracefully, listenHttpServer } from "./server-lifecycle.ts";
 
 const tempDirs: string[] = [];
 
@@ -190,4 +191,28 @@ it("drains SSE cleanly on graceful stop and replays pre-stop and downtime events
   } finally {
     await server2.stop();
   }
+});
+
+it("force-closes stalled in-flight HTTP connections after shutdown grace deadline", async () => {
+  const arrived = Promise.withResolvers<boolean>();
+  const release = Promise.withResolvers<Response>();
+  const { server, boundPort } = await listenHttpServer(
+    () => {
+      arrived.resolve(true);
+      return release.promise;
+    },
+    "127.0.0.1",
+    0,
+  );
+
+  const stalledFetch = fetch(`http://127.0.0.1:${String(boundPort)}/slow`).then(
+    () => "resolved",
+    (err: unknown) => `aborted:${err instanceof Error ? err.message : String(err)}`,
+  );
+  await arrived.promise;
+
+  const outcome = await closeHttpServerGracefully(server, 80);
+  expect(outcome.forced).toBe(true);
+  release.resolve(new Response("late", { status: 200 }));
+  expect(await stalledFetch).toMatch(/^aborted:/u);
 });

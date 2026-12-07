@@ -8,12 +8,19 @@ import { createOwnerCredentialFileStore } from "./adapters/credential-file.ts";
 import { createHerdrClient } from "./adapters/herdr-client.ts";
 import type { HerdrClientPort } from "./adapters/herdr-types.ts";
 import { ServerAlreadyRunningError, acquireExclusiveLock, type ExclusiveFileLock } from "./adapters/lock.ts";
-import { createDefaultSanitizerContext } from "./adapters/log-sanitizer.ts";
 import { createFileLogger, type ServerLogger } from "./adapters/logger.ts";
 import { createProjectResolver, type ProjectResolverPort } from "./adapters/project-resolver.ts";
 import { createSqliteStore, type StoragePort } from "./adapters/sqlite-store.ts";
 import { API_PREFIX, createHttpApp } from "./api/http-app.ts";
-import { attachProcessLifecycleHandlers, closeHttpServerGracefully, isServiceModeEnv, listenHttpServer, recordStartupFailure } from "./server-lifecycle.ts";
+import {
+  attachPreStartupErrorHandlers,
+  attachProcessLifecycleHandlers,
+  buildServerSanitizerContext,
+  closeHttpServerGracefully,
+  isServiceModeEnv,
+  listenHttpServer,
+  recordStartupFailure,
+} from "./server-lifecycle.ts";
 import { createAuthService, type AuthService } from "./service/auth-service.ts";
 import { createBoardService, type BoardService } from "./service/board-service.ts";
 import { createBoardEventBus, type BoardEventBus } from "./service/event-bus.ts";
@@ -61,6 +68,7 @@ export interface RunningServer {
 
 function createDefaultLogger(config: ServerConfig, options?: StartServerOptions): ServerLogger {
   const homeDir = options?.configOptions?.homeDir ?? options?.configOptions?.env?.["HOME"];
+  const extraSecrets = config.ownerTokenOverride !== null ? [config.ownerTokenOverride] : [];
   return createFileLogger({
     logDir: config.paths.logDir,
     maxDiagnosticFileBytes: config.logging.max_diagnostic_file_bytes,
@@ -70,9 +78,11 @@ function createDefaultLogger(config: ServerConfig, options?: StartServerOptions)
     maxUsageFileBytes: config.logging.max_usage_file_bytes,
     maxUsageFiles: config.logging.max_usage_files,
     ringBufferSize: config.logging.ring_buffer_size,
-    sanitizerContext: createDefaultSanitizerContext(
-      homeDir !== undefined && homeDir.length > 0 ? { homeDir } : undefined,
-    ),
+    sanitizerContext: buildServerSanitizerContext({
+      ...(homeDir !== undefined ? { homeDir } : {}),
+      ...(options?.configOptions?.env !== undefined ? { env: options.configOptions.env } : {}),
+      ...(extraSecrets.length > 0 ? { extraSecrets } : {}),
+    }),
     ...(options?.now !== undefined ? { now: options.now } : {}),
   });
 }
@@ -245,17 +255,22 @@ export async function startServer(options?: StartServerOptions): Promise<Running
 }
 
 export async function runServeCli(): Promise<void> {
-  const running = await startServer();
-  if (!isServiceModeEnv(process.env)) {
-    process.stdout.write(`orca-board server listening on ${running.baseUrl}${API_PREFIX}\n`);
+  const detachEarly = attachPreStartupErrorHandlers(process.env);
+  try {
+    const running = await startServer();
+    if (!isServiceModeEnv(process.env)) {
+      process.stdout.write(`orca-board server listening on ${running.baseUrl}${API_PREFIX}\n`);
+    }
+    attachProcessLifecycleHandlers({
+      baseUrl: running.baseUrl,
+      apiPrefix: API_PREFIX,
+      shutdownGraceMs: running.config.server.shutdown_grace_ms,
+      logger: running.logger,
+      stop: () => running.stop(),
+    });
+  } finally {
+    detachEarly();
   }
-  attachProcessLifecycleHandlers({
-    baseUrl: running.baseUrl,
-    apiPrefix: API_PREFIX,
-    shutdownGraceMs: running.config.server.shutdown_grace_ms,
-    logger: running.logger,
-    stop: () => running.stop(),
-  });
 }
 
 function isExecutedDirectly(): boolean {

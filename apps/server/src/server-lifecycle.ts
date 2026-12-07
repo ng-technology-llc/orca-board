@@ -3,6 +3,7 @@ import { serve, type ServerType } from "@hono/node-server";
 import {
   createDefaultSanitizerContext,
   sanitizeLogString,
+  type SanitizerContext,
 } from "./adapters/log-sanitizer.ts";
 import { createFileLogger, type ServerLogger } from "./adapters/logger.ts";
 import { resolveServerPaths } from "./adapters/paths.ts";
@@ -17,6 +18,37 @@ export interface ManagedServerProcess {
   readonly shutdownGraceMs: number;
   readonly logger: ServerLogger;
   stop(): Promise<void>;
+}
+
+export interface LifecycleHandlerOptions {
+  readonly env?: Readonly<Record<string, string | undefined>>;
+  readonly exitProcess?: (code: number) => void;
+  readonly crashExitDelayMs?: number;
+}
+
+export function buildServerSanitizerContext(params: {
+  readonly homeDir?: string;
+  readonly env?: Readonly<Record<string, string | undefined>>;
+  readonly extraSecrets?: readonly string[];
+}): SanitizerContext {
+  const homeDir = params.homeDir ?? params.env?.["HOME"];
+  const secrets: string[] = [];
+  const envToken = params.env?.["ORCA_OWNER_TOKEN"]?.trim();
+  if (envToken !== undefined && envToken.length > 0) {
+    secrets.push(envToken);
+  }
+  if (params.extraSecrets !== undefined) {
+    for (const secret of params.extraSecrets) {
+      const trimmed = secret.trim();
+      if (trimmed.length > 0 && !secrets.includes(trimmed)) {
+        secrets.push(trimmed);
+      }
+    }
+  }
+  return createDefaultSanitizerContext({
+    ...(homeDir !== undefined && homeDir.length > 0 ? { homeDir } : {}),
+    ...(secrets.length > 0 ? { extraSecrets: secrets } : {}),
+  });
 }
 
 export function listenHttpServer(
@@ -105,10 +137,7 @@ export function sanitizeCliErrorMessage(
   err: unknown,
   env: Readonly<Record<string, string | undefined>> = process.env,
 ): string {
-  const homeDir = env["HOME"];
-  const context = createDefaultSanitizerContext(
-    homeDir !== undefined && homeDir.length > 0 ? { homeDir } : undefined,
-  );
+  const context = buildServerSanitizerContext({ env });
   const raw = err instanceof Error ? err.message : String(err);
   return sanitizeLogString(raw, context);
 }
@@ -119,7 +148,6 @@ export function recordStartupFailure(
 ): string {
   const sanitized = sanitizeCliErrorMessage(err, env);
   const paths = resolveServerPaths({ env });
-  const homeDir = env["HOME"];
   const logger = createFileLogger({
     logDir: paths.logDir,
     maxDiagnosticFileBytes: 2_097_152,
@@ -129,67 +157,91 @@ export function recordStartupFailure(
     maxUsageFileBytes: 5_242_880,
     maxUsageFiles: 10,
     ringBufferSize: 50,
-    sanitizerContext: createDefaultSanitizerContext(
-      homeDir !== undefined && homeDir.length > 0 ? { homeDir } : undefined,
-    ),
+    sanitizerContext: buildServerSanitizerContext({ env }),
   });
   logger.error("server_startup_failed", { error: err });
   return sanitized;
 }
 
-export function attachProcessLifecycleHandlers(
-  running: ManagedServerProcess,
+export function attachPreStartupErrorHandlers(
   env: Readonly<Record<string, string | undefined>> = process.env,
+  exitProcess: (code: number) => void = (code) => { process.exit(code); },
 ): () => void {
   const serviceMode = isServiceModeEnv(env);
-  let shuttingDown = false;
+  const handleFatal = (err: unknown): void => {
+    const clean = recordStartupFailure(err, env);
+    if (!serviceMode) {
+      process.stderr.write(`${clean}\n`);
+    }
+    exitProcess(1);
+  };
+  process.on("uncaughtException", handleFatal);
+  process.on("unhandledRejection", handleFatal);
+  return (): void => {
+    process.off("uncaughtException", handleFatal);
+    process.off("unhandledRejection", handleFatal);
+  };
+}
 
+export function attachProcessLifecycleHandlers(
+  running: ManagedServerProcess,
+  options?: LifecycleHandlerOptions,
+): () => void {
+  const env = options?.env ?? process.env;
+  const exitProcess = options?.exitProcess ?? ((code: number) => { process.exit(code); });
+  const crashExitDelayMs = options?.crashExitDelayMs ?? running.shutdownGraceMs + 1000;
+  const serviceMode = isServiceModeEnv(env);
+  let shuttingDown = false;
+  let forceExitTimer: NodeJS.Timeout | null = null;
+
+  const armCrashTimer = (): void => {
+    forceExitTimer ??= setTimeout(() => { exitProcess(1); }, crashExitDelayMs);
+  };
   const detach = (): void => {
+    if (forceExitTimer !== null) { clearTimeout(forceExitTimer); forceExitTimer = null; }
     process.off("SIGINT", onSigint);
     process.off("SIGTERM", onSigterm);
     process.off("uncaughtException", onUncaughtException);
     process.off("unhandledRejection", onUnhandledRejection);
   };
-
-  const beginShutdown = (reason: string, exitCodeOnClean: number): void => {
-    if (shuttingDown) return;
+  const beginShutdown = (reason: string, crashTriggered: boolean): void => {
+    if (shuttingDown) {
+      if (crashTriggered) armCrashTimer();
+      return;
+    }
     shuttingDown = true;
-    detach();
+    process.off("SIGINT", onSigint);
+    process.off("SIGTERM", onSigterm);
     running.logger.operation("server_shutdown_requested", { reason });
+    if (crashTriggered) armCrashTimer();
     running.stop().then(
       () => {
-        process.exitCode = exitCodeOnClean;
+        detach();
+        if (crashTriggered) exitProcess(1);
+        else process.exitCode = 0;
       },
       (err: unknown) => {
         running.logger.error("server_shutdown_failed", { reason, error: err });
-        if (!serviceMode) {
-          const clean = sanitizeCliErrorMessage(err, env);
-          process.stderr.write(`Failed to stop server cleanly: ${clean}\n`);
-        }
-        process.exitCode = 1;
+        if (!serviceMode) process.stderr.write(`Failed to stop server cleanly: ${sanitizeCliErrorMessage(err, env)}\n`);
+        detach();
+        exitProcess(1);
       },
     );
   };
 
-  const onSigint = (): void => {
-    beginShutdown("SIGINT", 0);
-  };
-  const onSigterm = (): void => {
-    beginShutdown("SIGTERM", 0);
-  };
+  const onSigint = (): void => { beginShutdown("SIGINT", false); };
+  const onSigterm = (): void => { beginShutdown("SIGTERM", false); };
   const onUncaughtException = (err: Error): void => {
     running.logger.error("server_uncaught_exception", { error: err });
-    beginShutdown("uncaughtException", 1);
+    beginShutdown("uncaughtException", true);
   };
   const onUnhandledRejection = (reason: unknown): void => {
     running.logger.error("server_unhandled_rejection", { error: reason });
-    beginShutdown("unhandledRejection", 1);
+    beginShutdown("unhandledRejection", true);
   };
-
-  process.once("SIGINT", onSigint);
-  process.once("SIGTERM", onSigterm);
-  process.once("uncaughtException", onUncaughtException);
-  process.once("unhandledRejection", onUnhandledRejection);
-
+  process.on("SIGINT", onSigint);
+  process.on("SIGTERM", onSigterm);
+  process.on("uncaughtException", onUncaughtException);
+  process.on("unhandledRejection", onUnhandledRejection);
   return detach;
 }

@@ -1,14 +1,20 @@
 import {
+  inspectInstalledServiceRuntime,
   parseLingerOutput,
   parseSystemctlShowOutput,
+  type ParsedSystemdShow,
+} from "./service-installed.ts";
+import {
   probeServerHealth,
   waitForServiceReady,
   type CommandExecResult,
+  type ManagerRuntimeSnapshot,
 } from "./service-platform.ts";
 import { renderSystemdEnvFile, renderSystemdUnit } from "./service-spec.ts";
 import {
   buildMutationOutput,
   buildNotReadyError,
+  evaluateServiceHealthOwnership,
   formatManagerCommandError,
   type ServiceMutationOutput,
   type ServiceOpContext,
@@ -26,6 +32,40 @@ async function runSystemctl(
   return ctx.adapter.runCommand("systemctl", ["--user", ...args], SYSTEMCTL_TIMEOUT_MS);
 }
 
+async function queryLinuxUnitState(ctx: ServiceOpContext): Promise<{
+  readonly showResult: CommandExecResult;
+  readonly parsed: ParsedSystemdShow;
+  readonly snapshot: ManagerRuntimeSnapshot;
+}> {
+  const unit = ctx.spec.identity.systemdUnit;
+  const showResult = await runSystemctl(ctx, [
+    "show",
+    unit,
+    "--property=LoadState,ActiveState,SubState,UnitFileState,MainPID,ExecMainStatus",
+  ]);
+  const parsed: ParsedSystemdShow =
+    showResult.exitCode === 0
+      ? parseSystemctlShowOutput(showResult.stdout)
+      : {
+          loadState: "not-found",
+          activeState: "inactive",
+          subState: "dead",
+          unitFileState: "disabled",
+          mainPid: null,
+          execMainStatus: null,
+        };
+  const running = parsed.activeState === "active";
+  return {
+    showResult,
+    parsed,
+    snapshot: {
+      running,
+      pid: running ? parsed.mainPid : null,
+      state: `${parsed.activeState}/${parsed.subState}`,
+    },
+  };
+}
+
 async function checkLinuxLinger(ctx: ServiceOpContext): Promise<boolean | null> {
   const uid = ctx.adapter.getUid();
   const args =
@@ -39,8 +79,14 @@ async function checkLinuxLinger(ctx: ServiceOpContext): Promise<boolean | null> 
   return parseLingerOutput(res.stdout);
 }
 
-function buildLingerHints(lingerEnabled: boolean | null): readonly string[] {
-  return lingerEnabled === false ? ["loginctl enable-linger"] : [];
+function buildLinuxHints(
+  lingerEnabled: boolean | null,
+  portConflictPid: number | null = null,
+): readonly string[] {
+  const hints: string[] = [];
+  if (lingerEnabled === false) hints.push("loginctl enable-linger");
+  if (portConflictPid !== null) hints.push(`port-occupied-by-other-process:${String(portConflictPid)}`);
+  return hints;
 }
 
 function isBenignSystemctlDisableError(res: CommandExecResult): boolean {
@@ -72,8 +118,13 @@ export async function installLinuxService(
   ctx: ServiceOpContext,
 ): Promise<ServiceOpResult<ServiceMutationOutput>> {
   const unit = ctx.spec.identity.systemdUnit;
-  await writeLinuxUnitFiles(ctx);
+  const beforeState = await queryLinuxUnitState(ctx);
+  if (beforeState.showResult.spawnErrorCode === "ENOENT") {
+    return formatManagerCommandError(`systemctl --user show ${unit}`, beforeState.showResult, "systemctl not found");
+  }
+  const previousPid = beforeState.snapshot.running ? beforeState.snapshot.pid : null;
 
+  await writeLinuxUnitFiles(ctx);
   const reload = await runSystemctl(ctx, ["daemon-reload"]);
   if (reload.exitCode !== 0) {
     return formatManagerCommandError("systemctl --user daemon-reload", reload, "systemctl not found");
@@ -83,11 +134,7 @@ export async function installLinuxService(
     return formatManagerCommandError(`systemctl --user enable ${unit}`, enable, "systemctl not found");
   }
 
-  const wasActive = (await runSystemctl(ctx, ["is-active", unit])).exitCode === 0;
-  const previousPid = wasActive
-    ? (await probeServerHealth(ctx.baseUrl, ctx.adapter.fetchImpl)).pid
-    : null;
-  const startVerb = wasActive ? "restart" : "start";
+  const startVerb = beforeState.snapshot.running ? "restart" : "start";
   const started = await runSystemctl(ctx, [startVerb, unit]);
   if (started.exitCode !== 0) {
     return formatManagerCommandError(`systemctl --user ${startVerb} ${unit}`, started, "systemctl not found");
@@ -98,9 +145,13 @@ export async function installLinuxService(
     adapter: ctx.adapter,
     timeoutMs: ctx.timeoutMs,
     previousPid,
+    readManagerState: async () => (await queryLinuxUnitState(ctx)).snapshot,
   });
-  if (!ready.ok) {
-    return buildNotReadyError(`systemctl --user ${startVerb} ${unit}`, ctx.timeoutMs, false);
+  if (!ready.ready) {
+    return buildNotReadyError(
+      `systemctl --user ${startVerb} ${unit}`,
+      ready.reason ?? `health check did not become ready within ${String(ctx.timeoutMs)}ms`,
+    );
   }
   const lingerEnabled = await checkLinuxLinger(ctx);
   return {
@@ -112,9 +163,9 @@ export async function installLinuxService(
       domain: null,
       installed: true,
       previousPid,
-      health: ready,
+      health: ready.health,
       lingerEnabled,
-      hints: buildLingerHints(lingerEnabled),
+      hints: buildLinuxHints(lingerEnabled),
     }),
   };
 }
@@ -123,13 +174,16 @@ export async function uninstallLinuxService(
   ctx: ServiceOpContext,
 ): Promise<ServiceOpResult<ServiceMutationOutput>> {
   const unit = ctx.spec.identity.systemdUnit;
-  const before = await probeServerHealth(ctx.baseUrl, ctx.adapter.fetchImpl);
+  const runtime = await inspectInstalledServiceRuntime(ctx);
+  const beforeState = await queryLinuxUnitState(ctx);
+  const previousPid = beforeState.snapshot.running ? beforeState.snapshot.pid : null;
   const disable = await runSystemctl(ctx, ["disable", "--now", unit]);
   if (disable.exitCode !== 0 && !isBenignSystemctlDisableError(disable)) {
     return formatManagerCommandError(`systemctl --user disable --now ${unit}`, disable, "systemctl not found");
   }
   await ctx.adapter.removeFileIfExists(ctx.spec.paths.serviceFile);
-  if (ctx.spec.paths.envFile !== null) {
+  if (runtime.recordedEnvFile !== null) await ctx.adapter.removeFileIfExists(runtime.recordedEnvFile);
+  if (ctx.spec.paths.envFile !== null && ctx.spec.paths.envFile !== runtime.recordedEnvFile) {
     await ctx.adapter.removeFileIfExists(ctx.spec.paths.envFile);
   }
   const reload = await runSystemctl(ctx, ["daemon-reload"]);
@@ -140,15 +194,9 @@ export async function uninstallLinuxService(
   return {
     ok: true,
     data: buildMutationOutput({
-      action: "uninstall",
-      ctx,
-      manager: "systemd-user",
-      domain: null,
-      installed: false,
-      previousPid: before.pid,
-      health: null,
-      lingerEnabled: null,
-      hints: [],
+      action: "uninstall", ctx, manager: "systemd-user", domain: null,
+      envFile: runtime.recordedEnvFile, port: runtime.port, logDir: runtime.logDir,
+      installed: false, previousPid, health: null, lingerEnabled: null, hints: [],
     }),
   };
 }
@@ -156,24 +204,17 @@ export async function uninstallLinuxService(
 export async function statusLinuxService(
   ctx: ServiceOpContext,
 ): Promise<ServiceOpResult<ServiceStatusOutput>> {
-  const unit = ctx.spec.identity.systemdUnit;
-  const installed = await ctx.adapter.fileExists(ctx.spec.paths.serviceFile);
-  const show = await runSystemctl(ctx, [
-    "show",
-    unit,
-    "--property=LoadState,ActiveState,SubState,UnitFileState,MainPID,ExecMainStatus",
-  ]);
-  if (show.spawnErrorCode === "ENOENT") {
-    return formatManagerCommandError(`systemctl --user show ${unit}`, show, "systemctl not found");
+  const runtime = await inspectInstalledServiceRuntime(ctx);
+  const stateRes = await queryLinuxUnitState(ctx);
+  if (stateRes.showResult.spawnErrorCode === "ENOENT") {
+    return formatManagerCommandError(`systemctl --user show ${ctx.spec.identity.systemdUnit}`, stateRes.showResult, "systemctl not found");
   }
-  const parsed =
-    show.exitCode === 0
-      ? parseSystemctlShowOutput(show.stdout)
-      : { loadState: "not-found", activeState: "inactive", subState: "dead", unitFileState: "disabled", mainPid: null, execMainStatus: null };
   const [health, lingerEnabled] = await Promise.all([
-    probeServerHealth(ctx.baseUrl, ctx.adapter.fetchImpl),
+    probeServerHealth(runtime.baseUrl, ctx.adapter.fetchImpl),
     checkLinuxLinger(ctx),
   ]);
+  const servicePid = stateRes.snapshot.pid;
+  const ownership = evaluateServiceHealthOwnership({ running: stateRes.snapshot.running, servicePid, health });
   return {
     ok: true,
     data: {
@@ -181,20 +222,20 @@ export async function statusLinuxService(
       manager: "systemd-user",
       serviceName: ctx.spec.identity.serviceName,
       serviceFile: ctx.spec.paths.serviceFile,
-      envFile: ctx.spec.paths.envFile,
+      envFile: runtime.recordedEnvFile,
       domain: null,
-      logDir: ctx.logDir,
-      port: ctx.port,
-      installed,
-      enabled: parsed.unitFileState === "enabled",
-      running: parsed.activeState === "active",
-      healthy: health.ok && !health.shuttingDown,
-      managerState: `${parsed.activeState}/${parsed.subState}`,
-      pid: health.pid ?? parsed.mainPid,
-      startedAt: health.startedAt,
-      contractVersion: health.contractVersion,
+      logDir: runtime.logDir,
+      port: runtime.port,
+      installed: runtime.installed,
+      enabled: stateRes.parsed.unitFileState === "enabled",
+      running: stateRes.snapshot.running,
+      healthy: ownership.healthy,
+      managerState: stateRes.snapshot.state,
+      pid: servicePid,
+      startedAt: ownership.healthy ? health.startedAt : null,
+      contractVersion: ownership.healthy ? health.contractVersion : null,
       lingerEnabled,
-      hints: buildLingerHints(lingerEnabled),
+      hints: buildLinuxHints(lingerEnabled, ownership.portConflictPid),
     },
   };
 }
@@ -202,43 +243,35 @@ export async function statusLinuxService(
 export async function restartLinuxService(
   ctx: ServiceOpContext,
 ): Promise<ServiceOpResult<ServiceMutationOutput>> {
-  if (!(await ctx.adapter.fileExists(ctx.spec.paths.serviceFile))) {
-    return {
-      ok: false,
-      errorKind: "not_installed",
-      command: "orca service restart",
-      detail: `service unit not found at ${ctx.spec.paths.serviceFile}`,
-      exitCode: null,
-    };
+  const runtime = await inspectInstalledServiceRuntime(ctx);
+  if (!runtime.installed) {
+    return { ok: false, errorKind: "not_installed", command: "orca service restart", detail: `service unit not found at ${ctx.spec.paths.serviceFile}`, exitCode: null };
   }
   const unit = ctx.spec.identity.systemdUnit;
-  const previousPid = (await probeServerHealth(ctx.baseUrl, ctx.adapter.fetchImpl)).pid;
+  const beforeState = await queryLinuxUnitState(ctx);
+  const previousPid = beforeState.snapshot.running ? beforeState.snapshot.pid : null;
+  const reload = await runSystemctl(ctx, ["daemon-reload"]);
+  if (reload.exitCode !== 0) {
+    return formatManagerCommandError("systemctl --user daemon-reload", reload, "systemctl not found");
+  }
   const restarted = await runSystemctl(ctx, ["restart", unit]);
   if (restarted.exitCode !== 0) {
     return formatManagerCommandError(`systemctl --user restart ${unit}`, restarted, "systemctl not found");
   }
   const ready = await waitForServiceReady({
-    baseUrl: ctx.baseUrl,
-    adapter: ctx.adapter,
-    timeoutMs: ctx.timeoutMs,
-    previousPid,
+    baseUrl: runtime.baseUrl, adapter: ctx.adapter, timeoutMs: ctx.timeoutMs, previousPid,
+    readManagerState: async () => (await queryLinuxUnitState(ctx)).snapshot,
   });
-  if (!ready.ok) {
-    return buildNotReadyError(`systemctl --user restart ${unit}`, ctx.timeoutMs, true);
+  if (!ready.ready) {
+    return buildNotReadyError(`systemctl --user restart ${unit}`, ready.reason ?? `health check did not recover within ${String(ctx.timeoutMs)}ms`);
   }
   const lingerEnabled = await checkLinuxLinger(ctx);
   return {
     ok: true,
     data: buildMutationOutput({
-      action: "restart",
-      ctx,
-      manager: "systemd-user",
-      domain: null,
-      installed: true,
-      previousPid,
-      health: ready,
-      lingerEnabled,
-      hints: buildLingerHints(lingerEnabled),
+      action: "restart", ctx, manager: "systemd-user", domain: null,
+      envFile: runtime.recordedEnvFile, port: runtime.port, logDir: runtime.logDir,
+      installed: true, previousPid, health: ready.health, lingerEnabled, hints: buildLinuxHints(lingerEnabled),
     }),
   };
 }
