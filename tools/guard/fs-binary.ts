@@ -1,6 +1,6 @@
 import { constants as fsConstants } from "node:fs";
 import { access, readFile, realpath, stat } from "node:fs/promises";
-import { delimiter, join } from "node:path";
+import { delimiter, isAbsolute, join } from "node:path";
 import {
   captureCommand,
   formatUnknownError,
@@ -92,6 +92,25 @@ async function collectSkipRealPaths(
     }
   }
   return skipRealPaths;
+}
+
+export async function verifyExplicitRealBinary(params: {
+  readonly candidatePath: string;
+  readonly env: Readonly<Record<string, string | undefined>>;
+  readonly shimEnvVar: string;
+  readonly selfPaths: readonly string[];
+  readonly wrapperMarkers: readonly string[];
+}): Promise<boolean> {
+  if (!isAbsolute(params.candidatePath)) return false;
+  const skipRealPaths = await collectSkipRealPaths([
+    ...params.selfPaths,
+    params.env[params.shimEnvVar]?.trim(),
+  ]);
+  return !(await isSelfOrUnusableBinary(
+    params.candidatePath,
+    skipRealPaths,
+    params.wrapperMarkers,
+  ));
 }
 
 export async function findRealBinary(params: {

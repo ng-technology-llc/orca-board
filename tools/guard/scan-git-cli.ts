@@ -21,6 +21,7 @@ import {
   resolvePrivateConfigPath,
   type PrePushUpdate,
 } from "./types.ts";
+import { GIT_WRAPPER_MARKERS } from "./shim-config.ts";
 import { scanVirtualFilesWithGitleaks } from "./virtual-scan.ts";
 
 export const SCAN_GIT_USAGE =
@@ -174,8 +175,8 @@ export async function runScanGitCli(
     env,
     shimEnvVar: "ORCA_BOARD_GIT_SHIM",
     realEnvVar: "ORCA_BOARD_REAL_GIT",
-    selfPaths: [join(toolsDir, "check-git-push.ts"), join(toolsDir, "git-push-shim.sh")],
-    wrapperMarkers: ["check-git-push.ts", "git-push-shim.sh"],
+    selfPaths: [join(toolsDir, "check-git-push.ts"), join(toolsDir, "check-git-push.mjs"), join(toolsDir, "git-push-shim.sh")],
+    wrapperMarkers: GIT_WRAPPER_MARKERS,
   });
   if (realGit === null) {
     process.stderr.write("未找到 git 可执行文件，无法扫描，已拦下。\n");

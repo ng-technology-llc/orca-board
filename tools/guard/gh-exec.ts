@@ -1,6 +1,82 @@
 import { spawn } from "node:child_process";
-import { findRealBinary } from "./fs-binary.ts";
-import { captureCommand } from "./types.ts";
+import { buildScanPayload } from "./payload.ts";
+import {
+  GIT_WRAPPER_MARKERS,
+  REINSTALL_SHIMS_HINT,
+  resolvePinnedRealBinary,
+} from "./shim-config.ts";
+import {
+  captureCommand,
+  type GitleaksFinding,
+  type GitleaksScanOutcome,
+  type ScanSourceLine,
+} from "./types.ts";
+
+export interface OutboundTextPart {
+  readonly label: string;
+  readonly text: string;
+}
+
+export function assembleOutboundScanPayload(parts: readonly OutboundTextPart[]): {
+  readonly buffer: Buffer;
+  readonly locate: (line: number | undefined) => string;
+} {
+  const lines: ScanSourceLine[] = [];
+  for (const part of parts) {
+    if (part.text.length === 0) continue;
+    const rawLines = part.text.endsWith("\n")
+      ? part.text.slice(0, -1).split("\n")
+      : part.text.split("\n");
+    for (const [idx, text] of rawLines.entries()) {
+      lines.push({ location: `${part.label} 第 ${String(idx + 1)} 行`, text });
+    }
+  }
+  return buildScanPayload(lines);
+}
+
+function appendOutboundFindingLines(
+  source: string,
+  outcomeFindings: readonly GitleaksFinding[],
+  locate: (line: number | undefined) => string,
+  seen: Set<string>,
+  findings: string[],
+): void {
+  for (const finding of outcomeFindings) {
+    const trimmedDesc = finding.Description?.trim() ?? "";
+    const desc = trimmedDesc.length > 0 ? `（${trimmedDesc}）` : "";
+    const line = `- [${source}] 规则 ${finding.RuleID}${desc}，位置：${locate(finding.StartLine)}（匹配内容已打码）`;
+    if (!seen.has(line)) {
+      seen.add(line);
+      findings.push(line);
+    }
+  }
+}
+
+export function evaluateOutboundScanOutcomes(
+  planSummary: string,
+  outcomes: ReadonlyArray<readonly [string, GitleaksScanOutcome]>,
+  locate: (line: number | undefined) => string,
+): string | null {
+  const findings: string[] = [];
+  const seen = new Set<string>();
+  for (const [source, outcome] of outcomes) {
+    if (outcome.kind === "clean") continue;
+    if (outcome.kind === "missing_binary") {
+      return `已拦下 ${planSummary}：未找到 gitleaks，无法检查密钥和隐私。请先运行 tools/install-gitleaks.sh，再${REINSTALL_SHIMS_HINT}`;
+    }
+    if (outcome.kind === "error") {
+      return `已拦下 ${planSummary}：${source}扫描失败（${outcome.message}），不能查就不发。`;
+    }
+    appendOutboundFindingLines(source, outcome.findings, locate, seen, findings);
+  }
+  if (findings.length > 0) {
+    return [
+      `已拦下 ${planSummary}：gitleaks 检出 ${String(findings.length)} 处疑似密钥或隐私，请修改后再发：`,
+      ...findings,
+    ].join("\n");
+  }
+  return null;
+}
 
 export interface RealGhResult {
   readonly exitCode: number;
@@ -12,15 +88,16 @@ export async function readLocalGitFillMessages(params: {
   readonly env: Readonly<Record<string, string | undefined>>;
   readonly baseBranch?: string;
 }): Promise<string> {
-  const realGit = await findRealBinary({
-    binaryName: "git",
+  const realGitRes = await resolvePinnedRealBinary({
     env: params.env,
+    envVar: "ORCA_BOARD_REAL_GIT",
     shimEnvVar: "ORCA_BOARD_GIT_SHIM",
-    realEnvVar: "ORCA_BOARD_REAL_GIT",
+    label: "真 git",
     selfPaths: [],
-    wrapperMarkers: ["check-git-push.ts", "git-push-shim.sh"],
+    wrapperMarkers: GIT_WRAPPER_MARKERS,
   });
-  if (realGit === null) throw new Error("未找到 git 可执行文件");
+  if (!realGitRes.ok) throw new Error(realGitRes.reason);
+  const realGit = realGitRes.path;
 
   const candidates =
     params.baseBranch !== undefined && params.baseBranch.length > 0

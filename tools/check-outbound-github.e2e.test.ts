@@ -186,6 +186,8 @@ it(
     const env: Record<string, string | undefined> = {
       PATH: [shimDir, realDir, fx.toolBinDir].join(delimiter),
       HOME: fx.fakeHomeDir,
+      ORCA_BOARD_REAL_GH: join(realDir, "gh"),
+      ORCA_BOARD_GITLEAKS_BIN: fx.gitleaksPath,
       ORCA_BOARD_PRIVATE_GITLEAKS: fx.fakePrivateConfigPath,
     };
 

@@ -200,7 +200,10 @@ it("交互式发文字不吃掉终端输入，且递归深度超限时中止不�
   } | null = null;
 
   const baseDeps: GuardDeps = {
-    env: {},
+    env: {
+      ORCA_BOARD_PRIVATE_GITLEAKS: join(tempDir, "fake-private.toml"),
+      ORCA_BOARD_GITLEAKS_BIN: join(tempDir, "fake-gitleaks"),
+    },
     homeDir: tempDir,
     cwd: tempDir,
     stdinIsTTY: true,

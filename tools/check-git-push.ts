@@ -1,7 +1,5 @@
-import { spawn } from "node:child_process";
 import { realpath } from "node:fs/promises";
-import { homedir } from "node:os";
-import { basename, dirname, join } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { runCliIfMain } from "./check-shared.ts";
 import {
@@ -9,20 +7,27 @@ import {
   stripInjectedHooksPathParam,
   type GitCommandPlan,
 } from "./guard/git-push-args.ts";
+import { captureStdout, spawnInherited } from "./guard/git-push-exec.ts";
+import {
+  GIT_WRAPPER_MARKERS,
+  REINSTALL_SHIMS_HINT,
+  formatPathForDisplay,
+  requireAbsoluteEnvPath,
+  resolvePinnedGitleaksBin,
+  resolvePinnedRealBinary,
+  type AbsolutePathResult,
+} from "./guard/shim-config.ts";
 import {
   checkPrivateConfigReadable,
   DEFAULT_GIT_GITLEAKS_TIMEOUT_MS,
   extractPrePushFiles,
   findRealBinary,
   formatUnknownError,
-  hasExecutableCommand,
   isExecutableFile,
   isIgnorableFsProbeError,
   MAX_WRAPPER_DEPTH,
   parsePrePushUpdates,
   readStreamToBuffer,
-  redactHomePrefix,
-  resolvePrivateConfigPath,
   scanVirtualFilesWithGitleaks,
   verifyGitBinary,
   type PrePushUpdate,
@@ -54,9 +59,9 @@ export interface RunOptions {
 
 interface EnvContext {
   readonly env: Readonly<Record<string, string | undefined>>;
-  readonly homeDir: string;
+  readonly homeDir?: string;
   readonly cwd: string;
-  readonly gitleaksBin: string;
+  readonly gitleaksBinOverride?: string;
   readonly writeStderr: (text: string) => void;
 }
 
@@ -70,20 +75,29 @@ export async function findRealGitBinary(params: {
     shimEnvVar: "ORCA_BOARD_GIT_SHIM",
     realEnvVar: "ORCA_BOARD_REAL_GIT",
     selfPaths: params.selfPaths ?? [SELF_SCRIPT_PATH, SHIM_SCRIPT_PATH],
-    wrapperMarkers: [basename(SELF_SCRIPT_PATH), basename(SHIM_SCRIPT_PATH)],
+    wrapperMarkers: GIT_WRAPPER_MARKERS,
+  });
+}
+
+function resolvePinnedGit(
+  env: Readonly<Record<string, string | undefined>>,
+): Promise<AbsolutePathResult> {
+  return resolvePinnedRealBinary({
+    env,
+    envVar: "ORCA_BOARD_REAL_GIT",
+    shimEnvVar: "ORCA_BOARD_GIT_SHIM",
+    label: "真 git",
+    selfPaths: [SELF_SCRIPT_PATH, SHIM_SCRIPT_PATH],
+    wrapperMarkers: GIT_WRAPPER_MARKERS,
   });
 }
 
 function resolveEnvContext(options?: RunOptions): EnvContext {
-  const env = options?.env ?? process.env;
-  const gitleaksFromEnv = env["ORCA_BOARD_GITLEAKS_BIN"]?.trim();
   return {
-    env,
-    homeDir: options?.homeDir ?? env["HOME"] ?? homedir(),
+    env: options?.env ?? process.env,
+    ...(options?.homeDir !== undefined ? { homeDir: options.homeDir } : {}),
     cwd: options?.cwd ?? process.cwd(),
-    gitleaksBin:
-      options?.gitleaksBin ??
-      (gitleaksFromEnv !== undefined && gitleaksFromEnv.length > 0 ? gitleaksFromEnv : "gitleaks"),
+    ...(options?.gitleaksBin !== undefined ? { gitleaksBinOverride: options.gitleaksBin } : {}),
     writeStderr:
       options?.writeStderr ??
       ((text: string) => {
@@ -93,71 +107,37 @@ function resolveEnvContext(options?: RunOptions): EnvContext {
 }
 
 async function checkPrerequisites(ctx: EnvContext): Promise<
-  | { readonly ok: true; readonly privateConfigPath: string }
+  | { readonly ok: true; readonly gitleaksBin: string; readonly privateConfigPath: string }
   | { readonly ok: false; readonly reason: string }
 > {
-  if (!(await hasExecutableCommand(ctx.gitleaksBin, ctx.env))) {
+  const gitleaksRes = await resolvePinnedGitleaksBin({
+    env: ctx.env,
+    ...(ctx.gitleaksBinOverride !== undefined ? { overrideBin: ctx.gitleaksBinOverride } : {}),
+  });
+  if (!gitleaksRes.ok) {
+    return { ok: false, reason: `已拦下 git push：${gitleaksRes.reason}` };
+  }
+
+  const privRes = requireAbsoluteEnvPath(
+    ctx.env,
+    "ORCA_BOARD_PRIVATE_GITLEAKS",
+    "本机私人词配置",
+  );
+  if (!privRes.ok) {
     return {
       ok: false,
-      reason:
-        "已拦下 git push：未找到 gitleaks，无法检查密钥和隐私。请先运行 tools/install-gitleaks.sh 安装后再推。",
+      reason: `已拦下 git push：缺本机私人词配置（${privRes.reason}）。`,
     };
   }
-  const privateConfigPath = resolvePrivateConfigPath(ctx.env, ctx.homeDir);
-  const err = await checkPrivateConfigReadable(privateConfigPath);
+  const err = await checkPrivateConfigReadable(privRes.path);
   if (err !== null) {
-    const shown = redactHomePrefix(privateConfigPath, ctx.homeDir);
+    const shown = formatPathForDisplay(privRes.path, ctx.env, ctx.homeDir);
     return {
       ok: false,
-      reason: `已拦下 git push：缺本机私人词配置（${shown}：${err}），无法检查隐私。请按 docs/privacy-words.md 配置后再推。`,
+      reason: `已拦下 git push：缺本机私人词配置（${shown}：${err}），无法检查隐私。请按 docs/privacy-words.md 配置后${REINSTALL_SHIMS_HINT}`,
     };
   }
-  return { ok: true, privateConfigPath };
-}
-
-function captureStdout(
-  bin: string,
-  args: readonly string[],
-  cwd: string,
-  env: Readonly<Record<string, string | undefined>>,
-): Promise<{ readonly exitCode: number; readonly stdout: string }> {
-  return new Promise((resolvePromise) => {
-    const child = spawn(bin, args, { cwd, env, stdio: ["ignore", "pipe", "ignore"] });
-    const chunks: Buffer[] = [];
-    child.stdout.on("data", (c: Buffer) => chunks.push(c));
-    child.on("error", () => {
-      resolvePromise({ exitCode: 1, stdout: "" });
-    });
-    child.on("close", (code) => {
-      resolvePromise({ exitCode: code ?? 1, stdout: Buffer.concat(chunks).toString("utf8") });
-    });
-  });
-}
-
-function spawnInherited(
-  bin: string,
-  args: readonly string[],
-  cwd: string,
-  env: Readonly<Record<string, string | undefined>>,
-  stdinBytes?: Buffer,
-): Promise<number> {
-  return new Promise((resolvePromise, rejectPromise) => {
-    const child = spawn(bin, args, {
-      cwd,
-      env,
-      stdio: [stdinBytes === undefined ? "inherit" : "pipe", "inherit", "inherit"],
-    });
-    child.on("error", rejectPromise);
-    child.on("close", (code, signal) => {
-      resolvePromise(signal !== null ? 128 : (code ?? 1));
-    });
-    if (stdinBytes !== undefined && child.stdin !== null) {
-      child.stdin.on("error", () => {
-        // 子进程提前退出时跳过 EPIPE，由 close 事件返回退出码
-      });
-      child.stdin.end(stdinBytes);
-    }
-  });
+  return { ok: true, gitleaksBin: gitleaksRes.bin, privateConfigPath: privRes.path };
 }
 
 export async function runGitWrapper(
@@ -167,18 +147,17 @@ export async function runGitWrapper(
   const ctx = resolveEnvContext(options);
   const depth = Number(ctx.env["ORCA_BOARD_GIT_DEPTH"] ?? "0");
   if (Number.isFinite(depth) && depth >= MAX_WRAPPER_DEPTH) {
-    ctx.writeStderr(
-      "git 防泄露替身检测到递归调用，已中止。请检查 ~/.local/bin/git 或设置 ORCA_BOARD_REAL_GIT 指向真 git。\n",
-    );
+    ctx.writeStderr(`git 防泄露替身检测到递归调用，已中止。${REINSTALL_SHIMS_HINT}\n`);
     return 1;
   }
 
   const plan = analyzeGitArgs(args);
-  const realGit = await findRealGitBinary({ env: ctx.env });
-  if (realGit === null) {
-    ctx.writeStderr("未在 PATH 中找到真正的 git 可执行文件（或 ORCA_BOARD_REAL_GIT 无效）。\n");
+  const realGitRes = await resolvePinnedGit(ctx.env);
+  if (!realGitRes.ok) {
+    ctx.writeStderr(`${realGitRes.reason}\n`);
     return 127;
   }
+  const realGit = realGitRes.path;
 
   const nextDepth = String(Number.isFinite(depth) ? depth + 1 : 1);
   if (plan.kind === "passthrough") {
@@ -214,7 +193,8 @@ export async function runGitWrapper(
       ORCA_BOARD_GIT_DEPTH: nextDepth,
       ORCA_BOARD_NODE_BIN: process.execPath,
       ORCA_BOARD_REAL_GIT: realGit,
-      ORCA_BOARD_GITLEAKS_BIN: ctx.gitleaksBin,
+      ORCA_BOARD_GITLEAKS_BIN: prereq.gitleaksBin,
+      ORCA_BOARD_PRIVATE_GITLEAKS: prereq.privateConfigPath,
       ORCA_BOARD_INJECTED_HOOKS_DIR: HOOKS_DIR_PATH,
       ORCA_BOARD_ORIG_PRE_PUSH_HOOK: origHookPath,
       ORCA_BOARD_PUSH_SKIP_REPO_HOOK: plan.skipRepoHook ? "1" : "0",
@@ -254,6 +234,23 @@ async function chainRepoPrePushHook(
   return spawnInherited(origHook, hookArgs, ctx.cwd, cleanEnv, stdinBytes);
 }
 
+function formatPrePushScanFailure(
+  outcome: Awaited<ReturnType<typeof scanVirtualFilesWithGitleaks>>,
+): string | null {
+  if (outcome.kind === "clean") return null;
+  if (outcome.kind === "missing_binary") {
+    return `已拦下 git push：未找到 gitleaks，无法检查密钥和隐私。${REINSTALL_SHIMS_HINT}\n`;
+  }
+  if (outcome.kind === "error") {
+    return `已拦下 git push：${outcome.message}，不能查就不推。\n`;
+  }
+  return [
+    `已拦下 git push：gitleaks 检出 ${String(outcome.findings.length)} 处疑似密钥或隐私，请修改提交后再推：`,
+    ...outcome.findings,
+    "",
+  ].join("\n");
+}
+
 async function runPrePushHook(
   hookArgs: readonly string[],
   options?: RunOptions,
@@ -262,6 +259,11 @@ async function runPrePushHook(
   const prereq = await checkPrerequisites(ctx);
   if (!prereq.ok) {
     ctx.writeStderr(`${prereq.reason}\n`);
+    return 1;
+  }
+  const realGitRes = await resolvePinnedGit(ctx.env);
+  if (!realGitRes.ok) {
+    ctx.writeStderr(`已拦下 git push：${realGitRes.reason}\n`);
     return 1;
   }
 
@@ -274,10 +276,9 @@ async function runPrePushHook(
     return 1;
   }
 
-  const realGit = (await findRealGitBinary({ env: ctx.env })) ?? "git";
   const extracted = await extractPrePushFiles({
     updates,
-    gitBin: realGit,
+    gitBin: realGitRes.path,
     cwd: ctx.cwd,
     env: ctx.env,
     ...(hookArgs[0] !== undefined ? { remoteName: hookArgs[0] } : {}),
@@ -290,28 +291,13 @@ async function runPrePushHook(
   const outcome = await scanVirtualFilesWithGitleaks({
     files: extracted.files,
     env: ctx.env,
-    gitleaksBin: ctx.gitleaksBin,
+    gitleaksBin: prereq.gitleaksBin,
     privateConfigPath: prereq.privateConfigPath,
     timeoutMs: DEFAULT_GIT_GITLEAKS_TIMEOUT_MS,
   });
-  if (outcome.kind === "missing_binary") {
-    ctx.writeStderr(
-      "已拦下 git push：未找到 gitleaks，无法检查密钥和隐私。请先运行 tools/install-gitleaks.sh 安装后再推。\n",
-    );
-    return 1;
-  }
-  if (outcome.kind === "error") {
-    ctx.writeStderr(`已拦下 git push：${outcome.message}，不能查就不推。\n`);
-    return 1;
-  }
-  if (outcome.kind === "leaks") {
-    ctx.writeStderr(
-      [
-        `已拦下 git push：gitleaks 检出 ${String(outcome.findings.length)} 处疑似密钥或隐私，请修改提交后再推：`,
-        ...outcome.findings,
-        "",
-      ].join("\n"),
-    );
+  const failureText = formatPrePushScanFailure(outcome);
+  if (failureText !== null) {
+    ctx.writeStderr(failureText);
     return 1;
   }
   return chainRepoPrePushHook(hookArgs, stdinBytes, ctx);
