@@ -2,6 +2,7 @@ import {
   AgentSummarySchema,
   BoardEventSchema,
   ProjectGroupSchema,
+  Segment3BoardEventSchema,
   type AgentSummary,
   type BoardEvent,
   type ProjectGroup,
@@ -220,4 +221,76 @@ it("keeps non-waiting project and agent order stable across status changes and p
   const snap2 = store.getSnapshot();
   expect(snap2.projects[0]).toBe(alphaRefBefore);
   expect(snap2.projects[1]?.agents[0]?.activity).toBe("Step 2");
+});
+
+function makePlainTerminalSnapshot() {
+  return Segment3BoardEventSchema.parse({
+    kind: "snapshot",
+    seq: 1,
+    serverTime: "2026-12-07T10:00:00.000Z",
+    reason: "initial",
+    projects: [
+      ProjectGroupSchema.parse({
+        kind: "remote_repo",
+        id: "repo:1111111111111111",
+        machineCode: null,
+        name: "alpha",
+        agents: [makeAgent({ id: "m1:t1", terminalId: "m1:t1" })],
+        terminals: [
+          {
+            id: "m1:t9",
+            machineCode: "m1",
+            machineLabel: null,
+            projectId: "repo:1111111111111111",
+            name: "shell-1",
+            title: "zsh ~/alpha",
+            command: "zsh",
+            startedAt: "2026-12-07T09:50:00.000Z",
+          },
+        ],
+      }),
+    ],
+  });
+}
+
+it("handles plain terminal upserts/removals and ephemeral conversation_updated hints", () => {
+  const store = createBoardStore();
+  store.applyEvent(makePlainTerminalSnapshot());
+  expect(store.getSnapshot().totalTerminalCount).toBe(1);
+  expect(store.getSnapshot().projects[0]?.terminals?.[0]?.id).toBe("m1:t9");
+
+  expect(
+    store.applyEvent(
+      Segment3BoardEventSchema.parse({
+        kind: "conversation_updated", seq: 1, serverTime: "2026-12-07T10:00:02.000Z",
+        agentId: "m1:t1", conversationSeq: 7,
+      }),
+    ),
+  ).toBe("applied");
+  expect(store.getSnapshot().projects[0]?.agents[0]?.conversationSeq).toBe(7);
+
+  expect(
+    store.applyEvent(
+      Segment3BoardEventSchema.parse({
+        kind: "terminal_upserted", seq: 2, serverTime: "2026-12-07T10:00:03.000Z",
+        project: { kind: "local", id: "local:m1:2222222222222222", machineCode: "m1", name: "scratch" },
+        terminal: {
+          id: "m1:t10", machineCode: "m1", machineLabel: null,
+          projectId: "local:m1:2222222222222222", name: "htop-term",
+          title: null, command: "htop", startedAt: "2026-12-07T10:00:03.000Z",
+        },
+      }),
+    ),
+  ).toBe("applied");
+  expect(store.getSnapshot().totalTerminalCount).toBe(2);
+
+  expect(
+    store.applyEvent(
+      Segment3BoardEventSchema.parse({
+        kind: "terminal_removed", seq: 3, serverTime: "2026-12-07T10:00:04.000Z",
+        terminalId: "m1:t10", projectId: "local:m1:2222222222222222",
+      }),
+    ),
+  ).toBe("applied");
+  expect(store.getSnapshot().totalTerminalCount).toBe(1);
 });

@@ -1,12 +1,14 @@
 import { BOARD_ROOT_ELEMENT_ID, mountBoardApp } from "./mount.tsx";
 
 export {
+  boardClientContract,
   classifyApiError,
   createBoardApiClient,
   getErrorMessageKey,
   type BoardApiClientBundle,
   type BoardApiErrorCode,
   type BoardClientContext,
+  type BoardClientContract,
   type BoardContractClient,
   type BoardOrpcQueryUtils,
   type CreateBoardApiClientOptions,
@@ -29,6 +31,20 @@ export {
   type BoardStoreSnapshot,
 } from "./board-store.ts";
 export { BoardApp, type BoardAppProps } from "./components/BoardApp.tsx";
+export {
+  createConversationStore,
+  type ConversationEventApplyStatus,
+  type ConversationStore,
+  type ConversationStoreSnapshot,
+  type ConversationViewMode,
+  type TrackedOutboundMessage,
+} from "./conversation-store.ts";
+export {
+  createOrpcConversationStreamAdapter,
+  startConversationEventStream,
+  type ConversationEventStreamOptions,
+  type ConversationStreamAdapter,
+} from "./conversation-stream.ts";
 export { formatStatusDuration } from "./duration.ts";
 export {
   createOrpcEventStreamAdapter,
@@ -36,6 +52,12 @@ export {
   type BoardEventStreamOptions,
   type EventStreamAdapter,
 } from "./event-stream.ts";
+export {
+  computeLineDiff,
+  type DiffLine,
+  type LineDiffKind,
+  type LineDiffResult,
+} from "./line-diff.ts";
 export {
   LOCALE_STORAGE_KEY,
   detectInitialLocale,

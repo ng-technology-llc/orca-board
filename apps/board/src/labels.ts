@@ -1,9 +1,15 @@
 import type {
   AgentProvider,
   AgentSummary,
+  ConversationFallbackReason,
+  InterruptOutcome,
+  MessageDeliveryState,
+  TerminalScreenIncompleteReason,
+  ToolCallStatus,
   WaitingKind,
 } from "@orca-board/contract";
 import { t, type Locale, type LocalizedText } from "@orca-board/i18n";
+import { getErrorMessageKey, type BoardApiErrorCode } from "./api-client.ts";
 import type { BoardConnectionState } from "./board-store.ts";
 
 export function formatProviderLabel(
@@ -71,4 +77,125 @@ export function formatConnectionLabel(
     case "connecting":
       return t(locale, "board.connection_connecting");
   }
+}
+
+export function formatDeliveryStateLabel(
+  locale: Locale,
+  state: MessageDeliveryState,
+): LocalizedText {
+  switch (state) {
+    case "delivered":
+      return t(locale, "conversation.delivery_delivered");
+    case "read":
+      return t(locale, "conversation.delivery_read");
+    case "queued":
+      return t(locale, "conversation.delivery_queued");
+  }
+}
+
+export function formatToolStatusLabel(
+  locale: Locale,
+  status: ToolCallStatus,
+): LocalizedText {
+  switch (status) {
+    case "running":
+      return t(locale, "conversation.tool_status_running");
+    case "succeeded":
+      return t(locale, "conversation.tool_status_succeeded");
+    case "failed":
+      return t(locale, "conversation.tool_status_failed");
+  }
+}
+
+export function formatFallbackReasonLabel(
+  locale: Locale,
+  reason: ConversationFallbackReason,
+): LocalizedText {
+  switch (reason) {
+    case "unreadable_format":
+      return t(locale, "conversation.fallback_unreadable");
+    case "unsupported_provider":
+      return t(locale, "conversation.fallback_unsupported");
+    case "file_unavailable":
+      return t(locale, "conversation.fallback_unavailable");
+  }
+}
+
+export function formatTerminalIncompleteLabel(
+  locale: Locale,
+  reason: TerminalScreenIncompleteReason,
+): LocalizedText {
+  switch (reason) {
+    case "working":
+      return t(locale, "conversation.terminal_incomplete_working");
+    case "blocked":
+      return t(locale, "conversation.terminal_incomplete_blocked");
+    case "error":
+      return t(locale, "conversation.terminal_incomplete_error");
+    case "truncated":
+      return t(locale, "conversation.terminal_incomplete_truncated");
+  }
+}
+
+export function formatInterruptOutcomeLabel(
+  locale: Locale,
+  outcome: InterruptOutcome,
+): LocalizedText {
+  switch (outcome) {
+    case "interrupted":
+      return t(locale, "conversation.stop_outcome_interrupted");
+    case "already_idle":
+      return t(locale, "conversation.stop_outcome_already_idle");
+    case "timed_out":
+      return t(locale, "conversation.stop_outcome_timed_out");
+  }
+}
+
+export function formatBoardApiError(
+  locale: Locale,
+  code: BoardApiErrorCode,
+): LocalizedText {
+  switch (code) {
+    case "TERMINAL_NOT_READY":
+      return t(locale, "conversation.error_terminal_not_ready");
+    case "AGENT_STATUS_NOT_SENDABLE":
+      return t(locale, "conversation.error_status_not_sendable");
+    case "AGENT_NOT_RUNNING":
+      return t(locale, "conversation.error_agent_not_running");
+    case "IMAGE_TOO_LARGE":
+      return t(locale, "conversation.error_image_too_large");
+    case "UNSUPPORTED_IMAGE_TYPE":
+      return t(locale, "conversation.error_image_type");
+    case "IMAGE_ATTACHMENT_NOT_FOUND":
+      return t(locale, "conversation.error_image_expired");
+    case "MACHINE_UNREACHABLE":
+      return t(locale, "conversation.error_machine_unreachable");
+    case "TERMINAL_NOT_FOUND":
+    case "CONVERSATION_SESSION_NOT_FOUND":
+    case "CONVERSATION_OUTPUT_NOT_FOUND":
+      return t(locale, "conversation.error_not_found");
+    case "INVALID_CURSOR":
+      return t(locale, "errors.message.invalid_cursor");
+    case "UNAUTHORIZED":
+    case "FORBIDDEN":
+    case "CONTRACT_VERSION_MISMATCH":
+    case "INVALID_INPUT":
+    case "AGENT_NOT_FOUND":
+    case "INVALID_ONE_TIME_CODE":
+    case "BACKEND_UNAVAILABLE":
+    case "INTERNAL_ERROR":
+    case "NETWORK_ERROR":
+    case "UNKNOWN_ERROR":
+      return t(locale, getErrorMessageKey(code));
+  }
+}
+
+export function formatByteSizeText(locale: Locale, bytes: number): LocalizedText {
+  const size =
+    bytes < 1024
+      ? `${String(bytes)} B`
+      : bytes < 1024 * 1024
+        ? `${(bytes / 1024).toFixed(1)} KB`
+        : `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  return t(locale, "conversation.tool_output_bytes", { size });
 }

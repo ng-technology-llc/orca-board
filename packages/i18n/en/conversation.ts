@@ -1,0 +1,128 @@
+import { defineTranslation } from "../src/types.ts";
+import type { zhCnConversation } from "../zh-CN/conversation.ts";
+
+export const enConversation = defineTranslation<typeof zhCnConversation>()({
+  "conversation.loading": "Loading conversation...",
+  "conversation.empty_title": "No conversation yet",
+  "conversation.empty_body":
+    "This AI just started and has not spoken yet. Messages will appear here live.",
+  "conversation.agent_exited_notice": "This AI has exited.",
+  "conversation.load_older": "Load earlier messages",
+  "conversation.loading_older": "Loading earlier messages...",
+  "conversation.jump_to_latest": "New messages",
+  "conversation.view_terminal_screen": "Terminal screen",
+  "conversation.back_to_chat": "Back to conversation",
+  "conversation.previous_sessions": "Previous sessions",
+  "conversation.sessions_title": "Sessions for this AI",
+  "conversation.sessions_loading": "Loading sessions...",
+  "conversation.sessions_empty": "No recorded sessions",
+  "conversation.session_item_label": "Session #{order}",
+  "conversation.session_current_badge": "Current",
+  "conversation.viewing_previous_banner":
+    "Viewing a previous session (read-only).",
+  "conversation.back_to_current_session": "Back to current session",
+  "conversation.fallback_unreadable":
+    "Conversation format could not be parsed; showing read-only terminal screen.",
+  "conversation.fallback_unsupported":
+    "Conversation parsing is not supported for this AI; showing read-only terminal screen.",
+  "conversation.fallback_unavailable":
+    "Conversation file is unavailable; showing read-only terminal screen.",
+  "conversation.role_owner": "You",
+  "conversation.role_assistant": "AI",
+  "conversation.raw_text": "{text}",
+  "conversation.owner_image_count": {
+    one: "{count} image attached",
+    other: "{count} images attached",
+  },
+  "conversation.delivery_delivered": "Delivered",
+  "conversation.delivery_read": "Read by AI",
+  "conversation.delivery_queued": "Queued",
+  "conversation.thinking_toggle": "Thinking",
+  "conversation.tool_status_running": "Running",
+  "conversation.tool_status_succeeded": "Done",
+  "conversation.tool_status_failed": "Failed",
+  "conversation.tool_input_label": "Input",
+  "conversation.tool_output_label": "Output",
+  "conversation.tool_output_bytes": "{size}",
+  "conversation.truncated_badge": "Truncated",
+  "conversation.load_full_content": "Load full content",
+  "conversation.load_more_content": "Load more",
+  "conversation.loading_full_content": "Loading...",
+  "conversation.diff_summary": "+{added} / -{removed}",
+  "conversation.diff_path": "{path}",
+  "conversation.diff_line_number": "{line}",
+  "conversation.divider_compacted": "Earlier conversation compacted",
+  "conversation.divider_session_switched": "Switched to a new session",
+  "conversation.view_previous_session": "View previous session",
+  "conversation.unreadable_notice": {
+    one: "{count} unreadable segment; view in terminal",
+    other: "{count} unreadable segments; view in terminal",
+  },
+  "conversation.composer_placeholder": "Message {name}...",
+  "conversation.composer_aria": "Message to send to {name}",
+  "conversation.composer_working_hint":
+    "AI is working; your message will be sent directly to its terminal.",
+  "conversation.composer_send": "Send",
+  "conversation.composer_sending": "Sending...",
+  "conversation.composer_retry_send": "Retry send",
+  "conversation.composer_add_image": "Add image",
+  "conversation.composer_add_image_aria": "Choose images to attach",
+  "conversation.composer_remove_image_aria": "Remove image {name}",
+  "conversation.composer_image_uploading": "Uploading...",
+  "conversation.composer_image_failed": "Upload failed",
+  "conversation.composer_image_alt": "Image attachment: {name}",
+  "conversation.lock_waiting_approval":
+    "AI is waiting for your approval, so input is locked to avoid accidental confirmation. Handle it in the questions view or directly in the terminal.",
+  "conversation.lock_waiting_answer":
+    "AI is waiting for your answer, so input is locked. Answer it in the questions view or directly in the terminal.",
+  "conversation.lock_waiting_login":
+    "AI is waiting for login, so input is locked. Complete login in the terminal.",
+  "conversation.lock_unreported":
+    "This AI is not reporting status, so input is locked to avoid accidental confirmation. Send in the terminal or restart the AI to restore status reporting.",
+  "conversation.lock_error":
+    "This AI has errored or exited and cannot receive messages.",
+  "conversation.lock_unreachable":
+    "The machine running this AI is unreachable right now.",
+  "conversation.lock_previous_session":
+    "Viewing a previous session. Switch back to the current session to send messages.",
+  "conversation.stop_button": "Stop",
+  "conversation.stop_confirm_title": "Stop {name}?",
+  "conversation.stop_confirm_body":
+    "This sends the stop key to the terminal without killing the process.",
+  "conversation.stop_confirm_action": "Confirm stop",
+  "conversation.stop_cancel_action": "Cancel",
+  "conversation.stop_stopping": "Stopping...",
+  "conversation.stop_outcome_interrupted": "Stop key sent.",
+  "conversation.stop_outcome_already_idle": "This AI is already idle.",
+  "conversation.stop_outcome_timed_out":
+    "Stop key sent; timed out waiting for AI to settle.",
+  "conversation.terminal_readonly_badge": "Read-only screen",
+  "conversation.terminal_dimensions": "{cols} × {rows}",
+  "conversation.terminal_refresh": "Refresh",
+  "conversation.terminal_loading": "Loading terminal screen...",
+  "conversation.terminal_empty": "(Screen is empty)",
+  "conversation.terminal_exited": "This terminal has exited.",
+  "conversation.terminal_incomplete_working":
+    "Showing visible screen only (terminal is running).",
+  "conversation.terminal_incomplete_blocked":
+    "Showing visible screen only (terminal is waiting).",
+  "conversation.terminal_incomplete_error":
+    "Showing visible screen only (terminal errored).",
+  "conversation.terminal_incomplete_truncated":
+    "Screen output was truncated to the most recent lines.",
+  "conversation.error_terminal_not_ready":
+    "Terminal is still starting up; retry sending shortly.",
+  "conversation.error_status_not_sendable":
+    "AI status changed and cannot accept messages or images right now.",
+  "conversation.error_agent_not_running":
+    "This AI is no longer running and cannot be stopped.",
+  "conversation.error_image_too_large": "Each image must be 8 MiB or smaller.",
+  "conversation.error_image_type":
+    "Only PNG, JPEG, WebP, or GIF images are supported.",
+  "conversation.error_image_expired":
+    "Attached image expired; remove and re-attach it.",
+  "conversation.error_machine_unreachable":
+    "Target machine is unreachable right now; retry later.",
+  "conversation.error_not_found":
+    "Requested item was not found; it may have changed or exited.",
+});

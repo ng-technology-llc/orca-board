@@ -1,3 +1,4 @@
+import type { AgentSummary, PlainTerminalSummary } from "@orca-board/contract";
 import { t, type Locale } from "@orca-board/i18n";
 import { QueryClientProvider } from "@tanstack/react-query";
 import {
@@ -24,7 +25,11 @@ import {
   type PendingCodeAttempt,
 } from "../use-board-session.ts";
 import { BoardHeader } from "./BoardHeader.tsx";
-import { BoardAlerts, BoardMainView } from "./BoardMainView.tsx";
+import {
+  BoardAlerts,
+  BoardMainView,
+  type BoardSelection,
+} from "./BoardMainView.tsx";
 
 export interface BoardAppProps extends BoardSessionOptions {
   readonly initialLocale?: Locale;
@@ -37,13 +42,8 @@ const DEFAULT_TICK_INTERVAL_MS = 15_000;
 const RELOAD_GUARD_KEY = "orca-board.version-reload-attempted";
 
 function defaultReloadPage(): void {
-  if (typeof window === "undefined") {
-    return;
-  }
-  const alreadyTried = window.sessionStorage.getItem(RELOAD_GUARD_KEY);
-  if (alreadyTried === "1") {
-    return;
-  }
+  if (typeof window === "undefined") return;
+  if (window.sessionStorage.getItem(RELOAD_GUARD_KEY) === "1") return;
   window.sessionStorage.setItem(RELOAD_GUARD_KEY, "1");
   window.location.reload();
 }
@@ -57,16 +57,49 @@ interface BoardRuntimeProps {
   readonly onReload: () => void;
 }
 
+function useBoardEffectsBundle(params: {
+  readonly props: BoardRuntimeProps;
+  readonly token: string | null;
+  readonly pendingAttempt: PendingCodeAttempt | null;
+  readonly setPendingAttempt: (next: PendingCodeAttempt | null) => void;
+  readonly setNowMs: (ms: number) => void;
+  readonly triggerExchange: (code: string) => void;
+  readonly onUnauthorized: () => void;
+  readonly onVersionMismatch: () => void;
+}): void {
+  const { props } = params;
+  const nextAttemptIdRef = useRef<number>(
+    props.session.initialAttempt !== null ? 2 : 1,
+  );
+  useHashCodeListener(props.session.locationTarget, (nextCode) => {
+    const attemptId = nextAttemptIdRef.current;
+    nextAttemptIdRef.current += 1;
+    params.setPendingAttempt({ code: nextCode, attemptId });
+  });
+  useCodeExchangeEffect(params.pendingAttempt, params.triggerExchange);
+  useEventStreamEffect({
+    token: params.token,
+    session: props.session,
+    now: props.now,
+    onUnauthorized: params.onUnauthorized,
+    onVersionMismatch: params.onVersionMismatch,
+  });
+  useClockTickEffect({
+    active: params.token !== null,
+    now: props.now,
+    tickIntervalMs: props.tickIntervalMs,
+    onTick: params.setNowMs,
+  });
+}
+
 function useBoardRuntimeState(props: BoardRuntimeProps) {
   const [token, setToken] = useState<string | null>(props.session.initialToken);
   const [pendingAttempt, setPendingAttempt] =
     useState<PendingCodeAttempt | null>(props.session.initialAttempt);
-  const nextAttemptIdRef = useRef<number>(
-    props.session.initialAttempt !== null ? 2 : 1,
-  );
   const [bannerError, setBannerError] = useState<BoardApiErrorCode | null>(null);
   const [versionMismatch, setVersionMismatch] = useState<boolean>(false);
   const [nowMs, setNowMs] = useState<number>(() => props.now());
+  const [selection, setSelection] = useState<BoardSelection | null>(null);
   const snapshot = useSyncExternalStore(
     (listener) => props.session.boardStore.subscribe(listener),
     () => props.session.boardStore.getSnapshot(),
@@ -76,16 +109,15 @@ function useBoardRuntimeState(props: BoardRuntimeProps) {
     props.session.tokenHolder.set(null);
     props.session.credentialStore.clear();
     props.session.boardStore.clearAll();
+    setSelection(null);
     setToken(null);
     setBannerError("UNAUTHORIZED");
   };
-
   const handleVersionMismatch = (): void => {
     setVersionMismatch(true);
     setBannerError("CONTRACT_VERSION_MISMATCH");
     props.onReload();
   };
-
   const actionParams = {
     session: props.session,
     onTokenIssued: setToken,
@@ -99,33 +131,38 @@ function useBoardRuntimeState(props: BoardRuntimeProps) {
   const triggerExchange = useExchangeCodeAction(actionParams);
   const { markRead, markingIds } = useMarkReadAction(actionParams);
 
-  useHashCodeListener(props.session.locationTarget, (nextCode) => {
-    const attemptId = nextAttemptIdRef.current;
-    nextAttemptIdRef.current += 1;
-    setPendingAttempt({ code: nextCode, attemptId });
-  });
-  useCodeExchangeEffect(pendingAttempt, triggerExchange);
-  useEventStreamEffect({
+  useBoardEffectsBundle({
+    props,
     token,
-    session: props.session,
-    now: props.now,
+    pendingAttempt,
+    setPendingAttempt,
+    setNowMs,
+    triggerExchange,
     onUnauthorized: handleUnauthorized,
     onVersionMismatch: handleVersionMismatch,
   });
-  useClockTickEffect({
-    active: token !== null,
-    now: props.now,
-    tickIntervalMs: props.tickIntervalMs,
-    onTick: setNowMs,
-  });
 
-  return { token, pendingAttempt, bannerError, setBannerError, versionMismatch, nowMs, snapshot, markRead, markingIds };
+  const selectAgent = (agent: AgentSummary): void => {
+    setSelection({ kind: "agent", agentId: agent.id });
+    if (agent.status === "new_reply") markRead(agent);
+  };
+  const selectTerminal = (terminal: PlainTerminalSummary): void => {
+    setSelection({ kind: "terminal", terminalId: terminal.id });
+  };
+  return {
+    token, pendingAttempt, bannerError, setBannerError, versionMismatch,
+    nowMs, snapshot, selection, setSelection, markRead, markingIds,
+    selectAgent, selectTerminal, handleUnauthorized, handleVersionMismatch,
+  };
 }
 
 function BoardRuntime(props: BoardRuntimeProps): ReactElement {
   const state = useBoardRuntimeState(props);
+  const hasDetailOpen = state.token !== null && state.selection !== null;
   return (
-    <div className="board-shell">
+    <div
+      className={`board-shell${hasDetailOpen ? " board-shell--detail-open" : ""}`}
+    >
       <BoardHeader
         locale={props.locale}
         isAuthenticated={state.token !== null}
@@ -146,13 +183,23 @@ function BoardRuntime(props: BoardRuntimeProps): ReactElement {
       <main className="board-main">
         <BoardMainView
           locale={props.locale}
+          apiBundle={props.session.apiBundle}
+          conversationStreamAdapter={props.session.conversationStreamAdapter}
           isExchanging={state.token === null && state.pendingAttempt !== null}
           isAuthenticated={state.token !== null}
           versionMismatch={state.versionMismatch}
           snapshot={state.snapshot}
           referenceNowMs={state.nowMs + state.snapshot.serverTimeOffsetMs}
           markingAgentIds={state.markingIds}
+          selection={state.selection}
           onMarkRead={state.markRead}
+          onSelectAgent={state.selectAgent}
+          onSelectTerminal={state.selectTerminal}
+          onClearSelection={() => {
+            state.setSelection(null);
+          }}
+          onUnauthorized={state.handleUnauthorized}
+          onVersionMismatch={state.handleVersionMismatch}
         />
       </main>
     </div>
@@ -166,9 +213,7 @@ export function BoardApp(props: BoardAppProps): ReactElement {
   const [session] = useState<BoardSessionSetup>(() => initBoardSession(props));
 
   useEffect(() => {
-    if (typeof document === "undefined") {
-      return;
-    }
+    if (typeof document === "undefined") return;
     document.documentElement.lang = locale;
     document.title = t(locale, "board.page_title");
   }, [locale]);

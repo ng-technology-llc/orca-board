@@ -1,15 +1,23 @@
 import {
-  groupAndSortProjectAgents,
-  shouldApplyBoardEvent,
+  shouldApplySegment3BoardEvent,
   type AgentId,
   type AgentSummary,
-  type BoardEvent,
+  type PlainTerminalSummary,
   type ProjectGroup,
   type ProjectId,
   type ProjectSummary,
+  type Segment3BoardEvent,
   type SnapshotEvent,
+  type TerminalId,
 } from "@orca-board/contract";
 import type { BoardApiErrorCode } from "./api-client.ts";
+import {
+  computeServerOffset,
+  extractProjectSummary,
+  patchGroupAgent,
+  summarizeProjectGroups,
+} from "./board-store-helpers.ts";
+import { ObservableState } from "./observable-store.ts";
 
 export type BoardConnectionState =
   | "idle"
@@ -30,12 +38,13 @@ export interface BoardStoreSnapshot {
   readonly errorCode: BoardApiErrorCode | null;
   readonly totalAgentCount: number;
   readonly waitingAgentCount: number;
+  readonly totalTerminalCount: number;
 }
 
 export interface BoardStore {
   getSnapshot(): BoardStoreSnapshot;
   subscribe(listener: () => void): () => void;
-  applyEvent(event: BoardEvent, localNowMs?: number): BoardEventApplyStatus;
+  applyEvent(event: Segment3BoardEvent, localNowMs?: number): BoardEventApplyStatus;
   resetCursorForResync(): void;
   setConnectionState(state: BoardConnectionState, localNowMs?: number): void;
   setError(code: BoardApiErrorCode | null): void;
@@ -52,160 +61,80 @@ const EMPTY_SNAPSHOT: BoardStoreSnapshot = {
   errorCode: null,
   totalAgentCount: 0,
   waitingAgentCount: 0,
+  totalTerminalCount: 0,
 };
 
-function extractProjectSummary(group: ProjectGroup): ProjectSummary {
-  if (group.kind === "remote_repo") {
-    return {
-      kind: "remote_repo",
-      id: group.id,
-      machineCode: null,
-      name: group.name,
-    };
-  }
-  return {
-    kind: "local",
-    id: group.id,
-    machineCode: group.machineCode,
-    name: group.name,
-  };
-}
+type DurableBoardEvent = Exclude<
+  Segment3BoardEvent,
+  { readonly kind: "agent_activity" | "conversation_updated" }
+>;
 
-function summarizeGroups(
-  projectsById: ReadonlyMap<ProjectId, ProjectSummary>,
-  agentsById: ReadonlyMap<AgentId, AgentSummary>,
-): {
-  readonly projects: readonly ProjectGroup[];
-  readonly totalAgentCount: number;
-  readonly waitingAgentCount: number;
-} {
-  let waitingAgentCount = 0;
-  for (const agent of agentsById.values()) {
-    if (agent.status === "waiting") {
-      waitingAgentCount += 1;
-    }
-  }
-  return {
-    projects: groupAndSortProjectAgents(projectsById, agentsById.values()),
-    totalAgentCount: agentsById.size,
-    waitingAgentCount,
-  };
-}
-
-function patchGroupAgentActivity(
-  groups: readonly ProjectGroup[],
-  projectId: ProjectId,
-  agentId: AgentId,
-  activity: string | null,
-): readonly ProjectGroup[] {
-  const groupIdx = groups.findIndex((g) => g.id === projectId);
-  if (groupIdx === -1) return groups;
-  const targetGroup = groups[groupIdx];
-  if (targetGroup === undefined) return groups;
-  const agentIdx = targetGroup.agents.findIndex((a) => a.id === agentId);
-  if (agentIdx === -1) return groups;
-  const targetAgent = targetGroup.agents[agentIdx];
-  if (targetAgent === undefined || targetAgent.activity === activity) {
-    return groups;
-  }
-  const nextAgents = [...targetGroup.agents];
-  nextAgents[agentIdx] = { ...targetAgent, activity };
-  const nextGroups = [...groups];
-  nextGroups[groupIdx] = { ...targetGroup, agents: nextAgents };
-  return nextGroups;
-}
-
-function computeServerOffset(
-  serverTimeIso: string,
-  localNowMs: number,
-  fallbackOffsetMs: number,
-): number {
-  const serverMs = Date.parse(serverTimeIso);
-  return Number.isFinite(serverMs) ? serverMs - localNowMs : fallbackOffsetMs;
-}
-
-class BoardStoreImpl implements BoardStore {
-  private readonly listeners = new Set<() => void>();
+class BoardStoreImpl extends ObservableState<BoardStoreSnapshot> implements BoardStore {
   private readonly projectsById = new Map<ProjectId, ProjectSummary>();
   private readonly agentsById = new Map<AgentId, AgentSummary>();
-  private snapshot: BoardStoreSnapshot = EMPTY_SNAPSHOT;
+  private readonly terminalsById = new Map<TerminalId, PlainTerminalSummary>();
 
-  getSnapshot(): BoardStoreSnapshot {
-    return this.snapshot;
-  }
-
-  subscribe(listener: () => void): () => void {
-    this.listeners.add(listener);
-    return () => {
-      this.listeners.delete(listener);
-    };
-  }
-
-  private emit(): void {
-    for (const listener of this.listeners) {
-      listener();
-    }
+  constructor() {
+    super(EMPTY_SNAPSHOT);
   }
 
   private replaceFromSnapshot(event: SnapshotEvent): void {
     this.projectsById.clear();
     this.agentsById.clear();
+    this.terminalsById.clear();
     for (const group of event.projects) {
       this.projectsById.set(group.id, extractProjectSummary(group));
-      for (const agent of group.agents) {
-        this.agentsById.set(agent.id, agent);
-      }
+      for (const agent of group.agents) this.agentsById.set(agent.id, agent);
+      for (const term of group.terminals ?? []) this.terminalsById.set(term.id, term);
     }
   }
 
   private pruneEmptyProject(projectId: ProjectId): void {
     for (const agent of this.agentsById.values()) {
-      if (agent.projectId === projectId) {
-        return;
-      }
+      if (agent.projectId === projectId) return;
+    }
+    for (const terminal of this.terminalsById.values()) {
+      if (terminal.projectId === projectId) return;
     }
     this.projectsById.delete(projectId);
   }
 
-  private applyActivityEvent(
+  private applyEphemeralAgentPatch(
     agentId: AgentId,
-    activity: string | null,
     serverTime: string,
     localNowMs: number,
+    updater: (agent: AgentSummary) => AgentSummary,
   ): BoardEventApplyStatus {
     const existing = this.agentsById.get(agentId);
-    if (existing === undefined) {
-      return "ignored";
-    }
+    if (existing === undefined) return "ignored";
     const nextOffset = computeServerOffset(
       serverTime,
       localNowMs,
       this.snapshot.serverTimeOffsetMs,
     );
-    if (existing.activity === activity) {
+    const updated = updater(existing);
+    if (updated === existing) {
       if (nextOffset !== this.snapshot.serverTimeOffsetMs) {
-        this.snapshot = { ...this.snapshot, serverTimeOffsetMs: nextOffset };
-        this.emit();
+        this.setSnapshot({ ...this.snapshot, serverTimeOffsetMs: nextOffset });
       }
       return "applied";
     }
-    this.agentsById.set(agentId, { ...existing, activity });
-    this.snapshot = {
+    this.agentsById.set(agentId, updated);
+    this.setSnapshot({
       ...this.snapshot,
-      projects: patchGroupAgentActivity(
+      projects: patchGroupAgent(
         this.snapshot.projects,
         existing.projectId,
         agentId,
-        activity,
+        () => updated,
       ),
       serverTimeOffsetMs: nextOffset,
       errorCode: null,
-    };
-    this.emit();
+    });
     return "applied";
   }
 
-  private applyDurablePayload(event: Exclude<BoardEvent, { readonly kind: "agent_activity" }>): void {
+  private applyDurablePayload(event: DurableBoardEvent): void {
     switch (event.kind) {
       case "snapshot":
         this.replaceFromSnapshot(event);
@@ -219,44 +148,79 @@ class BoardStoreImpl implements BoardStore {
         }
         return;
       }
-      case "agent_removed": {
+      case "agent_removed":
         this.agentsById.delete(event.agentId);
         this.pruneEmptyProject(event.projectId);
         return;
+      case "terminal_upserted": {
+        const previous = this.terminalsById.get(event.terminal.id);
+        this.projectsById.set(event.project.id, event.project);
+        this.terminalsById.set(event.terminal.id, event.terminal);
+        if (previous !== undefined && previous.projectId !== event.project.id) {
+          this.pruneEmptyProject(previous.projectId);
+        }
+        return;
       }
+      case "terminal_removed":
+        this.terminalsById.delete(event.terminalId);
+        this.pruneEmptyProject(event.projectId);
+        return;
     }
   }
 
   applyEvent(
-    event: BoardEvent,
+    event: Segment3BoardEvent,
     localNowMs: number = Date.now(),
   ): BoardEventApplyStatus {
-    const decision = shouldApplyBoardEvent(event, this.snapshot.lastAppliedDurableSeq);
+    const decision = shouldApplySegment3BoardEvent(
+      event,
+      this.snapshot.lastAppliedDurableSeq,
+    );
     if (decision.resync) return "resync_required";
     if (!decision.apply) return "ignored";
     if (event.kind === "agent_activity") {
-      return this.applyActivityEvent(event.agentId, event.activity, event.serverTime, localNowMs);
+      return this.applyEphemeralAgentPatch(
+        event.agentId,
+        event.serverTime,
+        localNowMs,
+        (a) => (a.activity === event.activity ? a : { ...a, activity: event.activity }),
+      );
+    }
+    if (event.kind === "conversation_updated") {
+      return this.applyEphemeralAgentPatch(
+        event.agentId,
+        event.serverTime,
+        localNowMs,
+        (a) =>
+          a.conversationSeq === event.conversationSeq
+            ? a
+            : { ...a, conversationSeq: event.conversationSeq },
+      );
     }
     this.applyDurablePayload(event);
-    const grouped = summarizeGroups(this.projectsById, this.agentsById);
-    this.snapshot = {
+    const grouped = summarizeProjectGroups(
+      this.projectsById,
+      this.agentsById,
+      this.terminalsById,
+    );
+    this.setSnapshot({
       ...this.snapshot,
-      projects: grouped.projects,
-      totalAgentCount: grouped.totalAgentCount,
-      waitingAgentCount: grouped.waitingAgentCount,
+      ...grouped,
       hasSnapshot: this.snapshot.hasSnapshot || event.kind === "snapshot",
       lastAppliedDurableSeq: decision.nextDurableSeq,
-      serverTimeOffsetMs: computeServerOffset(event.serverTime, localNowMs, this.snapshot.serverTimeOffsetMs),
+      serverTimeOffsetMs: computeServerOffset(
+        event.serverTime,
+        localNowMs,
+        this.snapshot.serverTimeOffsetMs,
+      ),
       errorCode: null,
-    };
-    this.emit();
+    });
     return "applied";
   }
 
   resetCursorForResync(): void {
     if (this.snapshot.lastAppliedDurableSeq === null) return;
-    this.snapshot = { ...this.snapshot, lastAppliedDurableSeq: null };
-    this.emit();
+    this.setSnapshot({ ...this.snapshot, lastAppliedDurableSeq: null });
   }
 
   setConnectionState(
@@ -274,28 +238,24 @@ class BoardStoreImpl implements BoardStore {
     ) {
       return;
     }
-    this.snapshot = {
+    this.setSnapshot({
       ...this.snapshot,
       connectionState: state,
       disconnectedSinceMs,
       ...(state === "connected" ? { errorCode: null } : {}),
-    };
-    this.emit();
+    });
   }
 
   setError(code: BoardApiErrorCode | null): void {
-    if (this.snapshot.errorCode === code) {
-      return;
-    }
-    this.snapshot = { ...this.snapshot, errorCode: code };
-    this.emit();
+    if (this.snapshot.errorCode === code) return;
+    this.setSnapshot({ ...this.snapshot, errorCode: code });
   }
 
   clearAll(): void {
     this.projectsById.clear();
     this.agentsById.clear();
-    this.snapshot = EMPTY_SNAPSHOT;
-    this.emit();
+    this.terminalsById.clear();
+    this.setSnapshot(EMPTY_SNAPSHOT);
   }
 }
 
