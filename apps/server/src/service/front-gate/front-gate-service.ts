@@ -60,7 +60,13 @@ class FrontGateServiceImpl implements FrontGateService {
     this.options = options;
     this.now = options.now ?? (() => new Date());
     this.protectedBranches = options.protectedBranches ?? ["main", "master"];
-    this.isolationTracker = new IsolationStatusTracker(options.initialIsolationStatuses);
+    this.isolationTracker = new IsolationStatusTracker({
+      store: options.store,
+      ...(options.initialIsolationStatuses !== undefined
+        ? { initialStatuses: options.initialIsolationStatuses }
+        : {}),
+      nowIso: this.now().toISOString(),
+    });
     this.hooks = {
       checkOutboundAccess: (caller, projectId, proc) => this.checkOutboundAccess(caller, projectId, proc),
       resolveHcMachineName: (machineCode) => this.resolveHcMachineName(machineCode),
@@ -293,16 +299,18 @@ class FrontGateServiceImpl implements FrontGateService {
   }
 
   setIsolationStatuses(statuses: readonly MachineIsolationStatus[]): GetIsolationStatusOutput {
-    this.isolationTracker.setStatuses(statuses);
-    const snapshot = this.isolationTracker.getSnapshot(this.now().toISOString());
+    const nowIso = this.now().toISOString();
+    this.isolationTracker.setStatuses(statuses, nowIso);
+    const snapshot = this.isolationTracker.getSnapshot(nowIso);
     this.options.logger.operation("front_gate_isolation_status_updated", { overallState: snapshot.overallState, machineCount: snapshot.machines.length });
     this.options.boardService?.notifyIsolationStatusChanged?.(snapshot.overallState);
     return snapshot;
   }
 
   updateMachineIsolationStatus(status: MachineIsolationStatus): GetIsolationStatusOutput {
-    this.isolationTracker.updateMachineStatus(status);
-    const snapshot = this.isolationTracker.getSnapshot(this.now().toISOString());
+    const nowIso = this.now().toISOString();
+    this.isolationTracker.updateMachineStatus(status, nowIso);
+    const snapshot = this.isolationTracker.getSnapshot(nowIso);
     this.options.logger.operation("front_gate_isolation_status_updated", { overallState: snapshot.overallState, machineCount: snapshot.machines.length });
     this.options.boardService?.notifyIsolationStatusChanged?.(snapshot.overallState);
     return snapshot;

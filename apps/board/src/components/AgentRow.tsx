@@ -85,7 +85,7 @@ function AgentRowCells(props: {
             {t(locale, "board.machine_unreachable")}
           </span>
         ) : null}
-        {isAgentUnisolated(agent) && agent.isolationMode !== undefined ? (
+        {isAgentUnisolated(agent) ? (
           <span
             className="unisolated-tag"
             data-testid="agent-unisolated-badge"

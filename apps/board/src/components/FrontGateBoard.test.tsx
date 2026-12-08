@@ -19,7 +19,7 @@ import {
   type FakeFrontGateServerState,
 } from "./front-gate-test-fixture.ts";
 
-function setupFrontGateBoard(state: FakeFrontGateServerState) {
+function setupFrontGateBoard(state: FakeFrontGateServerState, retryBaseMs = 25) {
   const storage = createMemoryStorage();
   const credentialStore = createBrowserCredentialStore(storage);
   credentialStore.write("tok-board-device");
@@ -41,6 +41,7 @@ function setupFrontGateBoard(state: FakeFrontGateServerState) {
       conversationStreamAdapter={convAdapter}
       credentialStore={credentialStore}
       initialLocale="zh-CN"
+      isolationRetryBaseMs={retryBaseMs}
       now={() => Date.parse("2026-12-07T10:10:00.000Z")}
       locationHistory={{
         location: { pathname: "/", search: "", hash: "" },
@@ -56,7 +57,7 @@ afterEach(() => {
   cleanup();
 });
 
-it("renders persistent red isolation banner for no_ai_account and self_check_failed, clears on isolated SSE update, and badges unisolated agents", async () => {
+it("renders persistent red isolation banner with bilingual i18n check descriptions and fail-closed unisolated badges", async () => {
   const user = userEvent.setup();
   const state: FakeFrontGateServerState = {
     blockedItems: [],
@@ -67,19 +68,22 @@ it("renders persistent red isolation banner for no_ai_account and self_check_fai
   };
   const { eventStream } = setupFrontGateBoard(state);
 
-  const banner = await screen.findByTestId("isolation-alert-banner");
-  expect(banner.getAttribute("data-isolation-state")).toBe("no_ai_account");
+  await waitFor(() => {
+    expect(screen.getByTestId("isolation-alert-banner").getAttribute("data-isolation-state")).toBe("no_ai_account");
+  });
+  const banner = screen.getByTestId("isolation-alert-banner");
   expect(banner.textContent).toContain("AI 够得着你的钥匙");
   expect(within(banner).queryByRole("button")).toBeNull();
 
-  const manualRow = screen.getByTestId("agent-row-m1:t1");
-  expect(within(manualRow).getByTestId("agent-unisolated-badge").textContent).toBe("未隔离");
-  const degradedRow = screen.getByTestId("agent-row-m1:t2");
-  expect(within(degradedRow).getByTestId("agent-unisolated-badge").textContent).toBe("未隔离");
-  const isolatedRow = screen.getByTestId("agent-row-m2:t3");
-  expect(within(isolatedRow).queryByTestId("agent-unisolated-badge")).toBeNull();
+  // Fail-closed badges: manual, degraded, and omitted isolationMode (m3:t4) are unisolated;
+  // proven ai_account on m1 (m1:t5) and m2 (m2:t3) are isolated.
+  expect(within(screen.getByTestId("agent-row-m1:t1")).getByTestId("agent-unisolated-badge").textContent).toBe("未隔离");
+  expect(within(screen.getByTestId("agent-row-m1:t2")).getByTestId("agent-unisolated-badge").textContent).toBe("未隔离");
+  expect(within(screen.getByTestId("agent-row-m3:t4")).getByTestId("agent-unisolated-badge").textContent).toBe("未隔离");
+  expect(within(screen.getByTestId("agent-row-m1:t5")).queryByTestId("agent-unisolated-badge")).toBeNull();
+  expect(within(screen.getByTestId("agent-row-m2:t3")).queryByTestId("agent-unisolated-badge")).toBeNull();
 
-  await user.click(screen.getByTestId("agent-open-m1:t1"));
+  await user.click(screen.getByTestId("agent-open-m3:t4"));
   expect(await screen.findByTestId("conversation-unisolated-badge")).toBeTruthy();
 
   state.isolationStatus = makeIsolationStatus("self_check_failed");
@@ -92,11 +96,16 @@ it("renders persistent red isolation banner for no_ai_account and self_check_fai
     }),
   );
   await waitFor(() => {
-    expect(screen.getByTestId("isolation-alert-banner").getAttribute("data-isolation-state")).toBe("self_check_failed");
+    expect(screen.getByTestId("isolation-failed-checks-list").textContent).toContain("AI 账号可访问你的家目录");
   });
-  expect(screen.getByTestId("isolation-failed-checks-list").textContent).toContain("owner_home_access");
-  expect(screen.getByTestId("isolation-failed-checks-list").textContent).toContain("loopback_firewall");
+  const checksEl = screen.getByTestId("isolation-failed-checks-list");
+  expect(checksEl.textContent).toContain("端口 47130");
+  expect(checksEl.textContent).not.toContain("owner_home_access");
   expect(within(screen.getByTestId("isolation-alert-banner")).queryByRole("button")).toBeNull();
+
+  await user.click(screen.getByTestId("locale-toggle"));
+  expect(screen.getByTestId("isolation-failed-checks-list").textContent).toContain("AI account can access your home directory");
+  expect(screen.getByTestId("isolation-failed-checks-list").textContent).toContain("port 47130");
 
   state.isolationStatus = makeIsolationStatus("isolated");
   eventStream.streams[0]?.push(
@@ -109,6 +118,58 @@ it("renders persistent red isolation banner for no_ai_account and self_check_fai
   );
   await waitFor(() => {
     expect(screen.queryByTestId("isolation-alert-banner")).toBeNull();
+  });
+});
+
+it("stays fail-closed red with auto-retry on initial 503 and on SSE self_check_failed with 503 detail fetch", async () => {
+  const state: FakeFrontGateServerState = {
+    blockedItems: [],
+    isolationStatus: makeIsolationStatus("isolated"),
+    listCalls: [],
+    isolationCalls: 0,
+    approveCalls: [],
+    isolationFailureStatus: 503,
+  };
+  const { eventStream } = setupFrontGateBoard(state, 20);
+
+  await waitFor(() => {
+    expect(state.isolationCalls).toBeGreaterThanOrEqual(2);
+  });
+  const initialBanner = screen.getByTestId("isolation-alert-banner");
+  expect(initialBanner.getAttribute("data-isolation-state")).toBe("unverifiable");
+  expect(initialBanner.textContent).toContain("隔离状态无法确认");
+  expect(screen.getByTestId("isolation-retry-button")).toBeTruthy();
+
+  // Recovery from initial 503 -> isolated hides banner automatically via retry
+  state.isolationFailureStatus = null;
+  await waitFor(() => {
+    expect(screen.queryByTestId("isolation-alert-banner")).toBeNull();
+  });
+
+  // Transition from isolated -> SSE self_check_failed while detail endpoint returns 503
+  state.isolationStatus = makeIsolationStatus("self_check_failed");
+  state.isolationFailureStatus = 503;
+  const callsBeforeSse = state.isolationCalls;
+  eventStream.streams[0]?.push(
+    Segment6BoardEventSchema.parse({
+      kind: "isolation_status_changed",
+      seq: 1,
+      serverTime: "2026-12-07T10:10:20.000Z",
+      overallState: "self_check_failed",
+    }),
+  );
+
+  await waitFor(() => {
+    expect(screen.getByTestId("isolation-alert-banner").getAttribute("data-isolation-state")).toBe("self_check_failed");
+    expect(screen.getByTestId("isolation-refresh-failed-note").textContent).toContain("刷新隔离详情失败");
+    expect(state.isolationCalls).toBeGreaterThanOrEqual(callsBeforeSse + 2);
+  });
+
+  // Once 503 clears, auto-retry loads full structured checks and clears error note
+  state.isolationFailureStatus = null;
+  await waitFor(() => {
+    expect(screen.getByTestId("isolation-failed-checks-list").textContent).toContain("AI 账号可访问你的家目录");
+    expect(screen.queryByTestId("isolation-refresh-failed-note")).toBeNull();
   });
 });
 
@@ -169,7 +230,7 @@ it("omits approve buttons on secret and policy blocks, requires two-step confirm
 
   await user.click(screen.getByTestId("locale-toggle"));
   expect(screen.getByText("Front-Gate Blocked Items")).toBeTruthy();
-  expect(screen.getAllByText("Unisolated")).toHaveLength(2);
+  expect(screen.getAllByText("Unisolated")).toHaveLength(3);
 });
 
 it("handles 403 board-device, 409 fingerprint mismatch, and SSE reconnect resync cleanly", async () => {

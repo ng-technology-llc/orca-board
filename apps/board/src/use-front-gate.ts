@@ -1,12 +1,6 @@
-import {
-  ApproveFrontGateBlockedOutputSchema,
-  GetIsolationStatusOutputSchema,
-  ListFrontGateBlockedOutputSchema,
-  type FrontGateBlockId,
-  type FrontGateBlockedItem,
-  type FrontGateFingerprint,
-  type GetIsolationStatusOutput,
-  type ListFrontGateBlockedOutput,
+import type {
+  FrontGateBlockId,
+  FrontGateFingerprint,
 } from "@orca-board/contract";
 import { useCallback, useEffect, useRef, useSyncExternalStore } from "react";
 import {
@@ -14,19 +8,30 @@ import {
   type BoardApiClientBundle,
   type BoardApiErrorCode,
 } from "./api-client.ts";
+import type { IsolationStatusHint } from "./board-store.ts";
 import type {
-  FrontGateFeedbackNotice,
   FrontGateFilterStatus,
   FrontGateStore,
   FrontGateStoreSnapshot,
 } from "./front-gate-store.ts";
+import {
+  approveBlockedSafe,
+  fetchBlockedSafe,
+  fetchIsolationSafe,
+  mapApproveErrorFeedback,
+} from "./front-gate-sync.ts";
+
+const DEFAULT_ISOLATION_RETRY_BASE_MS = 1_500;
+const MAX_ISOLATION_RETRY_DELAY_MS = 15_000;
 
 export interface UseFrontGateControllerParams {
   readonly token: string | null;
   readonly frontGateSyncTrigger: number;
   readonly isolationSyncTrigger: number;
+  readonly isolationHint: IsolationStatusHint | null;
   readonly apiBundle: BoardApiClientBundle;
   readonly frontGateStore: FrontGateStore;
+  readonly isolationRetryBaseMs?: number;
   readonly onUnauthorized: () => void;
   readonly onVersionMismatch: () => void;
 }
@@ -34,6 +39,7 @@ export interface UseFrontGateControllerParams {
 export interface FrontGateController {
   readonly snapshot: FrontGateStoreSnapshot;
   readonly refreshBlocked: () => void;
+  readonly refreshIsolation: () => void;
   readonly setFilterStatus: (status: FrontGateFilterStatus) => void;
   readonly approveBlocked: (
     blockId: FrontGateBlockId,
@@ -52,64 +58,53 @@ interface FrontGateRuntimeState {
   token: string | null;
   readonly blocked: SyncChannelState;
   readonly isolation: SyncChannelState;
+  isolationRetryAttempt: number;
+  isolationRetryTimer: ReturnType<typeof setTimeout> | null;
+  isolationRetryBaseMs: number;
+  lastAppliedHintSeq: number;
   onUnauthorized: () => void;
   onVersionMismatch: () => void;
 }
 
-type SafeResult<T> =
-  | { readonly ok: true; readonly data: T }
-  | { readonly ok: false; readonly code: BoardApiErrorCode };
-
-async function fetchBlockedSafe(
-  apiBundle: BoardApiClientBundle,
-  status: FrontGateFilterStatus,
-): Promise<SafeResult<ListFrontGateBlockedOutput>> {
-  try {
-    const raw = await apiBundle.client.frontGate.listBlocked({ status, limit: 100 });
-    const parsed = ListFrontGateBlockedOutputSchema.safeParse(raw);
-    return parsed.success ? { ok: true, data: parsed.data } : { ok: false, code: "INTERNAL_ERROR" };
-  } catch (err: unknown) {
-    return { ok: false, code: classifyApiError(err) };
+function clearIsolationRetryTimer(runtime: FrontGateRuntimeState): void {
+  if (runtime.isolationRetryTimer !== null) {
+    clearTimeout(runtime.isolationRetryTimer);
+    runtime.isolationRetryTimer = null;
   }
 }
 
-async function fetchIsolationSafe(
-  apiBundle: BoardApiClientBundle,
-): Promise<SafeResult<GetIsolationStatusOutput>> {
-  try {
-    const raw = await apiBundle.client.frontGate.getIsolationStatus();
-    const parsed = GetIsolationStatusOutputSchema.safeParse(raw);
-    return parsed.success ? { ok: true, data: parsed.data } : { ok: false, code: "INTERNAL_ERROR" };
-  } catch (err: unknown) {
-    return { ok: false, code: classifyApiError(err) };
-  }
+function computeRetryDelayMs(baseMs: number, attempt: number): number {
+  const cappedExponent = Math.min(Math.max(0, attempt - 1), 4);
+  return Math.min(MAX_ISOLATION_RETRY_DELAY_MS, baseMs * 2 ** cappedExponent);
 }
 
-async function approveBlockedSafe(
-  apiBundle: BoardApiClientBundle,
-  blockId: FrontGateBlockId,
-  expectedFingerprint: FrontGateFingerprint,
-): Promise<SafeResult<FrontGateBlockedItem>> {
-  try {
-    const raw = await apiBundle.client.frontGate.approveBlocked({ blockId, expectedFingerprint });
-    const parsed = ApproveFrontGateBlockedOutputSchema.safeParse(raw);
-    return parsed.success ? { ok: true, data: parsed.data.item } : { ok: false, code: "INTERNAL_ERROR" };
-  } catch (err: unknown) {
-    return { ok: false, code: classifyApiError(err) };
+function handleTerminalAuthFailure(
+  code: BoardApiErrorCode,
+  runtime: FrontGateRuntimeState,
+): boolean {
+  if (code === "UNAUTHORIZED") {
+    runtime.onUnauthorized();
+    return true;
   }
-}
-
-function handleTerminalAuthFailure(code: BoardApiErrorCode, runtime: FrontGateRuntimeState): boolean {
-  if (code === "UNAUTHORIZED") { runtime.onUnauthorized(); return true; }
-  if (code === "CONTRACT_VERSION_MISMATCH") { runtime.onVersionMismatch(); return true; }
+  if (code === "CONTRACT_VERSION_MISMATCH") {
+    runtime.onVersionMismatch();
+    return true;
+  }
   return false;
 }
 
-function isChannelStale(runtime: FrontGateRuntimeState, ch: SyncChannelState, seq: number): boolean {
+function isChannelStale(
+  runtime: FrontGateRuntimeState,
+  ch: SyncChannelState,
+  seq: number,
+): boolean {
   return runtime.token === null || ch.seq !== seq;
 }
 
-function hasQueuedSync(runtime: FrontGateRuntimeState, ch: SyncChannelState): boolean {
+function hasQueuedSync(
+  runtime: FrontGateRuntimeState,
+  ch: SyncChannelState,
+): boolean {
   return ch.queued && runtime.token !== null;
 }
 
@@ -139,46 +134,39 @@ async function syncBlockedOnce(
   const seq = runtime.blocked.seq + 1;
   runtime.blocked.seq = seq;
   store.setBlockedLoading(true);
-  const outcome = await fetchBlockedSafe(apiBundle, store.getSnapshot().filterStatus);
+  const outcome = await fetchBlockedSafe(
+    apiBundle,
+    store.getSnapshot().filterStatus,
+  );
   if (isChannelStale(runtime, runtime.blocked, seq)) return;
   if (outcome.ok) store.replaceBlockedList(outcome.data);
-  else if (!handleTerminalAuthFailure(outcome.code, runtime)) store.setBlockedError(outcome.code);
+  else if (!handleTerminalAuthFailure(outcome.code, runtime)) {
+    store.setBlockedError(outcome.code);
+  }
 }
 
 async function syncIsolationOnce(
   apiBundle: BoardApiClientBundle,
   store: FrontGateStore,
   runtime: FrontGateRuntimeState,
+  scheduleRetry: () => void,
 ): Promise<void> {
   if (runtime.token === null) return;
+  clearIsolationRetryTimer(runtime);
   const seq = runtime.isolation.seq + 1;
   runtime.isolation.seq = seq;
+  store.setIsolationLoading(true);
   const outcome = await fetchIsolationSafe(apiBundle);
   if (isChannelStale(runtime, runtime.isolation, seq)) return;
-  if (outcome.ok) store.replaceIsolationStatus(outcome.data);
-  else if (!handleTerminalAuthFailure(outcome.code, runtime)) store.setIsolationError(outcome.code);
-}
-
-function mapApproveErrorFeedback(
-  blockId: FrontGateBlockId,
-  code: BoardApiErrorCode,
-): { readonly feedback: FrontGateFeedbackNotice; readonly refresh: boolean; readonly remove: boolean } {
-  if (code === "BOARD_DEVICE_CREDENTIAL_REQUIRED") {
-    return { feedback: { kind: "board_device_required", blockId }, refresh: false, remove: false };
+  if (outcome.ok) {
+    runtime.isolationRetryAttempt = 0;
+    store.replaceIsolationStatus(outcome.data);
+    return;
   }
-  if (code === "FRONT_GATE_APPROVAL_FORBIDDEN") {
-    return { feedback: { kind: "approval_forbidden", blockId }, refresh: true, remove: false };
-  }
-  if (code === "FRONT_GATE_BLOCK_ALREADY_APPROVED") {
-    return { feedback: { kind: "already_approved", blockId }, refresh: true, remove: false };
-  }
-  if (code === "FRONT_GATE_FINGERPRINT_MISMATCH") {
-    return { feedback: { kind: "fingerprint_mismatch", blockId }, refresh: true, remove: false };
-  }
-  if (code === "FRONT_GATE_BLOCK_NOT_FOUND") {
-    return { feedback: { kind: "not_found", blockId }, refresh: true, remove: true };
-  }
-  return { feedback: { kind: "error", blockId, errorCode: code }, refresh: false, remove: false };
+  if (handleTerminalAuthFailure(outcome.code, runtime)) return;
+  store.setIsolationError(outcome.code);
+  runtime.isolationRetryAttempt += 1;
+  scheduleRetry();
 }
 
 async function runApproveBlocked(params: {
@@ -216,15 +204,57 @@ function triggerChannelSync(
   onError: (code: BoardApiErrorCode) => void,
 ): void {
   if (runtime.token === null) return;
-  if (channel.busy) { channel.queued = true; return; }
+  if (channel.busy) {
+    channel.queued = true;
+    return;
+  }
   channel.busy = true;
   drainChannelLoop(runtime, channel, runOnce).catch((err: unknown) => {
     onError(classifyApiError(err));
   });
 }
 
-export function useFrontGateController(params: UseFrontGateControllerParams): FrontGateController {
-  const { token, frontGateSyncTrigger, isolationSyncTrigger, apiBundle, frontGateStore } = params;
+function resetRuntimeOnLogout(
+  runtime: FrontGateRuntimeState,
+  frontGateStore: FrontGateStore,
+): void {
+  clearIsolationRetryTimer(runtime);
+  runtime.blocked.seq += 1;
+  runtime.isolation.seq += 1;
+  runtime.blocked.queued = false;
+  runtime.isolation.queued = false;
+  runtime.isolationRetryAttempt = 0;
+  runtime.lastAppliedHintSeq = 0;
+  frontGateStore.clearAll();
+}
+
+function triggerIsolationSync(
+  apiBundle: BoardApiClientBundle,
+  frontGateStore: FrontGateStore,
+  runtime: FrontGateRuntimeState,
+): void {
+  const scheduleRetry = (): void => {
+    if (runtime.token === null) return;
+    clearIsolationRetryTimer(runtime);
+    const delay = computeRetryDelayMs(runtime.isolationRetryBaseMs, runtime.isolationRetryAttempt);
+    runtime.isolationRetryTimer = setTimeout(() => {
+      runtime.isolationRetryTimer = null;
+      if (runtime.token !== null) triggerIsolationSync(apiBundle, frontGateStore, runtime);
+    }, delay);
+  };
+  triggerChannelSync(
+    runtime,
+    runtime.isolation,
+    () => syncIsolationOnce(apiBundle, frontGateStore, runtime, scheduleRetry),
+    (c) => { frontGateStore.setIsolationError(c); },
+  );
+}
+
+export function useFrontGateController(
+  params: UseFrontGateControllerParams,
+): FrontGateController {
+  const { token, frontGateSyncTrigger, isolationSyncTrigger, isolationHint, apiBundle, frontGateStore } = params;
+  const retryBaseMs = params.isolationRetryBaseMs ?? DEFAULT_ISOLATION_RETRY_BASE_MS;
   const snapshot = useSyncExternalStore(
     (listener) => frontGateStore.subscribe(listener),
     () => frontGateStore.getSnapshot(),
@@ -233,12 +263,13 @@ export function useFrontGateController(params: UseFrontGateControllerParams): Fr
     token,
     blocked: { seq: 0, busy: false, queued: false },
     isolation: { seq: 0, busy: false, queued: false },
-    onUnauthorized: params.onUnauthorized,
-    onVersionMismatch: params.onVersionMismatch,
+    isolationRetryAttempt: 0, isolationRetryTimer: null, isolationRetryBaseMs: retryBaseMs,
+    lastAppliedHintSeq: 0, onUnauthorized: params.onUnauthorized, onVersionMismatch: params.onVersionMismatch,
   });
 
   useEffect(() => {
     runtimeRef.current.token = token;
+    runtimeRef.current.isolationRetryBaseMs = retryBaseMs;
     runtimeRef.current.onUnauthorized = params.onUnauthorized;
     runtimeRef.current.onVersionMismatch = params.onVersionMismatch;
   });
@@ -249,29 +280,28 @@ export function useFrontGateController(params: UseFrontGateControllerParams): Fr
   }, [apiBundle, frontGateStore]);
 
   const refreshIsolation = useCallback((): void => {
-    const rt = runtimeRef.current;
-    triggerChannelSync(rt, rt.isolation, () => syncIsolationOnce(apiBundle, frontGateStore, rt), (c) => { frontGateStore.setIsolationError(c); });
+    triggerIsolationSync(apiBundle, frontGateStore, runtimeRef.current);
   }, [apiBundle, frontGateStore]);
 
   useEffect(() => {
-    if (token === null) {
-      runtimeRef.current.blocked.seq += 1;
-      runtimeRef.current.isolation.seq += 1;
-      runtimeRef.current.blocked.queued = false;
-      runtimeRef.current.isolation.queued = false;
-      frontGateStore.clearAll();
-      return;
-    }
+    if (token === null) { resetRuntimeOnLogout(runtimeRef.current, frontGateStore); return; }
     if (frontGateSyncTrigger > 0) refreshBlocked();
   }, [token, frontGateSyncTrigger, frontGateStore, refreshBlocked]);
 
   useEffect(() => {
-    if (token !== null && isolationSyncTrigger > 0) refreshIsolation();
-  }, [token, isolationSyncTrigger, refreshIsolation]);
+    const rt = runtimeRef.current;
+    if (token === null) return;
+    if (isolationHint !== null && isolationHint.seq !== rt.lastAppliedHintSeq) {
+      rt.lastAppliedHintSeq = isolationHint.seq;
+      frontGateStore.applyIsolationHint(isolationHint.state);
+    }
+    refreshIsolation();
+  }, [token, isolationSyncTrigger, isolationHint, frontGateStore, refreshIsolation]);
+
+  useEffect(() => () => { clearIsolationRetryTimer(runtimeRef.current); }, []);
 
   const setFilterStatus = useCallback((status: FrontGateFilterStatus): void => {
-    frontGateStore.setFilterStatus(status);
-    refreshBlocked();
+    frontGateStore.setFilterStatus(status); refreshBlocked();
   }, [frontGateStore, refreshBlocked]);
 
   const approveBlocked = useCallback((blockId: FrontGateBlockId, expectedFingerprint: FrontGateFingerprint): void => {
@@ -284,5 +314,5 @@ export function useFrontGateController(params: UseFrontGateControllerParams): Fr
 
   const dismissFeedback = useCallback((): void => { frontGateStore.setFeedback(null); }, [frontGateStore]);
 
-  return { snapshot, refreshBlocked, setFilterStatus, approveBlocked, dismissFeedback };
+  return { snapshot, refreshBlocked, refreshIsolation, setFilterStatus, approveBlocked, dismissFeedback };
 }

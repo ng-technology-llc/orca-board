@@ -43,6 +43,7 @@ export interface BoardAppProps extends BoardSessionOptions {
   readonly initialLocale?: Locale;
   readonly now?: () => number;
   readonly tickIntervalMs?: number;
+  readonly isolationRetryBaseMs?: number;
   readonly onReload?: () => void;
 }
 
@@ -62,6 +63,7 @@ interface BoardRuntimeProps {
   readonly session: BoardSessionSetup;
   readonly now: () => number;
   readonly tickIntervalMs: number;
+  readonly isolationRetryBaseMs?: number;
   readonly onReload: () => void;
 }
 
@@ -171,13 +173,11 @@ function useBoardRuntimeState(props: BoardRuntimeProps) {
     onUnauthorized: handleUnauthorized, onVersionMismatch: handleVersionMismatch,
   });
   const frontGateController = useFrontGateController({
-    token,
-    frontGateSyncTrigger: snapshot.frontGateSyncTrigger,
-    isolationSyncTrigger: snapshot.isolationSyncTrigger,
-    apiBundle: props.session.apiBundle,
-    frontGateStore: props.session.frontGateStore,
-    onUnauthorized: handleUnauthorized,
-    onVersionMismatch: handleVersionMismatch,
+    token, frontGateSyncTrigger: snapshot.frontGateSyncTrigger,
+    isolationSyncTrigger: snapshot.isolationSyncTrigger, isolationHint: snapshot.isolationHint,
+    apiBundle: props.session.apiBundle, frontGateStore: props.session.frontGateStore,
+    ...(props.isolationRetryBaseMs !== undefined ? { isolationRetryBaseMs: props.isolationRetryBaseMs } : {}),
+    onUnauthorized: handleUnauthorized, onVersionMismatch: handleVersionMismatch,
   });
   useBoardEffectsBundle({
     props, token, pendingAttempt, setPendingAttempt, setNowMs,
@@ -198,21 +198,14 @@ function useBoardRuntimeState(props: BoardRuntimeProps) {
 
 function BoardRuntime(props: BoardRuntimeProps): ReactElement {
   const state = useBoardRuntimeState(props);
+  const fg = state.frontGateController.snapshot;
   const hasDetailOpen = state.token !== null && state.selection !== null;
   const pendingQuestionCount = state.questionsController.snapshot.hasLoaded
     ? state.questionsController.snapshot.totalCount
     : (state.snapshot.hintPendingQuestionCount ?? 0);
-  const pendingBlockedCount = state.frontGateController.snapshot.hasLoadedBlocked
-    ? state.frontGateController.snapshot.pendingCount
-    : (state.snapshot.hintPendingBlockedCount ?? 0);
-  const toggleQuestions = (): void => {
-    if (state.selection?.kind === "questions") state.setSelection(null);
-    else state.openQuestions(null);
-  };
-  const toggleBlocked = (): void => {
-    if (state.selection?.kind === "blocked") state.setSelection(null);
-    else state.openBlocked();
-  };
+  const pendingBlockedCount = fg.hasLoadedBlocked ? fg.pendingCount : (state.snapshot.hintPendingBlockedCount ?? 0);
+  const toggleQuestions = (): void => { if (state.selection?.kind === "questions") state.setSelection(null); else state.openQuestions(null); };
+  const toggleBlocked = (): void => { if (state.selection?.kind === "blocked") state.setSelection(null); else state.openBlocked(); };
 
   return (
     <div className={`board-shell${hasDetailOpen ? " board-shell--detail-open" : ""}`}>
@@ -225,7 +218,11 @@ function BoardRuntime(props: BoardRuntimeProps): ReactElement {
         onToggleLocale={props.onToggleLocale}
       />
       {state.token !== null ? (
-        <IsolationAlertBanner locale={props.locale} isolationStatus={state.frontGateController.snapshot.isolationStatus} />
+        <IsolationAlertBanner
+          locale={props.locale} isolationStatus={fg.isolationStatus} hasLoadedIsolation={fg.hasLoadedIsolation}
+          isLoadingIsolation={fg.isLoadingIsolation} isolationErrorCode={fg.isolationErrorCode}
+          isolationHintState={fg.isolationHintState} onRetry={state.frontGateController.refreshIsolation}
+        />
       ) : null}
       <BoardAlerts
         locale={props.locale} versionMismatch={state.versionMismatch}
@@ -275,6 +272,9 @@ export function BoardApp(props: BoardAppProps): ReactElement {
       <BoardRuntime
         locale={locale} onToggleLocale={handleToggleLocale} session={session}
         now={props.now ?? Date.now} tickIntervalMs={props.tickIntervalMs ?? DEFAULT_TICK_INTERVAL_MS}
+        {...(props.isolationRetryBaseMs !== undefined
+          ? { isolationRetryBaseMs: props.isolationRetryBaseMs }
+          : {})}
         onReload={props.onReload ?? defaultReloadPage}
       />
     </QueryClientProvider>

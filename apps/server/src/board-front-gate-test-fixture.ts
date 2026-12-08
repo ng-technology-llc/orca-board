@@ -8,6 +8,7 @@ import {
   GithubRepoSlugSchema,
   RemoteRepoProjectIdSchema,
   parseJson,
+  type IsolationCheckFailure,
 } from "@orca-board/contract";
 import { z } from "zod";
 import type { RunningServer } from "./index.ts";
@@ -15,6 +16,17 @@ import type { RunningServer } from "./index.ts";
 export const E2E_PROJECT_ID = RemoteRepoProjectIdSchema.parse("repo:989898989898989898989898");
 export const E2E_FAKE_PRIVATE_WORD = "canary-board-e2e-private-9898";
 export const E2E_FAKE_SECRET = ["ghp", "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8"].join("_");
+
+export const E2E_EIGHT_FAILED_CHECKS: readonly IsolationCheckFailure[] = [
+  { checkCode: "owner_home_access" },
+  { checkCode: "owner_credentials_access" },
+  { checkCode: "owner_herdr_access" },
+  { checkCode: "owner_ssh_agent_access" },
+  { checkCode: "owner_process_env_access" },
+  { checkCode: "sudo_escalation_possible" },
+  { checkCode: "loopback_firewall_bypass", params: { port: 47130, networkFamily: "ipv4" } },
+  { checkCode: "ai_account_write_credentials", params: { credentialSource: "gh_auth" } },
+];
 
 export interface FrontGateBrowserFixture {
   readonly orcaHome: string;
@@ -41,12 +53,28 @@ function buildE2eTerminals(repoDir: string) {
       status_ms: Date.parse("2026-12-07T10:01:00.000Z"), foreground: null,
     },
     {
+      address: "t5", name: "m1-ai-worker",
+      labels: { "orca.isolation": "ai_account" }, argv: ["claude"],
+      cwd: repoDir, state: "live", created_ms: Date.parse("2026-12-07T10:01:30.000Z"),
+      title: "", turn: 1, reported: true,
+      status: { state: "working", app: "claude-code", msg: "Local AI account" },
+      status_ms: Date.parse("2026-12-07T10:01:30.000Z"), foreground: null,
+    },
+    {
       address: "orca-ai/t3", name: "isolated-worker",
       labels: { "orca.isolation": "ai_account" }, argv: ["claude"],
       cwd: repoDir, state: "live", created_ms: Date.parse("2026-12-07T10:02:00.000Z"),
       title: "", turn: 1, reported: true,
       status: { state: "working", app: "claude-code", msg: "Isolated worker" },
       status_ms: Date.parse("2026-12-07T10:02:00.000Z"), foreground: null,
+    },
+    {
+      address: "remote-box/t4", name: "remote-manual-claude",
+      labels: {}, argv: ["claude"],
+      cwd: repoDir, state: "live", created_ms: Date.parse("2026-12-07T10:02:30.000Z"),
+      title: "", turn: 1, reported: true,
+      status: { state: "working", app: "claude-code", msg: "Remote manual session" },
+      status_ms: Date.parse("2026-12-07T10:02:30.000Z"), foreground: null,
     },
   ];
 }
@@ -56,6 +84,10 @@ function buildE2eMachines() {
     {
       name: "orca-ai", target: "via", id: "hc-ai-98", host: "ai-box",
       session: "ai-98", version: "1.0.0", state: "connected",
+    },
+    {
+      name: "remote-box", target: "via", id: "hc-remote-98", host: "remote-98",
+      session: "remote-98", version: "1.0.0", state: "connected",
     },
   ];
 }
