@@ -3,6 +3,7 @@ import {
   parseGitPushRefspec,
   resolveGitCommandSync,
   validateAiAccountGitPush,
+  verifyAiPushSourceRefMatchesBranch,
 } from "../index.ts";
 
 it("refspec：<src>:<dst> 保留源引用不丢失，带 + 的强推 refspec 一律拒绝", () => {
@@ -188,4 +189,39 @@ it("审查回归：AI 推送边界（通配 refspec、--git-dir/GIT_DIR、相对
   expect(
     resolveGitCommandSync(["-c", "include.path=/tmp/override.cfg", "push", "origin", "main"]),
   ).toMatchObject({ kind: "deny", code: "disallowed_global_flag" });
+});
+
+function requireAiPushPlan(args: readonly string[]) {
+  const validated = validateAiAccountGitPush(resolveGitCommandSync(args));
+  if (!validated.ok || validated.kind !== "push") {
+    throw new Error(`expected valid push plan for git ${args.join(" ")}`);
+  }
+  return validated.plan;
+}
+
+it("AI 账号显式 <src>:<dst> refspec 必须与当前/目标分支一致，拒绝 HEAD~1:branch 或异分支源", () => {
+  const headToSame = requireAiPushPlan(["push", "origin", "HEAD:refs/heads/feat/97"]);
+  expect(verifyAiPushSourceRefMatchesBranch(headToSame, "feat/97")).toEqual({ ok: true });
+  expect(verifyAiPushSourceRefMatchesBranch(headToSame, "feat/other")).toMatchObject({
+    ok: false,
+    code: "mismatched_source_ref",
+  });
+  expect(verifyAiPushSourceRefMatchesBranch(headToSame, "HEAD")).toMatchObject({
+    ok: false,
+    code: "mismatched_source_ref",
+  });
+
+  const sameBranchPair = requireAiPushPlan(["push", "origin", "feat/97:feat/97"]);
+  expect(verifyAiPushSourceRefMatchesBranch(sameBranchPair, "feat/97")).toEqual({ ok: true });
+
+  for (const badRefspec of ["HEAD~1:feat/97", "feat/other:feat/97", "refs/heads/feat/other:refs/heads/feat/97"]) {
+    const plan = requireAiPushPlan(["push", "origin", badRefspec]);
+    expect(
+      verifyAiPushSourceRefMatchesBranch(plan, "feat/97"),
+      `应拒绝异源 refspec：${badRefspec}`,
+    ).toMatchObject({
+      ok: false,
+      code: "mismatched_source_ref",
+    });
+  }
 });

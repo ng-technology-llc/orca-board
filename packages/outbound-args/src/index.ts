@@ -66,8 +66,10 @@ export {
 } from "./git/push.ts";
 export {
   validateAiAccountGitPush,
+  verifyAiPushSourceRefMatchesBranch,
   type AiAccountPushPlan,
   type AiAccountPushValidationResult,
+  type AiPushSourceRefCheckResult,
 } from "./git/ai-push-policy.ts";
 export {
   resolveGitCommand,
