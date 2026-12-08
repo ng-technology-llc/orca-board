@@ -1,5 +1,6 @@
 import type { FrontGateStoragePort } from "./front-gate/outbound-types.ts";
 import { SqliteFrontGateRepo } from "./front-gate/sqlite-front-gate-store.ts";
+import { SqliteIsolationStatusRepo } from "./front-gate/sqlite-isolation-store.ts";
 import { createSqliteHubBundle } from "./sqlite-hub-store.ts";
 import {
   SqliteStorage,
@@ -26,7 +27,10 @@ export function createSqliteStoreBundle(
 ): SqliteStoreBundle {
   const opened = openMigratedSqliteDb(options);
   const { hubStore, stateWriter } = createSqliteHubBundle(opened.db);
-  const frontGateStore = new SqliteFrontGateRepo(opened.db);
+  const frontGateStore = new SqliteFrontGateRepo(
+    opened.db,
+    new SqliteIsolationStatusRepo(opened.db),
+  );
   return {
     store: new SqliteStorage({ ...opened, hub: hubStore }),
     stateWriter,

@@ -58,8 +58,46 @@ export const zhCnBoard = {
     "隔离自检未通过 — 已停止往 AI 账号派活",
   "board.isolation_self_check_failed_body":
     "检测到 AI 账号隔离边界失效，AI 可能够得着你的钥匙或本机隐私，请先修复以下未通过项。",
+  "board.isolation_unverifiable_title": "隔离状态无法确认 — 请按未隔离对待",
+  "board.isolation_unverifiable_body":
+    "无法从后台确认 AI 账号隔离状态，正在自动重拉；核验通过前不会隐藏告警。",
+  "board.isolation_refresh_failed_note": "刷新隔离详情失败，正在自动重拉。",
+  "board.isolation_retry_button": "重新检查",
+  "board.isolation_retrying_button": "检查中...",
   "board.isolation_machine_label": "电脑 {machine}",
-  "board.isolation_failed_check_item": "{checkName}：{summary}",
+  "board.isolation_check_with_detail": "{label}（{detail}）",
+  "board.isolation_check_owner_home_access": "AI 账号可访问你的家目录",
+  "board.isolation_check_owner_credentials_access":
+    "AI 账号可读取你的登录凭证或私人词表",
+  "board.isolation_check_owner_herdr_access":
+    "AI 账号可连接你的 herdr-core 服务",
+  "board.isolation_check_owner_ssh_agent_access":
+    "AI 账号可连接你的 ssh-agent",
+  "board.isolation_check_owner_process_env_access":
+    "AI 账号可读取后台进程的环境变量",
+  "board.isolation_check_sudo_escalation_possible":
+    "AI 账号可执行免密 sudo 提权",
+  "board.isolation_check_loopback_firewall_bypass":
+    "AI 账号可连本机非放行回环端口",
+  "board.isolation_check_lan_firewall_bypass":
+    "AI 账号可连局域网或内网地址",
+  "board.isolation_check_abstract_unix_socket_exposed":
+    "检测到交办人或 X11 抽象 Unix socket 暴露给 AI 账号",
+  "board.isolation_check_ai_account_write_credentials":
+    "AI 账号内存在可往外写的 GitHub 凭证或 SSH 钥匙",
+  "board.isolation_check_linger_disabled":
+    "宿主机未开启 linger，AI 账号防火墙处于受限基线模式",
+  "board.isolation_check_self_check_probe_failed":
+    "隔离自检探针未能完成核验",
+  "board.isolation_param_port": "端口 {port}",
+  "board.isolation_param_socket_count": { other: "{count} 个抽象 socket" },
+  "board.isolation_param_cred_gh_auth": "gh 登录凭证",
+  "board.isolation_param_cred_git_credentials": "git 凭证文件",
+  "board.isolation_param_cred_ssh_key_file": "SSH 钥匙文件",
+  "board.isolation_param_cred_ssh_agent_key": "ssh-agent 内存钥匙",
+  "board.isolation_param_net_ipv4": "IPv4",
+  "board.isolation_param_net_ipv6": "IPv6",
+  "board.isolation_param_net_both": "IPv4/IPv6",
   "board.provider_claude_code": "Claude Code",
   "board.provider_agy": "agy",
   "board.provider_codex": "Codex",

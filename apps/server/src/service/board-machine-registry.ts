@@ -155,13 +155,8 @@ export function loadActiveCrashEntries(
     const project = buildRestoredProject(record);
     if (project === null) continue;
     const roleRecord = store.roleRuntime.getRoleInstanceByAgentId(record.agentId);
-    const roleIsolationMode = roleRecord?.roleInstance.isolationMode;
-    const isolationMode: AgentIsolationMode | undefined =
-      record.machineCode === LOCAL_MACHINE_CODE
-        ? roleIsolationMode === "owner_account_degraded"
-          ? "owner_account_degraded"
-          : "owner_account_manual"
-        : roleIsolationMode;
+    const isolationMode: AgentIsolationMode =
+      roleRecord?.roleInstance.isolationMode ?? "owner_account_manual";
     const summary: AgentSummary = {
       id: record.agentId,
       terminalId: record.terminalId,
@@ -175,7 +170,7 @@ export function loadActiveCrashEntries(
       statusSince: record.crashedAt ?? record.updatedAt,
       activity: null,
       turnSeq: record.readUpToTurn,
-      ...(isolationMode !== undefined ? { isolationMode } : {}),
+      isolationMode,
     };
     restored.push({ agentId: record.agentId, entry: { summary, project } });
   }

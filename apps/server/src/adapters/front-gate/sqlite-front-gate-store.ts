@@ -15,12 +15,14 @@ import {
   type FrontGateChannel,
   type FrontGateFingerprint,
   type GithubRepoSlug,
+  type MachineIsolationStatus,
   type ProjectId,
 } from "@orca-board/contract";
 import { z } from "zod";
 import type {
   FrontGateAuditEntry,
   FrontGateStoragePort,
+  IsolationStatusStoragePort,
   SaveBlockedItemInput,
 } from "./outbound-types.ts";
 
@@ -195,9 +197,11 @@ const SELECT_PROJECT_REPO_SQL = "SELECT project_id, github_repo, remote_url FROM
 
 export class SqliteFrontGateRepo implements FrontGateStoragePort {
   private readonly db: DatabaseSync;
+  private readonly isolationRepo: IsolationStatusStoragePort;
 
-  constructor(db: DatabaseSync) {
+  constructor(db: DatabaseSync, isolationRepo: IsolationStatusStoragePort) {
     this.db = db;
+    this.isolationRepo = isolationRepo;
   }
 
   saveBlockedItem(input: SaveBlockedItemInput): FrontGateBlockedItem {
@@ -291,14 +295,14 @@ export class SqliteFrontGateRepo implements FrontGateStoragePort {
     );
   }
 
-  getProjectRepo(projectId: ProjectId): {
-    readonly projectId: ProjectId;
-    readonly githubRepo: GithubRepoSlug;
-    readonly remoteUrl: string;
-  } | null {
+  getProjectRepo(projectId: ProjectId): { readonly projectId: ProjectId; readonly githubRepo: GithubRepoSlug; readonly remoteUrl: string } | null {
     const row = this.db.prepare(SELECT_PROJECT_REPO_SQL).get(projectId);
     if (row === undefined) return null;
     const parsed = ProjectRepoRowSchema.parse(row);
     return { projectId: parsed.project_id, githubRepo: parsed.github_repo, remoteUrl: parsed.remote_url };
   }
+
+  listIsolationStatuses(): readonly MachineIsolationStatus[] { return this.isolationRepo.listIsolationStatuses(); }
+  replaceIsolationStatuses(statuses: readonly MachineIsolationStatus[], updatedAt: string): void { this.isolationRepo.replaceIsolationStatuses(statuses, updatedAt); }
+  upsertIsolationStatus(status: MachineIsolationStatus, updatedAt: string): void { this.isolationRepo.upsertIsolationStatus(status, updatedAt); }
 }

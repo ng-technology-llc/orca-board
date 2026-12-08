@@ -9,25 +9,63 @@ export const ISOLATION_STATES = [
 export const IsolationStateSchema = z.enum(ISOLATION_STATES);
 export type IsolationState = z.infer<typeof IsolationStateSchema>;
 
-const ISOLATION_CHECK_NAME_PATTERN = /^[a-z][a-z0-9_.-]{0,79}$/u;
+export const ISOLATION_CHECK_CODES = [
+  "owner_home_access",
+  "owner_credentials_access",
+  "owner_herdr_access",
+  "owner_ssh_agent_access",
+  "owner_process_env_access",
+  "sudo_escalation_possible",
+  "loopback_firewall_bypass",
+  "lan_firewall_bypass",
+  "abstract_unix_socket_exposed",
+  "ai_account_write_credentials",
+  "linger_disabled",
+  "self_check_probe_failed",
+] as const;
+export const IsolationCheckCodeSchema = z.enum(ISOLATION_CHECK_CODES);
+export type IsolationCheckCode = z.infer<typeof IsolationCheckCodeSchema>;
 
-export const IsolationCheckNameSchema = z
-  .string()
-  .min(1)
-  .max(80)
-  .regex(
-    ISOLATION_CHECK_NAME_PATTERN,
-    "checkName must be a lowercase controlled identifier",
-  );
-export type IsolationCheckName = z.infer<typeof IsolationCheckNameSchema>;
+export const ISOLATION_CREDENTIAL_SOURCES = [
+  "gh_auth",
+  "git_credentials",
+  "ssh_key_file",
+  "ssh_agent_key",
+] as const;
+export const IsolationCredentialSourceSchema = z.enum(
+  ISOLATION_CREDENTIAL_SOURCES,
+);
+export type IsolationCredentialSource = z.infer<
+  typeof IsolationCredentialSourceSchema
+>;
+
+export const ISOLATION_NETWORK_FAMILIES = ["ipv4", "ipv6", "both"] as const;
+export const IsolationNetworkFamilySchema = z.enum(ISOLATION_NETWORK_FAMILIES);
+export type IsolationNetworkFamily = z.infer<
+  typeof IsolationNetworkFamilySchema
+>;
+
+/**
+ * Strictly typed non-sensitive parameters for isolation self-check failures.
+ * Free-form text, file paths, hostnames, env values, and tokens are rejected
+ * at the contract boundary (ADR 0012 & ADR 0018).
+ */
+export const IsolationCheckParamsSchema = z.strictObject({
+  port: z.number().int().min(1).max(65535).optional(),
+  socketCount: z.number().int().min(1).max(1000).optional(),
+  credentialSource: IsolationCredentialSourceSchema.optional(),
+  networkFamily: IsolationNetworkFamilySchema.optional(),
+});
+export type IsolationCheckParams = z.infer<typeof IsolationCheckParamsSchema>;
 
 /**
  * Single failed isolation self-check item exposed to the owner board.
- * Contains controlled check identifiers and short non-sensitive summaries only.
+ * Strictly restricted to controlled `checkCode` enums and structured
+ * non-sensitive parameters; human-readable copy is rendered solely by i18n.
  */
 export const IsolationCheckFailureSchema = z.strictObject({
-  checkName: IsolationCheckNameSchema,
-  summary: z.string().min(1).max(200),
+  checkCode: IsolationCheckCodeSchema,
+  params: IsolationCheckParamsSchema.optional(),
 });
 export type IsolationCheckFailure = z.infer<typeof IsolationCheckFailureSchema>;
 

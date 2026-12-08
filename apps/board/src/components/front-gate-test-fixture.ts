@@ -21,14 +21,14 @@ const FIXTURE_REPO_ID = "repo:1111111111111111";
 
 function buildAgentFixture(params: {
   readonly id: string;
-  readonly machineCode: "m1" | "m2";
+  readonly machineCode: "m1" | "m2" | "m3";
   readonly machineLabel: string | null;
   readonly name: string;
   readonly provider: "claude_code" | "agy";
   readonly status: "working" | "idle";
   readonly statusSince: string;
   readonly activity: string | null;
-  readonly isolationMode: "owner_account_manual" | "owner_account_degraded" | "ai_account";
+  readonly isolationMode?: "owner_account_manual" | "owner_account_degraded" | "ai_account";
 }) {
   return {
     ...params,
@@ -63,9 +63,19 @@ export function makeFrontGateBoardSnapshot(): Segment6BoardEvent {
             activity: null, isolationMode: "owner_account_degraded",
           }),
           buildAgentFixture({
+            id: "m1:t5", machineCode: "m1", machineLabel: null, name: "m1-ai-worker",
+            provider: "claude_code", status: "working", statusSince: "2026-12-07T10:02:30.000Z",
+            activity: "Local AI account", isolationMode: "ai_account",
+          }),
+          buildAgentFixture({
             id: "m2:t3", machineCode: "m2", machineLabel: "orca-ai", name: "isolated-worker",
             provider: "claude_code", status: "working", statusSince: "2026-12-07T10:03:00.000Z",
             activity: "Isolated run", isolationMode: "ai_account",
+          }),
+          buildAgentFixture({
+            id: "m3:t4", machineCode: "m3", machineLabel: "remote-box", name: "remote-unlabeled",
+            provider: "claude_code", status: "working", statusSince: "2026-12-07T10:03:30.000Z",
+            activity: "Remote manual run",
           }),
         ],
       },
@@ -120,8 +130,8 @@ export function makeIsolationStatus(
         machineCode: "m2", machineLabel: "orca-ai", state: "self_check_failed",
         checkedAt: "2026-12-07T10:09:00.000Z",
         failedChecks: [
-          { checkName: "owner_home_access", summary: "owner home directory readable" },
-          { checkName: "loopback_firewall", summary: "loopback probe connected" },
+          { checkCode: "owner_home_access" },
+          { checkCode: "loopback_firewall_bypass", params: { port: 47130, networkFamily: "ipv4" } },
         ],
         dispatchHalted: true,
       }],
@@ -139,6 +149,8 @@ export interface FakeFrontGateServerState {
   listCalls: Array<{ readonly status: string | null }>;
   isolationCalls: number;
   approveCalls: Array<{ readonly blockId: string; readonly body: unknown }>;
+  isolationFailureStatus?: number | null;
+  isolationFailCount?: number;
   nextApproveError?: {
     readonly status: number;
     readonly code: string;
@@ -182,6 +194,18 @@ async function handleApproveRequest(
   return jsonRes({ item: updated });
 }
 
+function handleIsolationRequest(state: FakeFrontGateServerState): Response {
+  state.isolationCalls += 1;
+  if ((state.isolationFailCount ?? 0) > 0) {
+    state.isolationFailCount = (state.isolationFailCount ?? 1) - 1;
+    return new Response("Service Unavailable", { status: state.isolationFailureStatus ?? 503 });
+  }
+  if (state.isolationFailureStatus !== undefined && state.isolationFailureStatus !== null) {
+    return new Response("Service Unavailable", { status: state.isolationFailureStatus });
+  }
+  return jsonRes(state.isolationStatus);
+}
+
 export function createFakeFrontGateFetch(state: FakeFrontGateServerState): typeof globalThis.fetch {
   return async (input, init) => {
     const req = input instanceof Request ? input : new Request(input, init);
@@ -191,8 +215,7 @@ export function createFakeFrontGateFetch(state: FakeFrontGateServerState): typeo
       return jsonRes({ serverTime: "2026-12-07T10:10:00.000Z", totalCount: 0, questions: [], groups: [] });
     }
     if (path === "/api/front-gate/isolation" && req.method === "GET") {
-      state.isolationCalls += 1;
-      return jsonRes(state.isolationStatus);
+      return handleIsolationRequest(state);
     }
     if (path === "/api/front-gate/blocked" && req.method === "GET") {
       const statusParam = url.searchParams.get("status");

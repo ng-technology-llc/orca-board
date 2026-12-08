@@ -107,24 +107,25 @@ export function buildRestoredProject(
   return null;
 }
 
+/**
+ * Fail-closed agent isolation mode resolution (ADR 0018 & decisions #52/#55):
+ * 1. Authoritative hub role record (`hub_role_instances.isolation_mode`) wins.
+ * 2. Else valid `orca.isolation` terminal label (`ai_account` / `owner_account_degraded` / `owner_account_manual`).
+ * 3. Otherwise (any machine, missing or invalid label) defaults to `owner_account_manual` (unisolated).
+ */
 function resolveTerminalIsolationMode(
   terminal: HerdrTerminal,
   store: StoragePort,
   agentId: AgentId,
-  machineCode: MachineCode,
-): AgentIsolationMode | undefined {
+): AgentIsolationMode {
+  const fromRole = store.roleRuntime.getRoleInstanceByAgentId(agentId)?.roleInstance.isolationMode;
+  if (fromRole !== undefined) return fromRole;
   const raw = terminal.labels["orca.isolation"];
-  const parsed = raw !== undefined ? AgentIsolationModeSchema.safeParse(raw) : null;
-  const fromLabelOrRole: AgentIsolationMode | undefined =
-    parsed?.success === true
-      ? parsed.data
-      : store.roleRuntime.getRoleInstanceByAgentId(agentId)?.roleInstance.isolationMode;
-  if (machineCode === LOCAL_MACHINE_CODE) {
-    return fromLabelOrRole === "owner_account_degraded"
-      ? "owner_account_degraded"
-      : "owner_account_manual";
+  if (raw !== undefined) {
+    const parsed = AgentIsolationModeSchema.safeParse(raw);
+    if (parsed.success) return parsed.data;
   }
-  return fromLabelOrRole;
+  return "owner_account_manual";
 }
 
 export async function projectFinishedTerminal(params: {
@@ -175,14 +176,12 @@ export async function projectFinishedTerminal(params: {
     params.terminal,
     params.store,
     params.agentId,
-    params.machineInfo.machineCode,
   );
   const summary: AgentSummary = {
     id: params.agentId, terminalId: params.terminalId, machineCode: params.machineInfo.machineCode,
     machineLabel: params.machineInfo.hcMachineName, projectId: project.id, name: displayName,
     provider: params.provider, status: "error", waitingKind: null, statusSince: crashedAtIso,
-    activity: null, turnSeq: params.terminal.turn,
-    ...(isolationMode !== undefined ? { isolationMode } : {}),
+    activity: null, turnSeq: params.terminal.turn, isolationMode,
   };
   return { action: "publish", summary, project, activity: null };
 }
@@ -198,7 +197,7 @@ function buildLiveSummary(params: {
   readonly statusSince: string;
   readonly activity: string | null;
   readonly turnSeq: number;
-  readonly isolationMode: AgentIsolationMode | undefined;
+  readonly isolationMode: AgentIsolationMode;
 }): AgentSummary {
   const base = {
     id: params.agentId,
@@ -211,7 +210,7 @@ function buildLiveSummary(params: {
     statusSince: params.statusSince,
     activity: params.activity,
     turnSeq: params.turnSeq,
-    ...(params.isolationMode !== undefined ? { isolationMode: params.isolationMode } : {}),
+    isolationMode: params.isolationMode,
   };
   return params.computed.status === "waiting"
     ? { ...base, status: "waiting", waitingKind: params.computed.waitingKind }
@@ -259,7 +258,6 @@ export async function projectLiveTerminal(params: {
       params.terminal,
       params.store,
       params.agentId,
-      params.machineInfo.machineCode,
     ),
   });
   return { action: "publish", summary, project, activity };

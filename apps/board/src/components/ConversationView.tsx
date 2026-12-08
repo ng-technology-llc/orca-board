@@ -47,7 +47,7 @@ function ConversationTitleMeta(props: {
         <>
           <span className="conversation-provider-meta">{formatProviderLabel(locale, agent.provider)}</span>
           <span className={`status-badge status-badge--${agent.status}`}>{formatAgentStatusLabel(locale, agent)}</span>
-          {isAgentUnisolated(agent) && agent.isolationMode !== undefined ? (
+          {isAgentUnisolated(agent) ? (
             <span
               className="unisolated-tag"
               data-testid="conversation-unisolated-badge"

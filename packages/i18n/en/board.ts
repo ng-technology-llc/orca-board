@@ -69,8 +69,52 @@ export const enBoard = defineTranslation<typeof zhCnBoard>()({
     "Isolation self-check failed — dispatch to AI account halted",
   "board.isolation_self_check_failed_body":
     "AI account isolation checks failed and AI may reach your keys or local data. Fix the failed checks below.",
+  "board.isolation_unverifiable_title":
+    "Isolation status unverifiable — treat as unisolated",
+  "board.isolation_unverifiable_body":
+    "Unable to verify AI account isolation status from the backend. Retrying automatically; this warning stays visible until verified.",
+  "board.isolation_refresh_failed_note":
+    "Failed to refresh isolation details; retrying automatically.",
+  "board.isolation_retry_button": "Retry check",
+  "board.isolation_retrying_button": "Checking...",
   "board.isolation_machine_label": "Machine {machine}",
-  "board.isolation_failed_check_item": "{checkName}: {summary}",
+  "board.isolation_check_with_detail": "{label} ({detail})",
+  "board.isolation_check_owner_home_access":
+    "AI account can access your home directory",
+  "board.isolation_check_owner_credentials_access":
+    "AI account can read your credentials or private word rules",
+  "board.isolation_check_owner_herdr_access":
+    "AI account can reach your herdr-core service",
+  "board.isolation_check_owner_ssh_agent_access":
+    "AI account can reach your ssh-agent",
+  "board.isolation_check_owner_process_env_access":
+    "AI account can read backend process environment variables",
+  "board.isolation_check_sudo_escalation_possible":
+    "AI account can run passwordless sudo",
+  "board.isolation_check_loopback_firewall_bypass":
+    "AI account can reach blocked local loopback ports",
+  "board.isolation_check_lan_firewall_bypass":
+    "AI account can reach LAN or private network hosts",
+  "board.isolation_check_abstract_unix_socket_exposed":
+    "Owner or X11 abstract Unix socket is exposed to the AI account",
+  "board.isolation_check_ai_account_write_credentials":
+    "AI account holds GitHub write credentials or SSH keys",
+  "board.isolation_check_linger_disabled":
+    "Host linger is disabled; AI account firewall is in baseline mode",
+  "board.isolation_check_self_check_probe_failed":
+    "Isolation self-check probe could not complete verification",
+  "board.isolation_param_port": "port {port}",
+  "board.isolation_param_socket_count": {
+    one: "{count} abstract socket",
+    other: "{count} abstract sockets",
+  },
+  "board.isolation_param_cred_gh_auth": "gh auth",
+  "board.isolation_param_cred_git_credentials": "git credentials",
+  "board.isolation_param_cred_ssh_key_file": "SSH key file",
+  "board.isolation_param_cred_ssh_agent_key": "ssh-agent key",
+  "board.isolation_param_net_ipv4": "IPv4",
+  "board.isolation_param_net_ipv6": "IPv6",
+  "board.isolation_param_net_both": "IPv4/IPv6",
   "board.provider_claude_code": "Claude Code",
   "board.provider_agy": "agy",
   "board.provider_codex": "Codex",

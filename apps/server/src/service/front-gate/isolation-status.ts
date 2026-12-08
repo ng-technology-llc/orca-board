@@ -7,6 +7,7 @@ import {
   type MachineCode,
   type MachineIsolationStatus,
 } from "@orca-board/contract";
+import type { FrontGateStoragePort } from "../../adapters/front-gate/outbound-types.ts";
 
 const DEFAULT_LOCAL_NO_AI_ACCOUNT_STATUS: MachineIsolationStatus =
   MachineIsolationStatusSchema.parse({
@@ -23,17 +24,37 @@ function compareMachineCode(a: MachineCode, b: MachineCode): number {
 }
 
 export class IsolationStatusTracker {
+  private readonly store: FrontGateStoragePort | undefined;
   private readonly byMachineCode = new Map<MachineCode, MachineIsolationStatus>();
 
-  constructor(initialStatuses?: readonly MachineIsolationStatus[]) {
-    if (initialStatuses !== undefined && initialStatuses.length > 0) {
-      this.setStatuses(initialStatuses);
-    } else {
-      this.byMachineCode.set(
-        DEFAULT_LOCAL_NO_AI_ACCOUNT_STATUS.machineCode,
-        DEFAULT_LOCAL_NO_AI_ACCOUNT_STATUS,
+  constructor(options?: {
+    readonly store?: FrontGateStoragePort;
+    readonly initialStatuses?: readonly MachineIsolationStatus[];
+    readonly nowIso?: string;
+  }) {
+    this.store = options?.store;
+    if (
+      options?.initialStatuses !== undefined &&
+      options.initialStatuses.length > 0
+    ) {
+      this.setStatuses(
+        options.initialStatuses,
+        options.nowIso ?? new Date().toISOString(),
       );
+      return;
     }
+    const persisted = this.store?.listIsolationStatuses() ?? [];
+    if (persisted.length > 0) {
+      for (const item of persisted) {
+        const parsed = MachineIsolationStatusSchema.parse(item);
+        this.byMachineCode.set(parsed.machineCode, parsed);
+      }
+      return;
+    }
+    this.byMachineCode.set(
+      DEFAULT_LOCAL_NO_AI_ACCOUNT_STATUS.machineCode,
+      DEFAULT_LOCAL_NO_AI_ACCOUNT_STATUS,
+    );
   }
 
   getSnapshot(serverTime: string): GetIsolationStatusOutput {
@@ -47,23 +68,33 @@ export class IsolationStatusTracker {
     });
   }
 
-  setStatuses(statuses: readonly MachineIsolationStatus[]): void {
+  setStatuses(
+    statuses: readonly MachineIsolationStatus[],
+    updatedAt: string,
+  ): void {
+    const validated = statuses.map((raw) =>
+      MachineIsolationStatusSchema.parse(raw),
+    );
+    this.store?.replaceIsolationStatuses(validated, updatedAt);
     this.byMachineCode.clear();
-    if (statuses.length === 0) {
+    if (validated.length === 0) {
       this.byMachineCode.set(
         DEFAULT_LOCAL_NO_AI_ACCOUNT_STATUS.machineCode,
         DEFAULT_LOCAL_NO_AI_ACCOUNT_STATUS,
       );
       return;
     }
-    for (const raw of statuses) {
-      const parsed = MachineIsolationStatusSchema.parse(raw);
+    for (const parsed of validated) {
       this.byMachineCode.set(parsed.machineCode, parsed);
     }
   }
 
-  updateMachineStatus(status: MachineIsolationStatus): void {
+  updateMachineStatus(
+    status: MachineIsolationStatus,
+    updatedAt: string,
+  ): void {
     const parsed = MachineIsolationStatusSchema.parse(status);
+    this.store?.upsertIsolationStatus(parsed, updatedAt);
     this.byMachineCode.set(parsed.machineCode, parsed);
   }
 }

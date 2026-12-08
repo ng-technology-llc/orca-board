@@ -2,10 +2,40 @@ import { expect, it } from "vitest";
 import {
   AgentSummarySchema,
   GetIsolationStatusOutputSchema,
+  IsolationCheckFailureSchema,
   MachineIsolationStatusSchema,
   computeOverallIsolationState,
   shouldApplySegment6BoardEvent,
 } from "./index.ts";
+
+it("rejects free-form summary text, paths, and unknown check codes at the contract boundary", () => {
+  expect(
+    IsolationCheckFailureSchema.safeParse({
+      checkCode: "owner_home_access",
+      summary: "/home/virtual-owner-98/.ssh/id_ed25519",
+    }).success,
+  ).toBe(false);
+
+  expect(
+    IsolationCheckFailureSchema.safeParse({
+      checkCode: "custom_unknown_check",
+    }).success,
+  ).toBe(false);
+
+  expect(
+    IsolationCheckFailureSchema.safeParse({
+      checkCode: "owner_home_access",
+      params: { path: "/home/virtual-owner-98/.ssh/id_ed25519" },
+    }).success,
+  ).toBe(false);
+
+  expect(
+    IsolationCheckFailureSchema.safeParse({
+      checkCode: "loopback_firewall_bypass",
+      params: { port: 47130, networkFamily: "ipv4" },
+    }).success,
+  ).toBe(true);
+});
 
 it("enforces self_check_failed failedChecks and isolated clean invariants", () => {
   expect(
@@ -25,7 +55,7 @@ it("enforces self_check_failed failedChecks and isolated clean invariants", () =
       machineLabel: "orca-ai",
       state: "isolated",
       checkedAt: "2026-12-07T12:00:00.000Z",
-      failedChecks: [{ checkName: "owner_home_access", summary: "readable" }],
+      failedChecks: [{ checkCode: "owner_home_access" }],
       dispatchHalted: false,
     }).success,
   ).toBe(false);
@@ -36,7 +66,7 @@ it("enforces self_check_failed failedChecks and isolated clean invariants", () =
       machineLabel: "orca-ai",
       state: "self_check_failed",
       checkedAt: "2026-12-07T12:00:00.000Z",
-      failedChecks: [{ checkName: "owner_home_access", summary: "owner home directory was readable" }],
+      failedChecks: [{ checkCode: "owner_home_access" }],
       dispatchHalted: true,
     }).success,
   ).toBe(true);
@@ -48,7 +78,7 @@ it("enforces overallState consistency with machine isolation states", () => {
     machineLabel: "orca-ai",
     state: "self_check_failed" as const,
     checkedAt: "2026-12-07T12:00:00.000Z",
-    failedChecks: [{ checkName: "loopback_firewall", summary: "loopback probe connected" }],
+    failedChecks: [{ checkCode: "loopback_firewall_bypass" as const, params: { port: 9999 } }],
     dispatchHalted: true,
   };
   const isolatedMachine = {
@@ -80,7 +110,7 @@ it("enforces overallState consistency with machine isolation states", () => {
   ).toBe(true);
 });
 
-it("applies isolation_status_changed as ephemeral SSE event and forbids ai_account on m1", () => {
+it("applies isolation_status_changed as ephemeral SSE event and allows ai_account on any machine including m1", () => {
   expect(
     shouldApplySegment6BoardEvent(
       {
@@ -99,7 +129,7 @@ it("applies isolation_status_changed as ephemeral SSE event and forbids ai_accou
     machineCode: "m1",
     machineLabel: null,
     projectId: "repo:0123456789abcdef01234567",
-    name: "manual-claude",
+    name: "ai-on-m1",
     provider: "claude_code",
     status: "working",
     waitingKind: null,
@@ -108,7 +138,7 @@ it("applies isolation_status_changed as ephemeral SSE event and forbids ai_accou
     turnSeq: 1,
   } as const;
 
-  expect(AgentSummarySchema.safeParse({ ...baseAgent, isolationMode: "ai_account" }).success).toBe(false);
+  expect(AgentSummarySchema.safeParse({ ...baseAgent, isolationMode: "ai_account" }).success).toBe(true);
   expect(AgentSummarySchema.safeParse({ ...baseAgent, isolationMode: "owner_account_manual" }).success).toBe(true);
   expect(AgentSummarySchema.safeParse({ ...baseAgent, isolationMode: "owner_account_degraded" }).success).toBe(true);
 });

@@ -2,6 +2,9 @@ import {
   FRONT_GATE_FINDING_CATEGORIES,
   FrontGateBlockedItemSchema,
   GetIsolationStatusOutputSchema,
+  ISOLATION_CHECK_CODES,
+  ISOLATION_CREDENTIAL_SOURCES,
+  ISOLATION_NETWORK_FAMILIES,
   ListFrontGateBlockedOutputSchema,
   Segment6BoardEventSchema,
   type AgentSummary,
@@ -10,6 +13,8 @@ import { expect, it } from "vitest";
 import { createBoardStore } from "./board-store.ts";
 import {
   formatFindingCategoryLabel,
+  formatIsolationCheckCode,
+  formatIsolationCheckFailure,
   isAgentUnisolated,
   isBlockedItemApprovable,
 } from "./front-gate-labels.ts";
@@ -71,23 +76,27 @@ it("tracks blocked items, double-approval guard, filter updates, and isolation s
   store.applyApprovedItem(approvedCopy);
   expect(store.getSnapshot().items.find((i) => i.id === "fgb:allowable01")?.status).toBe("approved");
 
+  store.applyIsolationHint("self_check_failed");
+  expect(store.getSnapshot().isolationHintState).toBe("self_check_failed");
+
   store.replaceIsolationStatus(GetIsolationStatusOutputSchema.parse({
     serverTime: "2026-12-07T10:06:00.000Z", overallState: "self_check_failed",
     machines: [{
       machineCode: "m2", machineLabel: "orca-ai", state: "self_check_failed",
       checkedAt: "2026-12-07T10:05:00.000Z",
-      failedChecks: [{ checkName: "owner_home_access", summary: "home readable" }],
+      failedChecks: [{ checkCode: "owner_home_access" }],
       dispatchHalted: true,
     }],
   }));
   expect(store.getSnapshot().isolationStatus?.overallState).toBe("self_check_failed");
+  expect(store.getSnapshot().isolationHintState).toBeNull();
 
   store.clearAll();
   expect(store.getSnapshot().items).toEqual([]);
   expect(store.getSnapshot().isolationStatus).toBeNull();
 });
 
-it("applies front_gate_changed and isolation_status_changed SSE events in BoardStore without advancing durable seq", () => {
+it("applies front_gate_changed and isolation_status_changed SSE events in BoardStore and retains overallState hint", () => {
   const boardStore = createBoardStore();
   boardStore.applyEvent(
     Segment6BoardEventSchema.parse({
@@ -118,31 +127,54 @@ it("applies front_gate_changed and isolation_status_changed SSE events in BoardS
       kind: "isolation_status_changed",
       seq: 3,
       serverTime: "2026-12-07T10:00:02.000Z",
-      overallState: "isolated",
+      overallState: "self_check_failed",
     }),
   );
   expect(isoRes).toBe("applied");
   expect(boardStore.getSnapshot().lastAppliedDurableSeq).toBe(3);
   expect(boardStore.getSnapshot().isolationSyncTrigger).toBe(1);
+  expect(boardStore.getSnapshot().isolationHint).toEqual({
+    seq: 1,
+    state: "self_check_failed",
+  });
 });
 
-it("formats all 13 finding categories bilingually and classifies approvability and agent isolation accurately", () => {
+it("formats all finding categories and isolation check codes bilingually", () => {
   for (const category of FRONT_GATE_FINDING_CATEGORIES) {
     expect(formatFindingCategoryLabel("zh-CN", category).length).toBeGreaterThan(0);
     expect(formatFindingCategoryLabel("en", category).length).toBeGreaterThan(0);
   }
+  for (const code of ISOLATION_CHECK_CODES) {
+    const zh = formatIsolationCheckCode("zh-CN", code);
+    const en = formatIsolationCheckCode("en", code);
+    expect(zh.length).toBeGreaterThan(0);
+    expect(en.length).toBeGreaterThan(0);
+    expect(zh).not.toBe(code);
+  }
+  for (const credentialSource of ISOLATION_CREDENTIAL_SOURCES) {
+    expect(formatIsolationCheckFailure("zh-CN", { checkCode: "ai_account_write_credentials", params: { credentialSource } })).toContain("AI 账号");
+    expect(formatIsolationCheckFailure("en", { checkCode: "ai_account_write_credentials", params: { credentialSource } })).toContain("AI account");
+  }
+  for (const networkFamily of ISOLATION_NETWORK_FAMILIES) {
+    expect(formatIsolationCheckFailure("zh-CN", { checkCode: "loopback_firewall_bypass", params: { port: 47130, networkFamily } })).toContain("端口 47130");
+  }
+  expect(formatIsolationCheckFailure("zh-CN", { checkCode: "abstract_unix_socket_exposed", params: { socketCount: 2 } })).toContain("2 个抽象 socket");
+  expect(formatIsolationCheckFailure("en", { checkCode: "abstract_unix_socket_exposed", params: { socketCount: 1 } })).toContain("1 abstract socket");
+});
+
+it("classifies blocked item approvability and enforces fail-closed agent isolation", () => {
   expect(isBlockedItemApprovable(makeBlockedItem({ id: "fgb:sec12345", allowable: false, category: "secret" }))).toBe(false);
   expect(isBlockedItemApprovable(makeBlockedItem({ id: "fgb:pol12345", allowable: false, category: "git_protected_branch" }))).toBe(false);
   expect(isBlockedItemApprovable(makeBlockedItem({ id: "fgb:ok123456", allowable: true, category: "private_word" }))).toBe(true);
   expect(isBlockedItemApprovable(makeBlockedItem({ id: "fgb:done1234", allowable: true, category: "private_word", status: "approved" }))).toBe(false);
 
   const baseAgent: AgentSummary = {
-    id: "m2:t1",
-    terminalId: "m2:t1",
-    machineCode: "m2",
-    machineLabel: "orca-ai",
+    id: "m3:t4",
+    terminalId: "m3:t4",
+    machineCode: "m3",
+    machineLabel: "worker-box",
     projectId: "repo:1111111111111111",
-    name: "worker",
+    name: "manual-remote",
     provider: "claude_code",
     status: "working",
     waitingKind: null,
@@ -151,7 +183,8 @@ it("formats all 13 finding categories bilingually and classifies approvability a
     turnSeq: 1,
   };
   expect(isAgentUnisolated({ ...baseAgent, isolationMode: "ai_account" })).toBe(false);
-  expect(isAgentUnisolated(baseAgent)).toBe(false);
+  expect(isAgentUnisolated({ ...baseAgent, machineCode: "m1", id: "m1:t9", terminalId: "m1:t9", isolationMode: "ai_account" })).toBe(false);
+  expect(isAgentUnisolated(baseAgent)).toBe(true);
   expect(isAgentUnisolated({ ...baseAgent, isolationMode: "owner_account_manual" })).toBe(true);
   expect(isAgentUnisolated({ ...baseAgent, isolationMode: "owner_account_degraded" })).toBe(true);
 });
