@@ -214,7 +214,17 @@ it("AI 账号显式 <src>:<dst> refspec 必须与当前/目标分支一致，拒
   const sameBranchPair = requireAiPushPlan(["push", "origin", "feat/97:feat/97"]);
   expect(verifyAiPushSourceRefMatchesBranch(sameBranchPair, "feat/97")).toEqual({ ok: true });
 
-  for (const badRefspec of ["HEAD~1:feat/97", "feat/other:feat/97", "refs/heads/feat/other:refs/heads/feat/97"]) {
+  expect(
+    validateAiAccountGitPush(resolveGitCommandSync(["push", "origin", "HEAD~1:feat/97"])),
+  ).toMatchObject({ ok: false, code: "disallowed_refspec" });
+  expect(
+    verifyAiPushSourceRefMatchesBranch(
+      { sourceRef: "HEAD~1", destinationBranch: "feat/97", hasExplicitSource: true },
+      "feat/97",
+    ),
+  ).toMatchObject({ ok: false, code: "disallowed_refspec" });
+
+  for (const badRefspec of ["feat/other:feat/97", "refs/heads/feat/other:refs/heads/feat/97"]) {
     const plan = requireAiPushPlan(["push", "origin", badRefspec]);
     expect(
       verifyAiPushSourceRefMatchesBranch(plan, "feat/97"),
