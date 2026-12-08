@@ -1,10 +1,6 @@
 import {
   FRONT_GATE_FINDING_CATEGORIES,
   FrontGateBlockedItemSchema,
-  GetIsolationStatusOutputSchema,
-  ISOLATION_CHECK_CODES,
-  ISOLATION_CREDENTIAL_SOURCES,
-  ISOLATION_NETWORK_FAMILIES,
   ListFrontGateBlockedOutputSchema,
   Segment6BoardEventSchema,
   type AgentSummary,
@@ -13,8 +9,6 @@ import { expect, it } from "vitest";
 import { createBoardStore } from "./board-store.ts";
 import {
   formatFindingCategoryLabel,
-  formatIsolationCheckCode,
-  formatIsolationCheckFailure,
   isAgentUnisolated,
   isBlockedItemApprovable,
 } from "./front-gate-labels.ts";
@@ -51,7 +45,7 @@ function makeBlockedItem(overrides: {
   });
 }
 
-it("tracks blocked items, double-approval guard, filter updates, and isolation status in FrontGateStore", () => {
+it("tracks blocked items, double-approval guard, and filter updates in FrontGateStore", () => {
   const store = createFrontGateStore();
   const allowableItem = makeBlockedItem({ id: "fgb:allowable01", allowable: true, category: "private_word" });
   const secretItem = makeBlockedItem({ id: "fgb:secret00001", allowable: false, category: "secret" });
@@ -76,27 +70,11 @@ it("tracks blocked items, double-approval guard, filter updates, and isolation s
   store.applyApprovedItem(approvedCopy);
   expect(store.getSnapshot().items.find((i) => i.id === "fgb:allowable01")?.status).toBe("approved");
 
-  store.applyIsolationHint("self_check_failed");
-  expect(store.getSnapshot().isolationHintState).toBe("self_check_failed");
-
-  store.replaceIsolationStatus(GetIsolationStatusOutputSchema.parse({
-    serverTime: "2026-12-07T10:06:00.000Z", overallState: "self_check_failed",
-    machines: [{
-      machineCode: "m2", machineLabel: "orca-ai", state: "self_check_failed",
-      checkedAt: "2026-12-07T10:05:00.000Z",
-      failedChecks: [{ checkCode: "owner_home_access" }],
-      dispatchHalted: true,
-    }],
-  }));
-  expect(store.getSnapshot().isolationStatus?.overallState).toBe("self_check_failed");
-  expect(store.getSnapshot().isolationHintState).toBeNull();
-
   store.clearAll();
   expect(store.getSnapshot().items).toEqual([]);
-  expect(store.getSnapshot().isolationStatus).toBeNull();
 });
 
-it("applies front_gate_changed and isolation_status_changed SSE events in BoardStore and retains overallState hint", () => {
+it("applies front_gate_changed SSE events in BoardStore without advancing durable seq", () => {
   const boardStore = createBoardStore();
   boardStore.applyEvent(
     Segment6BoardEventSchema.parse({
@@ -121,48 +99,13 @@ it("applies front_gate_changed and isolation_status_changed SSE events in BoardS
   expect(boardStore.getSnapshot().lastAppliedDurableSeq).toBe(3);
   expect(boardStore.getSnapshot().hintPendingBlockedCount).toBe(4);
   expect(boardStore.getSnapshot().frontGateSyncTrigger).toBe(1);
-
-  const isoRes = boardStore.applyEvent(
-    Segment6BoardEventSchema.parse({
-      kind: "isolation_status_changed",
-      seq: 3,
-      serverTime: "2026-12-07T10:00:02.000Z",
-      overallState: "self_check_failed",
-    }),
-  );
-  expect(isoRes).toBe("applied");
-  expect(boardStore.getSnapshot().lastAppliedDurableSeq).toBe(3);
-  expect(boardStore.getSnapshot().isolationSyncTrigger).toBe(1);
-  expect(boardStore.getSnapshot().isolationHint).toEqual({
-    seq: 1,
-    state: "self_check_failed",
-  });
 });
 
-it("formats all finding categories and isolation check codes bilingually", () => {
+it("formats all finding categories bilingually, classifies approvability, and enforces fail-closed agent isolation", () => {
   for (const category of FRONT_GATE_FINDING_CATEGORIES) {
     expect(formatFindingCategoryLabel("zh-CN", category).length).toBeGreaterThan(0);
     expect(formatFindingCategoryLabel("en", category).length).toBeGreaterThan(0);
   }
-  for (const code of ISOLATION_CHECK_CODES) {
-    const zh = formatIsolationCheckCode("zh-CN", code);
-    const en = formatIsolationCheckCode("en", code);
-    expect(zh.length).toBeGreaterThan(0);
-    expect(en.length).toBeGreaterThan(0);
-    expect(zh).not.toBe(code);
-  }
-  for (const credentialSource of ISOLATION_CREDENTIAL_SOURCES) {
-    expect(formatIsolationCheckFailure("zh-CN", { checkCode: "ai_account_write_credentials", params: { credentialSource } })).toContain("AI 账号");
-    expect(formatIsolationCheckFailure("en", { checkCode: "ai_account_write_credentials", params: { credentialSource } })).toContain("AI account");
-  }
-  for (const networkFamily of ISOLATION_NETWORK_FAMILIES) {
-    expect(formatIsolationCheckFailure("zh-CN", { checkCode: "loopback_firewall_bypass", params: { port: 47130, networkFamily } })).toContain("端口 47130");
-  }
-  expect(formatIsolationCheckFailure("zh-CN", { checkCode: "abstract_unix_socket_exposed", params: { socketCount: 2 } })).toContain("2 个抽象 socket");
-  expect(formatIsolationCheckFailure("en", { checkCode: "abstract_unix_socket_exposed", params: { socketCount: 1 } })).toContain("1 abstract socket");
-});
-
-it("classifies blocked item approvability and enforces fail-closed agent isolation", () => {
   expect(isBlockedItemApprovable(makeBlockedItem({ id: "fgb:sec12345", allowable: false, category: "secret" }))).toBe(false);
   expect(isBlockedItemApprovable(makeBlockedItem({ id: "fgb:pol12345", allowable: false, category: "git_protected_branch" }))).toBe(false);
   expect(isBlockedItemApprovable(makeBlockedItem({ id: "fgb:ok123456", allowable: true, category: "private_word" }))).toBe(true);

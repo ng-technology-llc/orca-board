@@ -5,8 +5,6 @@ import {
   type ConversationUpdatedEvent,
   type FrontGateBlockId,
   type FrontGateChangedEvent,
-  type IsolationState,
-  type IsolationStatusChangedEvent,
   type ProjectGroup,
   type QuestionId,
   type QuestionsChangedEvent,
@@ -57,9 +55,6 @@ export interface BoardEventBus {
     blockId: FrontGateBlockId | null,
     pendingCount: number,
   ): FrontGateChangedEvent;
-  publishIsolationStatusChanged(
-    overallState: IsolationState,
-  ): IsolationStatusChangedEvent;
   getLatestSeq(): number;
   subscribe(
     afterSeq: number | undefined,
@@ -96,8 +91,7 @@ function shouldEmitQueuedEvent(
     event.kind === "agent_activity" ||
     event.kind === "conversation_updated" ||
     event.kind === "questions_changed" ||
-    event.kind === "front_gate_changed" ||
-    event.kind === "isolation_status_changed"
+    event.kind === "front_gate_changed"
   ) {
     return event.seq >= watermarkSeq;
   }
@@ -214,12 +208,6 @@ class BoardEventBusImpl implements BoardEventBus {
 
   publishFrontGateChanged(changeKind: FrontGateChangedEvent["changeKind"], blockId: FrontGateBlockId | null, pendingCount: number): FrontGateChangedEvent {
     const event: FrontGateChangedEvent = { kind: "front_gate_changed", seq: this.options.store.getEventRetentionBounds().latestSeq, serverTime: this.now().toISOString(), pendingCount, changeKind, blockId };
-    this.pushToAll(event);
-    return event;
-  }
-
-  publishIsolationStatusChanged(overallState: IsolationState): IsolationStatusChangedEvent {
-    const event: IsolationStatusChangedEvent = { kind: "isolation_status_changed", seq: this.options.store.getEventRetentionBounds().latestSeq, serverTime: this.now().toISOString(), overallState };
     this.pushToAll(event);
     return event;
   }

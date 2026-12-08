@@ -8,7 +8,6 @@ import {
   GithubRepoSlugSchema,
   RemoteRepoProjectIdSchema,
   parseJson,
-  type IsolationCheckFailure,
 } from "@orca-board/contract";
 import { z } from "zod";
 import type { RunningServer } from "./index.ts";
@@ -16,17 +15,6 @@ import type { RunningServer } from "./index.ts";
 export const E2E_PROJECT_ID = RemoteRepoProjectIdSchema.parse("repo:989898989898989898989898");
 export const E2E_FAKE_PRIVATE_WORD = "canary-board-e2e-private-9898";
 export const E2E_FAKE_SECRET = ["ghp", "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8"].join("_");
-
-export const E2E_EIGHT_FAILED_CHECKS: readonly IsolationCheckFailure[] = [
-  { checkCode: "owner_home_access" },
-  { checkCode: "owner_credentials_access" },
-  { checkCode: "owner_herdr_access" },
-  { checkCode: "owner_ssh_agent_access" },
-  { checkCode: "owner_process_env_access" },
-  { checkCode: "sudo_escalation_possible" },
-  { checkCode: "loopback_firewall_bypass", params: { port: 47130, networkFamily: "ipv4" } },
-  { checkCode: "ai_account_write_credentials", params: { credentialSource: "gh_auth" } },
-];
 
 export interface FrontGateBrowserFixture {
   readonly orcaHome: string;

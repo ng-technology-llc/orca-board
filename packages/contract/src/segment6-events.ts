@@ -18,13 +18,9 @@ import {
   QuestionsChangedEventSchema,
   shouldApplySegment5BoardEvent,
 } from "./segment5-events.ts";
-import { IsolationStateSchema } from "./isolation-status.ts";
 import { FrontGateBlockIdSchema } from "./segment6-identifiers.ts";
 
-export const SEGMENT6_EVENT_KINDS = [
-  "front_gate_changed",
-  "isolation_status_changed",
-] as const;
+export const SEGMENT6_EVENT_KINDS = ["front_gate_changed"] as const;
 
 export const ALL_SEGMENT6_EVENT_KINDS = [
   ...ALL_SEGMENT5_EVENT_KINDS,
@@ -48,20 +44,6 @@ export const FrontGateChangedEventSchema = z.strictObject({
 });
 export type FrontGateChangedEvent = z.infer<typeof FrontGateChangedEventSchema>;
 
-/**
- * Ephemeral summary hint emitted on the shared board SSE stream whenever the
- * AI account isolation status changes (ADR 0018). Contains overall state only.
- */
-export const IsolationStatusChangedEventSchema = z.strictObject({
-  kind: z.literal("isolation_status_changed"),
-  seq: EventSeqSchema,
-  serverTime: IsoTimestampSchema,
-  overallState: IsolationStateSchema,
-});
-export type IsolationStatusChangedEvent = z.infer<
-  typeof IsolationStatusChangedEventSchema
->;
-
 export const Segment6BoardEventSchema = z.discriminatedUnion("kind", [
   SnapshotEventSchema,
   AgentUpsertedEventSchema,
@@ -72,7 +54,6 @@ export const Segment6BoardEventSchema = z.discriminatedUnion("kind", [
   ConversationUpdatedEventSchema,
   QuestionsChangedEventSchema,
   FrontGateChangedEventSchema,
-  IsolationStatusChangedEventSchema,
 ]);
 export type Segment6BoardEvent = z.infer<typeof Segment6BoardEventSchema>;
 
@@ -80,10 +61,7 @@ export function shouldApplySegment6BoardEvent(
   event: Segment6BoardEvent,
   lastAppliedDurableSeq: number | null,
 ): BoardEventApplyDecision {
-  if (
-    event.kind !== "front_gate_changed" &&
-    event.kind !== "isolation_status_changed"
-  ) {
+  if (event.kind !== "front_gate_changed") {
     return shouldApplySegment5BoardEvent(event, lastAppliedDurableSeq);
   }
   if (lastAppliedDurableSeq === null) {

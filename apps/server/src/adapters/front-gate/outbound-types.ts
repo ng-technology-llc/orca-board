@@ -10,7 +10,6 @@ import type {
   GithubRepoSlug,
   IdentityKind,
   MachineCode,
-  MachineIsolationStatus,
   ProjectId,
   ResearchProxyInput,
 } from "@orca-board/contract";
@@ -168,19 +167,7 @@ export interface SaveBlockedItemInput {
   readonly findings: readonly FrontGateFinding[];
 }
 
-export interface IsolationStatusStoragePort {
-  listIsolationStatuses(): readonly MachineIsolationStatus[];
-  replaceIsolationStatuses(
-    statuses: readonly MachineIsolationStatus[],
-    updatedAt: string,
-  ): void;
-  upsertIsolationStatus(
-    status: MachineIsolationStatus,
-    updatedAt: string,
-  ): void;
-}
-
-export interface FrontGateStoragePort extends IsolationStatusStoragePort {
+export interface FrontGateStoragePort {
   saveBlockedItem(input: SaveBlockedItemInput): FrontGateBlockedItem;
   getBlockedItem(blockId: FrontGateBlockId): FrontGateBlockedItem | null;
   listBlockedItems(params: {

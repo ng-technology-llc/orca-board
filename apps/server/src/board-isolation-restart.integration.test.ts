@@ -5,7 +5,6 @@ import {
   AUTHORIZATION_HEADER,
   CONTRACT_VERSION,
   CONTRACT_VERSION_HEADER,
-  GetIsolationStatusOutputSchema,
   ListAgentsOutputSchema,
   RemoteRepoProjectIdSchema,
   RoleInstanceSchema,
@@ -105,7 +104,7 @@ function buildRestartTerminals(repoDir: string) {
   ];
 }
 
-function seedDegradedRoleAndFailure(server: RunningServer): void {
+function seedDegradedRole(server: RunningServer): void {
   server.store.roleRuntime.upsertRoleInstance({
     roleInstance: RoleInstanceSchema.parse({
       roleInstanceId: "rol:degraded980", agentId: "m3:t9", terminalId: "m3:t9",
@@ -121,20 +120,9 @@ function seedDegradedRoleAndFailure(server: RunningServer): void {
     stagedDirPath: "/tmp/staged-98", logFilePath: null, stopFailureFilePath: null,
     updatedAt: "2026-12-07T10:02:00.000Z",
   });
-  server.frontGateService.setIsolationStatuses([
-    {
-      machineCode: "m2", machineLabel: "orca-ai", state: "self_check_failed",
-      checkedAt: "2026-12-07T10:05:00.000Z",
-      failedChecks: [
-        { checkCode: "owner_home_access" },
-        { checkCode: "loopback_firewall_bypass", params: { port: 47130, networkFamily: "ipv4" } },
-      ],
-      dispatchHalted: true,
-    },
-  ]);
 }
 
-it("persists self_check_failed isolation banner and crashed degraded role unisolated mode across real server restart", async () => {
+it("restores crashed degraded role isolationMode from hub_role_instances and keeps fail-closed badges across real server restart", async () => {
   const rootDir = makeTempDir("orca-restart-98-");
   const orcaHome = join(rootDir, "orca-home");
   const repoDir = join(rootDir, "alpha-repo");
@@ -151,7 +139,7 @@ it("persists self_check_failed isolation banner and crashed degraded role unisol
 
   const server1 = await startIsolatedServer({ orcaHome, rootDir, fakeHcBin: hcRun1 });
   try {
-    seedDegradedRoleAndFailure(server1);
+    seedDegradedRole(server1);
   } finally {
     await server1.stop();
   }
@@ -167,16 +155,6 @@ it("persists self_check_failed isolation banner and crashed degraded role unisol
       [CONTRACT_VERSION_HEADER]: CONTRACT_VERSION,
       [AUTHORIZATION_HEADER]: `Bearer ${server2.ownerToken}`,
     };
-    const isoRes = await fetch(`${server2.baseUrl}/api/front-gate/isolation`, { headers: authHeaders });
-    expect(isoRes.status).toBe(200);
-    const isoBody = parseJson(await isoRes.text(), GetIsolationStatusOutputSchema);
-    expect(isoBody.overallState).toBe("self_check_failed");
-    expect(isoBody.machines[0]?.dispatchHalted).toBe(true);
-    expect(isoBody.machines[0]?.failedChecks).toEqual([
-      { checkCode: "owner_home_access" },
-      { checkCode: "loopback_firewall_bypass", params: { port: 47130, networkFamily: "ipv4" } },
-    ]);
-
     const boardRes = await fetch(`${server2.baseUrl}/api/agents`, { headers: authHeaders });
     expect(boardRes.status).toBe(200);
     const agents = parseJson(await boardRes.text(), ListAgentsOutputSchema).projects.flatMap((p) => p.agents);

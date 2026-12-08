@@ -94,8 +94,7 @@ export function durableEventAffectsQuestions(
         | "agent_activity"
         | "conversation_updated"
         | "questions_changed"
-        | "front_gate_changed"
-        | "isolation_status_changed";
+        | "front_gate_changed";
     }
   >,
   previousAgent: AgentSummary | undefined,
