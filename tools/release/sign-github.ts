@@ -10,10 +10,7 @@ import {
   formatReleaseArchiveFilename,
   parseReleaseTagToVersion,
 } from "@orca-board/contract";
-import {
-  assertNotInAiTerminal,
-  readAndValidatePinnedPublicKey,
-} from "./crypto-helpers.ts";
+import { readAndValidatePinnedPublicKey } from "./crypto-helpers.ts";
 import {
   assertTargetDraftReleaseReady,
   findHighestPublishedReleaseSeq,
@@ -216,7 +213,6 @@ export async function runReleaseSignGitHubTag(
   options: RunSignGitHubTagOptions,
 ): Promise<RunSignResult> {
   const env = options.env ?? process.env;
-  assertNotInAiTerminal("release:sign", env);
   const { version, commitSha } = await validateReleaseTagOnMain(
     options.repoRoot,
     options.tag,

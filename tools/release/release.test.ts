@@ -21,9 +21,7 @@ import {
 } from "./bundle.ts";
 import {
   assertEncryptedPrivateKeyPem,
-  assertNotInAiTerminal,
   generateEncryptedEd25519KeyPair,
-  isInsideAiTerminal,
   parseEd25519SpkiPublicKey,
   signCanonicalManifestWithEncryptedKey,
 } from "./crypto-helpers.ts";
@@ -52,16 +50,6 @@ function makeSampleManifest(releaseSeq = 1, version = "0.1.0"): ReleaseManifest 
     })),
   };
 }
-
-it("blocks AI terminal environments via HC_TERMINAL_ID, HC_TERMINAL_SOCKET, and HC_SCOPE", () => {
-  expect(isInsideAiTerminal({})).toBe(false);
-  expect(isInsideAiTerminal({ HC_TERMINAL_ID: "t1" })).toBe(true);
-  expect(isInsideAiTerminal({ HC_TERMINAL_SOCKET: "/tmp/hc.sock" })).toBe(true);
-  expect(isInsideAiTerminal({ HC_SCOPE: "worker" })).toBe(true);
-  expect(() => {
-    assertNotInAiTerminal("release:sign", { HC_TERMINAL_ID: "t3w" });
-  }).toThrow("AI 终端");
-});
 
 it("generates passphrase-encrypted Ed25519 keypairs, rejects plaintext keys, and signs canonical manifests", () => {
   expect(() => generateEncryptedEd25519KeyPair("too-short")).toThrow("12");

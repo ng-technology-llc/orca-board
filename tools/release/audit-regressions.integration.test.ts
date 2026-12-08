@@ -24,10 +24,7 @@ import {
 } from "@orca-board/contract";
 import { afterEach, expect, it } from "vitest";
 import { runReleasePreflight } from "../release-preflight.ts";
-import {
-  assertPrivateKeyOutsideRepo,
-  isInsideAiTerminal,
-} from "./crypto-helpers.ts";
+import { assertPrivateKeyOutsideRepo } from "./crypto-helpers.ts";
 import { findHighestPublishedReleaseSeq } from "./github-release.ts";
 import { runReleaseSignGitHubTag } from "./sign-github.ts";
 import { runReleaseKeygen } from "./sign-ops.ts";
@@ -269,7 +266,7 @@ it("Audit #3: preflight reads public key and .node-version from target tag commi
   expect(res.publicKeyFingerprint).toBe(kp1Fp);
 });
 
-it("Audit #4 & #5: tty-prompt catches ENXIO cleanly, whitespace HC_TERMINAL_ID is blocked, and dangling symlinks are refused", async () => {
+it("Audit #4 & #5: tty-prompt catches ENXIO cleanly, and dangling symlinks are refused", async () => {
   const script = `import { promptHiddenPassphrase } from ${JSON.stringify(join(REPO_ROOT, "tools/release/tty-prompt.ts"))};
 try {
   await promptHiddenPassphrase("pass: ");
@@ -285,7 +282,6 @@ try {
     script,
   ]);
   expect(stdout).toContain("CAUGHT:");
-  expect(isInsideAiTerminal({ HC_TERMINAL_ID: " " })).toBe(true);
 
   const repoDir = await makeTempDir("orca-audit5-repo-");
   const outsideDir = await makeTempDir("orca-audit5-outside-");

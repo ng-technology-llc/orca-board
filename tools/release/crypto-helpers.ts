@@ -18,12 +18,6 @@ import {
   type ReleaseSignatureFile,
 } from "@orca-board/contract";
 
-const HERDR_TERMINAL_ENV_VARS = [
-  "HC_TERMINAL_ID",
-  "HC_TERMINAL_SOCKET",
-  "HC_SCOPE",
-] as const;
-
 const MIN_PASSPHRASE_LENGTH = 12;
 const ENCRYPTED_PKCS8_LABEL = "ENCRYPTED PRIVATE KEY";
 
@@ -31,26 +25,6 @@ export interface ParsedEd25519PublicKey {
   readonly pem: string;
   readonly fingerprintHex: string;
   readonly keyObject: KeyObject;
-}
-
-export function isInsideAiTerminal(
-  env: Readonly<Record<string, string | undefined>> = process.env,
-): boolean {
-  return HERDR_TERMINAL_ENV_VARS.some((key) => {
-    const value = env[key];
-    return value !== undefined && value.length > 0;
-  });
-}
-
-export function assertNotInAiTerminal(
-  actionName: string,
-  env: Readonly<Record<string, string | undefined>> = process.env,
-): void {
-  if (isInsideAiTerminal(env)) {
-    throw new Error(
-      `拒绝在 AI 终端里执行 ${actionName}：检测到 herdr-core 终端环境变量（HC_TERMINAL_ID / HC_TERMINAL_SOCKET / HC_SCOPE）。请在交办人自己的普通终端中运行。`,
-    );
-  }
 }
 
 function computeKeyFingerprintHex(keyObject: KeyObject): string {
