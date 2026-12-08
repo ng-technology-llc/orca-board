@@ -51,6 +51,7 @@ export interface MergeGateSabotage {
   readonly skipFrontDeskCheck?: boolean;
   readonly skipCrossProviderCheck?: boolean;
   readonly skipPreserveAuthorRebase?: boolean;
+  readonly skipOwnerApprovalGate?: boolean;
 }
 
 export interface CommitMergeGateResult {

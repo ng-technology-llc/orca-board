@@ -83,7 +83,7 @@ export async function runMergeGateEvaluation(params: {
     });
     return { ok: true, output: { subTaskState: st.state, merged: false, blockingReasons: gate.blockingReasons } };
   }
-  if (!callbacks.isAutoMergeEnabled()) {
+  if (!callbacks.isAutoMergeEnabled() && options.mergeGateSabotage?.skipOwnerApprovalGate !== true) {
     options.store.fastLane.upsertMergeVerification({
       workGroupId, issueNumber, prNumber: st.prNumber, facts: gate.facts,
       approvalStatus: "pending_owner", approvedCommitSha: null, mergedAt: null, mergeCommitSha: null, updatedAt: nowIso,
