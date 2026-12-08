@@ -29,9 +29,8 @@ it("builds hardened env -i --via commands for local, private runtime dir, and re
 
 it("renders AI-account git/gh shims and provision script with telemetry off, bwrap disabled, and noreply git email", () => {
   const gitShim = renderAiAccountGitShimScript();
-  expect(gitShim).toContain('if [ "$subcmd" = "push" ]; then');
-  expect(gitShim).toContain('exec orca push --from-git -- "$@"');
-  expect(gitShim).toContain('exec "$REAL_GIT" "$@"');
+  expect(gitShim).toContain(`exec orca git --real-git '/usr/bin/git' -- "$@"`);
+  expect(gitShim).not.toContain('subcmd=');
 
   const ghShim = renderAiAccountGhShimScript();
   expect(ghShim).toContain('exec orca gh -- "$@"');

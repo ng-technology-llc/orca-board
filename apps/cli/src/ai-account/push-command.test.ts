@@ -27,7 +27,14 @@ it("parses direct orca push and --from-git push flags while blocking tags, notes
   expect(fromGit).toEqual({
     ok: true,
     help: false,
-    options: { repoPath: "/srv/ai-repo", branch: "feat/97-ai-account", forceWithLease: true },
+    options: {
+      repoPath: "/srv/ai-repo",
+      remote: "origin",
+      sourceRef: "HEAD",
+      hasExplicitSource: true,
+      branch: "feat/97-ai-account",
+      forceWithLease: true,
+    },
   });
 
   for (const bad of [

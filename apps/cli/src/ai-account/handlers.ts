@@ -7,8 +7,8 @@ import {
   formatGhHelp,
   parseGhCommandArgs,
 } from "./gh-proxy-command.ts";
+import { handleGitShimBuiltin, runAuthenticatedPushOptions } from "./git-shim-command.ts";
 import {
-  executePushCommand,
   formatPushHelp,
   parsePushCommandArgs,
 } from "./push-command.ts";
@@ -83,34 +83,20 @@ async function handlePushBuiltin(
   ctx: BuiltinHandlerContext,
   extras: AiAccountBuiltinExtras,
 ): Promise<CliExitCode> {
-  const parsed = parsePushCommandArgs(args, ctx.translator);
+  const parsed = parsePushCommandArgs(args, ctx.translator, ctx.env);
   if (!parsed.ok) return ctx.emitFailure(parsed.failure);
   if (parsed.help || globals.help) {
     ctx.writeStdout(formatPushHelp(contractVersion, ctx.translator));
     return CLI_EXIT_CODES.OK;
   }
-  const state = { blocked: false };
-  const code = await ctx.runAuthenticated(globals, parsed.options, contractVersion, async (opts) => {
-    const out = await executePushCommand({
-      options: parsed.options,
-      apiBaseUrl: opts.apiBaseUrl,
-      token: opts.token,
-      contractVersion: opts.contractVersion,
-      env: ctx.env,
-      cwd: extras.cwd,
-      adapter: ctx.serviceAdapter,
-      ...(opts.fetchImpl !== undefined ? { fetchImpl: opts.fetchImpl } : {}),
-      translator: ctx.translator,
-    });
-    if (!out.ok) return out;
-    if (out.blocked) {
-      state.blocked = true;
-      extras.writeStderr(`${JSON.stringify(out.output, null, 2)}\n`);
-      return { ok: true, data: out.output, emitStdout: false };
-    }
-    return { ok: true, data: out.output };
+  return runAuthenticatedPushOptions({
+    options: parsed.options,
+    globals,
+    contractVersion,
+    ctx,
+    cwd: extras.cwd,
+    writeStderr: extras.writeStderr,
   });
-  return code === CLI_EXIT_CODES.OK && state.blocked ? CLI_EXIT_CODES.ERROR : code;
 }
 
 async function handleGhBuiltin(
@@ -158,7 +144,7 @@ async function handleGhBuiltin(
 }
 
 export function dispatchAiAccountBuiltin(
-  name: "setup" | "push" | "gh",
+  name: "setup" | "push" | "gh" | "git",
   args: readonly string[],
   globals: GlobalCliFlags,
   contractVersion: string,
@@ -167,5 +153,15 @@ export function dispatchAiAccountBuiltin(
 ): Promise<CliExitCode> {
   if (name === "setup") return handleSetupBuiltin(args, globals, contractVersion, ctx);
   if (name === "push") return handlePushBuiltin(args, globals, contractVersion, ctx, extras);
+  if (name === "git") {
+    return handleGitShimBuiltin({
+      args,
+      globals,
+      contractVersion,
+      ctx,
+      cwd: extras.cwd,
+      writeStderr: extras.writeStderr,
+    });
+  }
   return handleGhBuiltin(args, globals, contractVersion, ctx, extras);
 }

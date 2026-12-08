@@ -1,5 +1,10 @@
+import {
+  analyzeGhCommand,
+  type EnvRecord,
+  type GhDenyCode,
+} from "@orca-board/outbound-args";
 import { invalidOptionFailure } from "../arg-router.ts";
-import type { CliTranslator } from "../messages.ts";
+import type { CliFailure, CliTranslator } from "../messages.ts";
 import {
   actionNotAllowedFailure,
   buildEditPatchFields,
@@ -141,22 +146,35 @@ function parseIssueSubcommand(
   return { ok: false, failure: actionNotAllowedFailure(`issue ${sub}`, translator) };
 }
 
-/**
- * Parses real `gh` CLI arguments strictly into the ADR 0018 allowlisted
- * `GithubProxyOperation` union. Any non-allowlisted subcommand (`gist`,
- * `release`, `workflow`, `pr merge`, `api`, `auth`, etc.) is rejected with
- * `GITHUB_ACTION_NOT_ALLOWED`.
- */
-export function parseGhCliToProxyPlan(
-  ghArgs: readonly string[],
+export interface ParseGhProxyPlanOptions {
+  readonly env?: EnvRecord;
+  readonly boundRepo?: string;
+}
+
+function mapGhDenyToFailure(
+  code: GhDenyCode,
+  detail: string,
+  translator?: CliTranslator,
+): CliFailure {
+  if (code === "action_not_allowed" || code === "unrecognized_subcommand") {
+    return actionNotAllowedFailure(detail, translator);
+  }
+  if (
+    code === "repo_mismatch" ||
+    code === "conflicting_target_repo" ||
+    code === "invalid_target_repo"
+  ) {
+    return invalidOptionFailure("repo", code, translator);
+  }
+  return invalidOptionFailure(detail, code, translator);
+}
+
+function mapValidatedGhToOperation(
+  group: string,
+  sub: string,
+  rest: readonly string[],
   translator?: CliTranslator,
 ): ParseGhOperationResult {
-  const group = ghArgs[0];
-  const sub = ghArgs[1];
-  if (group === undefined || sub === undefined) {
-    return { ok: false, failure: actionNotAllowedFailure(group ?? "empty", translator) };
-  }
-  const rest = ghArgs.slice(2);
   if (group === "repo" && sub === "view") {
     const res = consumeFlagBag(rest, new Set(REPO_VAL_FLAGS), new Set());
     if (!res.ok) return { ok: false, failure: invalidOptionFailure(res.badFlag, "invalid_flag", translator) };
@@ -165,4 +183,39 @@ export function parseGhCliToProxyPlan(
   if (group === "issue") return parseIssueSubcommand(sub, rest, translator);
   if (group === "pr") return parsePrSubcommand(sub, rest, translator);
   return { ok: false, failure: actionNotAllowedFailure(`${group} ${sub}`, translator) };
+}
+
+/**
+ * Validates `gh` CLI arguments strictly via `@orca-board/outbound-args`
+ * (`mode: "strict-allowlist"`, enforcing the ADR 0018 allowlist and `-R`/`--repo`/
+ * `GH_REPO`/`GH_HOST`/URL bound-repo checks), then maps the normalized subcommand
+ * arguments into the typed `GithubProxyOperation` payload.
+ */
+export function parseGhCliToProxyPlan(
+  ghArgs: readonly string[],
+  translator?: CliTranslator,
+  options?: ParseGhProxyPlanOptions,
+): ParseGhOperationResult {
+  const decision = analyzeGhCommand(ghArgs, {
+    mode: "strict-allowlist",
+    ...(options?.env !== undefined ? { env: options.env } : {}),
+    ...(options?.boundRepo !== undefined ? { boundRepo: options.boundRepo } : {}),
+  });
+  if (decision.kind === "deny") {
+    return { ok: false, failure: mapGhDenyToFailure(decision.code, decision.detail, translator) };
+  }
+  const group = decision.group;
+  const sub = decision.action;
+  if (group === undefined || sub === undefined || sub.length === 0) {
+    return { ok: false, failure: actionNotAllowedFailure(group ?? "empty", translator) };
+  }
+  const mapped = mapValidatedGhToOperation(group, sub, decision.restArgs ?? [], translator);
+  if (!mapped.ok) return mapped;
+  return {
+    ok: true,
+    plan: {
+      ...mapped.plan,
+      ...(decision.targetRepo !== undefined ? { targetRepo: decision.targetRepo } : {}),
+    },
+  };
 }

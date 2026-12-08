@@ -1,3 +1,4 @@
+import { resolve } from "node:path";
 import {
   GitBranchNameSchema,
   ProjectIdSchema,
@@ -8,11 +9,16 @@ import {
   type PushCodeInput,
   type PushCodeOutput,
 } from "@orca-board/contract";
+import {
+  sanitizeGitEnv,
+  verifyAiPushSourceRefMatchesBranch,
+} from "@orca-board/outbound-args";
 import { invalidOptionFailure } from "../arg-router.ts";
 import { callParsedContractProcedure, type CliFetchFn, type OrcaClientOptions } from "../client.ts";
 import type { CliFailure, CliTranslator } from "../messages.ts";
 import type { ServicePlatformAdapter } from "../service-platform.ts";
 import {
+  disallowedPushFailure,
   formatPushHelp,
   parsePushCommandArgs,
   type ParsedPushOptions,
@@ -35,6 +41,8 @@ function nonEmptyStdout(exitCode: number | null, stdout: string): string | null 
 export async function resolveGitMetadata(params: {
   readonly adapter: ServicePlatformAdapter;
   readonly cwd: string;
+  readonly remote?: string;
+  readonly env?: Readonly<Record<string, string | undefined>>;
   readonly gitBin?: string;
 }): Promise<{
   readonly repoPath: string | null;
@@ -42,12 +50,30 @@ export async function resolveGitMetadata(params: {
   readonly remoteUrl: string | null;
 }> {
   const gitBin = params.gitBin ?? "/usr/bin/git";
-  const topRes = await params.adapter.runCommand(gitBin, ["-C", params.cwd, "rev-parse", "--show-toplevel"], 5_000);
+  const remoteName = params.remote ?? "origin";
+  const execOpts =
+    params.env !== undefined ? { env: sanitizeGitEnv(params.env, "ai-account") } : undefined;
+  const topRes = await params.adapter.runCommand(
+    gitBin,
+    ["-C", params.cwd, "rev-parse", "--show-toplevel"],
+    5_000,
+    execOpts,
+  );
   const repoPath = nonEmptyStdout(topRes.exitCode, topRes.stdout);
   const effectiveDir = repoPath ?? params.cwd;
-  const branchRes = await params.adapter.runCommand(gitBin, ["-C", effectiveDir, "rev-parse", "--abbrev-ref", "HEAD"], 5_000);
+  const branchRes = await params.adapter.runCommand(
+    gitBin,
+    ["-C", effectiveDir, "rev-parse", "--abbrev-ref", "HEAD"],
+    5_000,
+    execOpts,
+  );
   const branch = nonEmptyStdout(branchRes.exitCode, branchRes.stdout);
-  const remoteRes = await params.adapter.runCommand(gitBin, ["-C", effectiveDir, "remote", "get-url", "origin"], 5_000);
+  const remoteRes = await params.adapter.runCommand(
+    gitBin,
+    ["-C", effectiveDir, "remote", "get-url", remoteName],
+    5_000,
+    execOpts,
+  );
   const remoteUrl = nonEmptyStdout(remoteRes.exitCode, remoteRes.stdout);
   return { repoPath, branch, remoteUrl };
 }
@@ -82,6 +108,51 @@ export function buildFrontGateClientOptions(params: {
   };
 }
 
+function buildValidatedPushInput(params: {
+  readonly opts: ParsedPushOptions;
+  readonly effectiveCwd: string;
+  readonly gitMeta: { readonly repoPath: string | null; readonly branch: string | null; readonly remoteUrl: string | null };
+  readonly env: Readonly<Record<string, string | undefined>>;
+  readonly translator?: CliTranslator;
+}): { readonly ok: true; readonly input: PushCodeInput } | { readonly ok: false; readonly failure: CliFailure } {
+  const { opts, effectiveCwd, gitMeta, env, translator } = params;
+  const sourceCheck = verifyAiPushSourceRefMatchesBranch(
+    {
+      ...(opts.sourceRef !== undefined ? { sourceRef: opts.sourceRef } : {}),
+      ...(opts.branch !== undefined ? { destinationBranch: opts.branch } : {}),
+      hasExplicitSource: opts.hasExplicitSource === true,
+    },
+    gitMeta.branch,
+  );
+  if (!sourceCheck.ok) {
+    return { ok: false, failure: disallowedPushFailure(`${sourceCheck.code}:${sourceCheck.detail}`, translator) };
+  }
+  const parsedBranch = GitBranchNameSchema.safeParse(opts.branch ?? gitMeta.branch ?? "");
+  if (!parsedBranch.success) {
+    return { ok: false, failure: invalidOptionFailure("branch", "cannot_resolve_branch", translator) };
+  }
+  const envProject = env["ORCA_PROJECT_ID"]?.trim();
+  const derivedProject = gitMeta.remoteUrl !== null ? deriveRemoteProjectId(gitMeta.remoteUrl) : null;
+  const parsedProject = ProjectIdSchema.safeParse(opts.projectId ?? envProject ?? derivedProject ?? "");
+  if (!parsedProject.success) {
+    return { ok: false, failure: invalidOptionFailure("project", "cannot_resolve_project_id", translator) };
+  }
+  return {
+    ok: true,
+    input: {
+      projectId: parsedProject.data,
+      branch: parsedBranch.data,
+      ...(opts.forceWithLease ? { forceWithLease: true } : {}),
+      source: {
+        kind: "machine_repo",
+        repoPath: gitMeta.repoPath ?? effectiveCwd,
+        ...(opts.machineCode !== undefined ? { machineCode: opts.machineCode } : {}),
+        ...(opts.baseRef !== undefined ? { baseRef: opts.baseRef } : {}),
+      },
+    },
+  };
+}
+
 export async function executePushCommand(
   params: ExecutePushCommandOptions,
 ): Promise<
@@ -89,40 +160,26 @@ export async function executePushCommand(
   | { readonly ok: false; readonly failure: CliFailure }
 > {
   const opts = params.options;
-  const effectiveCwd = opts.repoPath ?? params.cwd;
+  const effectiveCwd = opts.repoPath !== undefined ? resolve(params.cwd, opts.repoPath) : params.cwd;
   const gitMeta = await resolveGitMetadata({
     adapter: params.adapter,
     cwd: effectiveCwd,
+    ...(opts.remote !== undefined ? { remote: opts.remote } : {}),
+    env: params.env,
     ...(params.gitBin !== undefined ? { gitBin: params.gitBin } : {}),
   });
-  const repoPath = opts.repoPath ?? gitMeta.repoPath ?? effectiveCwd;
-  const branchRaw = opts.branch ?? gitMeta.branch;
-  const parsedBranch = GitBranchNameSchema.safeParse(branchRaw ?? "");
-  if (!parsedBranch.success) {
-    return { ok: false, failure: invalidOptionFailure("branch", "cannot_resolve_branch", params.translator) };
-  }
-  const envProject = params.env["ORCA_PROJECT_ID"]?.trim();
-  const derivedProject = gitMeta.remoteUrl !== null ? deriveRemoteProjectId(gitMeta.remoteUrl) : null;
-  const projectCandidate = opts.projectId ?? envProject ?? derivedProject ?? "";
-  const parsedProject = ProjectIdSchema.safeParse(projectCandidate);
-  if (!parsedProject.success) {
-    return { ok: false, failure: invalidOptionFailure("project", "cannot_resolve_project_id", params.translator) };
-  }
-  const input: PushCodeInput = {
-    projectId: parsedProject.data,
-    branch: parsedBranch.data,
-    ...(opts.forceWithLease ? { forceWithLease: true } : {}),
-    source: {
-      kind: "machine_repo",
-      repoPath,
-      ...(opts.machineCode !== undefined ? { machineCode: opts.machineCode } : {}),
-      ...(opts.baseRef !== undefined ? { baseRef: opts.baseRef } : {}),
-    },
-  };
+  const built = buildValidatedPushInput({
+    opts,
+    effectiveCwd,
+    gitMeta,
+    env: params.env,
+    ...(params.translator !== undefined ? { translator: params.translator } : {}),
+  });
+  if (!built.ok) return built;
   const rpc = await callParsedContractProcedure(
     buildFrontGateClientOptions(params),
     ["frontGate", "pushCode"],
-    input,
+    built.input,
     PushCodeOutputSchema,
   );
   if (!rpc.ok) return rpc;

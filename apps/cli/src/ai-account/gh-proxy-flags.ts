@@ -2,6 +2,7 @@ import {
   GithubLabelNameSchema,
   type GithubProxyOperation,
 } from "@orca-board/contract";
+import type { ParsedGhRepoRef } from "@orca-board/outbound-args";
 import { invalidOptionFailure } from "../arg-router.ts";
 import {
   buildCliFailure,
@@ -13,6 +14,7 @@ export interface ParsedGhOperationPlan {
   readonly operation: GithubProxyOperation;
   readonly bodyFile?: string;
   readonly needsHeadBranch?: boolean;
+  readonly targetRepo?: ParsedGhRepoRef;
 }
 
 export type ParseGhOperationResult =
@@ -53,6 +55,60 @@ function appendBagValue(map: Map<string, string[]>, key: string, val: string): v
   map.set(key, list);
 }
 
+function tryConsumeAttachedShortFlag(
+  tok: string,
+  valueFlags: ReadonlySet<string>,
+  boolFlags: ReadonlySet<string>,
+  values: Map<string, string[]>,
+  booleans: Set<string>,
+): boolean {
+  if (!tok.startsWith("-") || tok.startsWith("--") || tok.length <= 2) return false;
+  const shortFlag = tok.slice(0, 2);
+  if (valueFlags.has(shortFlag)) {
+    const val = tok[2] === "=" ? tok.slice(3) : tok.slice(2);
+    appendBagValue(values, shortFlag, val);
+    return true;
+  }
+  for (let p = 1; p < tok.length; p += 1) {
+    const flag = `-${tok[p] ?? ""}`;
+    if (!boolFlags.has(flag)) return false;
+  }
+  for (let p = 1; p < tok.length; p += 1) {
+    booleans.add(`-${tok[p] ?? ""}`);
+  }
+  return true;
+}
+
+function tryConsumeSingleFlagToken(
+  args: readonly string[],
+  idx: number,
+  valueFlags: ReadonlySet<string>,
+  boolFlags: ReadonlySet<string>,
+  values: Map<string, string[]>,
+  booleans: Set<string>,
+): { readonly ok: true; readonly nextIdx: number } | { readonly ok: false; readonly badFlag: string } {
+  const tok = args[idx] ?? "";
+  if (boolFlags.has(tok)) {
+    booleans.add(tok);
+    return { ok: true, nextIdx: idx + 1 };
+  }
+  const eqIdx = tok.indexOf("=");
+  if (eqIdx > 0 && valueFlags.has(tok.slice(0, eqIdx))) {
+    appendBagValue(values, tok.slice(0, eqIdx), tok.slice(eqIdx + 1));
+    return { ok: true, nextIdx: idx + 1 };
+  }
+  if (valueFlags.has(tok)) {
+    const val = args[idx + 1];
+    if (val === undefined) return { ok: false, badFlag: tok };
+    appendBagValue(values, tok, val);
+    return { ok: true, nextIdx: idx + 2 };
+  }
+  if (tryConsumeAttachedShortFlag(tok, valueFlags, boolFlags, values, booleans)) {
+    return { ok: true, nextIdx: idx + 1 };
+  }
+  return { ok: false, badFlag: tok };
+}
+
 export function consumeFlagBag(
   args: readonly string[],
   valueFlags: ReadonlySet<string>,
@@ -61,24 +117,13 @@ export function consumeFlagBag(
   const values = new Map<string, string[]>();
   const booleans = new Set<string>();
   const positionals: string[] = [];
-  for (let i = 0; i < args.length; i += 1) {
+  for (let i = 0; i < args.length; ) {
     const tok = args[i] ?? "";
     if (tok === "--") { positionals.push(...args.slice(i + 1)); break; }
-    if (boolFlags.has(tok)) { booleans.add(tok); continue; }
-    const eqIdx = tok.indexOf("=");
-    if (eqIdx > 0 && valueFlags.has(tok.slice(0, eqIdx))) {
-      appendBagValue(values, tok.slice(0, eqIdx), tok.slice(eqIdx + 1));
-      continue;
-    }
-    if (valueFlags.has(tok)) {
-      const val = args[i + 1];
-      if (val === undefined) return { ok: false, badFlag: tok };
-      appendBagValue(values, tok, val);
-      i += 1;
-      continue;
-    }
-    if (tok.startsWith("-")) return { ok: false, badFlag: tok };
-    positionals.push(tok);
+    if (!tok.startsWith("-")) { positionals.push(tok); i += 1; continue; }
+    const step = tryConsumeSingleFlagToken(args, i, valueFlags, boolFlags, values, booleans);
+    if (!step.ok) return step;
+    i = step.nextIdx;
   }
   return { ok: true, bag: { values, booleans, positionals } };
 }

@@ -95,37 +95,17 @@ export function buildHcMachineAddArgv(opts: HcMachineAddOptions): readonly strin
 
 /**
  * POSIX shim placed at `~/.local/bin/git` inside the AI account.
- * Intercepts `git push` (including after leading global flags like `-C`/`-c`)
- * and forwards it to `orca push --from-git -- ...`; passes all other git
- * subcommands directly to the trusted system git binary.
+ * Delegates all `git` invocations to `orca git`, which parses and classifies
+ * arguments via `@orca-board/outbound-args`, resolves local aliases, routes
+ * validated pushes through the front-gate, and passes safe read/local commands
+ * to the trusted system git binary.
  */
 export function renderAiAccountGitShimScript(realGitPath = "/usr/bin/git"): string {
   return [
     "#!/bin/sh",
-    "# orca-board AI account git shim: routes git push to orca front-gate.",
+    "# orca-board AI account git shim: routes git through orca front-gate classifier.",
     "set -eu",
-    `REAL_GIT=${shellQuote(realGitPath)}`,
-    'i=1',
-    'total=$#',
-    'subcmd=""',
-    'while [ "$i" -le "$total" ]; do',
-    '  eval "arg=\\${$i}"',
-    '  case "$arg" in',
-    "    -C|-c|--git-dir|--work-tree|--namespace|--super-prefix|--config-env)",
-    '      i=$((i + 2))',
-    "      continue ;;",
-    "    --git-dir=*|--work-tree=*|--namespace=*|--super-prefix=*|--config-env=*|-*)",
-    '      i=$((i + 1))',
-    "      continue ;;",
-    "    *)",
-    '      subcmd="$arg"',
-    "      break ;;",
-    "  esac",
-    "done",
-    'if [ "$subcmd" = "push" ]; then',
-    '  exec orca push --from-git -- "$@"',
-    "fi",
-    'exec "$REAL_GIT" "$@"',
+    `exec orca git --real-git ${shellQuote(realGitPath)} -- "$@"`,
     "",
   ].join("\n");
 }
