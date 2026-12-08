@@ -1,7 +1,7 @@
 import { CONTRACT_VERSION, computeContractVersion, contract, segment5Contract, segment6Contract, type AnyContractRouter, type BearerToken } from "@orca-board/contract";
 import { dispatchAiAccountBuiltin } from "./ai-account/handlers.ts";
 import { parseGeneratedCommandArgs } from "./arg-input.ts";
-import { routeCliArgv, type GlobalCliFlags } from "./arg-router.ts";
+import { invalidOptionFailure, routeCliArgv, type GlobalCliFlags } from "./arg-router.ts";
 import {
   handleDeviceCommand,
   handleOpenCommand,
@@ -64,6 +64,18 @@ async function resolveAuthenticatedContext(
   return { ok: true, config: resolved.config, token: cred.token };
 }
 
+function resolveConsistentFlagOverride(
+  field: "url" | "orca-home",
+  subcommandValue: string | undefined,
+  globalValue: string | undefined,
+  translator?: CliTranslator,
+): { readonly ok: true; readonly value: string | undefined } | { readonly ok: false; readonly failure: CliFailure } {
+  if (subcommandValue !== undefined && globalValue !== undefined && subcommandValue !== globalValue) {
+    return { ok: false, failure: invalidOptionFailure(field, `conflicting_${field}_options`, translator) };
+  }
+  return { ok: true, value: subcommandValue ?? globalValue };
+}
+
 async function runAuthenticatedAction(
   deps: CliRuntimeDeps,
   globals: GlobalCliFlags,
@@ -84,11 +96,11 @@ async function runAuthenticatedAction(
     | { readonly ok: false; readonly failure: CliFailure }
   >,
 ): Promise<CliExitCode> {
-  const ctx = await resolveAuthenticatedContext(
-    deps,
-    overrides.urlOverride ?? globals.url,
-    overrides.orcaHomeOverride ?? globals.orcaHome,
-  );
+  const urlRes = resolveConsistentFlagOverride("url", overrides.urlOverride, globals.url, deps.translator);
+  if (!urlRes.ok) return emitFailure(deps, urlRes.failure);
+  const homeRes = resolveConsistentFlagOverride("orca-home", overrides.orcaHomeOverride, globals.orcaHome, deps.translator);
+  if (!homeRes.ok) return emitFailure(deps, homeRes.failure);
+  const ctx = await resolveAuthenticatedContext(deps, urlRes.value, homeRes.value);
   if (!ctx.ok) return emitFailure(deps, ctx.failure);
   const result = await action(
     {
