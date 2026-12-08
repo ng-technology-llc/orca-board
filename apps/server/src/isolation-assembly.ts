@@ -12,6 +12,7 @@ import {
   createIsolationService,
   type IsolationService,
 } from "./service/isolation/isolation-service.ts";
+import type { RegisteredMachineSummary } from "./service/isolation/isolation-types.ts";
 import type { OwnerHostInspectorDeps } from "./service/isolation/owner-host-inspector.ts";
 
 export type { IsolationService };
@@ -21,6 +22,7 @@ export function assembleIsolationService(params: {
   readonly boardService: BoardService;
   readonly herdrClient: HerdrClientPort;
   readonly isolationStore?: IsolationStoragePort;
+  readonly listRegisteredMachines?: () => readonly RegisteredMachineSummary[];
   readonly logger: ServerLogger;
   readonly homeDir: string;
   readonly getBackendPort: () => number;
@@ -34,10 +36,14 @@ export function assembleIsolationService(params: {
     herdrClient: params.herdrClient,
     logger: params.logger,
     homeDir: params.homeDir,
+    ownerCredentialPath: params.config.paths.credentialsFile,
     privateGitleaksConfigPath: params.config.frontGate.privateGitleaksConfigPath,
     getBackendPort: params.getBackendPort,
     ...(params.config.isolation.ai_account_machine !== undefined
       ? { configuredAiMachine: params.config.isolation.ai_account_machine }
+      : {}),
+    ...(params.listRegisteredMachines !== undefined
+      ? { listRegisteredMachines: params.listRegisteredMachines }
       : {}),
     ...(params.env !== undefined ? { env: params.env } : {}),
     localHostname: hostname(),

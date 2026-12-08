@@ -12,7 +12,7 @@ import {
   isValidRemoteHost,
   parseHostFrontGateEndpoint,
   type HostFrontGateEndpoint,
-} from "./shell-utils.ts";
+} from "./shell-validation.ts";
 
 export interface ParsedSetupOptions {
   readonly aiUser: string;

@@ -1,8 +1,7 @@
 import { resolve } from "node:path";
 import {
   BearerTokenSchema,
-  RoleIdentitySchema,
-  StandaloneAgentIdentitySchema,
+  RestrictedCredentialFileSchema,
   parseJson,
   type BearerToken,
 } from "@orca-board/contract";
@@ -33,15 +32,10 @@ import {
   type OwnerOverlapResult,
 } from "./owner-file-guard.ts";
 
-export { isInsideHerdrTerminal };
+export { RestrictedCredentialFileSchema, isInsideHerdrTerminal };
 
 export const OwnerCredentialFileSchema = z.strictObject({
   token: BearerTokenSchema,
-});
-
-export const RestrictedCredentialFileSchema = z.strictObject({
-  token: BearerTokenSchema,
-  identity: z.union([RoleIdentitySchema, StandaloneAgentIdentitySchema]),
 });
 
 export type CredentialSource = "env" | "token_file" | "owner_file";
@@ -52,6 +46,7 @@ export type CredentialResolutionResult =
       readonly token: BearerToken;
       readonly source: CredentialSource;
       readonly inHerdrTerminal: boolean;
+      readonly backendUrl?: string;
     }
   | { readonly ok: false; readonly failure: CliFailure };
 
@@ -125,6 +120,7 @@ function parseRestrictedCredentialContent(
       token: restricted.token,
       source: "token_file",
       inHerdrTerminal,
+      ...(restricted.backendUrl !== undefined ? { backendUrl: restricted.backendUrl } : {}),
     };
   } catch (err: unknown) {
     if (err instanceof Error && !inHerdrTerminal) {

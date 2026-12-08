@@ -1,11 +1,13 @@
 import { expect, it } from "vitest";
+import { renderLinuxAdminUndoScript } from "./admin-scripts.ts";
 import {
   AI_FIREWALL_BASELINE_UNIT,
   AI_FIREWALL_MARK_BIT,
   AI_FIREWALL_TABLE_NAME,
   renderLinuxFirewallBundle,
 } from "./nftables-rules.ts";
-import { parseHostFrontGateEndpoint } from "./shell-utils.ts";
+import { parseHostFrontGateEndpoint, parseValidOrcaUrl } from "./shell-validation.ts";
+import { renderAiAccountProvisionScript } from "./via-command.ts";
 
 it("renders ADR 0018 Linux nftables helper script with skuid output, dual mark, dual-stack blocks, and atomic switch", () => {
   const bundle = renderLinuxFirewallBundle({
@@ -65,6 +67,37 @@ it("validates firewall config inputs and host front-gate endpoints strictly", ()
   expect(() => renderLinuxFirewallBundle({ aiUser: "orca-ai", backendPort: 0 })).toThrow();
   expect(parseHostFrontGateEndpoint("198.51.100.5:443")).toEqual({ ip: "198.51.100.5", port: 443, family: "ipv4" });
   expect(parseHostFrontGateEndpoint("[2001:db8::5]:443")).toEqual({ ip: "2001:db8::5", port: 443, family: "ipv6" });
+  expect(parseHostFrontGateEndpoint("[::::]:443")).toBeNull();
+  expect(parseHostFrontGateEndpoint("[2001:db8::1::2]:443")).toBeNull();
+  expect(parseHostFrontGateEndpoint("[12345::1]:443")).toBeNull();
   expect(parseHostFrontGateEndpoint("bad-host:443")).toBeNull();
   expect(parseHostFrontGateEndpoint("198.51.100.5:99999")).toBeNull();
+});
+
+it("rejects malicious orcaUrl heredoc injection and renders complete undo script cleanup steps", () => {
+  expect(parseValidOrcaUrl("http://127.0.0.1:47821")).toEqual({
+    origin: "http://127.0.0.1:47821",
+    isLoopbackIpv4: true,
+    port: 47821,
+  });
+  expect(parseValidOrcaUrl("http://127.0.0.1:47821\nORCA_AI_CFG_EOF\nid")).toBeNull();
+  expect(() =>
+    renderAiAccountProvisionScript({
+      aiUser: "orca-ai",
+      orcaUrl: "http://127.0.0.1:47821\nORCA_AI_CFG_EOF\nid",
+    }),
+  ).toThrow();
+
+  const provision = renderAiAccountProvisionScript({
+    aiUser: "orca-ai",
+    orcaUrl: "http://127.0.0.1:49123",
+  });
+  expect(provision).toContain("port = 49123");
+  expect(provision).toContain("front-gate.env");
+
+  const undo = renderLinuxAdminUndoScript({ aiUser: "orca-ai", ownerUser: "alice" });
+  expect(undo).toContain('pgrep -u "$AI_USER"');
+  expect(undo).toContain('pkill -KILL -u "$AI_USER"');
+  expect(undo).toContain('elif [ "$REMOVE_HOME" = "1" ]');
+  expect(undo).toContain('chmod "$ORIG_MODE" "$OWNER_HOME"');
 });

@@ -6,18 +6,28 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { classifyApiError, type BoardApiErrorCode } from "./api-client.ts";
 import type { BoardConnectionState } from "./board-store.ts";
 import type { IsolationClient } from "./isolation-client.ts";
+import {
+  INITIAL_ISOLATION_TRACKER_STATE,
+  deriveIsolationDisplay,
+  reduceIsolationTracker,
+  type IsolationDisplayState,
+  type IsolationFetchOutcome,
+  type IsolationTimelineInput,
+} from "./isolation-state.ts";
 
 export interface UseIsolationStatusParams {
   readonly token: string | null;
   readonly isolationClient: IsolationClient | null;
   readonly eventStatus: IsolationStatusOutput | null;
   readonly eventSeq: number;
+  readonly resetSeq?: number;
   readonly connectionState: BoardConnectionState;
   readonly retryDelayMs?: number;
 }
 
 export interface IsolationStatusController {
   readonly status: IsolationStatusOutput | null;
+  readonly display: IsolationDisplayState;
   readonly isUnconfirmed: boolean;
   readonly isRechecking: boolean;
   readonly lastErrorCode: BoardApiErrorCode | null;
@@ -27,9 +37,13 @@ export interface IsolationStatusController {
 const DEFAULT_RETRY_DELAY_MS = 5_000;
 const MAX_RETRY_DELAY_MS = 30_000;
 
-type IsolationFetchOutcome =
-  | { readonly ok: true; readonly data: IsolationStatusOutput }
-  | { readonly ok: false; readonly code: BoardApiErrorCode };
+interface ScopedFetchRecord {
+  readonly token: string;
+  readonly startedAtEventSeq: number;
+  readonly arrivedAtEventSeq: number;
+  readonly requestSeq: number;
+  readonly outcome: IsolationFetchOutcome;
+}
 
 async function callIsolationSafe(
   fn: () => Promise<IsolationStatusOutput>,
@@ -38,37 +52,40 @@ async function callIsolationSafe(
     const raw = await fn();
     const parsed = IsolationStatusOutputSchema.safeParse(raw);
     return parsed.success
-      ? { ok: true, data: parsed.data }
-      : { ok: false, code: "INTERNAL_ERROR" };
+      ? { ok: true, status: parsed.data }
+      : { ok: false, errorCode: "INTERNAL_ERROR" };
   } catch (err: unknown) {
-    return { ok: false, code: classifyApiError(err) };
+    return { ok: false, errorCode: classifyApiError(err) };
   }
 }
 
-interface ScopedFetchedState {
-  readonly token: string;
-  readonly status: IsolationStatusOutput;
-  readonly appliedAtEventSeq: number;
-}
-
-function resolveEffectiveStatus(params: {
+function buildEffectiveInputs(params: {
   readonly token: string | null;
-  readonly fetched: ScopedFetchedState | null;
+  readonly fetchRecord: ScopedFetchRecord | null;
   readonly eventStatus: IsolationStatusOutput | null;
   readonly eventSeq: number;
-}): IsolationStatusOutput | null {
-  if (params.token === null) return null;
-  const validFetched =
-    params.fetched !== null && params.fetched.token === params.token
-      ? params.fetched
+}): readonly IsolationTimelineInput[] {
+  if (params.token === null) return [];
+  const sseInput: IsolationTimelineInput | null =
+    params.eventSeq > 0
+      ? params.eventStatus !== null
+        ? { type: "sse_event", eventSeq: params.eventSeq, status: params.eventStatus }
+        : { type: "reset", eventSeq: params.eventSeq }
       : null;
-  if (
-    params.eventStatus !== null &&
-    (validFetched === null || params.eventSeq > validFetched.appliedAtEventSeq)
-  ) {
-    return params.eventStatus;
-  }
-  return validFetched?.status ?? null;
+  const fetchInput: IsolationTimelineInput | null =
+    params.fetchRecord !== null && params.fetchRecord.token === params.token
+      ? {
+          type: "fetch_result",
+          startedAtEventSeq: params.fetchRecord.startedAtEventSeq,
+          requestSeq: params.fetchRecord.requestSeq,
+          outcome: params.fetchRecord.outcome,
+        }
+      : null;
+  if (sseInput === null) return fetchInput !== null ? [fetchInput] : [];
+  if (fetchInput === null) return [sseInput];
+  return (params.fetchRecord?.arrivedAtEventSeq ?? 0) < params.eventSeq
+    ? [fetchInput, sseInput]
+    : [sseInput, fetchInput];
 }
 
 function useAutoRetryTimer(params: {
@@ -91,66 +108,108 @@ function useAutoRetryTimer(params: {
   }, [active, attempt, baseDelayMs, onFire]);
 }
 
+function useIsolationFetchEffect(params: {
+  readonly token: string | null;
+  readonly isolationClient: IsolationClient | null;
+  readonly retryTick: number;
+  readonly isConnected: boolean;
+  readonly resetSeq: number;
+  readonly eventSeqRef: { readonly current: number };
+  readonly nextRequestSeqRef: { current: number };
+  readonly onOutcome: (
+    reqToken: string,
+    startedAtEventSeq: number,
+    requestSeq: number,
+    outcome: IsolationFetchOutcome,
+  ) => void;
+}): void {
+  const {
+    token, isolationClient, retryTick, isConnected, resetSeq,
+    eventSeqRef, nextRequestSeqRef, onOutcome,
+  } = params;
+  useEffect(() => {
+    if (token === null || isolationClient === null) return;
+    let active = true;
+    const startedAtEventSeq = eventSeqRef.current;
+    nextRequestSeqRef.current += 1;
+    const requestSeq = nextRequestSeqRef.current;
+    callIsolationSafe(() => isolationClient.getStatus())
+      .then((outcome) => {
+        if (active) onOutcome(token, startedAtEventSeq, requestSeq, outcome);
+      })
+      .catch((err: unknown) => {
+        if (active) {
+          onOutcome(token, startedAtEventSeq, requestSeq, {
+            ok: false,
+            errorCode: classifyApiError(err),
+          });
+        }
+      });
+    return () => { active = false; };
+  }, [token, isolationClient, retryTick, isConnected, resetSeq, eventSeqRef, nextRequestSeqRef, onOutcome]);
+}
+
 export function useIsolationStatus(
   params: UseIsolationStatusParams,
 ): IsolationStatusController {
   const { token, isolationClient, eventStatus, eventSeq, connectionState } = params;
+  const resetSeq = params.resetSeq ?? 0;
   const baseRetryDelayMs = params.retryDelayMs ?? DEFAULT_RETRY_DELAY_MS;
   const isConnected = connectionState === "connected";
-  const [fetched, setFetched] = useState<ScopedFetchedState | null>(null);
+  const [fetchRecord, setFetchRecord] = useState<ScopedFetchRecord | null>(null);
   const [isRechecking, setIsRechecking] = useState<boolean>(false);
-  const [lastErrorCode, setLastErrorCode] = useState<BoardApiErrorCode | null>(null);
   const [retryTick, setRetryTick] = useState<number>(0);
   const [retryAttempt, setRetryAttempt] = useState<number>(0);
   const eventSeqRef = useRef<number>(eventSeq);
+  const nextRequestSeqRef = useRef<number>(0);
 
-  useEffect(() => {
-    eventSeqRef.current = eventSeq;
-  }, [eventSeq]);
+  useEffect(() => { eventSeqRef.current = eventSeq; }, [eventSeq]);
 
-  const applyOutcome = useCallback((reqToken: string, outcome: IsolationFetchOutcome): void => {
-    if (outcome.ok) {
-      setFetched({ token: reqToken, status: outcome.data, appliedAtEventSeq: eventSeqRef.current });
-      setLastErrorCode(null);
-      setRetryAttempt(outcome.data.state === "unchecked" ? (n) => n + 1 : 0);
-      return;
-    }
-    setLastErrorCode(outcome.code);
-    setRetryAttempt((n) => n + 1);
-  }, []);
+  const applyOutcome = useCallback(
+    (reqToken: string, startedAtEventSeq: number, requestSeq: number, outcome: IsolationFetchOutcome): void => {
+      const arrivedAtEventSeq = eventSeqRef.current;
+      setFetchRecord((prev) =>
+        prev !== null && prev.token === reqToken && requestSeq < prev.requestSeq && outcome.ok
+          ? prev
+          : { token: reqToken, startedAtEventSeq, arrivedAtEventSeq, requestSeq, outcome },
+      );
+      setRetryAttempt(!outcome.ok || outcome.status.state === "unchecked" ? (n) => n + 1 : 0);
+    },
+    [],
+  );
 
-  useEffect(() => {
-    if (token === null || isolationClient === null) return;
-    let active = true;
-    callIsolationSafe(() => isolationClient.getStatus())
-      .then((outcome) => { if (active) applyOutcome(token, outcome); })
-      .catch((err: unknown) => {
-        if (active) applyOutcome(token, { ok: false, code: classifyApiError(err) });
-      });
-    return () => { active = false; };
-  }, [token, isolationClient, retryTick, isConnected, applyOutcome]);
+  useIsolationFetchEffect({
+    token, isolationClient, retryTick, isConnected, resetSeq,
+    eventSeqRef, nextRequestSeqRef, onOutcome: applyOutcome,
+  });
 
-  const effectiveStatus = resolveEffectiveStatus({ token, fetched, eventStatus, eventSeq });
-  const isUnconfirmed =
-    token !== null && (effectiveStatus === null || effectiveStatus.state === "unchecked");
+  const inputs = buildEffectiveInputs({ token, fetchRecord, eventStatus, eventSeq });
+  const trackerState = inputs.reduce(reduceIsolationTracker, INITIAL_ISOLATION_TRACKER_STATE);
+  const display = deriveIsolationDisplay(trackerState);
+  const isUnconfirmed = token !== null && display.kind === "unconfirmed";
+  const status = display.kind === "unconfirmed" ? null : display.status;
+  const lastErrorCode = trackerState.lastErrorCode;
+  const lastFetchFailed = fetchRecord !== null && fetchRecord.token === token && !fetchRecord.outcome.ok;
+
   const fireRetry = useCallback(() => { setRetryTick((n) => n + 1); }, []);
   useAutoRetryTimer({
-    active: token !== null && isolationClient !== null && (isUnconfirmed || lastErrorCode !== null),
-    attempt: retryAttempt,
-    baseDelayMs: baseRetryDelayMs,
-    onFire: fireRetry,
+    active: token !== null && isolationClient !== null && (isUnconfirmed || lastErrorCode !== null || lastFetchFailed),
+    attempt: retryAttempt, baseDelayMs: baseRetryDelayMs, onFire: fireRetry,
   });
 
   const recheck = useCallback(() => {
     if (token === null || isolationClient === null || isRechecking) return;
+    const startedAtEventSeq = eventSeqRef.current;
+    nextRequestSeqRef.current += 1;
+    const requestSeq = nextRequestSeqRef.current;
     setIsRechecking(true);
     callIsolationSafe(() => isolationClient.runCheck())
-      .then((outcome) => { applyOutcome(token, outcome); setIsRechecking(false); })
+      .then((outcome) => { applyOutcome(token, startedAtEventSeq, requestSeq, outcome); setIsRechecking(false); })
       .catch((err: unknown) => {
-        applyOutcome(token, { ok: false, code: classifyApiError(err) });
+        applyOutcome(token, startedAtEventSeq, requestSeq, { ok: false, errorCode: classifyApiError(err) });
         setIsRechecking(false);
       });
   }, [token, isolationClient, isRechecking, applyOutcome]);
 
-  return { status: effectiveStatus, isUnconfirmed, isRechecking, lastErrorCode, recheck };
+  return { status, display, isUnconfirmed, isRechecking, lastErrorCode, recheck };
 }

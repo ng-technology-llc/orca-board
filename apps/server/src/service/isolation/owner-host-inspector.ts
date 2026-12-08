@@ -2,11 +2,23 @@ import { lstatSync, readdirSync, readFileSync, readlinkSync } from "node:fs";
 import { networkInterfaces } from "node:os";
 import { join } from "node:path";
 
+type AbstractSocketKind = "stream" | "dgram";
+
 export interface AbstractUnixSocketEntry {
   readonly name: string;
   readonly inode: string;
   readonly listening: boolean;
+  readonly socketKind: AbstractSocketKind;
 }
+
+export interface AbstractSocketTarget {
+  readonly name: string;
+  readonly kind: AbstractSocketKind;
+}
+
+export type AbstractSocketDiscoveryResult =
+  | { readonly ok: true; readonly sockets: readonly AbstractSocketTarget[] }
+  | { readonly ok: false; readonly code: "proc_net_unix_unreadable" | "proc_dir_unreadable" };
 
 export interface HostProbeTarget {
   readonly host: string;
@@ -86,14 +98,19 @@ export function parseProcNetUnixAbstractSockets(
     if (trimmed.length === 0) continue;
     const cols = trimmed.split(/\s+/u);
     const flagsHex = cols[3];
+    const typeHex = cols[4];
     const stateHex = cols[5];
     const inode = cols[6];
     const rawPath = cols.slice(7).join(" ");
-    if (flagsHex === undefined || stateHex === undefined || inode === undefined) continue;
+    if (flagsHex === undefined || typeHex === undefined || stateHex === undefined || inode === undefined) continue;
     if (!rawPath.startsWith("@") || rawPath.length <= 1) continue;
+    const socketKind: AbstractSocketKind = typeHex === "0002" ? "dgram" : "stream";
     const flags = Number.parseInt(flagsHex, 16);
-    const listening = (Number.isFinite(flags) && (flags & 0x10000) !== 0) || stateHex === "01";
-    results.push({ name: rawPath, inode, listening });
+    const listening =
+      socketKind === "dgram" ||
+      (Number.isFinite(flags) && (flags & 0x10000) !== 0) ||
+      stateHex === "01";
+    results.push({ name: rawPath, inode, listening, socketKind });
   }
   return results;
 }
@@ -118,10 +135,10 @@ function collectOwnerSocketInodes(
   readDir: (dirPath: string) => readonly string[] | null,
   readLink: (linkPath: string) => string | null,
   statEntry: (filePath: string) => { readonly mode: number; readonly uid: number } | null,
-): ReadonlySet<string> {
-  const inodes = new Set<string>();
+): ReadonlySet<string> | null {
   const procEntries = readDir("/proc");
-  if (procEntries === null) return inodes;
+  if (procEntries === null) return null;
+  const inodes = new Set<string>();
   for (const entry of procEntries) {
     if (!/^\d+$/u.test(entry)) continue;
     const procPath = join("/proc", entry);
@@ -133,46 +150,46 @@ function collectOwnerSocketInodes(
 
 export function discoverOwnerAndX11AbstractSockets(
   deps?: OwnerHostInspectorDeps,
-): readonly string[] {
+): AbstractSocketDiscoveryResult {
   const readText = deps?.readTextFile ?? defaultReadTextFile;
   const readDir = deps?.readDirNames ?? defaultReadDirNames;
   const readLink = deps?.readLinkTarget ?? defaultReadLinkTarget;
   const statEntry = deps?.statModeAndUid ?? defaultStatModeAndUid;
   const rawUnix = readText("/proc/net/unix");
-  if (rawUnix === null) return [];
-  const entries = parseProcNetUnixAbstractSockets(rawUnix);
-  if (entries.length === 0) return [];
-
+  if (rawUnix === null) return { ok: false, code: "proc_net_unix_unreadable" };
   const ownerInodes = collectOwnerSocketInodes(resolveOwnerUid(deps), readDir, readLink, statEntry);
-  const discovered: string[] = [];
+  if (ownerInodes === null) return { ok: false, code: "proc_dir_unreadable" };
+  const entries = parseProcNetUnixAbstractSockets(rawUnix);
+  const discovered: AbstractSocketTarget[] = [];
   const seen = new Set<string>();
   for (const entry of entries) {
     const relevant = entry.listening && (entry.name.startsWith(X11_ABSTRACT_PREFIX) || ownerInodes.has(entry.inode));
-    if (!relevant || seen.has(entry.name)) continue;
-    seen.add(entry.name);
-    discovered.push(entry.name);
+    const dedupKey = `${entry.socketKind}:${entry.name}`;
+    if (!relevant || seen.has(dedupKey)) continue;
+    seen.add(dedupKey);
+    discovered.push({ name: entry.name, kind: entry.socketKind });
     if (discovered.length >= MAX_ABSTRACT_SOCKETS) break;
   }
-  return discovered;
+  return { ok: true, sockets: discovered };
 }
 
-function countExposedEntriesInDir(params: {
+function inspectDirOrcaEntries(params: {
   readonly dir: string;
   readonly ownerUid: number | null;
   readonly readDir: (dirPath: string) => readonly string[] | null;
   readonly statEntry: (filePath: string) => { readonly mode: number; readonly uid: number } | null;
-}): number {
+}): { readonly ok: true; readonly exposed: number } | { readonly ok: false; readonly code: string } {
   const names = params.readDir(params.dir);
-  if (names === null) return 0;
+  if (names === null) return { ok: false, code: "public_tmp_unreadable" };
   let exposed = 0;
   for (const name of names) {
     if (!name.startsWith("orca-")) continue;
     const st = params.statEntry(join(params.dir, name));
-    if (st === null) continue;
+    if (st === null) return { ok: false, code: "public_tmp_stat_failed" };
     if (params.ownerUid !== null && st.uid !== params.ownerUid) continue;
     if ((st.mode & 0o077) !== 0) exposed += 1;
   }
-  return exposed;
+  return { ok: true, exposed };
 }
 
 export function inspectPublicTmpHygiene(
@@ -181,9 +198,11 @@ export function inspectPublicTmpHygiene(
   const readDir = deps?.readDirNames ?? defaultReadDirNames;
   const statEntry = deps?.statModeAndUid ?? defaultStatModeAndUid;
   const ownerUid = resolveOwnerUid(deps);
-  const exposedCount =
-    countExposedEntriesInDir({ dir: "/tmp", ownerUid, readDir, statEntry }) +
-    countExposedEntriesInDir({ dir: "/dev/shm", ownerUid, readDir, statEntry });
+  const tmpRes = inspectDirOrcaEntries({ dir: "/tmp", ownerUid, readDir, statEntry });
+  if (!tmpRes.ok) return { ok: false, code: tmpRes.code, exposedCount: 0 };
+  const shmRes = inspectDirOrcaEntries({ dir: "/dev/shm", ownerUid, readDir, statEntry });
+  if (!shmRes.ok) return { ok: false, code: shmRes.code, exposedCount: 0 };
+  const exposedCount = tmpRes.exposed + shmRes.exposed;
   return exposedCount === 0
     ? { ok: true, code: "no_exposed_orca_tmp", exposedCount: 0 }
     : { ok: false, code: "exposed_public_tmp_entries", exposedCount };

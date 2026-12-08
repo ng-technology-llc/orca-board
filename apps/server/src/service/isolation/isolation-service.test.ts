@@ -65,7 +65,7 @@ const LOCAL_AI_MACHINE: MachineRuntimeInfo = {
 };
 
 const CLEAN_HOST_DEPS = {
-  readTextFile: () => null,
+  readTextFile: () => "Num RefCount Protocol Flags Type St Inode Path\n",
   readDirNames: () => [],
   getNetworkInterfaces: () => ({}),
   getOwnerUid: () => 1000,
@@ -96,7 +96,13 @@ it("parses /proc/net/unix abstract sockets, filters owner/X11 sockets, and detec
     statModeAndUid: (p) => ({ mode: 0o555, uid: p === "/proc/123" ? 1000 : 0 }),
     getOwnerUid: () => 1000,
   });
-  expect(sockets).toEqual(["@/tmp/.X11-unix/X0", "@owner-secret-ipc"]);
+  expect(sockets).toEqual({
+    ok: true,
+    sockets: [
+      { name: "@/tmp/.X11-unix/X0", kind: "stream" },
+      { name: "@owner-secret-ipc", kind: "stream" },
+    ],
+  });
   expect(inspectPublicTmpHygiene({ readDirNames: (d) => (d === "/tmp" ? ["orca-hook-private"] : []), statModeAndUid: () => ({ mode: 0o700, uid: 1000 }), getOwnerUid: () => 1000 }).ok).toBe(true);
   const exposed = inspectPublicTmpHygiene({ readDirNames: (d) => (d === "/tmp" ? ["orca-leaked"] : []), statModeAndUid: () => ({ mode: 0o644, uid: 1000 }), getOwnerUid: () => 1000 });
   expect(exposed).toEqual({ ok: false, code: "exposed_public_tmp_entries", exposedCount: 1 });
@@ -148,8 +154,46 @@ it("fails closed and turns banner red when any ADR 0018 check fails", async () =
   expect(await svc.resolveLaunchTarget({ allowUnisolatedFallback: false })).toEqual({
     ok: false, code: "ISOLATION_CHECK_FAILED", machineCode: "m2", checkName: "abstract_unix_sockets_safe",
   });
+  expect(
+    await svc.resolveLaunchTarget({ requestedMachine: "m1", allowUnisolatedFallback: true }),
+  ).toEqual({
+    ok: false, code: "ISOLATION_CHECK_FAILED", machineCode: "m2", checkName: "abstract_unix_sockets_safe",
+  });
   expect(svc.getStatus().bannerRed).toBe(true);
   expect(svc.getStatus().state).toBe("unisolated_check_failed");
+});
+
+it("blocks offline configured or registered AI account with MACHINE_UNREACHABLE even when --on m1 and allowUnisolatedFallback are passed", async () => {
+  const configuredOffline = createIsolationService({
+    boardService: makeBoardServiceStub([]),
+    herdrClient: makeHerdrStub(() => Promise.resolve({ code: 0, stdout: "{}" })),
+    logger: createNoopLogger(), homeDir: "/srv/fake-owner",
+    privateGitleaksConfigPath: "/srv/fake-owner/.config/orca-board/gitleaks-private.toml",
+    getBackendPort: () => 47821, remoteExecTimeoutSeconds: 5,
+    configuredAiMachine: "orca-ai",
+  });
+  expect(await configuredOffline.resolveLaunchTarget({ allowUnisolatedFallback: true })).toEqual({
+    ok: false, code: "MACHINE_UNREACHABLE", machineCode: "m2",
+  });
+  expect(
+    await configuredOffline.resolveLaunchTarget({ requestedMachine: "m1", allowUnisolatedFallback: true }),
+  ).toEqual({
+    ok: false, code: "MACHINE_UNREACHABLE", machineCode: "m2",
+  });
+
+  const registeredOffline = createIsolationService({
+    boardService: makeBoardServiceStub([]),
+    herdrClient: makeHerdrStub(() => Promise.resolve({ code: 0, stdout: "{}" })),
+    logger: createNoopLogger(), homeDir: "/srv/fake-owner",
+    privateGitleaksConfigPath: "/srv/fake-owner/.config/orca-board/gitleaks-private.toml",
+    getBackendPort: () => 47821, remoteExecTimeoutSeconds: 5,
+    listRegisteredMachines: () => [{ machineCode: "m3", lastHcName: "orca-ai-box" }],
+  });
+  expect(
+    await registeredOffline.resolveLaunchTarget({ requestedMachine: "m1", allowUnisolatedFallback: true }),
+  ).toEqual({
+    ok: false, code: "MACHINE_UNREACHABLE", machineCode: "m3",
+  });
 });
 
 it("marks unisolated red banner and requires explicit fallback confirmation when AI account is absent", async () => {

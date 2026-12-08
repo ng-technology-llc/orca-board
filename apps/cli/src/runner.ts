@@ -12,7 +12,7 @@ import {
   type BuiltinHandlerContext,
 } from "./builtin-handlers.ts";
 import { callContractProcedure, resolveSegment5Router, resolveSegment6Router, type CliFetchFn } from "./client.ts";
-import { resolveCliConfig, type ResolvedCliConfig } from "./config.ts";
+import { readNonEmptyEnv, resolveCliConfig, type ResolvedCliConfig } from "./config.ts";
 import { resolveCliCredential } from "./credentials.ts";
 import { CLI_EXIT_CODES, type CliExitCode } from "./exit-codes.ts";
 import { formatCommandHelp, formatRootHelp, generateCliCommands, type GeneratedCommandSpec } from "./generator.ts";
@@ -47,7 +47,21 @@ async function resolveAuthenticatedContext(
     ownerTokenPath: resolved.config.paths.ownerTokenPath,
     ...(orcaHomeOverride !== undefined ? { orcaHomeOverride } : {}),
   });
-  return cred.ok ? { ok: true, config: resolved.config, token: cred.token } : cred;
+  if (!cred.ok) return cred;
+  if (
+    urlOverride === undefined &&
+    readNonEmptyEnv(deps.env, "ORCA_URL") === undefined &&
+    cred.backendUrl !== undefined
+  ) {
+    const withCredUrl = await resolveCliConfig({
+      ...deps,
+      ...(orcaHomeOverride !== undefined ? { orcaHomeOverride } : {}),
+      urlOverride: cred.backendUrl,
+    });
+    if (!withCredUrl.ok) return withCredUrl;
+    return { ok: true, config: withCredUrl.config, token: cred.token };
+  }
+  return { ok: true, config: resolved.config, token: cred.token };
 }
 
 async function runAuthenticatedAction(

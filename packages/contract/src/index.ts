@@ -1,5 +1,11 @@
 export type { AnyContractRouter } from "@orpc/contract";
 export {
+  RestrictedCredentialFileSchema,
+  StagedCredentialFileSchema,
+  type RestrictedCredentialFile,
+  type StagedCredentialFile,
+} from "./credentials.ts";
+export {
   compareAgentSummaries,
   compareProjectGroups,
   groupAndSortProjectAgents,

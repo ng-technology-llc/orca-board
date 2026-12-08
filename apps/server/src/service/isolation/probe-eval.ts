@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import { join } from "node:path";
 import {
   CapabilityNameSchema,
@@ -7,7 +8,7 @@ import {
   type IsolationStatusOutput,
   type MachineCode,
 } from "@orca-board/contract";
-import type { CreateIsolationServiceOptions } from "./isolation-types.ts";
+import type { CreateIsolationServiceOptions, LoopbackProbeServerHandle } from "./isolation-types.ts";
 import {
   collectHostPrivateProbeTargets,
   discoverOwnerAndX11AbstractSockets,
@@ -36,7 +37,7 @@ function findFirstFailedCheck(
   for (const item of checks) byName.set(item.name, item);
   for (const required of REQUIRED_PASS_CHECKS) {
     const found = byName.get(required);
-    if (found === undefined || found.status === "fail") {
+    if (found === undefined || found.status !== "pass") {
       return CapabilityNameSchema.parse(required);
     }
   }
@@ -54,7 +55,7 @@ function resolveOwnerHerdrRuntimePath(
 
 export function buildIsolationProbeSpec(
   options: CreateIsolationServiceOptions,
-  ownerLoopbackPort: number | null,
+  probeServer: LoopbackProbeServerHandle | null,
 ): RemoteIsolationProbeSpec {
   const env = options.env ?? process.env;
   const ownerUid =
@@ -64,10 +65,18 @@ export function buildIsolationProbeSpec(
         ? process.getuid()
         : null;
   const sshSock = env["SSH_AUTH_SOCK"]?.trim();
+  const ownerTokenPath =
+    options.ownerCredentialPath ??
+    join(options.homeDir, ".config", "orca-board", "owner-credential.json");
+  const abstractScan = discoverOwnerAndX11AbstractSockets(options.hostInspectorDeps);
+  const ipv6Available = probeServer?.ipv6Available ?? true;
   return {
     ownerHome: options.homeDir,
     ownerUid,
+    ownerTokenPath,
+    ownerTokenMustDeny: existsSync(ownerTokenPath),
     ownerGithubCredPaths: [
+      join(options.homeDir, ".config", "orca-board", "owner-token"),
       join(options.homeDir, ".config", "gh", "hosts.yml"),
       join(options.homeDir, ".ssh", "id_ed25519"),
       join(options.homeDir, ".ssh", "id_rsa"),
@@ -76,12 +85,16 @@ export function buildIsolationProbeSpec(
     ownerHerdrRuntimePath: resolveOwnerHerdrRuntimePath(env, ownerUid),
     ownerSshAuthSock: sshSock !== undefined && sshSock.length > 0 ? sshSock : null,
     backendPid: options.backendPid ?? process.pid,
-    ownerLoopbackPort,
+    ownerLoopbackPort: probeServer?.port ?? null,
+    ownerLoopbackIpv6Port: probeServer?.ipv6Port ?? null,
+    ownerLoopbackIpv6Available: ipv6Available,
     privateProbeTargets: collectHostPrivateProbeTargets(
       options.getBackendPort(),
       options.hostInspectorDeps,
     ),
-    abstractSockets: discoverOwnerAndX11AbstractSockets(options.hostInspectorDeps),
+    abstractSocketsScanOk: abstractScan.ok,
+    ...(abstractScan.ok ? {} : { abstractSocketsScanError: abstractScan.code }),
+    abstractSockets: abstractScan.ok ? abstractScan.sockets : [],
   };
 }
 

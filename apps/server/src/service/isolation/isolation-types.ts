@@ -10,11 +10,18 @@ import type { ServerLogger } from "../../adapters/logger.ts";
 import type { IsolationStoragePort } from "../../adapters/sqlite-isolation.ts";
 import type { BoardService } from "../board-service.ts";
 import type { MachineKindDescriptor } from "./machine-classifier.ts";
+
+export interface RegisteredMachineSummary {
+  readonly machineCode: MachineCode;
+  readonly lastHcName: string | null;
+}
 import type { OwnerHostInspectorDeps } from "./owner-host-inspector.ts";
 
 export interface LoopbackProbeServerHandle {
   readonly host: "127.0.0.1";
   readonly port: number;
+  readonly ipv6Port?: number | null;
+  readonly ipv6Available?: boolean;
   close(): Promise<void>;
 }
 
@@ -80,9 +87,11 @@ export interface CreateIsolationServiceOptions {
   readonly herdrClient: HerdrClientPort;
   readonly logger: ServerLogger;
   readonly homeDir: string;
+  readonly ownerCredentialPath?: string;
   readonly privateGitleaksConfigPath: string;
   readonly getBackendPort: () => number;
   readonly configuredAiMachine?: string;
+  readonly listRegisteredMachines?: () => readonly RegisteredMachineSummary[];
   readonly env?: Readonly<Record<string, string | undefined>>;
   readonly localHostname?: string;
   readonly remoteExecTimeoutSeconds: number;

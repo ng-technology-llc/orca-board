@@ -27,7 +27,7 @@ import {
   type ParsedSetupOptions,
   type SetupCommandArgsResult,
 } from "./setup-args.ts";
-import { isValidLinuxUsername } from "./shell-utils.ts";
+import { isValidLinuxUsername } from "./shell-validation.ts";
 import {
   buildHardenedHerdrViaCommand,
   buildHcMachineAddArgv,

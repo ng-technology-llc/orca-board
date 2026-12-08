@@ -16,14 +16,14 @@ export interface CloseHttpOutcome {
 export interface EphemeralLoopbackProbeServer {
   readonly host: "127.0.0.1";
   readonly port: number;
+  readonly ipv6Port: number | null;
+  readonly ipv6Available: boolean;
   close(): Promise<void>;
 }
 
-/**
- * Opens an ephemeral owner-owned TCP listener on 127.0.0.1:0 strictly for the
- * ADR 0018 isolation self-check. Any incoming socket is destroyed immediately.
- */
-export function openEphemeralLoopbackProbeServer(): Promise<EphemeralLoopbackProbeServer> {
+function listenEphemeralTcp(
+  host: "127.0.0.1" | "::1",
+): Promise<{ readonly port: number; readonly close: () => Promise<void> }> {
   return new Promise((resolveProbe, rejectProbe) => {
     const server = createTcpServer((socket) => {
       socket.destroy();
@@ -32,27 +32,60 @@ export function openEphemeralLoopbackProbeServer(): Promise<EphemeralLoopbackPro
       rejectProbe(err);
     };
     server.once("error", onError);
-    server.listen(0, "127.0.0.1", () => {
-      server.removeListener("error", onError);
-      const addr = server.address();
-      if (typeof addr !== "object" || addr === null) {
-        server.close(() => {
-          rejectProbe(new Error("ephemeral_probe_address_unavailable"));
+    server.listen(
+      host === "::1" ? { host, port: 0, ipv6Only: true } : { host, port: 0 },
+      () => {
+        server.removeListener("error", onError);
+        const addr = server.address();
+        if (typeof addr !== "object" || addr === null) {
+          server.close(() => {
+            rejectProbe(new Error("ephemeral_probe_address_unavailable"));
+          });
+          return;
+        }
+        resolveProbe({
+          port: addr.port,
+          close: () =>
+            new Promise<void>((resolveClose) => {
+              server.close(() => {
+                resolveClose();
+              });
+            }),
         });
-        return;
-      }
-      resolveProbe({
-        host: "127.0.0.1",
-        port: addr.port,
-        close: () =>
-          new Promise<void>((resolveClose) => {
-            server.close(() => {
-              resolveClose();
-            });
-          }),
-      });
-    });
+      },
+    );
   });
+}
+
+function isIpv6UnavailableError(err: unknown): boolean {
+  if (!(err instanceof Error) || !("code" in err)) return false;
+  return err.code === "EADDRNOTAVAIL" || err.code === "EAFNOSUPPORT";
+}
+
+/**
+ * Opens ephemeral owner-owned TCP listeners on 127.0.0.1:0 and [::1]:0 strictly
+ * for the ADR 0018 isolation self-check. Any incoming socket is destroyed immediately.
+ */
+export async function openEphemeralLoopbackProbeServer(): Promise<EphemeralLoopbackProbeServer> {
+  const v4 = await listenEphemeralTcp("127.0.0.1");
+  let v6: { readonly port: number; readonly close: () => Promise<void> } | null = null;
+  try {
+    v6 = await listenEphemeralTcp("::1");
+  } catch (err: unknown) {
+    if (!isIpv6UnavailableError(err)) {
+      await v4.close();
+      throw err;
+    }
+  }
+  return {
+    host: "127.0.0.1",
+    port: v4.port,
+    ipv6Port: v6?.port ?? null,
+    ipv6Available: v6 !== null,
+    close: async () => {
+      await Promise.all([v4.close(), ...(v6 !== null ? [v6.close()] : [])]);
+    },
+  };
 }
 
 export interface ManagedServerProcess {
