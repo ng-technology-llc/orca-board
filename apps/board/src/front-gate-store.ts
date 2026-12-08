@@ -1,8 +1,6 @@
 import type {
   FrontGateBlockId,
   FrontGateBlockedItem,
-  GetIsolationStatusOutput,
-  IsolationState,
   ListFrontGateBlockedOutput,
 } from "@orca-board/contract";
 import type { BoardApiErrorCode } from "./api-client.ts";
@@ -32,11 +30,6 @@ export interface FrontGateStoreSnapshot {
   readonly blockedErrorCode: BoardApiErrorCode | null;
   readonly approvingIds: ReadonlySet<FrontGateBlockId>;
   readonly feedback: FrontGateFeedbackNotice | null;
-  readonly isolationStatus: GetIsolationStatusOutput | null;
-  readonly hasLoadedIsolation: boolean;
-  readonly isLoadingIsolation: boolean;
-  readonly isolationErrorCode: BoardApiErrorCode | null;
-  readonly isolationHintState: IsolationState | null;
 }
 
 export interface FrontGateStore {
@@ -51,10 +44,6 @@ export interface FrontGateStore {
   applyApprovedItem(item: FrontGateBlockedItem): void;
   removeBlockedItem(blockId: FrontGateBlockId): void;
   setFeedback(feedback: FrontGateFeedbackNotice | null): void;
-  setIsolationLoading(loading: boolean): void;
-  applyIsolationHint(state: IsolationState | null): void;
-  replaceIsolationStatus(output: GetIsolationStatusOutput): void;
-  setIsolationError(code: BoardApiErrorCode | null): void;
   clearAll(): void;
 }
 
@@ -69,11 +58,6 @@ const INITIAL_SNAPSHOT: FrontGateStoreSnapshot = {
   blockedErrorCode: null,
   approvingIds: EMPTY_APPROVING_IDS,
   feedback: null,
-  isolationStatus: null,
-  hasLoadedIsolation: false,
-  isLoadingIsolation: false,
-  isolationErrorCode: null,
-  isolationHintState: null,
 };
 
 class FrontGateStoreImpl
@@ -172,38 +156,6 @@ class FrontGateStoreImpl
 
   setFeedback(feedback: FrontGateFeedbackNotice | null): void {
     this.setSnapshot({ ...this.snapshot, feedback });
-  }
-
-  setIsolationLoading(loading: boolean): void {
-    if (this.snapshot.isLoadingIsolation === loading) return;
-    this.setSnapshot({ ...this.snapshot, isLoadingIsolation: loading });
-  }
-
-  applyIsolationHint(state: IsolationState | null): void {
-    if (this.snapshot.isolationHintState === state) return;
-    this.setSnapshot({ ...this.snapshot, isolationHintState: state });
-  }
-
-  replaceIsolationStatus(output: GetIsolationStatusOutput): void {
-    this.setSnapshot({
-      ...this.snapshot,
-      isolationStatus: output,
-      hasLoadedIsolation: true,
-      isLoadingIsolation: false,
-      isolationErrorCode: null,
-      isolationHintState: null,
-    });
-  }
-
-  setIsolationError(code: BoardApiErrorCode | null): void {
-    if (this.snapshot.isolationErrorCode === code && !this.snapshot.isLoadingIsolation) {
-      return;
-    }
-    this.setSnapshot({
-      ...this.snapshot,
-      isLoadingIsolation: false,
-      isolationErrorCode: code,
-    });
   }
 
   clearAll(): void {

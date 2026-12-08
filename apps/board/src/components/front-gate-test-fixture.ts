@@ -1,11 +1,9 @@
 import {
   FrontGateBlockedItemSchema,
-  GetIsolationStatusOutputSchema,
   ListFrontGateBlockedOutputSchema,
   Segment6BoardEventSchema,
   parseJson,
   type FrontGateBlockedItem,
-  type GetIsolationStatusOutput,
   type Segment6BoardEvent,
   type SubscribeEventsInput,
 } from "@orca-board/contract";
@@ -114,43 +112,10 @@ export function makeDefaultBlockedItems(): FrontGateBlockedItem[] {
   ];
 }
 
-export function makeIsolationStatus(
-  mode: "no_ai_account" | "self_check_failed" | "isolated",
-): GetIsolationStatusOutput {
-  if (mode === "isolated") {
-    return GetIsolationStatusOutputSchema.parse({
-      serverTime: "2026-12-07T10:10:00.000Z", overallState: "isolated",
-      machines: [{ machineCode: "m2", machineLabel: "orca-ai", state: "isolated", checkedAt: "2026-12-07T10:09:00.000Z", failedChecks: [], dispatchHalted: false }],
-    });
-  }
-  if (mode === "self_check_failed") {
-    return GetIsolationStatusOutputSchema.parse({
-      serverTime: "2026-12-07T10:10:00.000Z", overallState: "self_check_failed",
-      machines: [{
-        machineCode: "m2", machineLabel: "orca-ai", state: "self_check_failed",
-        checkedAt: "2026-12-07T10:09:00.000Z",
-        failedChecks: [
-          { checkCode: "owner_home_access" },
-          { checkCode: "loopback_firewall_bypass", params: { port: 47130, networkFamily: "ipv4" } },
-        ],
-        dispatchHalted: true,
-      }],
-    });
-  }
-  return GetIsolationStatusOutputSchema.parse({
-    serverTime: "2026-12-07T10:10:00.000Z", overallState: "no_ai_account",
-    machines: [{ machineCode: "m1", machineLabel: null, state: "no_ai_account", checkedAt: null, failedChecks: [], dispatchHalted: false }],
-  });
-}
-
 export interface FakeFrontGateServerState {
   blockedItems: FrontGateBlockedItem[];
-  isolationStatus: GetIsolationStatusOutput;
   listCalls: Array<{ readonly status: string | null }>;
-  isolationCalls: number;
   approveCalls: Array<{ readonly blockId: string; readonly body: unknown }>;
-  isolationFailureStatus?: number | null;
-  isolationFailCount?: number;
   nextApproveError?: {
     readonly status: number;
     readonly code: string;
@@ -194,18 +159,6 @@ async function handleApproveRequest(
   return jsonRes({ item: updated });
 }
 
-function handleIsolationRequest(state: FakeFrontGateServerState): Response {
-  state.isolationCalls += 1;
-  if ((state.isolationFailCount ?? 0) > 0) {
-    state.isolationFailCount = (state.isolationFailCount ?? 1) - 1;
-    return new Response("Service Unavailable", { status: state.isolationFailureStatus ?? 503 });
-  }
-  if (state.isolationFailureStatus !== undefined && state.isolationFailureStatus !== null) {
-    return new Response("Service Unavailable", { status: state.isolationFailureStatus });
-  }
-  return jsonRes(state.isolationStatus);
-}
-
 export function createFakeFrontGateFetch(state: FakeFrontGateServerState): typeof globalThis.fetch {
   return async (input, init) => {
     const req = input instanceof Request ? input : new Request(input, init);
@@ -213,9 +166,6 @@ export function createFakeFrontGateFetch(state: FakeFrontGateServerState): typeo
     const path = decodeURIComponent(url.pathname);
     if (path === "/api/questions" && req.method === "GET") {
       return jsonRes({ serverTime: "2026-12-07T10:10:00.000Z", totalCount: 0, questions: [], groups: [] });
-    }
-    if (path === "/api/front-gate/isolation" && req.method === "GET") {
-      return handleIsolationRequest(state);
     }
     if (path === "/api/front-gate/blocked" && req.method === "GET") {
       const statusParam = url.searchParams.get("status");
@@ -232,7 +182,7 @@ export function createFakeFrontGateFetch(state: FakeFrontGateServerState): typeo
     }
     if (path.endsWith("/conversation")) {
       return jsonRes({
-        agentId: "m1:t1",
+        agentId: "m3:t4",
         blocks: [],
         conversationSeq: 0,
         hasMoreOlder: false,

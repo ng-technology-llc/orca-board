@@ -1,11 +1,9 @@
 import {
   ApproveFrontGateBlockedOutputSchema,
-  GetIsolationStatusOutputSchema,
   ListFrontGateBlockedOutputSchema,
   type FrontGateBlockId,
   type FrontGateBlockedItem,
   type FrontGateFingerprint,
-  type GetIsolationStatusOutput,
   type ListFrontGateBlockedOutput,
 } from "@orca-board/contract";
 import {
@@ -32,20 +30,6 @@ export async function fetchBlockedSafe(
       limit: 100,
     });
     const parsed = ListFrontGateBlockedOutputSchema.safeParse(raw);
-    return parsed.success
-      ? { ok: true, data: parsed.data }
-      : { ok: false, code: "INTERNAL_ERROR" };
-  } catch (err: unknown) {
-    return { ok: false, code: classifyApiError(err) };
-  }
-}
-
-export async function fetchIsolationSafe(
-  apiBundle: BoardApiClientBundle,
-): Promise<SafeResult<GetIsolationStatusOutput>> {
-  try {
-    const raw = await apiBundle.client.frontGate.getIsolationStatus();
-    const parsed = GetIsolationStatusOutputSchema.safeParse(raw);
     return parsed.success
       ? { ok: true, data: parsed.data }
       : { ok: false, code: "INTERNAL_ERROR" };

@@ -37,13 +37,11 @@ import {
   BoardMainView,
   type BoardSelection,
 } from "./BoardMainView.tsx";
-import { IsolationAlertBanner } from "./IsolationAlertBanner.tsx";
 
 export interface BoardAppProps extends BoardSessionOptions {
   readonly initialLocale?: Locale;
   readonly now?: () => number;
   readonly tickIntervalMs?: number;
-  readonly isolationRetryBaseMs?: number;
   readonly onReload?: () => void;
 }
 
@@ -63,7 +61,6 @@ interface BoardRuntimeProps {
   readonly session: BoardSessionSetup;
   readonly now: () => number;
   readonly tickIntervalMs: number;
-  readonly isolationRetryBaseMs?: number;
   readonly onReload: () => void;
 }
 
@@ -173,11 +170,12 @@ function useBoardRuntimeState(props: BoardRuntimeProps) {
     onUnauthorized: handleUnauthorized, onVersionMismatch: handleVersionMismatch,
   });
   const frontGateController = useFrontGateController({
-    token, frontGateSyncTrigger: snapshot.frontGateSyncTrigger,
-    isolationSyncTrigger: snapshot.isolationSyncTrigger, isolationHint: snapshot.isolationHint,
-    apiBundle: props.session.apiBundle, frontGateStore: props.session.frontGateStore,
-    ...(props.isolationRetryBaseMs !== undefined ? { isolationRetryBaseMs: props.isolationRetryBaseMs } : {}),
-    onUnauthorized: handleUnauthorized, onVersionMismatch: handleVersionMismatch,
+    token,
+    frontGateSyncTrigger: snapshot.frontGateSyncTrigger,
+    apiBundle: props.session.apiBundle,
+    frontGateStore: props.session.frontGateStore,
+    onUnauthorized: handleUnauthorized,
+    onVersionMismatch: handleVersionMismatch,
   });
   useBoardEffectsBundle({
     props, token, pendingAttempt, setPendingAttempt, setNowMs,
@@ -217,13 +215,6 @@ function BoardRuntime(props: BoardRuntimeProps): ReactElement {
         pendingBlockedCount={pendingBlockedCount} isBlockedOpen={state.selection?.kind === "blocked"} onOpenBlocked={toggleBlocked}
         onToggleLocale={props.onToggleLocale}
       />
-      {state.token !== null ? (
-        <IsolationAlertBanner
-          locale={props.locale} isolationStatus={fg.isolationStatus} hasLoadedIsolation={fg.hasLoadedIsolation}
-          isLoadingIsolation={fg.isLoadingIsolation} isolationErrorCode={fg.isolationErrorCode}
-          isolationHintState={fg.isolationHintState} onRetry={state.frontGateController.refreshIsolation}
-        />
-      ) : null}
       <BoardAlerts
         locale={props.locale} versionMismatch={state.versionMismatch}
         activeError={state.bannerError ?? state.snapshot.errorCode}
@@ -272,9 +263,6 @@ export function BoardApp(props: BoardAppProps): ReactElement {
       <BoardRuntime
         locale={locale} onToggleLocale={handleToggleLocale} session={session}
         now={props.now ?? Date.now} tickIntervalMs={props.tickIntervalMs ?? DEFAULT_TICK_INTERVAL_MS}
-        {...(props.isolationRetryBaseMs !== undefined
-          ? { isolationRetryBaseMs: props.isolationRetryBaseMs }
-          : {})}
         onReload={props.onReload ?? defaultReloadPage}
       />
     </QueryClientProvider>

@@ -17,7 +17,6 @@ import {
   resolveBoardBrowserExecutable,
 } from "./board-browser-test-fixture.ts";
 import {
-  E2E_EIGHT_FAILED_CHECKS,
   E2E_FAKE_PRIVATE_WORD,
   E2E_FAKE_SECRET,
   E2E_PROJECT_ID,
@@ -60,27 +59,7 @@ async function readHtmlOverflow(page: Page): Promise<number> {
   );
 }
 
-async function readElementClientHeight(page: Page, selector: string): Promise<number> {
-  return z.number().parse(
-    await page.locator(selector).evaluate((rawEl: unknown) => {
-      if (typeof rawEl === "object" && rawEl !== null && "clientHeight" in rawEl) {
-        return Number(rawEl.clientHeight);
-      }
-      return -1;
-    }),
-  );
-}
-
-async function verifyIsolationAndUnisolatedBadges(
-  page: Page,
-  server: RunningServer,
-): Promise<void> {
-  const banner = page.getByTestId("isolation-alert-banner");
-  await banner.waitFor({ state: "visible" });
-  expect(await banner.getAttribute("data-isolation-state")).toBe("no_ai_account");
-  expect(await banner.textContent()).toContain("AI 够得着你的钥匙");
-  expect(await banner.locator("button").count()).toBe(0);
-
+async function verifyFailClosedUnisolatedBadges(page: Page): Promise<void> {
   // Fail-closed badges: m1 manual, m1 degraded, and remote unlabeled m3:t4 show 未隔离;
   // proven ai_account on m1:t5 and m2:t3 do NOT show 未隔离.
   expect(await page.getByTestId("agent-row-m1:t1").getByTestId("agent-unisolated-badge").textContent()).toBe("未隔离");
@@ -92,46 +71,6 @@ async function verifyIsolationAndUnisolatedBadges(
   await page.getByTestId("agent-open-m3:t4").click();
   await page.getByTestId("conversation-unisolated-badge").waitFor({ state: "visible" });
   await page.getByTestId("detail-back-button").click();
-
-  // Transition to isolated -> banner detaches
-  server.frontGateService.setIsolationStatuses([
-    {
-      machineCode: "m2", machineLabel: "orca-ai", state: "isolated",
-      checkedAt: "2026-12-07T10:15:00.000Z", failedChecks: [], dispatchHalted: false,
-    },
-  ]);
-  await banner.waitFor({ state: "detached" });
-
-  // Intercept /api/front-gate/isolation with 503 while SSE pushes self_check_failed -> fail-closed red immediately
-  let failIsolation503 = true;
-  await page.route("**/api/front-gate/isolation", async (route) => {
-    if (failIsolation503) {
-      await route.fulfill({ status: 503, body: "Service Unavailable" });
-      return;
-    }
-    await route.continue();
-  });
-
-  server.frontGateService.setIsolationStatuses([
-    {
-      machineCode: "m2", machineLabel: "orca-ai", state: "self_check_failed",
-      checkedAt: "2026-12-07T10:16:00.000Z",
-      failedChecks: [...E2E_EIGHT_FAILED_CHECKS],
-      dispatchHalted: true,
-    },
-  ]);
-  await banner.waitFor({ state: "visible" });
-  expect(await banner.getAttribute("data-isolation-state")).toBe("self_check_failed");
-  await page.getByTestId("isolation-refresh-failed-note").waitFor({ state: "visible" });
-
-  // Lift 503 -> auto-retry loads all 8 structured i18n checks without raw checkCode leak
-  failIsolation503 = false;
-  await page.getByTestId("isolation-failed-checks-list").waitFor({ state: "visible" });
-  const checksText = await page.getByTestId("isolation-failed-checks-list").textContent();
-  expect(checksText).toContain("AI 账号可访问你的家目录");
-  expect(checksText).toContain("端口 47130");
-  expect(checksText).not.toContain("owner_home_access");
-  await page.unroute("**/api/front-gate/isolation");
 }
 
 async function approveBottomCardOnMobileViewport(params: {
@@ -144,12 +83,6 @@ async function approveBottomCardOnMobileViewport(params: {
   const { page, width, height, blockId, expectedFpPrefix } = params;
   await page.setViewportSize({ width, height });
   expect(await readHtmlOverflow(page)).toBeLessThanOrEqual(1);
-
-  const bannerHeight = await readElementClientHeight(page, '[data-testid="isolation-alert-banner"]');
-  const scrollHeight = await readElementClientHeight(page, ".blocked-list-scroll");
-  expect(bannerHeight).toBeGreaterThan(0);
-  expect(bannerHeight).toBeLessThanOrEqual(160);
-  expect(scrollHeight).toBeGreaterThanOrEqual(180);
 
   const openBtn = page.getByTestId(`blocked-approve-open-${blockId}`);
   await openBtn.scrollIntoViewIfNeeded();
@@ -167,7 +100,7 @@ async function approveBottomCardOnMobileViewport(params: {
   await page.getByTestId(`blocked-card-${blockId}`).waitFor({ state: "detached" });
 }
 
-async function verifyBlockedListAndMobileScrollWithPersistentBanner(
+async function verifyBlockedListAndMobileScrollApproval(
   page: Page,
   server: RunningServer,
   roleToken: string,
@@ -211,7 +144,7 @@ async function verifyBlockedListAndMobileScrollWithPersistentBanner(
   expect(bodyText).not.toContain(E2E_FAKE_SECRET);
   expect(bodyText).not.toContain(E2E_FAKE_PRIVATE_WORD);
 
-  // Mobile 390x844 and 375x667 with 8-check red banner persistent: scroll to bottom & complete two-step approval
+  // Mobile 390x844 and 375x667: scroll to bottom blocked card & complete two-step approval
   await approveBottomCardOnMobileViewport({
     page, width: 390, height: 844, blockId: blockId390, expectedFpPrefix: fp390.slice(0, 12),
   });
@@ -230,7 +163,6 @@ async function verifyBlockedListAndMobileScrollWithPersistentBanner(
   // Bilingual switch and storage privacy check
   await page.getByTestId("locale-toggle").click();
   await page.getByText("Front-Gate Blocked Items").waitFor({ state: "visible" });
-  expect(await page.getByTestId("isolation-failed-checks-list").textContent()).toContain("AI account can access your home directory");
   const storageDump = JSON.stringify((await page.context().storageState()).origins);
   expect(storageDump).not.toContain(E2E_FAKE_SECRET);
   expect(storageDump).not.toContain(E2E_FAKE_PRIVATE_WORD);
@@ -243,7 +175,7 @@ afterEach(() => {
   }
 });
 
-it("verifies front-gate blocked list, secret non-approvable guard, fail-closed 503/badges, and 390x844 & 375x667 mobile scroll end to end", async () => {
+it("verifies front-gate blocked list, secret non-approvable guard, fail-closed unisolated badges, and 390x844 & 375x667 mobile scroll end to end", async () => {
   const rootDir = makeTempDir("orca-board-fg-e2e-");
   const distDir = join(rootDir, "board-dist");
   const fixture = createFrontGateBrowserFixture(rootDir);
@@ -286,8 +218,8 @@ it("verifies front-gate blocked list, secret non-approvable guard, fail-closed 5
     await page.getByTestId("project-list").waitFor({ state: "visible" });
     expect(page.url()).toBe(`${server.baseUrl}/`);
 
-    await verifyIsolationAndUnisolatedBadges(page, server);
-    await verifyBlockedListAndMobileScrollWithPersistentBanner(page, server, roleToken);
+    await verifyFailClosedUnisolatedBadges(page);
+    await verifyBlockedListAndMobileScrollApproval(page, server, roleToken);
   } finally {
     if (browser !== null) await browser.close();
     await server.stop();

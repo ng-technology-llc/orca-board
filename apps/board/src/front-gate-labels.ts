@@ -5,11 +5,6 @@ import type {
   FrontGateBlockedItem,
   FrontGateChannel,
   FrontGateFindingCategory,
-  IsolationCheckCode,
-  IsolationCheckFailure,
-  IsolationCheckParams,
-  IsolationCredentialSource,
-  IsolationNetworkFamily,
 } from "@orca-board/contract";
 import { t, type Locale, type LocalizedText } from "@orca-board/i18n";
 
@@ -24,104 +19,6 @@ export function formatAgentUnisolatedHint(
   return mode === "owner_account_degraded"
     ? t(locale, "board.agent_unisolated_degraded_hint")
     : t(locale, "board.agent_unisolated_manual_hint");
-}
-
-function formatIsolationCredentialSource(
-  locale: Locale,
-  source: IsolationCredentialSource,
-): LocalizedText {
-  switch (source) {
-    case "gh_auth":
-      return t(locale, "board.isolation_param_cred_gh_auth");
-    case "git_credentials":
-      return t(locale, "board.isolation_param_cred_git_credentials");
-    case "ssh_key_file":
-      return t(locale, "board.isolation_param_cred_ssh_key_file");
-    case "ssh_agent_key":
-      return t(locale, "board.isolation_param_cred_ssh_agent_key");
-  }
-}
-
-function formatIsolationNetworkFamily(
-  locale: Locale,
-  family: IsolationNetworkFamily,
-): LocalizedText {
-  switch (family) {
-    case "ipv4":
-      return t(locale, "board.isolation_param_net_ipv4");
-    case "ipv6":
-      return t(locale, "board.isolation_param_net_ipv6");
-    case "both":
-      return t(locale, "board.isolation_param_net_both");
-  }
-}
-
-export function formatIsolationCheckCode(
-  locale: Locale,
-  code: IsolationCheckCode,
-): LocalizedText {
-  switch (code) {
-    case "owner_home_access":
-      return t(locale, "board.isolation_check_owner_home_access");
-    case "owner_credentials_access":
-      return t(locale, "board.isolation_check_owner_credentials_access");
-    case "owner_herdr_access":
-      return t(locale, "board.isolation_check_owner_herdr_access");
-    case "owner_ssh_agent_access":
-      return t(locale, "board.isolation_check_owner_ssh_agent_access");
-    case "owner_process_env_access":
-      return t(locale, "board.isolation_check_owner_process_env_access");
-    case "sudo_escalation_possible":
-      return t(locale, "board.isolation_check_sudo_escalation_possible");
-    case "loopback_firewall_bypass":
-      return t(locale, "board.isolation_check_loopback_firewall_bypass");
-    case "lan_firewall_bypass":
-      return t(locale, "board.isolation_check_lan_firewall_bypass");
-    case "abstract_unix_socket_exposed":
-      return t(locale, "board.isolation_check_abstract_unix_socket_exposed");
-    case "ai_account_write_credentials":
-      return t(locale, "board.isolation_check_ai_account_write_credentials");
-    case "linger_disabled":
-      return t(locale, "board.isolation_check_linger_disabled");
-    case "self_check_probe_failed":
-      return t(locale, "board.isolation_check_self_check_probe_failed");
-  }
-}
-
-function formatIsolationCheckParams(
-  locale: Locale,
-  params: IsolationCheckParams | undefined,
-): string | null {
-  if (params === undefined) return null;
-  const parts: string[] = [];
-  if (params.port !== undefined) {
-    parts.push(t(locale, "board.isolation_param_port", { port: params.port }));
-  }
-  if (params.socketCount !== undefined) {
-    parts.push(
-      t(locale, "board.isolation_param_socket_count", {
-        count: params.socketCount,
-      }),
-    );
-  }
-  if (params.credentialSource !== undefined) {
-    parts.push(formatIsolationCredentialSource(locale, params.credentialSource));
-  }
-  if (params.networkFamily !== undefined) {
-    parts.push(formatIsolationNetworkFamily(locale, params.networkFamily));
-  }
-  if (parts.length === 0) return null;
-  return parts.join(locale === "zh-CN" ? "、" : ", ");
-}
-
-export function formatIsolationCheckFailure(
-  locale: Locale,
-  failure: IsolationCheckFailure,
-): LocalizedText {
-  const label = formatIsolationCheckCode(locale, failure.checkCode);
-  const detail = formatIsolationCheckParams(locale, failure.params);
-  if (detail === null) return label;
-  return t(locale, "board.isolation_check_with_detail", { label, detail });
 }
 
 export function hasSecretFinding(item: FrontGateBlockedItem): boolean {

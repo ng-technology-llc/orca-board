@@ -1,4 +1,4 @@
-import { AgentIdSchema, TerminalIdSchema, type AgentId, type AgentSummary, type FrontGateBlockId, type FrontGateChangedEvent, type Identity, type IsolationState, type ListAgentsOutput, type MachineCode, type ProjectGroup, type ProjectSummary, type QuestionId, type QuestionsChangedEvent, type Segment6BoardEvent, type TerminalId } from "@orca-board/contract";
+import { AgentIdSchema, TerminalIdSchema, type AgentId, type AgentSummary, type FrontGateBlockId, type FrontGateChangedEvent, type Identity, type ListAgentsOutput, type MachineCode, type ProjectGroup, type ProjectSummary, type QuestionId, type QuestionsChangedEvent, type Segment6BoardEvent, type TerminalId } from "@orca-board/contract";
 import type { HerdrFactEvent, HerdrSnapshotPayload, HerdrTerminal } from "../adapters/herdr-types.ts";
 import { createActivityThrottler, type ActivityThrottler } from "./activity-throttler.ts";
 import { recognizeAgentProvider } from "./agent-recognition.ts";
@@ -306,7 +306,6 @@ class BoardServiceImpl implements BoardService {
   }
   notifyQuestionsChanged(changeKind: QuestionsChangedEvent["changeKind"], questionId: QuestionId | null, pendingCount: number): void { this.options.eventBus.publishQuestionsChanged(changeKind, questionId, pendingCount); }
   notifyFrontGateChanged(changeKind: FrontGateChangedEvent["changeKind"], blockId: FrontGateBlockId | null, pendingCount: number): void { this.options.eventBus.publishFrontGateChanged(changeKind, blockId, pendingCount); }
-  notifyIsolationStatusChanged(overallState: IsolationState): void { this.options.eventBus.publishIsolationStatusChanged(overallState); }
   onAgentLifecycleChange(listener: AgentLifecycleListener): () => void { this.lifecycleListeners.add(listener); return () => { this.lifecycleListeners.delete(listener); }; }
   readTerminalScreen(terminalId: TerminalId, lines?: number): Promise<ReadTerminalScreenResult> { return executeReadTerminalScreen({ target: this.getTerminalRuntime(terminalId), terminalId, lines, herdrClient: this.options.herdrClient, now: this.now }); }
 }

@@ -56,7 +56,6 @@ export const boardClientContract = {
   frontGate: {
     listBlocked: segment6Contract.frontGate.listBlocked,
     approveBlocked: segment6Contract.frontGate.approveBlocked,
-    getIsolationStatus: segment6Contract.frontGate.getIsolationStatus,
   },
   events: {
     subscribe: boardEventsSubscribeProcedure,
