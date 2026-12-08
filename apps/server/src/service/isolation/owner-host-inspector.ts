@@ -31,11 +31,18 @@ export interface PublicTmpHygieneResult {
   readonly exposedCount: number;
 }
 
+type StatEntryOutcome =
+  | { readonly kind: "ok"; readonly mode: number; readonly uid: number }
+  | { readonly kind: "missing" }
+  | { readonly kind: "error"; readonly code: string };
+
 export interface OwnerHostInspectorDeps {
   readonly readTextFile?: (filePath: string) => string | null;
   readonly readDirNames?: (dirPath: string) => readonly string[] | null;
   readonly readLinkTarget?: (linkPath: string) => string | null;
   readonly statModeAndUid?: (filePath: string) => { readonly mode: number; readonly uid: number } | null;
+  readonly statEntryOutcome?: (filePath: string) => StatEntryOutcome;
+  readonly publicTmpDirs?: readonly string[];
   readonly getOwnerUid?: () => number | null;
   readonly getNetworkInterfaces?: typeof networkInterfaces;
 }
@@ -43,6 +50,7 @@ export interface OwnerHostInspectorDeps {
 const MAX_ABSTRACT_SOCKETS = 32;
 const MAX_PRIVATE_TARGETS = 4;
 const X11_ABSTRACT_PREFIX = "@/tmp/.X11-unix/X";
+const DEFAULT_PUBLIC_TMP_DIRS: readonly string[] = ["/tmp", "/dev/shm"];
 
 function defaultReadTextFile(filePath: string): string | null {
   try {
@@ -71,16 +79,31 @@ function defaultReadLinkTarget(linkPath: string): string | null {
   }
 }
 
-function defaultStatModeAndUid(
-  filePath: string,
-): { readonly mode: number; readonly uid: number } | null {
+function defaultStatEntryOutcome(filePath: string): StatEntryOutcome {
   try {
     const st = lstatSync(filePath);
-    return { mode: st.mode, uid: st.uid };
+    return { kind: "ok", mode: st.mode, uid: st.uid };
   } catch (err: unknown) {
-    if (err instanceof Error) return null;
+    if (err instanceof Error) {
+      const code = "code" in err && typeof err.code === "string" ? err.code : "unknown";
+      return code === "ENOENT" ? { kind: "missing" } : { kind: "error", code };
+    }
     throw err;
   }
+}
+
+function resolveStatOutcomeFn(
+  deps?: OwnerHostInspectorDeps,
+): (filePath: string) => StatEntryOutcome {
+  if (deps?.statEntryOutcome !== undefined) return deps.statEntryOutcome;
+  if (deps?.statModeAndUid !== undefined) {
+    const legacy = deps.statModeAndUid;
+    return (filePath) => {
+      const st = legacy(filePath);
+      return st !== null ? { kind: "ok", mode: st.mode, uid: st.uid } : { kind: "error", code: "stat_failed" };
+    };
+  }
+  return defaultStatEntryOutcome;
 }
 
 function resolveOwnerUid(deps?: OwnerHostInspectorDeps): number | null {
@@ -134,7 +157,7 @@ function collectOwnerSocketInodes(
   ownerUid: number | null,
   readDir: (dirPath: string) => readonly string[] | null,
   readLink: (linkPath: string) => string | null,
-  statEntry: (filePath: string) => { readonly mode: number; readonly uid: number } | null,
+  statOutcome: (filePath: string) => StatEntryOutcome,
 ): ReadonlySet<string> | null {
   const procEntries = readDir("/proc");
   if (procEntries === null) return null;
@@ -142,7 +165,8 @@ function collectOwnerSocketInodes(
   for (const entry of procEntries) {
     if (!/^\d+$/u.test(entry)) continue;
     const procPath = join("/proc", entry);
-    if (ownerUid !== null && statEntry(procPath)?.uid !== ownerUid) continue;
+    const st = statOutcome(procPath);
+    if (ownerUid !== null && (st.kind !== "ok" || st.uid !== ownerUid)) continue;
     addPidSocketInodes({ procPath, readDir, readLink, inodes });
   }
   return inodes;
@@ -154,10 +178,10 @@ export function discoverOwnerAndX11AbstractSockets(
   const readText = deps?.readTextFile ?? defaultReadTextFile;
   const readDir = deps?.readDirNames ?? defaultReadDirNames;
   const readLink = deps?.readLinkTarget ?? defaultReadLinkTarget;
-  const statEntry = deps?.statModeAndUid ?? defaultStatModeAndUid;
+  const statOutcome = resolveStatOutcomeFn(deps);
   const rawUnix = readText("/proc/net/unix");
   if (rawUnix === null) return { ok: false, code: "proc_net_unix_unreadable" };
-  const ownerInodes = collectOwnerSocketInodes(resolveOwnerUid(deps), readDir, readLink, statEntry);
+  const ownerInodes = collectOwnerSocketInodes(resolveOwnerUid(deps), readDir, readLink, statOutcome);
   if (ownerInodes === null) return { ok: false, code: "proc_dir_unreadable" };
   const entries = parseProcNetUnixAbstractSockets(rawUnix);
   const discovered: AbstractSocketTarget[] = [];
@@ -177,15 +201,16 @@ function inspectDirOrcaEntries(params: {
   readonly dir: string;
   readonly ownerUid: number | null;
   readonly readDir: (dirPath: string) => readonly string[] | null;
-  readonly statEntry: (filePath: string) => { readonly mode: number; readonly uid: number } | null;
+  readonly statOutcome: (filePath: string) => StatEntryOutcome;
 }): { readonly ok: true; readonly exposed: number } | { readonly ok: false; readonly code: string } {
   const names = params.readDir(params.dir);
   if (names === null) return { ok: false, code: "public_tmp_unreadable" };
   let exposed = 0;
   for (const name of names) {
     if (!name.startsWith("orca-")) continue;
-    const st = params.statEntry(join(params.dir, name));
-    if (st === null) return { ok: false, code: "public_tmp_stat_failed" };
+    const st = params.statOutcome(join(params.dir, name));
+    if (st.kind === "missing") continue;
+    if (st.kind === "error") return { ok: false, code: "public_tmp_stat_failed" };
     if (params.ownerUid !== null && st.uid !== params.ownerUid) continue;
     if ((st.mode & 0o077) !== 0) exposed += 1;
   }
@@ -196,39 +221,73 @@ export function inspectPublicTmpHygiene(
   deps?: OwnerHostInspectorDeps,
 ): PublicTmpHygieneResult {
   const readDir = deps?.readDirNames ?? defaultReadDirNames;
-  const statEntry = deps?.statModeAndUid ?? defaultStatModeAndUid;
+  const statOutcome = resolveStatOutcomeFn(deps);
   const ownerUid = resolveOwnerUid(deps);
-  const tmpRes = inspectDirOrcaEntries({ dir: "/tmp", ownerUid, readDir, statEntry });
-  if (!tmpRes.ok) return { ok: false, code: tmpRes.code, exposedCount: 0 };
-  const shmRes = inspectDirOrcaEntries({ dir: "/dev/shm", ownerUid, readDir, statEntry });
-  if (!shmRes.ok) return { ok: false, code: shmRes.code, exposedCount: 0 };
-  const exposedCount = tmpRes.exposed + shmRes.exposed;
+  const dirs = deps?.publicTmpDirs ?? DEFAULT_PUBLIC_TMP_DIRS;
+  let exposedCount = 0;
+  for (const dir of dirs) {
+    const res = inspectDirOrcaEntries({ dir, ownerUid, readDir, statOutcome });
+    if (!res.ok) return { ok: false, code: res.code, exposedCount: 0 };
+    exposedCount += res.exposed;
+  }
   return exposedCount === 0
     ? { ok: true, code: "no_exposed_orca_tmp", exposedCount: 0 }
     : { ok: false, code: "exposed_public_tmp_entries", exposedCount };
 }
 
-function collectNonLoopbackIpv4Addresses(
+function isPrivateOrLinkLocalIpv4(ip: string): boolean {
+  const parts = ip.split(".");
+  if (parts.length !== 4) return false;
+  const nums = parts.map((p) => (/^\d{1,3}$/u.test(p) ? Number.parseInt(p, 10) : -1));
+  const [a, b, c, d] = nums;
+  if (a === undefined || b === undefined || c === undefined || d === undefined) return false;
+  if (a < 0 || a > 255 || b < 0 || b > 255 || c < 0 || c > 255 || d < 0 || d > 255) return false;
+  if (a === 10) return true;
+  if (a === 172 && b >= 16 && b <= 31) return true;
+  if (a === 192 && b === 168) return true;
+  if (a === 100 && b >= 64 && b <= 127) return true;
+  return a === 169 && b === 254;
+}
+
+function collectPrivateNonLoopbackIpv4Addresses(
   getIfaces: typeof networkInterfaces,
 ): readonly string[] {
   const addrs: string[] = [];
   for (const entries of Object.values(getIfaces())) {
     if (entries === undefined) continue;
     for (const addr of entries) {
-      if (!addr.internal && addr.family === "IPv4") addrs.push(addr.address);
+      if (!addr.internal && addr.family === "IPv4" && isPrivateOrLinkLocalIpv4(addr.address)) {
+        addrs.push(addr.address);
+      }
     }
   }
   return addrs;
 }
 
+function selectNonBackendProbePort(
+  backendPort: number,
+  preferredProbePort?: number | null,
+): number {
+  if (
+    preferredProbePort !== undefined &&
+    preferredProbePort !== null &&
+    preferredProbePort > 0 &&
+    preferredProbePort !== backendPort
+  ) {
+    return preferredProbePort;
+  }
+  return backendPort === 47822 ? 47823 : 47822;
+}
+
 export function collectHostPrivateProbeTargets(
   backendPort: number,
   deps?: OwnerHostInspectorDeps,
+  preferredProbePort?: number | null,
 ): readonly HostProbeTarget[] {
   const targets: HostProbeTarget[] = [{ host: "169.254.169.254", port: 80 }];
   const seen = new Set<string>(["169.254.169.254"]);
-  const port = backendPort > 0 ? backendPort : 47821;
-  for (const ip of collectNonLoopbackIpv4Addresses(deps?.getNetworkInterfaces ?? networkInterfaces)) {
+  const port = selectNonBackendProbePort(backendPort, preferredProbePort);
+  for (const ip of collectPrivateNonLoopbackIpv4Addresses(deps?.getNetworkInterfaces ?? networkInterfaces)) {
     if (seen.has(ip)) continue;
     seen.add(ip);
     targets.push({ host: ip, port });

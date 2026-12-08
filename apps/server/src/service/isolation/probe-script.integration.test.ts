@@ -152,3 +152,64 @@ it("executes real REMOTE_ISOLATION_PROBE_SCRIPT and catches 0711 dirs, owner-tok
     await closeNetServer(fx.x11Srv, fx.x11Sockets);
   }
 });
+
+async function bindSocketResponder(
+  sockPath: string,
+  onConnect: (socket: Socket) => void,
+): Promise<NetServer> {
+  const srv = createNetServer((socket) => {
+    socket.on("error", () => undefined);
+    onConnect(socket);
+  });
+  await new Promise<void>((res, rej) => {
+    srv.once("error", rej);
+    srv.listen(sockPath, () => { res(); });
+  });
+  return srv;
+}
+
+async function setupUbuntuLingerSockets(runtimeDir: string): Promise<NetServer[]> {
+  const gnupgDir = join(runtimeDir, "gnupg");
+  mkdirSync(gnupgDir, { recursive: true, mode: 0o700 });
+  const emptySshAgentReply = Buffer.from([0, 0, 0, 5, 12, 0, 0, 0, 0]);
+  return Promise.all([
+    bindSocketResponder(join(runtimeDir, "snapd-session-agent.socket"), (s) => { s.end("HTTP/1.1 400 Bad Request\r\n\r\n"); }),
+    bindSocketResponder(join(runtimeDir, "bus-unrelated.socket"), (s) => { s.end("NON_SSH\n"); }),
+    bindSocketResponder(join(gnupgDir, "S.gpg-agent"), (s) => { s.end("OK Pleased to meet you\n"); }),
+    bindSocketResponder(join(gnupgDir, "S.gpg-agent.extra"), (s) => { s.end("OK Pleased to meet you\n"); }),
+    bindSocketResponder(join(gnupgDir, "S.gpg-agent.browser"), (s) => { s.end("OK Pleased to meet you\n"); }),
+    bindSocketResponder(join(gnupgDir, "S.gpg-agent.ssh"), (s) => {
+      s.once("data", () => { s.end(emptySshAgentReply); });
+    }),
+  ]);
+}
+
+it("passes ai_account_no_write_credentials with real ssh-add when Ubuntu linger non-SSH sockets exist under an agent-named runtime dir", async () => {
+  const root = makeTempDir("orca-clean-agent-runtime-");
+  const aiHome = join(root, "ai-home");
+  const runtimeDir = join(root, "run-user-agent-1099");
+  mkdirSync(aiHome, { recursive: true, mode: 0o700 });
+  const servers = await setupUbuntuLingerSockets(runtimeDir);
+  try {
+    const closedV4Port = await getUnusedLocalPort();
+    const myUid = typeof process.getuid === "function" ? process.getuid() : 1000;
+    const spec: RemoteIsolationProbeSpec = {
+      ownerHome: root, ownerUid: myUid + 1, ownerTokenPath: join(root, "missing-token"), ownerTokenMustDeny: false,
+      ownerGithubCredPaths: [join(root, "missing-gh")], ownerPrivateWordsPath: join(root, "missing-words"),
+      ownerHerdrRuntimePath: join(root, "missing-herdr"), ownerSshAuthSock: null, backendPid: process.pid,
+      ownerLoopbackPort: closedV4Port, ownerLoopbackIpv6Port: null, ownerLoopbackIpv6Available: false,
+      privateProbeTargets: [{ host: "127.0.0.1", port: closedV4Port }],
+      abstractSocketsScanOk: true, abstractSockets: [], aiRuntimeDirOverride: runtimeDir,
+    };
+    const res = await runRealProbeScript(spec, {
+      HOME: aiHome,
+      PATH: "/usr/local/bin:/usr/bin:/bin",
+    });
+    expect(getCheck(res.checks, "ai_account_no_write_credentials")).toMatchObject({
+      status: "pass",
+      code: "clean",
+    });
+  } finally {
+    await Promise.all(servers.map((srv) => closeNetServer(srv)));
+  }
+});

@@ -135,7 +135,9 @@ function createAuthHeaders(token: string): Record<string, string> {
 it("runs real ephemeral loopback probe via stdin, gates launches on isolation self-check, and restricts endpoints to owner", async () => {
   const root = makeTempDir("orca-iso-int-");
   const fakeOwnerHome = join(root, "owner-home");
+  const fakeTmpDir = join(root, "fake-tmp");
   mkdirSync(fakeOwnerHome, { recursive: true, mode: 0o700 });
+  mkdirSync(fakeTmpDir, { recursive: true, mode: 0o700 });
   chmodSync(fakeOwnerHome, 0o700);
   const capturedExecs: RemoteExecParams[] = [];
   const capturedRuns: HerdrRunParams[] = [];
@@ -160,8 +162,7 @@ it("runs real ephemeral loopback probe via stdin, gates launches on isolation se
 
   const server = await startServer({
     configOptions: { homeDir: fakeOwnerHome, env: { ORCA_HOME: join(root, "orca-home"), ORCA_PORT: "0", HOME: fakeOwnerHome } },
-    herdrClient: client,
-    herdrDispatch: dispatch,
+    herdrClient: client, herdrDispatch: dispatch, hostInspectorDeps: { publicTmpDirs: [fakeTmpDir] },
   });
   runningServers.push(server);
   const authHeaders = createAuthHeaders(server.ownerToken);
@@ -202,7 +203,9 @@ it("runs real ephemeral loopback probe via stdin, gates launches on isolation se
 it("requires explicit allowUnisolatedFallback when no AI account is configured", async () => {
   const root = makeTempDir("orca-iso-noai-");
   const fakeOwnerHome = join(root, "owner-home");
+  const fakeTmpDir = join(root, "fake-tmp");
   mkdirSync(fakeOwnerHome, { recursive: true, mode: 0o700 });
+  mkdirSync(fakeTmpDir, { recursive: true, mode: 0o700 });
   const { client, dispatch } = createMockHerdr({
     machines: [],
     onExec: () => ({ code: 0, stdout: "" }),
@@ -210,8 +213,7 @@ it("requires explicit allowUnisolatedFallback when no AI account is configured",
 
   const server = await startServer({
     configOptions: { homeDir: fakeOwnerHome, env: { ORCA_HOME: join(root, "orca-home"), ORCA_PORT: "0", HOME: fakeOwnerHome } },
-    herdrClient: client,
-    herdrDispatch: dispatch,
+    herdrClient: client, herdrDispatch: dispatch, hostInspectorDeps: { publicTmpDirs: [fakeTmpDir] },
   });
   runningServers.push(server);
 

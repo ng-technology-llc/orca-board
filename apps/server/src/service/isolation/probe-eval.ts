@@ -91,6 +91,7 @@ export function buildIsolationProbeSpec(
     privateProbeTargets: collectHostPrivateProbeTargets(
       options.getBackendPort(),
       options.hostInspectorDeps,
+      probeServer?.port ?? null,
     ),
     abstractSocketsScanOk: abstractScan.ok,
     ...(abstractScan.ok ? {} : { abstractSocketsScanError: abstractScan.code }),
