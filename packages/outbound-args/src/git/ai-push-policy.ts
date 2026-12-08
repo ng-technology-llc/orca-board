@@ -1,4 +1,4 @@
-import type { GitCommandDecision } from "./push.ts";
+import type { GitCommandDecision, ParsedGitPushPlan } from "./push.ts";
 import {
   isGitRemoteUrlLike,
   normalizeBranchDestination,
@@ -25,7 +25,15 @@ function validateAiSingleRefspec(
   | { readonly ok: true; readonly sourceRef?: string; readonly destinationBranch?: string }
   | { readonly ok: false; readonly code: string; readonly detail: string } {
   if (ref === undefined) return { ok: true };
-  if (ref.force || ref.negative || ref.isDeletion || ref.isTag || ref.isNotes) {
+  if (
+    ref.force ||
+    ref.negative ||
+    ref.isDeletion ||
+    ref.isMatching ||
+    ref.hasWildcard ||
+    ref.isTag ||
+    ref.isNotes
+  ) {
     return { ok: false, code: "disallowed_refspec", detail: ref.raw };
   }
   const dest = ref.destination !== null ? normalizeBranchDestination(ref.destination) : null;
@@ -39,10 +47,37 @@ function validateAiSingleRefspec(
   };
 }
 
+function checkAiPushPreconditions(
+  plan: ParsedGitPushPlan,
+): { readonly ok: false; readonly code: string; readonly detail: string } | null {
+  if (plan.hasExecPathEnv) {
+    return { ok: false, code: "disallowed_global_flag", detail: "GIT_EXEC_PATH" };
+  }
+  if (plan.hasGitDirOrWorkTree) {
+    return { ok: false, code: "disallowed_repo_override", detail: "git-dir/work-tree" };
+  }
+  if (plan.remoteConfigOverrideKeys[0] !== undefined) {
+    return { ok: false, code: "disallowed_config_override", detail: plan.remoteConfigOverrideKeys[0] };
+  }
+  if (plan.flags.disallowedAiFlags[0] !== undefined) {
+    return { ok: false, code: "disallowed_push_flag", detail: plan.flags.disallowedAiFlags[0] };
+  }
+  if (plan.flags.unknownFlags[0] !== undefined) {
+    return { ok: false, code: "unknown_push_flag", detail: plan.flags.unknownFlags[0] };
+  }
+  if (plan.remote !== undefined && isGitRemoteUrlLike(plan.remote)) {
+    return { ok: false, code: "disallowed_remote_url", detail: plan.remote };
+  }
+  if (plan.refspecs.length > 1) {
+    return { ok: false, code: "multiple_refspecs", detail: String(plan.refspecs.length) };
+  }
+  return null;
+}
+
 /**
  * Validates a resolved Git command against the stricter ADR 0018 AI-account
- * push policy (single branch refspec only, no force/tags/all/mirror/delete/URLs,
- * preserving `<src>` in `<src>:<dst>`).
+ * push policy (single concrete branch refspec only, no force/wildcards/matching/
+ * tags/all/mirror/delete/URLs/`--git-dir`/`--work-tree`/`GIT_DIR`/`-c remote.*`).
  */
 export function validateAiAccountGitPush(
   decision: GitCommandDecision,
@@ -55,20 +90,8 @@ export function validateAiAccountGitPush(
       ? { ok: true, kind: "help" }
       : { ok: false, code: "not_push_command", detail: decision.subcommand ?? "" };
   }
-  const firstDisallowed = decision.flags.disallowedAiFlags[0];
-  if (firstDisallowed !== undefined) {
-    return { ok: false, code: "disallowed_push_flag", detail: firstDisallowed };
-  }
-  const firstUnknown = decision.flags.unknownFlags[0];
-  if (firstUnknown !== undefined) {
-    return { ok: false, code: "unknown_push_flag", detail: firstUnknown };
-  }
-  if (decision.remote !== undefined && isGitRemoteUrlLike(decision.remote)) {
-    return { ok: false, code: "disallowed_remote_url", detail: decision.remote };
-  }
-  if (decision.refspecs.length > 1) {
-    return { ok: false, code: "multiple_refspecs", detail: String(decision.refspecs.length) };
-  }
+  const preErr = checkAiPushPreconditions(decision);
+  if (preErr !== null) return preErr;
   const refCheck = validateAiSingleRefspec(decision.refspecs[0]);
   if (!refCheck.ok) return refCheck;
   return {

@@ -1,12 +1,11 @@
 import {
+  collectPositionalUrlRepos,
   extractShortClusterTail,
+  matchBooleanLongFlag,
   matchValueFlag,
   scanArgsWithDoubleDash,
-  type FlagSpec,
-  type GhFileRefItem,
-  type GhInlineTextItem,
-  type SubcommandRule,
-} from "./rules.ts";
+} from "./flags.ts";
+import type { FlagSpec, GhFileRefItem, GhInlineTextItem, SubcommandRule } from "./rules.ts";
 
 const FILL_LONG_FLAGS = new Set([
   "--fill",
@@ -25,6 +24,7 @@ export interface StandardRuleScanOutput {
   readonly fillsFromGit: boolean;
   readonly baseBranch?: string;
   readonly isOutbound: boolean;
+  readonly unrecognizedFlag?: string;
 }
 
 interface StandardScanState {
@@ -35,11 +35,14 @@ interface StandardScanState {
   readonly textShortMap: ReadonlyMap<string, FlagSpec>;
   readonly fileShortSet: ReadonlySet<string>;
   readonly otherShortSet: ReadonlySet<string>;
+  readonly boolLongSet: ReadonlySet<string>;
+  readonly boolShortSet: ReadonlySet<string>;
   readsStdin: boolean;
   matchedAny: boolean;
   fillsFromGit: boolean;
   baseBranch: string | undefined;
   sawStandaloneHelp: boolean;
+  unrecognizedFlag: string | undefined;
 }
 
 function recordFileFlagValue(label: string, val: string, state: StandardScanState): void {
@@ -48,17 +51,26 @@ function recordFileFlagValue(label: string, val: string, state: StandardScanStat
   else if (val.length > 0) state.fileRefs.push({ kind: "flag", label, pathText: val });
 }
 
-function stepStandardLongFlag(
+function recordAttachValue(rawAttach: string, state: StandardScanState): void {
+  const hashIdx = rawAttach.indexOf("#");
+  const pathText = hashIdx === -1 ? rawAttach : rawAttach.slice(0, hashIdx);
+  const altText = hashIdx === -1 ? "" : rawAttach.slice(hashIdx + 1);
+  if (pathText.length > 0) {
+    state.fileRefs.push({ kind: "attach_file", label: "--attach", pathText });
+    state.matchedAny = true;
+  }
+  if (altText.length > 0) {
+    state.inlineTexts.push({ kind: "attach_alt", label: "--attach alt", text: altText });
+    state.matchedAny = true;
+  }
+}
+
+function stepStandardTextOrFileLongFlag(
   args: readonly string[],
   index: number,
   rule: SubcommandRule,
   state: StandardScanState,
-): number {
-  const repoMatch = matchValueFlag(args, index, ["--repo"], []);
-  if (repoMatch !== null) {
-    state.rawRepos.push(repoMatch.value);
-    return repoMatch.nextIndex;
-  }
+): number | null {
   if (rule.fileFlag !== undefined) {
     const fileMatch = matchValueFlag(args, index, rule.fileFlag.long, []);
     if (fileMatch !== null) {
@@ -76,10 +88,30 @@ function stepStandardLongFlag(
       return matched.nextIndex;
     }
   }
+  return null;
+}
+
+function stepStandardLongFlag(
+  args: readonly string[],
+  index: number,
+  arg: string,
+  rule: SubcommandRule,
+  state: StandardScanState,
+): number {
+  const repoMatch = matchValueFlag(args, index, ["--repo"], []);
+  if (repoMatch !== null) { state.rawRepos.push(repoMatch.value); return repoMatch.nextIndex; }
+  if (rule.supportsAttach === true) {
+    const attachMatch = matchValueFlag(args, index, ["--attach"], []);
+    if (attachMatch !== null) { recordAttachValue(attachMatch.value, state); return attachMatch.nextIndex; }
+  }
+  const textOrFile = stepStandardTextOrFileLongFlag(args, index, rule, state);
+  if (textOrFile !== null) return textOrFile;
   if (rule.otherValueLong !== undefined) {
     const other = matchValueFlag(args, index, rule.otherValueLong, []);
     if (other !== null) return other.nextIndex;
   }
+  if (matchBooleanLongFlag(arg, state.boolLongSet)) return index + 1;
+  state.unrecognizedFlag ??= arg;
   return index + 1;
 }
 
@@ -107,25 +139,19 @@ function applyShortClusterChar(params: {
   if (tf !== undefined) {
     const tail = extractShortClusterTail(args, index, arg, pos);
     state.matchedAny = true;
-    if (tail.value.length > 0) {
-      state.inlineTexts.push({ kind: "flag", label: tf.label, text: tail.value });
-    }
+    if (tail.value.length > 0) state.inlineTexts.push({ kind: "flag", label: tf.label, text: tail.value });
     return tail.nextIdx;
   }
   if (state.otherShortSet.has(ch)) {
     const tail = extractShortClusterTail(args, index, arg, pos);
-    if (rule.supportsFill === true && ch === "B" && tail.value.length > 0) {
-      state.baseBranch = tail.value;
-    }
+    if (rule.supportsFill === true && ch === "B" && tail.value.length > 0) state.baseBranch = tail.value;
     return tail.nextIdx;
   }
-  if (rule.supportsFill === true && ch === "f") {
-    state.fillsFromGit = true;
-    state.matchedAny = true;
-  } else if (ch === "h") {
-    state.sawStandaloneHelp = true;
-  }
-  return null;
+  if (rule.supportsFill === true && ch === "f") { state.fillsFromGit = true; state.matchedAny = true; return null; }
+  if (ch === "h") { state.sawStandaloneHelp = true; return null; }
+  if (state.boolShortSet.has(ch)) return null;
+  state.unrecognizedFlag ??= `-${ch}`;
+  return index + 1;
 }
 
 function stepStandardShortCluster(
@@ -152,26 +178,17 @@ function stepStandardArg(
   rule: SubcommandRule,
   state: StandardScanState,
 ): number {
-  if (arg === "--help" || arg === "-h") {
-    state.sawStandaloneHelp = true;
-    return index + 1;
-  }
+  if (arg === "--help" || arg === "-h") { state.sawStandaloneHelp = true; return index + 1; }
   if (rule.supportsFill === true) {
-    if (FILL_LONG_FLAGS.has(arg)) {
-      state.fillsFromGit = true;
-      state.matchedAny = true;
-      return index + 1;
-    }
+    if (FILL_LONG_FLAGS.has(arg)) { state.fillsFromGit = true; state.matchedAny = true; return index + 1; }
     const baseMatch = matchValueFlag(args, index, ["--base"], ["B"]);
     if (baseMatch !== null) {
       if (baseMatch.value.length > 0) state.baseBranch = baseMatch.value;
       return baseMatch.nextIndex;
     }
   }
-  if (arg.startsWith("--")) return stepStandardLongFlag(args, index, rule, state);
-  if (arg.startsWith("-") && arg.length >= 2) {
-    return stepStandardShortCluster(args, index, arg, rule, state);
-  }
+  if (arg.startsWith("--")) return stepStandardLongFlag(args, index, arg, rule, state);
+  if (arg.startsWith("-") && arg.length >= 2) return stepStandardShortCluster(args, index, arg, rule, state);
   state.positionals.push(arg);
   return index + 1;
 }
@@ -202,36 +219,26 @@ export function scanStandardGhRule(
     for (const sc of tf.short) textShortMap.set(sc, tf);
   }
   const state: StandardScanState = {
-    inlineTexts: [],
-    fileRefs: [],
-    positionals: [],
-    rawRepos: [...leadingRepos],
-    textShortMap,
-    fileShortSet: new Set(rule.fileFlag?.short ?? []),
+    inlineTexts: [], fileRefs: [], positionals: [], rawRepos: [...leadingRepos],
+    textShortMap, fileShortSet: new Set(rule.fileFlag?.short ?? []),
     otherShortSet: new Set(rule.otherValueShort ?? []),
-    readsStdin: false,
-    matchedAny: false,
-    fillsFromGit: false,
-    baseBranch: undefined,
-    sawStandaloneHelp: false,
+    boolLongSet: new Set([...(rule.boolLong ?? []), "--help"]),
+    boolShortSet: new Set(rule.boolShort ?? []),
+    readsStdin: false, matchedAny: false, fillsFromGit: false,
+    baseBranch: undefined, sawStandaloneHelp: false, unrecognizedFlag: undefined,
   };
   scanArgsWithDoubleDash(
     rest,
-    (arg) => {
-      state.positionals.push(arg);
-    },
+    (arg) => { state.positionals.push(arg); },
     (i, arg) => stepStandardArg(rest, i, arg, rule, state),
   );
+  collectPositionalUrlRepos(state.positionals, state.rawRepos);
   if (rule.positionalFilesAfterFirst === true && state.positionals.length > 1) {
     collectReleasePositionalAssets(state);
   }
   const hasPayload =
-    state.inlineTexts.length > 0 ||
-    state.fileRefs.length > 0 ||
-    state.readsStdin ||
-    state.fillsFromGit;
-  const isOutbound =
-    !(state.sawStandaloneHelp && !hasPayload) && (!rule.requireFlagMatch || state.matchedAny);
+    state.inlineTexts.length > 0 || state.fileRefs.length > 0 || state.readsStdin || state.fillsFromGit;
+  const isOutbound = !(state.sawStandaloneHelp && !hasPayload) && (!rule.requireFlagMatch || state.matchedAny);
   return {
     inlineTexts: state.inlineTexts,
     fileRefs: state.fileRefs,
@@ -240,59 +247,6 @@ export function scanStandardGhRule(
     fillsFromGit: state.fillsFromGit,
     ...(state.baseBranch !== undefined ? { baseBranch: state.baseBranch } : {}),
     isOutbound,
+    ...(state.unrecognizedFlag !== undefined ? { unrecognizedFlag: state.unrecognizedFlag } : {}),
   };
-}
-
-export function scanLeadingGhFlags(
-  args: readonly string[],
-  start: number,
-  rawRepos: string[],
-):
-  | { readonly ok: true; readonly index: number; readonly sawHelp: boolean }
-  | { readonly ok: false; readonly badFlag: string } {
-  let i = start;
-  let sawHelp = false;
-  while (i < args.length) {
-    const arg = args[i];
-    if (arg === undefined) return { ok: true, index: args.length, sawHelp };
-    if (arg === "-h" || arg === "--help") {
-      sawHelp = true;
-      i += 1;
-      continue;
-    }
-    const repo = matchValueFlag(args, i, ["--repo"], ["R"]);
-    if (repo !== null) {
-      rawRepos.push(repo.value);
-      i = repo.nextIndex;
-      continue;
-    }
-    if (arg.startsWith("-")) return { ok: false, badFlag: arg };
-    return { ok: true, index: i, sawHelp };
-  }
-  return { ok: true, index: args.length, sawHelp };
-}
-
-export function scanRepoFlagsInRest(args: readonly string[]): readonly string[] {
-  const found: string[] = [];
-  scanArgsWithDoubleDash(
-    args,
-    () => undefined,
-    (index, arg) => {
-      const repoMatch = matchValueFlag(args, index, ["--repo"], ["R"], true);
-      if (repoMatch !== null) {
-        found.push(repoMatch.value);
-        return repoMatch.nextIndex;
-      }
-      if (arg.startsWith("-") && !arg.startsWith("--") && arg.length > 2) {
-        const rIdx = arg.indexOf("R", 1);
-        if (rIdx !== -1 && /^[A-Za-z]+$/u.test(arg.slice(1, rIdx))) {
-          const tail = extractShortClusterTail(args, index, arg, rIdx);
-          found.push(tail.value);
-          return tail.nextIdx;
-        }
-      }
-      return index + 1;
-    },
-  );
-  return found;
 }

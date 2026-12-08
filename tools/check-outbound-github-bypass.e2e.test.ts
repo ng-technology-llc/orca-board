@@ -265,3 +265,25 @@ it(
     ).toBe("allow");
   },
 );
+
+it("审查回归：真 gitleaks 拦下 gh api -if、gist -pd、pr review -r -b 与 --attach，并放行 gh auth token", async () => {
+  const fakeToken = buildFakeGitHubToken();
+  const deps = fx.createTestDeps();
+  const secretFile = join(fx.tempDir, "attach-secret.txt");
+  const cleanFile = join(fx.tempDir, "clean-file.txt");
+  await writeFile(secretFile, `token=${fakeToken}\n`, "utf8");
+  await writeFile(cleanFile, "clean content\n", "utf8");
+
+  const blockedCases: ReadonlyArray<readonly string[]> = [
+    ["api", "-if", `body=token=${fakeToken}`, "repos/o/r/issues/1/comments"],
+    ["gist", "create", `-pdtoken=${fakeToken}`, cleanFile],
+    ["pr", "review", "167", "-r", "-b", `token=${fakeToken}`],
+    ["issue", "comment", "12", "--attach", `${secretFile}#normal`],
+    ["issue", "comment", "12", "--attach", `${cleanFile}#含 fake-host-alpha-88`],
+  ];
+  for (const args of blockedCases) {
+    expect((await checkGhInvocation(args, deps)).action, `应拦：gh ${args.join(" ")}`).toBe("deny");
+  }
+
+  expect((await checkGhInvocation(["auth", "token"], deps)).action).toBe("allow");
+});

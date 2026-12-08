@@ -1,21 +1,28 @@
 import {
-  DISALLOWED_AI_PUSH_LONG_FLAGS,
-  GIT_PUSH_VALUE_FLAGS,
-  PUSH_EQUALS_VALUE_PREFIXES,
-  SAFE_AI_PUSH_FLAGS,
-} from "./constants.ts";
+  createInitialPushState,
+  stepLongPushFlag,
+  stepShortPushCluster,
+  type PushParseState,
+  type PushStepResult,
+} from "./push-flags.ts";
 import { parseGitPushRefspec, type ParsedGitRefspec } from "./refspec.ts";
 
 export type GitDenyCode =
   | "disallowed_subcommand"
   | "unrecognized_subcommand"
   | "unrecognized_global_flag"
+  | "disallowed_global_flag"
   | "missing_global_flag_value"
+  | "invalid_config_env"
+  | "unresolvable_config_include"
+  | "disallowed_config_override"
   | "shell_alias_denied"
   | "invalid_alias"
   | "alias_depth_exceeded"
   | "alias_lookup_failed"
   | "unresolvable_config_env"
+  | "disallowed_push_flag"
+  | "unrecognized_push_flag"
   | "force_refspec_denied"
   | "invalid_refspec";
 
@@ -44,6 +51,9 @@ export interface ParsedGitPushPlan {
   readonly remote?: string;
   readonly refspecs: readonly ParsedGitRefspec[];
   readonly flags: GitPushFlagsSummary;
+  readonly hasGitDirOrWorkTree: boolean;
+  readonly hasExecPathEnv: boolean;
+  readonly remoteConfigOverrideKeys: readonly string[];
 }
 
 export type GitCommandDecision =
@@ -51,188 +61,11 @@ export type GitCommandDecision =
   | ({ readonly kind: "push" } & ParsedGitPushPlan)
   | { readonly kind: "deny"; readonly code: GitDenyCode; readonly detail: string };
 
-interface PushParseState {
-  readonly sanitizedPushArgs: string[];
-  readonly positionals: string[];
-  readonly pushOptions: string[];
-  readonly disallowedAiFlags: string[];
-  readonly unknownFlags: string[];
-  skipRepoHook: boolean;
-  afterDoubleDash: boolean;
-  repoFlagValue: string | undefined;
-  force: boolean;
-  forceWithLease: boolean;
-  forceIfIncludes: boolean;
-  delete: boolean;
-  tags: boolean;
-  all: boolean;
-  mirror: boolean;
-  prune: boolean;
-  signed: boolean;
-  dryRun: boolean;
-  setUpstream: boolean;
-}
-
-function createInitialPushState(): PushParseState {
-  return {
-    sanitizedPushArgs: [],
-    positionals: [],
-    pushOptions: [],
-    disallowedAiFlags: [],
-    unknownFlags: [],
-    skipRepoHook: false,
-    afterDoubleDash: false,
-    repoFlagValue: undefined,
-    force: false,
-    forceWithLease: false,
-    forceIfIncludes: false,
-    delete: false,
-    tags: false,
-    all: false,
-    mirror: false,
-    prune: false,
-    signed: false,
-    dryRun: false,
-    setUpstream: false,
-  };
-}
-
-function isPushValueFlag(arg: string): boolean {
-  if (GIT_PUSH_VALUE_FLAGS.has(arg)) return true;
-  return (
-    arg.startsWith("-") &&
-    !arg.startsWith("--") &&
-    arg.length > 2 &&
-    arg.endsWith("o") &&
-    /^[A-Za-z]+$/u.test(arg.slice(1))
-  );
-}
-
-function applyShortPushChar(ch: string, state: PushParseState): void {
-  if (ch === "f") {
-    state.force = true;
-    state.disallowedAiFlags.push("-f");
-  } else if (ch === "d") {
-    state.delete = true;
-    state.disallowedAiFlags.push("-d");
-  } else if (ch === "n") {
-    state.dryRun = true;
-    state.disallowedAiFlags.push("-n");
-  } else if (ch === "u") {
-    state.setUpstream = true;
-  } else if (ch === "o") {
-    state.disallowedAiFlags.push("-o");
-  } else if (ch !== "q" && ch !== "v" && ch !== "4" && ch !== "6") {
-    state.unknownFlags.push(`-${ch}`);
-  }
-}
-
-function recordPushShortCluster(arg: string, state: PushParseState): void {
-  const letters = arg.slice(1);
-  if (!/^[A-Za-z0-9]+$/u.test(letters)) {
-    state.unknownFlags.push(arg);
-    return;
-  }
-  for (const ch of letters) applyShortPushChar(ch, state);
-}
-
-function applyDisallowedLongPushFlag(arg: string, state: PushParseState): void {
-  if (arg === "--force") state.force = true;
-  else if (arg === "--delete") state.delete = true;
-  else if (arg === "--tags") state.tags = true;
-  else if (arg === "--all" || arg === "--branches") state.all = true;
-  else if (arg === "--mirror") state.mirror = true;
-  else if (arg === "--prune") state.prune = true;
-  else if (arg === "--signed") state.signed = true;
-  state.disallowedAiFlags.push(arg);
-}
-
-function recordPushLongFlag(arg: string, state: PushParseState): void {
-  if (arg === "--force-with-lease" || arg.startsWith("--force-with-lease=")) {
-    state.forceWithLease = true;
-  } else if (arg === "--force-if-includes") {
-    state.forceIfIncludes = true;
-  } else if (arg === "--dry-run") {
-    state.dryRun = true;
-    state.disallowedAiFlags.push(arg);
-  } else if (arg === "--set-upstream") {
-    state.setUpstream = true;
-  } else if (arg.startsWith("--signed=")) {
-    state.signed = true;
-    state.disallowedAiFlags.push(arg);
-  } else if (DISALLOWED_AI_PUSH_LONG_FLAGS.has(arg)) {
-    applyDisallowedLongPushFlag(arg, state);
-  } else if (!SAFE_AI_PUSH_FLAGS.has(arg) && arg !== "--verify") {
-    state.unknownFlags.push(arg);
-  }
-}
-
-function stepPushEqualsFlag(arg: string, state: PushParseState): boolean {
-  for (const prefix of PUSH_EQUALS_VALUE_PREFIXES) {
-    if (!arg.startsWith(prefix)) continue;
-    const val = arg.slice(prefix.length);
-    if (prefix === "--repo=") state.repoFlagValue = val;
-    else if (prefix === "--push-option=") {
-      state.pushOptions.push(val);
-      state.disallowedAiFlags.push(arg);
-    } else {
-      state.disallowedAiFlags.push(arg);
-    }
-    state.sanitizedPushArgs.push(arg);
-    return true;
-  }
-  return false;
-}
-
-function stepPushValueFlag(
-  pushArgs: readonly string[],
-  index: number,
-  arg: string,
-  state: PushParseState,
-): number {
-  if (!arg.startsWith("--") && arg.length > 2) recordPushShortCluster(arg, state);
-  else if (arg !== "--repo") state.disallowedAiFlags.push(arg);
-  state.sanitizedPushArgs.push(arg);
-  const val = pushArgs[index + 1];
-  if (val === undefined) return index + 1;
-  state.sanitizedPushArgs.push(val);
-  if (arg === "--repo") state.repoFlagValue = val;
-  if (arg === "-o" || arg === "--push-option" || arg.endsWith("o")) {
-    state.pushOptions.push(val);
-  }
-  return index + 2;
-}
-
-function stepPushArg(
-  pushArgs: readonly string[],
-  index: number,
-  arg: string,
-  state: PushParseState,
-): number | "help" {
-  if (state.afterDoubleDash) {
-    state.sanitizedPushArgs.push(arg);
-    state.positionals.push(arg);
-    return index + 1;
-  }
-  if (arg === "--") {
-    state.afterDoubleDash = true;
-    state.sanitizedPushArgs.push(arg);
-    return index + 1;
-  }
-  if (isPushValueFlag(arg)) return stepPushValueFlag(pushArgs, index, arg, state);
-  if (stepPushEqualsFlag(arg, state)) return index + 1;
-  if (arg === "-h" || arg === "--help") return "help";
-  if (arg === "--no-verify") {
-    state.skipRepoHook = true;
-    state.disallowedAiFlags.push(arg);
-    return index + 1;
-  }
-  if (arg === "--verify") state.skipRepoHook = false;
-  if (arg.startsWith("--")) recordPushLongFlag(arg, state);
-  else if (arg.startsWith("-") && arg.length >= 2) recordPushShortCluster(arg, state);
-  else state.positionals.push(arg);
-  state.sanitizedPushArgs.push(arg);
-  return index + 1;
+export interface ParseGitPushContext {
+  readonly repoPath?: string;
+  readonly hasGitDirOrWorkTree?: boolean;
+  readonly hasExecPathEnv?: boolean;
+  readonly remoteConfigOverrideKeys?: readonly string[];
 }
 
 function parseAllRefspecs(
@@ -254,23 +87,73 @@ function parseAllRefspecs(
   return { ok: true, refspecs };
 }
 
+function stepPushToken(
+  pushArgs: readonly string[],
+  index: number,
+  arg: string,
+  state: PushParseState,
+): PushStepResult {
+  if (!state.afterDoubleDash) {
+    if (arg === "--") {
+      state.afterDoubleDash = true;
+      state.sanitizedPushArgs.push(arg);
+      return { kind: "next", index: index + 1 };
+    }
+    if (arg.startsWith("--")) return stepLongPushFlag(pushArgs, index, arg, state);
+    if (arg.startsWith("-") && arg.length >= 2) {
+      return stepShortPushCluster(pushArgs, index, arg, state);
+    }
+  }
+  state.positionals.push(arg);
+  state.sanitizedPushArgs.push(arg);
+  return { kind: "next", index: index + 1 };
+}
+
+function buildPushFlagsSummary(state: PushParseState): GitPushFlagsSummary {
+  return {
+    force: state.force,
+    forceWithLease: state.forceWithLease,
+    forceIfIncludes: state.forceIfIncludes,
+    delete: state.delete,
+    tags: state.tags,
+    all: state.all,
+    mirror: state.mirror,
+    prune: state.prune,
+    signed: state.signed,
+    dryRun: state.dryRun,
+    setUpstream: state.setUpstream,
+    pushOptions: state.pushOptions,
+    disallowedAiFlags: state.disallowedAiFlags,
+    unknownFlags: state.unknownFlags,
+  };
+}
+
 export function parseGitPushInvocation(
   globalArgs: readonly string[],
   pushArgs: readonly string[],
-  repoPath?: string,
+  context?: ParseGitPushContext,
 ): GitCommandDecision {
+  const remoteOverrides = context?.remoteConfigOverrideKeys ?? [];
+  if (remoteOverrides.length > 0) {
+    return { kind: "deny", code: "disallowed_config_override", detail: remoteOverrides[0] ?? "remote" };
+  }
   const state = createInitialPushState();
   for (let i = 0; i < pushArgs.length; ) {
     const arg = pushArgs[i];
     if (arg === undefined) break;
-    const next = stepPushArg(pushArgs, i, arg, state);
-    if (next === "help") return { kind: "passthrough", subcommand: "push" };
-    i = next;
+    const step = stepPushToken(pushArgs, i, arg, state);
+    if (step.kind === "help") return { kind: "passthrough", subcommand: "push" };
+    if (step.kind === "deny") return { kind: "deny", code: step.code, detail: step.detail };
+    i = step.index;
   }
-  const remote = state.repoFlagValue ?? state.positionals[0];
-  const rawRefspecs =
-    state.repoFlagValue !== undefined ? state.positionals : state.positionals.slice(1);
-  const parsedRefs = parseAllRefspecs(rawRefspecs);
+
+  // Real git push: positional <repository> takes precedence over --repo=<repository>.
+  const firstPos = state.positionals[0];
+  if (state.repoFlagValue !== undefined && firstPos !== undefined && firstPos.startsWith("+")) {
+    return { kind: "deny", code: "force_refspec_denied", detail: firstPos };
+  }
+  const remote = firstPos ?? state.repoFlagValue;
+  const parsedRefs = parseAllRefspecs(state.positionals.slice(1));
   if (!parsedRefs.ok) return parsedRefs.decision;
 
   return {
@@ -278,24 +161,12 @@ export function parseGitPushInvocation(
     globalArgs,
     sanitizedPushArgs: state.sanitizedPushArgs,
     skipRepoHook: state.skipRepoHook,
-    ...(repoPath !== undefined ? { repoPath } : {}),
+    ...(context?.repoPath !== undefined ? { repoPath: context.repoPath } : {}),
     ...(remote !== undefined ? { remote } : {}),
     refspecs: parsedRefs.refspecs,
-    flags: {
-      force: state.force,
-      forceWithLease: state.forceWithLease,
-      forceIfIncludes: state.forceIfIncludes,
-      delete: state.delete,
-      tags: state.tags,
-      all: state.all,
-      mirror: state.mirror,
-      prune: state.prune,
-      signed: state.signed,
-      dryRun: state.dryRun,
-      setUpstream: state.setUpstream,
-      pushOptions: state.pushOptions,
-      disallowedAiFlags: state.disallowedAiFlags,
-      unknownFlags: state.unknownFlags,
-    },
+    hasGitDirOrWorkTree: context?.hasGitDirOrWorkTree === true,
+    hasExecPathEnv: context?.hasExecPathEnv === true,
+    remoteConfigOverrideKeys: remoteOverrides,
+    flags: buildPushFlagsSummary(state),
   };
 }

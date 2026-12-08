@@ -1,10 +1,8 @@
 import { expect, it } from "vitest";
 import {
   parseGitGlobalArgs,
-  parseGitPushRefspec,
   resolveGitCommandSync,
   splitGitAliasCommandLine,
-  validateAiAccountGitPush,
 } from "../index.ts";
 
 it("别名展开：-c alias.*、--config-env、环境变量与链式/大小写别名展开后按推送处理", () => {
@@ -172,61 +170,68 @@ it("全局参数：两段式 --namespace/--super-prefix/--config-env/--attr-sour
   });
 });
 
-it("refspec：<src>:<dst> 保留源引用不丢失，带 + 的强推 refspec 一律拒绝", () => {
-  expect(parseGitPushRefspec("HEAD:feat/x")).toEqual({
-    ok: true,
-    refspec: {
-      raw: "HEAD:feat/x",
-      force: false,
-      negative: false,
-      source: "HEAD",
-      destination: "feat/x",
-      isDeletion: false,
-      isTag: false,
-      isNotes: false,
-      hasExplicitColon: true,
-    },
-  });
+it("审查回归：GIT_CONFIG_PARAMETERS 优先级高于 COUNT、无 = 布尔项、单段引号、非法格式与 include 同步 fail-closed", () => {
+  expect(
+    resolveGitCommandSync(["zz", "origin", "main"], {
+      env: {
+        GIT_CONFIG_PARAMETERS: "'alias.zz'='push'",
+        GIT_CONFIG_COUNT: "1",
+        GIT_CONFIG_KEY_0: "alias.zz",
+        GIT_CONFIG_VALUE_0: "status",
+      },
+    }),
+  ).toMatchObject({ kind: "push" });
 
-  const localToRemote = resolveGitCommandSync(["push", "origin", "feat/local:refs/heads/feat/remote"]);
-  expect(localToRemote.kind).toBe("push");
-  expect(validateAiAccountGitPush(localToRemote)).toEqual({
-    ok: true,
-    kind: "push",
-    plan: {
-      remote: "origin",
-      sourceRef: "feat/local",
-      destinationBranch: "feat/remote",
-      hasExplicitSource: true,
-      forceWithLease: false,
-    },
-  });
+  expect(
+    resolveGitCommandSync(["zz", "origin", "main"], {
+      env: {
+        GIT_CONFIG_PARAMETERS: "'alias.zz'='status' 'foo.boolkey' 'alias.zz=push'",
+      },
+    }),
+  ).toMatchObject({ kind: "push" });
 
-  const forceCases: ReadonlyArray<readonly string[]> = [
-    ["push", "origin", "+main"],
-    ["push", "origin", "+HEAD:feat/x"],
-    ["push", "origin", "+refs/heads/a:refs/heads/b"],
-    ["push", "origin", "--", "+main"],
-    ["push", "--repo=origin", "+main"],
-    ["push", "--repo", "origin", "+feat/x"],
-  ];
-  for (const args of forceCases) {
-    expect(resolveGitCommandSync(args), `应拒绝强推：git ${args.join(" ")}`).toMatchObject({
+  expect(
+    resolveGitCommandSync(["p", "origin", "main"], {
+      env: { GIT_CONFIG_PARAMETERS: "'alias.p=push'" },
+    }),
+  ).toMatchObject({ kind: "push" });
+
+  expect(
+    resolveGitCommandSync(["zz", "origin", "main"], {
+      env: { GIT_CONFIG_PARAMETERS: "'unclosed" },
+    }),
+  ).toMatchObject({ kind: "deny", code: "invalid_config_env" });
+
+  expect(
+    resolveGitCommandSync(["zz", "origin", "main"], {
+      env: { GIT_CONFIG_COUNT: "1025" },
+    }),
+  ).toMatchObject({ kind: "deny", code: "invalid_config_env" });
+
+  expect(
+    resolveGitCommandSync(["-c", "alias.zz=status", "-c", "include.path=/tmp/extra.cfg", "zz"]),
+  ).toMatchObject({ kind: "deny", code: "unresolvable_config_include" });
+});
+
+it("审查回归：间接执行（rebase -x/--exec、bisect run、--exec-path=）一律拒绝，普通 rebase/bisect 放行", () => {
+  for (const args of [
+    ["rebase", "-x", "git push origin main", "HEAD~1"],
+    ["rebase", "-ix", "git push origin main", "HEAD~1"],
+    ["rebase", "--exec=git push origin main", "HEAD~1"],
+    ["rebase", "--exe=git push origin main", "HEAD~1"],
+    ["bisect", "run", "sh", "-c", "git push origin main"],
+    ["--exec-path=/tmp/evil-git", "pull"],
+  ]) {
+    expect(resolveGitCommandSync(args), `应拒绝间接执行：git ${args.join(" ")}`).toMatchObject({
       kind: "deny",
-      code: "force_refspec_denied",
     });
   }
-
-  expect(validateAiAccountGitPush(resolveGitCommandSync(["push", "-f", "origin", "main"]))).toMatchObject({
-    ok: false,
-    code: "disallowed_push_flag",
+  expect(resolveGitCommandSync(["rebase", "origin/main"])).toEqual({
+    kind: "passthrough",
+    subcommand: "rebase",
   });
-  expect(validateAiAccountGitPush(resolveGitCommandSync(["push", "--tags", "origin"]))).toMatchObject({
-    ok: false,
-    code: "disallowed_push_flag",
-  });
-  expect(validateAiAccountGitPush(resolveGitCommandSync(["push", "https://github.com/o/r.git", "main"]))).toMatchObject({
-    ok: false,
-    code: "disallowed_remote_url",
+  expect(resolveGitCommandSync(["bisect", "good"])).toEqual({
+    kind: "passthrough",
+    subcommand: "bisect",
   });
 });

@@ -5,17 +5,23 @@ export interface ParsedGitRefspec {
   readonly source: string | null;
   readonly destination: string | null;
   readonly isDeletion: boolean;
+  readonly isMatching: boolean;
   readonly isTag: boolean;
   readonly isNotes: boolean;
   readonly hasExplicitColon: boolean;
+  readonly hasWildcard: boolean;
 }
 
 export type ParseRefspecResult =
   | { readonly ok: true; readonly refspec: ParsedGitRefspec }
   | { readonly ok: false; readonly reason: "invalid_refspec"; readonly raw: string };
 
+const SAFE_NAMED_REMOTE_RE = /^[A-Za-z0-9._-]+$/u;
+
 export function isGitRemoteUrlLike(token: string): boolean {
-  return /^(?:https?:\/\/|ssh:\/\/|git@|file:\/\/|ext::|fd::|\/)/iu.test(token);
+  if (token.length === 0) return true;
+  if (token.startsWith("-") || token.startsWith("+") || token === "." || token === "..") return true;
+  return !SAFE_NAMED_REMOTE_RE.test(token);
 }
 
 export function normalizeBranchDestination(rawDestination: string): string | null {
@@ -37,9 +43,35 @@ function isNotesRef(ref: string | null): boolean {
   return ref !== null && (ref.startsWith("refs/notes/") || ref.includes("/notes/"));
 }
 
+function containsRefWildcard(raw: string): boolean {
+  return /[*?[]/u.test(raw);
+}
+
+function makeRefspec(params: {
+  readonly raw: string;
+  readonly force: boolean;
+  readonly negative: boolean;
+  readonly source: string | null;
+  readonly destination: string | null;
+  readonly isDeletion: boolean;
+  readonly isMatching: boolean;
+  readonly hasExplicitColon: boolean;
+  readonly hasWildcard: boolean;
+}): ParseRefspecResult {
+  const { source, destination } = params;
+  return {
+    ok: true,
+    refspec: {
+      ...params,
+      isTag: isTagRef(source) || isTagRef(destination),
+      isNotes: isNotesRef(source) || isNotesRef(destination),
+    },
+  };
+}
+
 /**
- * Parses a Git push refspec (`[+]<src>[:<dst>]`, `:<dst>`, `^<neg>`), always
- * preserving `<src>` and accurately marking `+` forced updates.
+ * Parses a Git push refspec (`[+]<src>[:<dst>]`, `:<dst>`, `:` matching push,
+ * `^<neg>`), always preserving `<src>` and marking `+` forced updates & wildcards.
  */
 export function parseGitPushRefspec(raw: string): ParseRefspecResult {
   if (raw.length === 0) return { ok: false, reason: "invalid_refspec", raw };
@@ -49,44 +81,30 @@ export function parseGitPushRefspec(raw: string): ParseRefspecResult {
   const body = negative ? afterForce.slice(1) : afterForce;
   if (body.length === 0) return { ok: false, reason: "invalid_refspec", raw };
 
+  const hasWildcard = containsRefWildcard(body);
   const firstColon = body.indexOf(":");
   if (firstColon === -1) {
-    return {
-      ok: true,
-      refspec: {
-        raw,
-        force,
-        negative,
-        source: body,
-        destination: body,
-        isDeletion: false,
-        isTag: isTagRef(body),
-        isNotes: isNotesRef(body),
-        hasExplicitColon: false,
-      },
-    };
+    return makeRefspec({
+      raw, force, negative, source: body, destination: body,
+      isDeletion: false, isMatching: false, hasExplicitColon: false, hasWildcard,
+    });
   }
   if (body.indexOf(":", firstColon + 1) !== -1) {
     return { ok: false, reason: "invalid_refspec", raw };
   }
   const srcPart = body.slice(0, firstColon);
   const dstPart = body.slice(firstColon + 1);
+  if (srcPart.length === 0 && dstPart.length === 0) {
+    return makeRefspec({
+      raw, force, negative, source: null, destination: null,
+      isDeletion: false, isMatching: true, hasExplicitColon: true, hasWildcard: false,
+    });
+  }
   if (dstPart.length === 0) return { ok: false, reason: "invalid_refspec", raw };
 
   const isDeletion = srcPart.length === 0;
-  const source = isDeletion ? null : srcPart;
-  return {
-    ok: true,
-    refspec: {
-      raw,
-      force,
-      negative,
-      source,
-      destination: dstPart,
-      isDeletion,
-      isTag: isTagRef(source) || isTagRef(dstPart),
-      isNotes: isNotesRef(source) || isNotesRef(dstPart),
-      hasExplicitColon: true,
-    },
-  };
+  return makeRefspec({
+    raw, force, negative, source: isDeletion ? null : srcPart, destination: dstPart,
+    isDeletion, isMatching: false, hasExplicitColon: true, hasWildcard,
+  });
 }

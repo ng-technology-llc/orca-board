@@ -231,6 +231,7 @@ async function extractSinglePrePushUpdate(params: {
 export async function extractPrePushFiles(params: {
   readonly updates: readonly PrePushUpdate[];
   readonly remoteName?: string;
+  readonly remoteUrl?: string;
   readonly gitBin: string;
   readonly cwd: string;
   readonly env: Readonly<Record<string, string | undefined>>;
@@ -239,16 +240,21 @@ export async function extractPrePushFiles(params: {
   if (gitErr !== null) return { ok: false, message: gitErr };
 
   const remoteName = params.remoteName?.trim() ?? "";
-  const isConfiguredRemote =
-    remoteName.length > 0 &&
-    (
-      await captureReadOnlyGitText(
-        params.gitBin,
-        ["config", "--get", `remote.${remoteName}.url`],
-        params.cwd,
-        params.env,
-      )
-    ).exitCode === 0;
+  const remoteUrl = params.remoteUrl?.trim();
+  let isConfiguredRemote = false;
+  if (remoteName.length > 0) {
+    const cfgRes = await captureReadOnlyGitText(
+      params.gitBin,
+      ["config", "--get", `remote.${remoteName}.url`],
+      params.cwd,
+      params.env,
+    );
+    const configuredUrl = cfgRes.stdout.trim();
+    isConfiguredRemote =
+      cfgRes.exitCode === 0 &&
+      configuredUrl.length > 0 &&
+      (remoteUrl === undefined || remoteUrl.length === 0 || remoteUrl === configuredUrl);
+  }
 
   const files: ScanVirtualFile[] = [];
   const seenRanges = new Set<string>();

@@ -14,7 +14,8 @@ export const GIT_GLOBAL_VALUE_FLAGS: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * Git global options accepted in `--flag=<value>` form.
+ * Safe Git global options accepted in `--flag=<value>` form.
+ * Note: `--exec-path=<dir>` is intentionally excluded so it is rejected fail-closed.
  */
 export const GIT_GLOBAL_EQUALS_FLAGS: ReadonlySet<string> = new Set([
   "--git-dir",
@@ -23,7 +24,6 @@ export const GIT_GLOBAL_EQUALS_FLAGS: ReadonlySet<string> = new Set([
   "--super-prefix",
   "--config-env",
   "--attr-source",
-  "--exec-path",
   "--list-cmds",
 ]);
 
@@ -92,9 +92,13 @@ export const GIT_REMOTE_WRITE_SUBCOMMANDS: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * Audited allowlist of built-in local/read/fetch Git commands.
- * Git never expands aliases for built-in commands, and none of these push
- * commits or objects to a remote repository.
+ * Audited allowlist of built-in local/read/fetch Git commands eligible for the
+ * fast passthrough path. Git never expands aliases for built-in commands, and
+ * none of these directly invoke remote push transport. Subcommands with built-in
+ * shell-exec flags (`rebase`, `bisect`, `submodule`) are excluded here and
+ * inspected in TypeScript. Arbitrary local command execution via repo config
+ * (e.g. `core.pager` / `core.sshCommand`) is outside pure CLI argument parsing
+ * and is enforced by AI-account OS/network isolation (ADR 0018).
  */
 export const GIT_SAFE_PASSTHROUGH_SUBCOMMANDS: ReadonlySet<string> = new Set([
   "add",
@@ -102,7 +106,6 @@ export const GIT_SAFE_PASSTHROUGH_SUBCOMMANDS: ReadonlySet<string> = new Set([
   "annotate",
   "apply",
   "archive",
-  "bisect",
   "blame",
   "branch",
   "bugreport",
@@ -174,7 +177,6 @@ export const GIT_SAFE_PASSTHROUGH_SUBCOMMANDS: ReadonlySet<string> = new Set([
   "pull",
   "range-diff",
   "read-tree",
-  "rebase",
   "reflog",
   "remote",
   "repack",
@@ -237,8 +239,66 @@ export const GIT_PUSH_VALUE_FLAGS: ReadonlySet<string> = new Set([
   "-o",
   "--push-option",
   "--repo",
+  "--recurse-submodules",
+]);
+
+/**
+ * Complete exact allowlist of real `git push` boolean long options (no unique-prefix
+ * abbreviations accepted; unknown/abbreviated flags fail closed).
+ */
+export const GIT_PUSH_BOOLEAN_LONG_FLAGS: ReadonlySet<string> = new Set([
+  "--verbose",
+  "--no-verbose",
+  "--quiet",
+  "--no-quiet",
+  "--all",
+  "--no-all",
+  "--branches",
+  "--no-branches",
+  "--mirror",
+  "--no-mirror",
+  "--delete",
+  "--no-delete",
+  "--tags",
+  "--no-tags",
+  "--dry-run",
+  "--no-dry-run",
+  "--porcelain",
+  "--no-porcelain",
+  "--force",
+  "--no-force",
+  "--force-with-lease",
+  "--no-force-with-lease",
+  "--force-if-includes",
+  "--no-force-if-includes",
+  "--thin",
+  "--no-thin",
+  "--set-upstream",
+  "--no-set-upstream",
+  "--progress",
+  "--no-progress",
+  "--prune",
+  "--no-prune",
+  "--verify",
+  "--no-verify",
+  "--follow-tags",
+  "--no-follow-tags",
+  "--signed",
+  "--no-signed",
+  "--atomic",
+  "--no-atomic",
+  "--ipv4",
+  "--ipv6",
+  "--no-recurse-submodules",
+  "--no-push-option",
+  "--no-repo",
+]);
+
+export const GIT_PUSH_DISALLOWED_LONG_FLAGS: ReadonlySet<string> = new Set([
   "--receive-pack",
+  "--no-receive-pack",
   "--exec",
+  "--no-exec",
 ]);
 
 export const SAFE_AI_PUSH_FLAGS: ReadonlySet<string> = new Set([
@@ -251,6 +311,8 @@ export const SAFE_AI_PUSH_FLAGS: ReadonlySet<string> = new Set([
   "--verbose",
   "--progress",
   "--no-progress",
+  "--force-with-lease",
+  "--force-if-includes",
 ]);
 
 export const DISALLOWED_AI_PUSH_LONG_FLAGS: ReadonlySet<string> = new Set([
@@ -263,11 +325,6 @@ export const DISALLOWED_AI_PUSH_LONG_FLAGS: ReadonlySet<string> = new Set([
   "--force",
   "--signed",
   "--follow-tags",
+  "--dry-run",
+  "--no-verify",
 ]);
-
-export const PUSH_EQUALS_VALUE_PREFIXES = [
-  "--push-option=",
-  "--repo=",
-  "--receive-pack=",
-  "--exec=",
-] as const;
