@@ -1,16 +1,12 @@
-import { parseGitEnvConfigOverrides, type EnvRecord } from "./argv.ts";
+import type { EnvRecord } from "./argv.ts";
 import {
+  GIT_DISALLOWED_GLOBAL_FLAGS,
   GIT_GLOBAL_BOOLEAN_FLAGS,
   GIT_GLOBAL_EQUALS_FLAGS,
   GIT_GLOBAL_EXIT_FLAGS,
   GIT_GLOBAL_VALUE_FLAGS,
 } from "./constants.ts";
-
-export interface InlineAliasOverride {
-  readonly kind: "value" | "unresolvable_env";
-  readonly value?: string;
-  readonly envVar?: string;
-}
+import { findDisallowedGitEnvVars } from "./env-policy.ts";
 
 export type GitGlobalParseResult =
   | { readonly kind: "exit_flag"; readonly globalArgs: readonly string[] }
@@ -19,9 +15,9 @@ export type GitGlobalParseResult =
       readonly kind: "deny";
       readonly code:
         | "unrecognized_global_flag"
-        | "missing_global_flag_value"
-        | "invalid_config_env"
-        | "disallowed_global_flag";
+        | "disallowed_global_flag"
+        | "disallowed_env_var"
+        | "missing_global_flag_value";
       readonly detail: string;
     }
   | {
@@ -32,13 +28,7 @@ export type GitGlobalParseResult =
       readonly subcommandArgs: readonly string[];
       readonly chdirPaths: readonly string[];
       readonly repoPath?: string;
-      readonly inlineAliases: ReadonlyMap<string, InlineAliasOverride>;
-      readonly hasConfigInclude: boolean;
-      readonly hasUnresolvableConfigEnv: boolean;
-      readonly unresolvableConfigEnvVar?: string;
-      readonly remoteOverrideKeys: readonly string[];
-      readonly hasGitDirOrWorkTree: boolean;
-      readonly hasExecPathEnv: boolean;
+      readonly disallowedEnvVars: readonly string[];
     };
 
 export function joinPosixPaths(paths: readonly string[]): string | undefined {
@@ -54,135 +44,41 @@ export function joinPosixPaths(paths: readonly string[]): string | undefined {
   return acc;
 }
 
-interface GlobalScanContext {
-  readonly chdirPaths: string[];
-  readonly aliases: Map<string, InlineAliasOverride>;
-  readonly remoteOverrideKeys: string[];
-  hasConfigInclude: boolean;
-  hasUnresolvableConfigEnv: boolean;
-  unresolvableConfigEnvVar: string | undefined;
-  hasGitDirOrWorkTree: boolean;
-  hasExecPathEnv: boolean;
+function isDisallowedGlobalFlag(arg: string): boolean {
+  if (GIT_DISALLOWED_GLOBAL_FLAGS.has(arg)) return true;
+  if (arg.startsWith("-c") && arg.length > 2) return true;
+  const eqIdx = arg.indexOf("=");
+  if (eqIdx > 2 && GIT_DISALLOWED_GLOBAL_FLAGS.has(arg.slice(0, eqIdx))) return true;
+  return false;
 }
 
-function classifyConfigKey(lowerKey: string, ctx: GlobalScanContext): void {
-  if (lowerKey.startsWith("include.") || lowerKey.startsWith("includeif.")) {
-    ctx.hasConfigInclude = true;
-  }
-  if (lowerKey.startsWith("remote.") || lowerKey.startsWith("url.")) {
-    ctx.remoteOverrideKeys.push(lowerKey);
-  }
-}
-
-function recordDirectConfigEntry(rawEntry: string, ctx: GlobalScanContext): void {
-  const eqIdx = rawEntry.indexOf("=");
-  const key = (eqIdx === -1 ? rawEntry : rawEntry.slice(0, eqIdx)).trim().toLowerCase();
-  if (key.length === 0) return;
-  classifyConfigKey(key, ctx);
-  if (!key.startsWith("alias.")) return;
-  const aliasName = key.slice("alias.".length);
-  if (aliasName.length === 0) return;
-  const value = eqIdx === -1 ? "true" : rawEntry.slice(eqIdx + 1);
-  ctx.aliases.set(aliasName, { kind: "value", value });
-}
-
-function recordConfigEnvEntry(
-  rawEntry: string,
-  env: EnvRecord | undefined,
-  ctx: GlobalScanContext,
-): void {
-  const eqIdx = rawEntry.indexOf("=");
-  if (eqIdx <= 0) return;
-  const key = rawEntry.slice(0, eqIdx).trim().toLowerCase();
-  classifyConfigKey(key, ctx);
-  const envVar = rawEntry.slice(eqIdx + 1);
-  const resolved = env?.[envVar];
-  if (resolved === undefined) {
-    ctx.hasUnresolvableConfigEnv = true;
-    ctx.unresolvableConfigEnvVar ??= envVar;
-  }
-  if (!key.startsWith("alias.")) return;
-  const aliasName = key.slice("alias.".length);
-  if (aliasName.length === 0) return;
-  ctx.aliases.set(
-    aliasName,
-    resolved !== undefined ? { kind: "value", value: resolved } : { kind: "unresolvable_env", envVar },
-  );
-}
-
-function hasNonEmptyEnvVar(env: EnvRecord | undefined, key: string): boolean {
-  const val = env?.[key];
-  return val !== undefined && val.length > 0;
-}
-
-function seedEnvContext(
-  env: EnvRecord | undefined,
-): { readonly ok: true; readonly ctx: GlobalScanContext } | { readonly ok: false; readonly deny: GitGlobalParseResult } {
-  const envOverrides = parseGitEnvConfigOverrides(env);
-  if (!envOverrides.ok) {
-    return {
-      ok: false,
-      deny: { kind: "deny", code: "invalid_config_env", detail: envOverrides.detail },
-    };
-  }
-  const ctx: GlobalScanContext = {
-    chdirPaths: [],
-    aliases: new Map(),
-    remoteOverrideKeys: [],
-    hasConfigInclude: false,
-    hasUnresolvableConfigEnv: false,
-    unresolvableConfigEnvVar: undefined,
-    hasGitDirOrWorkTree:
-      hasNonEmptyEnvVar(env, "GIT_DIR") || hasNonEmptyEnvVar(env, "GIT_WORK_TREE"),
-    hasExecPathEnv: hasNonEmptyEnvVar(env, "GIT_EXEC_PATH"),
-  };
-  for (const entry of envOverrides.entries) {
-    const lowerKey = entry.key.trim().toLowerCase();
-    classifyConfigKey(lowerKey, ctx);
-    if (lowerKey.startsWith("alias.")) {
-      const aliasName = lowerKey.slice("alias.".length);
-      if (aliasName.length > 0) ctx.aliases.set(aliasName, { kind: "value", value: entry.value });
-    }
-  }
-  return { ok: true, ctx };
-}
-
-function stepSingleTokenGlobalFlag(
-  arg: string,
-  env: EnvRecord | undefined,
-  ctx: GlobalScanContext,
-): "matched" | "disallowed_exec_path" | "unmatched" {
+function stepSingleGlobalFlag(arg: string, chdirPaths: string[]): "matched" | "unmatched" {
   if (GIT_GLOBAL_BOOLEAN_FLAGS.has(arg)) return "matched";
-  if (arg.startsWith("--exec-path=")) return "disallowed_exec_path";
   if (arg.startsWith("-C") && arg.length > 2) {
-    ctx.chdirPaths.push(arg.slice(2));
-    return "matched";
-  }
-  if (arg.startsWith("-c") && arg.length > 2) {
-    recordDirectConfigEntry(arg.slice(2), ctx);
+    chdirPaths.push(arg.slice(2));
     return "matched";
   }
   const eqIdx = arg.indexOf("=");
-  if (eqIdx <= 0) return "unmatched";
-  const flagName = arg.slice(0, eqIdx);
-  if (!GIT_GLOBAL_EQUALS_FLAGS.has(flagName)) return "unmatched";
-  if (flagName === "--git-dir" || flagName === "--work-tree") ctx.hasGitDirOrWorkTree = true;
-  if (flagName === "--config-env") recordConfigEnvEntry(arg.slice(eqIdx + 1), env, ctx);
-  return "matched";
+  if (eqIdx > 2 && GIT_GLOBAL_EQUALS_FLAGS.has(arg.slice(0, eqIdx))) {
+    return "matched";
+  }
+  return "unmatched";
 }
 
-type GlobalStepOutcome =
+type GlobalTokenOutcome =
   | { readonly kind: "advance"; readonly nextIndex: number }
   | { readonly kind: "done"; readonly result: GitGlobalParseResult };
 
-function stepGlobalToken(params: {
-  readonly args: readonly string[];
-  readonly index: number;
-  readonly arg: string;
-  readonly env: EnvRecord | undefined;
-  readonly ctx: GlobalScanContext;
-}): GlobalStepOutcome {
-  const { args, index, arg, env, ctx } = params;
+function stepLeadingGlobalToken(
+  args: readonly string[],
+  index: number,
+  arg: string,
+  chdirPaths: string[],
+  disallowedEnvVars: readonly string[],
+): GlobalTokenOutcome {
+  if (isDisallowedGlobalFlag(arg)) {
+    return { kind: "done", result: { kind: "deny", code: "disallowed_global_flag", detail: arg } };
+  }
   if (GIT_GLOBAL_EXIT_FLAGS.has(arg)) {
     return { kind: "done", result: { kind: "exit_flag", globalArgs: args.slice(0, index) } };
   }
@@ -191,21 +87,16 @@ function stepGlobalToken(params: {
     if (val === undefined) {
       return { kind: "done", result: { kind: "deny", code: "missing_global_flag_value", detail: arg } };
     }
-    if (arg === "-C") ctx.chdirPaths.push(val);
-    else if (arg === "-c") recordDirectConfigEntry(val, ctx);
-    else if (arg === "--config-env") recordConfigEnvEntry(val, env, ctx);
-    else if (arg === "--git-dir" || arg === "--work-tree") ctx.hasGitDirOrWorkTree = true;
+    if (arg === "-C") chdirPaths.push(val);
     return { kind: "advance", nextIndex: index + 2 };
   }
-  const singleRes = stepSingleTokenGlobalFlag(arg, env, ctx);
-  if (singleRes === "matched") return { kind: "advance", nextIndex: index + 1 };
-  if (singleRes === "disallowed_exec_path") {
-    return { kind: "done", result: { kind: "deny", code: "disallowed_global_flag", detail: arg } };
+  if (stepSingleGlobalFlag(arg, chdirPaths) === "matched") {
+    return { kind: "advance", nextIndex: index + 1 };
   }
   if (arg.startsWith("-")) {
     return { kind: "done", result: { kind: "deny", code: "unrecognized_global_flag", detail: arg } };
   }
-  const repoPath = joinPosixPaths(ctx.chdirPaths);
+  const repoPath = joinPosixPaths(chdirPaths);
   return {
     kind: "done",
     result: {
@@ -214,36 +105,33 @@ function stepGlobalToken(params: {
       subcommandIndex: index,
       globalArgs: args.slice(0, index),
       subcommandArgs: args.slice(index + 1),
-      chdirPaths: ctx.chdirPaths,
+      chdirPaths,
       ...(repoPath !== undefined ? { repoPath } : {}),
-      inlineAliases: ctx.aliases,
-      hasConfigInclude: ctx.hasConfigInclude,
-      hasUnresolvableConfigEnv: ctx.hasUnresolvableConfigEnv,
-      ...(ctx.unresolvableConfigEnvVar !== undefined
-        ? { unresolvableConfigEnvVar: ctx.unresolvableConfigEnvVar }
-        : {}),
-      remoteOverrideKeys: ctx.remoteOverrideKeys,
-      hasGitDirOrWorkTree: ctx.hasGitDirOrWorkTree,
-      hasExecPathEnv: ctx.hasExecPathEnv,
+      disallowedEnvVars,
     },
   };
 }
 
 /**
- * Parses leading Git global options strictly (fail-closed on unknown flags,
- * `--exec-path=`, invalid `GIT_CONFIG_*`, or missing option values).
+ * Parses leading Git global options strictly:
+ * - Rejects `-c`, `--config-env`, `--exec-path`, `--git-dir`, `--work-tree`, `--bare`
+ * - Rejects any unknown leading flag fail-closed
+ * - In `ai-account` mode, rejects any non-whitelisted `GIT_*` / dangerous env var
  */
 export function parseGitGlobalArgs(
   args: readonly string[],
   env?: EnvRecord,
+  mode: "guard" | "ai-account" = "guard",
 ): GitGlobalParseResult {
-  const seeded = seedEnvContext(env);
-  if (!seeded.ok) return seeded.deny;
-  const { ctx } = seeded;
+  const disallowedEnvVars = findDisallowedGitEnvVars(env);
+  if (mode === "ai-account" && disallowedEnvVars[0] !== undefined) {
+    return { kind: "deny", code: "disallowed_env_var", detail: disallowedEnvVars[0] };
+  }
+  const chdirPaths: string[] = [];
   for (let i = 0; i < args.length; ) {
     const arg = args[i];
     if (arg === undefined) break;
-    const outcome = stepGlobalToken({ args, index: i, arg, env, ctx });
+    const outcome = stepLeadingGlobalToken(args, i, arg, chdirPaths, disallowedEnvVars);
     if (outcome.kind === "done") return outcome.result;
     i = outcome.nextIndex;
   }

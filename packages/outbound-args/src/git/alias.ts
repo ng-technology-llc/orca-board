@@ -14,8 +14,6 @@ export type GitAliasLookupFn = (params: {
   readonly lookupArgs: readonly string[];
 }) => GitAliasLookupResult | Promise<GitAliasLookupResult>;
 
-const SAFE_LOOKUP_CONFIG_KEY_PREFIXES = ["alias.", "include.", "includeif."] as const;
-
 export function isShellAlias(rawValue: string): boolean {
   return rawValue.trimStart().startsWith("!");
 }
@@ -106,51 +104,20 @@ export function splitGitAliasCommandLine(raw: string): SplitAliasResult {
   return { ok: true, tokens: state.tokens };
 }
 
-function isSafeLookupConfigEntry(rawEntry: string): boolean {
-  const eqIdx = rawEntry.indexOf("=");
-  const key = (eqIdx === -1 ? rawEntry : rawEntry.slice(0, eqIdx)).trim().toLowerCase();
-  return SAFE_LOOKUP_CONFIG_KEY_PREFIXES.some((prefix) => key.startsWith(prefix));
-}
-
-function appendSingleLookupArg(arg: string, out: string[]): void {
-  if (arg.startsWith("-C") && arg.length > 2) {
-    out.push("-C", arg.slice(2));
-    return;
-  }
-  if (arg.startsWith("-c") && arg.length > 2 && isSafeLookupConfigEntry(arg.slice(2))) {
-    out.push("-c", arg.slice(2));
-    return;
-  }
-  if (arg.startsWith("--git-dir=") || arg.startsWith("--work-tree=")) {
-    out.push(arg);
-    return;
-  }
-  if (
-    arg.startsWith("--config-env=") &&
-    isSafeLookupConfigEntry(arg.slice("--config-env=".length))
-  ) {
-    out.push(arg);
-  }
-}
-
-function collectSafeGlobalArgsForLookup(globalArgs: readonly string[]): readonly string[] {
+function collectSafeChdirArgsForLookup(globalArgs: readonly string[]): readonly string[] {
   const out: string[] = [];
   for (let i = 0; i < globalArgs.length; ) {
     const arg = globalArgs[i];
     if (arg === undefined) break;
-    if (arg === "-C" || arg === "--git-dir" || arg === "--work-tree") {
+    if (arg === "-C") {
       const val = globalArgs[i + 1];
-      if (val !== undefined) out.push(arg, val);
+      if (val !== undefined) out.push("-C", val);
       i += 2;
       continue;
     }
-    if (arg === "-c" || arg === "--config-env") {
-      const val = globalArgs[i + 1];
-      if (val !== undefined && isSafeLookupConfigEntry(val)) out.push(arg, val);
-      i += 2;
-      continue;
+    if (arg.startsWith("-C") && arg.length > 2) {
+      out.push("-C", arg.slice(2));
     }
-    appendSingleLookupArg(arg, out);
     i += 1;
   }
   return out;
@@ -158,15 +125,14 @@ function collectSafeGlobalArgsForLookup(globalArgs: readonly string[]): readonly
 
 /**
  * Builds a hardened read-only `git config --get` argv to resolve an alias from
- * repo/global/system configuration while preserving `-C`/`--git-dir`/`--work-tree`
- * and safe `include.*`/`alias.*` overrides, and forcing hooks/fsmonitor disabled.
+ * repo/global/system configuration (preserving `-C` and disabling hooks/fsmonitor).
  */
 export function buildGitAliasLookupArgs(
   globalArgs: readonly string[],
   aliasName: string,
 ): readonly string[] {
   return [
-    ...collectSafeGlobalArgsForLookup(globalArgs),
+    ...collectSafeChdirArgsForLookup(globalArgs),
     "-c",
     "core.hooksPath=/dev/null",
     "-c",

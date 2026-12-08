@@ -4,7 +4,10 @@
 
 ## 工作方式与范围
 
-- **日常命令零感知**：安装脚本生成的 `git` 启动文件直接内联纯 bash 快速分流，不调用 `env`、`dirname`、`readlink` 等外部命令，也不读快照外部脚本；不是 `push`（如 `status`、`diff`、`log`、`commit`、`rev-parse`）以及帮助/版本命令，直接 `exec` 写死的真 `git` 绝对路径，不启动 Node。
+- **统一清洗环境与逐参数校验**：
+  - 调用真 `git` 前（含查别名、查 `remote.<name>.url`、`pre-push` 抽提交、`push` 执行与直通）统一按 `@orca-board/outbound-args` 的唯一环境变量白名单清洗，只传跑 `git` 必需的变量（`HOME`、`PATH`、终端与语言、`SSH_AUTH_SOCK` 等 SSH 代理、GPG/SSH 签名、校验过的交互编辑器、作者/提交者身份、代理/CA）；`GIT_CONFIG*`（含单数 `GIT_CONFIG`）、`GIT_DIR`、`GIT_COMMON_DIR`、`GIT_WORK_TREE`、`GIT_EXEC_PATH`、`GIT_SSH*`、`GIT_PAGER`、`GIT_EDITOR`、`PAGER` 等一律不传给真 `git`（AI 账号模式下带了直接拒绝）。
+  - 命令行上的 `-c`、`--config-env`、`--exec-path`、`--git-dir`、`--work-tree`、`--bare` 等全局改写项一律拒绝。
+  - 不再保留按子命令名整条原样放行的快速通道：bash 层仅对无子命令退出项（`--version`/`--help` 等）与逐 token 命中安全白名单的 `rev-parse` 免启 Node（执行前同样先按白名单清洗环境），其余全部子命令与参数一律进入 TypeScript 对照从 `git` 帮助机械生成的选项表做 fail-closed 校验。
 - **不依赖运行时的 `HOME` 与 `PATH`**：
   - 安装脚本会在安装时从系统可信路径发现真 `git`、真 `gh`、`bash`、`node`、`gitleaks` 和本机私人词配置的绝对路径（不继承调用方的 `ORCA_BOARD_REAL_*` 环境变量，跳过相对路径段，核对属主为 root 或当前账号且无 other 或共享组写权限，并对 `git`、`gh`、`bash`、`node`、`gitleaks` 做版本/检出探针校验），全部写死进启动文件，启动文件与快照钩子的 shebang 也写死为真实 `bash` 绝对路径。
   - 别的项目跑测试时换掉 `HOME`（例如指向空临时目录）或把 `PATH` 收窄到只剩替身目录，非推送命令仍照常执行，推送仍按写死的路径正常检查。
@@ -66,9 +69,9 @@ HOME="$(mktemp -d)" PATH="$HOME/.local/bin" git --version
 
 ## 已知绕过与边界
 
-替身靠 `PATH` 拦截 `git` 调用，已按共用包 `@orca-board/outbound-args` 展开别名并拦下 `!` shell 别名、底层远端写命令（`send-pack`、`http-push`、`remote-*` 等）、未知/缩写 `push` 参数、`--receive-pack`/`--exec`、`--exec-path=`，以及参数可见的间接执行（`submodule foreach`、`rebase -x/--exec`、`bisect run`）。以下情况仍超出 `PATH` 替身的参数拦截边界（需靠账号隔离或更高层边界兜底）：
+替身靠 `PATH` 拦截 `git` 调用，已按共用包 `@orca-board/outbound-args` 统一环境变量白名单、拒绝命令行全局改写项（`-c`、`--config-env`、`--exec-path`、`--git-dir`、`--work-tree`、`--bare`），并按从本机 `git` 帮助机械生成的选项表逐参数 fail-closed 校验（拦截 `!` shell 别名、底层远端写与间接执行子命令、以及 `grep -O`/`--open-files-in-pager`、`fetch`/`pull`/`clone`/`ls-remote` 的 `--upload-pack` 与 `clone -u`/`-c`/`--template`、`archive --exec`、`rebase -x`/`--exec`、`push --receive-pack`/`--exec`、`bisect run`、`submodule foreach` 与未知/缩写参数）。以下情况仍超出 `PATH` 替身边界（需靠独立 AI 账号的系统隔离兜底）：
 
 - 直接用绝对路径调用真 `git`（例如 `/usr/bin/git push ...`）。
-- 借可配置任意外部命令的 Git 配置项（如 `core.pager`、`core.sshCommand`、`core.fsmonitor`、`diff.external` 等）在常规命令中拉起子进程直接调用真 `git`（因 Git 会把 `exec-path` 放在子进程 `PATH` 最前面，参数层无法穷举所有外部命令入口）。
+- 仓库 `.git/config` 或 `$HOME/.gitconfig` 中**预先写入**的可执行配置项（如 `core.pager`、`core.sshCommand`、`core.fsmonitor`、`diff.external` 等）在常规本地命令中被真 `git` 读取并拉起子进程（因 Git 会把 `exec-path` 放在子进程 `PATH` 最前面，替身只阻断命令行与环境变量注入，不替代操作系统级账号隔离）。
 - 不走 `PATH` 里 `git` 的客户端（如直接用 libgit2 或编辑器内置的 git 二进制）。
 - 仅在 `git push` 这一次调用期间临时覆盖 `core.hooksPath`，若仓库配置了极少见的 `reference-transaction` 钩子，本次推送更新远端跟踪引用时不会触发它。

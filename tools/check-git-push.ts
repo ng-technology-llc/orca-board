@@ -1,6 +1,7 @@
 import { realpath } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { sanitizeGitEnv } from "@orca-board/outbound-args";
 import { runCliIfMain } from "./check-shared.ts";
 import {
   analyzeGitArgs,
@@ -154,7 +155,8 @@ async function runCheckedGitPush(params: {
     ctx.writeStderr(`${prereq.reason}\n`);
     return 1;
   }
-  const gitErr = await verifyGitBinary(realGit, ctx.cwd, ctx.env);
+  const cleanGitEnv = sanitizeGitEnv(ctx.env, "guard");
+  const gitErr = await verifyGitBinary(realGit, ctx.cwd, cleanGitEnv);
   if (gitErr !== null) {
     ctx.writeStderr(`已拦下 git push：${gitErr}，不能查就不推。\n`);
     return 1;
@@ -163,16 +165,22 @@ async function runCheckedGitPush(params: {
     realGit,
     [...plan.globalArgs, "rev-parse", "--path-format=absolute", "--git-path", "hooks/pre-push"],
     ctx.cwd,
-    ctx.env,
+    cleanGitEnv,
   );
   const origHookPath = hookLookup.exitCode === 0 ? hookLookup.stdout.trim() : "";
 
+  const shimVersion = ctx.env["ORCA_BOARD_SHIM_VERSION"];
+  const shimDigest = ctx.env["ORCA_BOARD_SHIM_DIGEST"];
+  const gitShimPath = ctx.env["ORCA_BOARD_GIT_SHIM"];
   return spawnInherited(
     realGit,
     [...plan.globalArgs, "-c", `core.hooksPath=${HOOKS_DIR_PATH}`, "push", ...plan.sanitizedPushArgs],
     ctx.cwd,
     {
-      ...ctx.env,
+      ...cleanGitEnv,
+      ...(shimVersion !== undefined ? { ORCA_BOARD_SHIM_VERSION: shimVersion } : {}),
+      ...(shimDigest !== undefined ? { ORCA_BOARD_SHIM_DIGEST: shimDigest } : {}),
+      ...(gitShimPath !== undefined ? { ORCA_BOARD_GIT_SHIM: gitShimPath } : {}),
       ORCA_BOARD_GIT_DEPTH: nextDepth,
       ORCA_BOARD_NODE_BIN: process.execPath,
       ORCA_BOARD_REAL_GIT: realGit,
@@ -213,7 +221,7 @@ export async function runGitWrapper(
   }
   if (plan.kind === "passthrough") {
     return spawnInherited(realGit, args, ctx.cwd, {
-      ...stripShimInternalEnv(ctx.env),
+      ...sanitizeGitEnv(ctx.env, "guard"),
       ORCA_BOARD_GIT_DEPTH: depthCheck.nextDepth,
     });
   }
@@ -277,11 +285,12 @@ async function runPrePushHook(
     return 1;
   }
 
+  const cleanGitEnv = sanitizeGitEnv(ctx.env, "guard");
   const extracted = await extractPrePushFiles({
     updates,
     gitBin: realGitRes.path,
     cwd: ctx.cwd,
-    env: ctx.env,
+    env: cleanGitEnv,
     ...(hookArgs[0] !== undefined ? { remoteName: hookArgs[0] } : {}),
     ...(hookArgs[1] !== undefined ? { remoteUrl: hookArgs[1] } : {}),
   });

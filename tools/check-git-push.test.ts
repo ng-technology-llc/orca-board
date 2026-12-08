@@ -11,8 +11,9 @@ import {
 } from "./check-git-push.ts";
 import { writeExecutableScript } from "./guard/fs-test-utils.ts";
 import {
+  GIT_AI_ENV_WHITELIST,
+  GIT_FAST_PATH_REV_PARSE_FLAGS,
   GIT_GLOBAL_VALUE_FLAGS,
-  GIT_SAFE_PASSTHROUGH_SUBCOMMANDS,
 } from "./guard/git-push-args.ts";
 import { parseWrapperDepth } from "./guard/shim-config.ts";
 import { renderGitLauncherScript } from "./guard/shim-installer-render.ts";
@@ -51,12 +52,19 @@ it("非 push、帮助与版本命令一律放行，push 正确拆分全局参数
   }
 
   expect(
-    analyzeGitArgs(["-C", "/tmp/repo", "-c", "user.name=t", "push", "origin", "main"]),
+    analyzeGitArgs(["-C", "/tmp/repo", "push", "origin", "main"]),
   ).toEqual({
     kind: "push",
-    globalArgs: ["-C", "/tmp/repo", "-c", "user.name=t"],
+    globalArgs: ["-C", "/tmp/repo"],
     sanitizedPushArgs: ["origin", "main"],
     skipRepoHook: false,
+  });
+
+  expect(
+    analyzeGitArgs(["-C", "/tmp/repo", "-c", "user.name=t", "push", "origin", "main"]),
+  ).toMatchObject({
+    kind: "deny",
+    code: "disallowed_global_flag",
   });
 
   expect(analyzeGitArgs(["push", "--no-verify", "origin", "main"])).toEqual({
@@ -247,13 +255,17 @@ it("parseWrapperDepth 与 runGitWrapper 拒绝负数、小数与算术注入字�
   expect(stderrOut).toContain("非法");
 });
 
-it("安全内置直通白名单在 outbound-args、git-push-shim.sh 与内联启动脚本三处完全一致", async () => {
-  const expectedSorted = [...GIT_SAFE_PASSTHROUGH_SUBCOMMANDS].sort();
+it("rev-parse 快速通道安全参数表与环境变量白名单在 outbound-args、git-push-shim.sh 与内联启动脚本三处完全一致", async () => {
+  const expectedRevFlags = [...GIT_FAST_PATH_REV_PARSE_FLAGS].sort();
+  const expectedEnvWl = [...GIT_AI_ENV_WHITELIST].sort();
   const shimSource = await readFile(SHIM_SCRIPT_PATH, "utf8");
-  const shimMatch = /^\s+([^\n)]+)\)\n\s+fast_passthrough=1/mu.exec(shimSource);
-  expect(shimMatch).not.toBeNull();
-  const shimCmds = (shimMatch?.[1] ?? "").split("|").sort();
-  expect(shimCmds).toEqual(expectedSorted);
+  const shimRevMatch = /if \[ "\$in_rev_parse" -eq 1 \]; then\n\s+case "\$arg" in\n\s+([^\n)]+)\)/mu.exec(shimSource);
+  expect(shimRevMatch).not.toBeNull();
+  expect((shimRevMatch?.[1] ?? "").split("|").sort()).toEqual(expectedRevFlags);
+
+  const shimEnvMatch = /case "\$_orca_v" in\n\s+([^\n)]+)\)/mu.exec(shimSource);
+  expect(shimEnvMatch).not.toBeNull();
+  expect((shimEnvMatch?.[1] ?? "").split("|").sort()).toEqual(expectedEnvWl);
 
   const launcher = renderGitLauncherScript({
     version: "v1-deadbeef",
@@ -268,8 +280,11 @@ it("安全内置直通白名单在 outbound-args、git-push-shim.sh 与内联启
     ghShimPath: "/opt/bin/gh",
     releaseDir: "/opt/releases/v1-deadbeef",
   });
-  const launcherMatch = /^\s+([^\n)]+)\)\s*fast_passthrough=1\s*;;/mu.exec(launcher);
-  expect(launcherMatch).not.toBeNull();
-  const launcherCmds = (launcherMatch?.[1] ?? "").split("|").sort();
-  expect(launcherCmds).toEqual(expectedSorted);
+  const launcherRevMatch = /if \[ "\$in_rev_parse" -eq 1 \]; then\n\s+case "\$arg" in\n\s+([^\n)]+)\)/mu.exec(launcher);
+  expect(launcherRevMatch).not.toBeNull();
+  expect((launcherRevMatch?.[1] ?? "").split("|").sort()).toEqual(expectedRevFlags);
+
+  const launcherEnvMatch = /case "\$_orca_v" in\n\s+([^\n)]+)\)/mu.exec(launcher);
+  expect(launcherEnvMatch).not.toBeNull();
+  expect((launcherEnvMatch?.[1] ?? "").split("|").sort()).toEqual(expectedEnvWl);
 });

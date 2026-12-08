@@ -50,14 +50,8 @@ function validateAiSingleRefspec(
 function checkAiPushPreconditions(
   plan: ParsedGitPushPlan,
 ): { readonly ok: false; readonly code: string; readonly detail: string } | null {
-  if (plan.hasExecPathEnv) {
-    return { ok: false, code: "disallowed_global_flag", detail: "GIT_EXEC_PATH" };
-  }
-  if (plan.hasGitDirOrWorkTree) {
-    return { ok: false, code: "disallowed_repo_override", detail: "git-dir/work-tree" };
-  }
-  if (plan.remoteConfigOverrideKeys[0] !== undefined) {
-    return { ok: false, code: "disallowed_config_override", detail: plan.remoteConfigOverrideKeys[0] };
+  if (plan.disallowedEnvVars[0] !== undefined) {
+    return { ok: false, code: "disallowed_env_var", detail: plan.disallowedEnvVars[0] };
   }
   if (plan.flags.disallowedAiFlags[0] !== undefined) {
     return { ok: false, code: "disallowed_push_flag", detail: plan.flags.disallowedAiFlags[0] };
@@ -77,7 +71,8 @@ function checkAiPushPreconditions(
 /**
  * Validates a resolved Git command against the stricter ADR 0018 AI-account
  * push policy (single concrete branch refspec only, no force/wildcards/matching/
- * tags/all/mirror/delete/URLs/`--git-dir`/`--work-tree`/`GIT_DIR`/`-c remote.*`).
+ * tags/all/mirror/delete/URLs, no non-whitelisted `GIT_*` env vars, no global
+ * config/repo overrides).
  */
 export function validateAiAccountGitPush(
   decision: GitCommandDecision,

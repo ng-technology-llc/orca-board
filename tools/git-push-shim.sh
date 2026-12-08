@@ -1,5 +1,5 @@
 #!/bin/bash
-# git 防泄露替身快速入口：仅受审安全内置命令直通真 git（不启 Node）；push、别名、底层写与未识别写法交 check-git-push。
+# git 防泄露替身入口：废除整条子命令快速放行，仅无子命令退出项与逐参数白名单校验的 rev-parse 免启 Node（且执行前按唯一白名单清洗环境变量）；其余全部子命令、全局改写项、别名与 push 一律交 check-git-push 校验。
 # 本脚本不依赖 PATH 查找 bash/env/dirname/readlink/git/node，必需绝对路径由安装脚本写入启动文件。
 set -euo pipefail
 
@@ -29,27 +29,46 @@ subcmd=""
 skip_next=0
 fast_exit=0
 needs_guard=0
+in_rev_parse=0
 for arg in "$@"; do
+  if [ "$in_rev_parse" -eq 1 ]; then
+    case "$arg" in
+      --abbrev-ref|--absolute-git-dir|--git-common-dir|--git-dir|--is-bare-repository|--is-inside-git-dir|--is-inside-work-tree|--is-shallow-repository|--quiet|--short|--show-cdup|--show-prefix|--show-toplevel|--symbolic-full-name|--verify|-q)
+        ;;
+      -*)
+        needs_guard=1
+        break
+        ;;
+      *)
+        ;;
+    esac
+    continue
+  fi
   if [ "$skip_next" -eq 1 ]; then
     skip_next=0
     continue
   fi
   case "$arg" in
-    -C|-c|--git-dir|--work-tree|--namespace|--super-prefix|--config-env|--attr-source)
+    -C|--namespace|--super-prefix|--attr-source)
       skip_next=1
       ;;
-    -v|--version|-h|--help|--html-path|--man-path|--info-path|--exec-path)
+    -v|--version|-h|--help|--html-path|--man-path|--info-path)
       fast_exit=1
       break
       ;;
-    -p|--paginate|-P|--no-pager|--bare|--no-replace-objects|--no-lazy-fetch|--literal-pathspecs|--glob-pathspecs|--noglob-pathspecs|--icase-pathspecs|--no-optional-locks|--no-advice|--git-dir=*|--work-tree=*|--namespace=*|--super-prefix=*|--config-env=*|--attr-source=*|--list-cmds=*)
+    -p|--paginate|-P|--no-pager|--no-replace-objects|--no-lazy-fetch|--literal-pathspecs|--glob-pathspecs|--noglob-pathspecs|--icase-pathspecs|--no-optional-locks|--no-advice|--namespace=*|--super-prefix=*|--attr-source=*|--list-cmds=*)
       ;;
     -*)
       needs_guard=1
       break
       ;;
+    rev-parse)
+      subcmd="$arg"
+      in_rev_parse=1
+      ;;
     *)
       subcmd="$arg"
+      needs_guard=1
       break
       ;;
   esac
@@ -57,18 +76,21 @@ done
 
 fast_passthrough=0
 if [ "$needs_guard" -eq 0 ] && [ "$skip_next" -eq 0 ]; then
-  if [ "$fast_exit" -eq 1 ] || [ -z "$subcmd" ]; then
+  if [ "$fast_exit" -eq 1 ] || [ -z "$subcmd" ] || [ "$in_rev_parse" -eq 1 ]; then
     fast_passthrough=1
-  else
-    case "$subcmd" in
-      add|am|annotate|apply|archive|blame|branch|bugreport|bundle|cat-file|check-attr|check-ignore|check-mailmap|check-ref-format|checkout|checkout-index|cherry|cherry-pick|clean|clone|column|commit|commit-graph|commit-tree|config|count-objects|describe|diagnose|diff|diff-files|diff-index|diff-tree|fast-export|fast-import|fetch|fetch-pack|fmt-merge-msg|for-each-ref|format-patch|fsck|fsck-objects|gc|grep|hash-object|help|index-pack|init|init-db|interpret-trailers|log|ls-files|ls-remote|ls-tree|mailinfo|mailsplit|maintenance|merge|merge-base|merge-file|merge-index|merge-tree|mktag|mktree|multi-pack-index|mv|name-rev|notes|pack-objects|pack-redundant|pack-refs|patch-id|prune|prune-packed|pull|range-diff|read-tree|reflog|remote|repack|replace|rerere|reset|restore|rev-list|rev-parse|revert|rm|shortlog|show|show-branch|show-index|show-ref|sparse-checkout|stage|stash|status|stripspace|switch|symbolic-ref|tag|unpack-file|unpack-objects|update-index|update-ref|update-server-info|var|verify-commit|verify-pack|verify-tag|version|whatchanged|worktree|write-tree)
-        fast_passthrough=1
-        ;;
-    esac
   fi
 fi
 
 if [ "$fast_passthrough" -eq 1 ]; then
+  for _orca_v in $(compgen -e); do
+    case "$_orca_v" in
+      CLICOLOR|CLICOLOR_FORCE|COLORTERM|COLUMNS|CURL_CA_BUNDLE|GIT_AUTHOR_DATE|GIT_AUTHOR_EMAIL|GIT_AUTHOR_NAME|GIT_COMMITTER_DATE|GIT_COMMITTER_EMAIL|GIT_COMMITTER_NAME|GNUPGHOME|GPG_AGENT_INFO|GPG_TTY|HOME|HTTPS_PROXY|HTTP_PROXY|LANG|LANGUAGE|LC_ALL|LC_COLLATE|LC_CTYPE|LC_MESSAGES|LC_TIME|LINES|LOGNAME|NO_COLOR|NO_PROXY|PATH|SSH_AGENT_PID|SSH_AUTH_SOCK|SSH_CONNECTION|SSH_TTY|SSL_CERT_DIR|SSL_CERT_FILE|TEMP|TERM|TMP|TMPDIR|TZ|USER|XDG_CACHE_HOME|XDG_CONFIG_HOME|XDG_DATA_HOME|XDG_RUNTIME_DIR|http_proxy|https_proxy|no_proxy)
+        ;;
+      *)
+        unset -v "$_orca_v" 2>/dev/null || true
+        ;;
+    esac
+  done
   ORCA_BOARD_GIT_DEPTH="$((depth + 1))" exec "$real_git" "$@"
 fi
 

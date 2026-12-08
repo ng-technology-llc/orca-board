@@ -175,6 +175,14 @@ function normalizeApiHost(rawHost: string | undefined, env?: EnvRecord): string 
   return candidate !== undefined && candidate.length > 0 ? candidate.toLowerCase() : "github.com";
 }
 
+function hasUnsafeApiPath(rawPath: string, cleanPath: string): boolean {
+  return (
+    rawPath.includes("%") ||
+    rawPath.includes("\\") ||
+    cleanPath.split("/").some((seg) => seg === "." || seg === "..")
+  );
+}
+
 function verifySingleApiEndpoint(
   endpoint: string,
   defaultHost: string,
@@ -188,39 +196,24 @@ function verifySingleApiEndpoint(
     path = fullUrl[2] ?? "";
   }
   if (host !== bound.host && host !== `api.${bound.host}`) {
-    return {
-      ok: false,
-      code: "repo_mismatch",
-      detail: `${host} !== ${bound.host}`,
-      expected: bound.canonical,
-      actual: host,
-    };
+    return { ok: false, code: "repo_mismatch", detail: `${host} !== ${bound.host}`, expected: bound.canonical, actual: host };
   }
   const cleanPath = path.replace(/^\/+/u, "").replace(/[?#].*$/u, "");
-  const repoMatch = /^repos\/([^/]+)\/([^/]+)(?:\/|$)/iu.exec(cleanPath);
+  const repoMatch = hasUnsafeApiPath(path, cleanPath)
+    ? null
+    : /^repos\/([^/]+)\/([^/]+)(?:\/|$)/iu.exec(cleanPath);
   if (repoMatch === null) {
-    return {
-      ok: false,
-      code: "repo_mismatch",
-      detail: endpoint,
-      expected: bound.canonical,
-      actual: cleanPath.length > 0 ? cleanPath : endpoint,
-    };
+    return { ok: false, code: "repo_mismatch", detail: endpoint, expected: bound.canonical, actual: cleanPath.length > 0 ? cleanPath : endpoint };
   }
   const epOwner = (repoMatch[1] ?? "").toLowerCase();
   const epRepo = (repoMatch[2] ?? "").toLowerCase();
-  const isOwnerPlaceholder = epOwner === ":owner" || epOwner === "{owner}";
-  const isRepoPlaceholder = epRepo === ":repo" || epRepo === "{repo}";
-  if (isOwnerPlaceholder && isRepoPlaceholder) return { ok: true, targetRepo: bound };
+  const isPlaceholder =
+    (epOwner === ":owner" || epOwner === "{owner}") &&
+    (epRepo === ":repo" || epRepo === "{repo}");
+  if (isPlaceholder) return { ok: true, targetRepo: bound };
   if (epOwner !== bound.owner || epRepo !== bound.repo) {
     const actual = `${bound.host}/${epOwner}/${epRepo}`;
-    return {
-      ok: false,
-      code: "repo_mismatch",
-      detail: `${actual} !== ${bound.canonical}`,
-      expected: bound.canonical,
-      actual,
-    };
+    return { ok: false, code: "repo_mismatch", detail: `${actual} !== ${bound.canonical}`, expected: bound.canonical, actual };
   }
   return { ok: true, targetRepo: bound };
 }

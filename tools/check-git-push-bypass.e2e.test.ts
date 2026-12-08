@@ -81,8 +81,8 @@ it("真实 git 替身拦下别名绕过（-c、--config-env、仓库配置、全
     cwd: fx.localRepo,
     env: shimEnv,
   });
-  expect(inlineRes.code, "-c alias.p=push 含密钥必须被拦").not.toBe(0);
-  expect(inlineRes.stderr).toContain("github-pat");
+  expect(inlineRes.code, "-c alias.p=push 必须被拒").not.toBe(0);
+  expect(inlineRes.stderr).toContain("全局参数");
   expect(await fx.readRemoteMain()).toBe(baseSha);
 
   const envAliasRes = await spawnCommand({
@@ -91,8 +91,8 @@ it("真实 git 替身拦下别名绕过（-c、--config-env、仓库配置、全
     cwd: fx.localRepo,
     env: { ...shimEnv, ORCA_TEST_PUSH_ALIAS: "push" },
   });
-  expect(envAliasRes.code, "--config-env 别名含密钥必须被拦").not.toBe(0);
-  expect(envAliasRes.stderr).toContain("github-pat");
+  expect(envAliasRes.code, "--config-env 必须被拒").not.toBe(0);
+  expect(envAliasRes.stderr).toContain("全局参数");
   expect(await fx.readRemoteMain()).toBe(baseSha);
 
   const localAliasRes = await spawnCommand({

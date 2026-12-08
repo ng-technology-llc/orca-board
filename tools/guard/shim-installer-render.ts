@@ -1,10 +1,11 @@
 import { isAbsolute } from "node:path";
 import {
+  GIT_AI_ENV_WHITELIST,
+  GIT_FAST_PATH_REV_PARSE_FLAGS,
   GIT_GLOBAL_BOOLEAN_FLAGS,
   GIT_GLOBAL_EQUALS_FLAGS,
   GIT_GLOBAL_EXIT_FLAGS,
   GIT_GLOBAL_VALUE_FLAGS,
-  GIT_SAFE_PASSTHROUGH_SUBCOMMANDS,
 } from "@orca-board/outbound-args";
 
 export interface InstallShimsCliOptions {
@@ -108,33 +109,46 @@ function renderGitFastPathLines(): readonly string[] {
     ...GIT_GLOBAL_BOOLEAN_FLAGS,
     ...[...GIT_GLOBAL_EQUALS_FLAGS].map((flag) => `${flag}=*`),
   ].join("|");
-  const safeSubcmdsCase = [...GIT_SAFE_PASSTHROUGH_SUBCOMMANDS].join("|");
+  const revParseFlagsCase = [...GIT_FAST_PATH_REV_PARSE_FLAGS].sort().join("|");
+  const envWhitelistCase = [...GIT_AI_ENV_WHITELIST].sort().join("|");
   return [
     'subcmd=""',
     "skip_next=0",
     "fast_exit=0",
     "needs_guard=0",
+    "in_rev_parse=0",
     'for arg in "$@"; do',
+    '  if [ "$in_rev_parse" -eq 1 ]; then',
+    '    case "$arg" in',
+    `      ${revParseFlagsCase}) ;;`,
+    "      -*) needs_guard=1; break ;;",
+    "      *) ;;",
+    "    esac",
+    "    continue",
+    "  fi",
     '  if [ "$skip_next" -eq 1 ]; then skip_next=0; continue; fi',
     '  case "$arg" in',
     `    ${valueFlagsCase}) skip_next=1 ;;`,
     `    ${exitFlagsCase}) fast_exit=1; break ;;`,
     `    ${singleGlobalCase}) ;;`,
     "    -*) needs_guard=1; break ;;",
-    '    *) subcmd="$arg"; break ;;',
+    '    rev-parse) subcmd="$arg"; in_rev_parse=1 ;;',
+    '    *) subcmd="$arg"; needs_guard=1; break ;;',
     "  esac",
     "done",
     "fast_passthrough=0",
     'if [ "$needs_guard" -eq 0 ] && [ "$skip_next" -eq 0 ]; then',
-    '  if [ "$fast_exit" -eq 1 ] || [ -z "$subcmd" ]; then',
+    '  if [ "$fast_exit" -eq 1 ] || [ -z "$subcmd" ] || [ "$in_rev_parse" -eq 1 ]; then',
     "    fast_passthrough=1",
-    "  else",
-    '    case "$subcmd" in',
-    `      ${safeSubcmdsCase}) fast_passthrough=1 ;;`,
-    "    esac",
     "  fi",
     "fi",
     'if [ "$fast_passthrough" -eq 1 ]; then',
+    "  for _orca_v in $(compgen -e); do",
+    '    case "$_orca_v" in',
+    `      ${envWhitelistCase}) ;;`,
+    '      *) unset -v "$_orca_v" 2>/dev/null || true ;;',
+    "    esac",
+    "  done",
     '  ORCA_BOARD_GIT_DEPTH="$((depth + 1))" exec "$real_git" "$@"',
     "fi",
   ];

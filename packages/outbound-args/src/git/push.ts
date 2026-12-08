@@ -9,18 +9,17 @@ import { parseGitPushRefspec, type ParsedGitRefspec } from "./refspec.ts";
 
 export type GitDenyCode =
   | "disallowed_subcommand"
+  | "disallowed_subcommand_flag"
+  | "unrecognized_subcommand_flag"
   | "unrecognized_subcommand"
   | "unrecognized_global_flag"
   | "disallowed_global_flag"
+  | "disallowed_env_var"
   | "missing_global_flag_value"
-  | "invalid_config_env"
-  | "unresolvable_config_include"
-  | "disallowed_config_override"
   | "shell_alias_denied"
   | "invalid_alias"
   | "alias_depth_exceeded"
   | "alias_lookup_failed"
-  | "unresolvable_config_env"
   | "disallowed_push_flag"
   | "unrecognized_push_flag"
   | "force_refspec_denied"
@@ -51,9 +50,7 @@ export interface ParsedGitPushPlan {
   readonly remote?: string;
   readonly refspecs: readonly ParsedGitRefspec[];
   readonly flags: GitPushFlagsSummary;
-  readonly hasGitDirOrWorkTree: boolean;
-  readonly hasExecPathEnv: boolean;
-  readonly remoteConfigOverrideKeys: readonly string[];
+  readonly disallowedEnvVars: readonly string[];
 }
 
 export type GitCommandDecision =
@@ -63,9 +60,7 @@ export type GitCommandDecision =
 
 export interface ParseGitPushContext {
   readonly repoPath?: string;
-  readonly hasGitDirOrWorkTree?: boolean;
-  readonly hasExecPathEnv?: boolean;
-  readonly remoteConfigOverrideKeys?: readonly string[];
+  readonly disallowedEnvVars?: readonly string[];
 }
 
 function parseAllRefspecs(
@@ -133,10 +128,6 @@ export function parseGitPushInvocation(
   pushArgs: readonly string[],
   context?: ParseGitPushContext,
 ): GitCommandDecision {
-  const remoteOverrides = context?.remoteConfigOverrideKeys ?? [];
-  if (remoteOverrides.length > 0) {
-    return { kind: "deny", code: "disallowed_config_override", detail: remoteOverrides[0] ?? "remote" };
-  }
   const state = createInitialPushState();
   for (let i = 0; i < pushArgs.length; ) {
     const arg = pushArgs[i];
@@ -164,9 +155,7 @@ export function parseGitPushInvocation(
     ...(context?.repoPath !== undefined ? { repoPath: context.repoPath } : {}),
     ...(remote !== undefined ? { remote } : {}),
     refspecs: parsedRefs.refspecs,
-    hasGitDirOrWorkTree: context?.hasGitDirOrWorkTree === true,
-    hasExecPathEnv: context?.hasExecPathEnv === true,
-    remoteConfigOverrideKeys: remoteOverrides,
+    disallowedEnvVars: context?.disallowedEnvVars ?? [],
     flags: buildPushFlagsSummary(state),
   };
 }
