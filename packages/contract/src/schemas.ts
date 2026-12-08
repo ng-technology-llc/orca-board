@@ -102,6 +102,7 @@ function checkAgentMachineConsistency(
     readonly projectId: string;
     readonly machineCode: string;
     readonly machineReachable?: boolean | undefined;
+    readonly isolationMode?: AgentIsolationMode | undefined;
   },
   ctx: z.RefinementCtx,
 ): void {
@@ -134,6 +135,16 @@ function checkAgentMachineConsistency(
       code: "custom",
       path: ["machineReachable"],
       message: "local machine m1 cannot be marked unreachable",
+    });
+  }
+  if (
+    agent.machineCode === LOCAL_MACHINE_CODE &&
+    agent.isolationMode === "ai_account"
+  ) {
+    ctx.addIssue({
+      code: "custom",
+      path: ["isolationMode"],
+      message: "local machine m1 cannot use ai_account isolation mode",
     });
   }
 }

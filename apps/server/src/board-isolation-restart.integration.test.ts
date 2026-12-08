@@ -79,50 +79,75 @@ async function startIsolatedServer(params: {
 }
 
 function buildRestartTerminals(repoDir: string) {
+  const shared = {
+    argv: ["claude"], cwd: repoDir, state: "live", title: "", turn: 1, reported: true, foreground: null,
+  };
   return [
     {
-      address: "t5", name: "m1-ai-worker", labels: { "orca.isolation": "ai_account" }, argv: ["claude"],
-      cwd: repoDir, state: "live", created_ms: Date.parse("2026-12-07T10:00:00.000Z"),
-      title: "", turn: 1, reported: true,
-      status: { state: "working", app: "claude-code", msg: "Local isolated" },
-      status_ms: Date.parse("2026-12-07T10:00:00.000Z"), foreground: null,
+      ...shared, address: "t5", name: "m1-forged-ai", labels: { "orca.isolation": "ai_account" },
+      created_ms: Date.parse("2026-12-07T10:00:00.000Z"),
+      status: { state: "working", app: "claude-code", msg: "Forged m1 label" },
+      status_ms: Date.parse("2026-12-07T10:00:00.000Z"),
     },
     {
-      address: "remote-box/t4", name: "remote-manual", labels: {}, argv: ["claude"],
-      cwd: repoDir, state: "live", created_ms: Date.parse("2026-12-07T10:01:00.000Z"),
-      title: "", turn: 1, reported: true,
+      ...shared, address: "orca-ai/t2", name: "m2-auth-ai", labels: { "orca.isolation": "ai_account" },
+      created_ms: Date.parse("2026-12-07T10:00:30.000Z"),
+      status: { state: "working", app: "claude-code", msg: "Authoritative m2 role" },
+      status_ms: Date.parse("2026-12-07T10:00:30.000Z"),
+    },
+    {
+      ...shared, address: "orca-ai/t7", name: "m2-label-only", labels: { "orca.isolation": "ai_account" },
+      created_ms: Date.parse("2026-12-07T10:00:45.000Z"),
+      status: { state: "working", app: "claude-code", msg: "Label only m2" },
+      status_ms: Date.parse("2026-12-07T10:00:45.000Z"),
+    },
+    {
+      ...shared, address: "remote-box/t4", name: "remote-manual", labels: {},
+      created_ms: Date.parse("2026-12-07T10:01:00.000Z"),
       status: { state: "working", app: "claude-code", msg: "Remote manual" },
-      status_ms: Date.parse("2026-12-07T10:01:00.000Z"), foreground: null,
+      status_ms: Date.parse("2026-12-07T10:01:00.000Z"),
     },
     {
-      address: "remote-box/t9", name: "remote-degraded-crashed", labels: { "orca.isolation": "owner_account_degraded" }, argv: ["agy"],
-      cwd: repoDir, state: "finished", exit_code: 1, created_ms: Date.parse("2026-12-07T10:02:00.000Z"),
-      title: "", turn: 1, reported: true,
+      ...shared, address: "remote-box/t9", name: "remote-degraded-crashed",
+      labels: { "orca.isolation": "owner_account_degraded" }, argv: ["agy"], state: "finished", exit_code: 1,
+      created_ms: Date.parse("2026-12-07T10:02:00.000Z"),
       status: { state: "error", app: "antigravity", msg: "Crashed role" },
-      status_ms: Date.parse("2026-12-07T10:02:00.000Z"), foreground: null,
+      status_ms: Date.parse("2026-12-07T10:02:00.000Z"),
     },
   ];
 }
 
-function seedDegradedRole(server: RunningServer): void {
+function seedAuthoritativeRoles(server: RunningServer): void {
+  const baseRole = {
+    projectId: REPO_ID, role: "liaison" as const, workGroupId: null, issueNumber: null,
+    provider: "agy" as const, configuredModel: "gemini-3.1-pro", verifiedModel: "gemini-3.1-pro",
+    modelVerificationStatus: "matched" as const, accountSlot: null, singleProviderFallback: false,
+    lifecycleState: "running" as const, wakeCount: 0, maxWakeCount: 3, bypassTurnCount: 0,
+    maxBypassTurnCount: 10, startedAt: "2026-12-07T10:02:00.000Z", stoppedAt: null,
+  };
   server.store.roleRuntime.upsertRoleInstance({
     roleInstance: RoleInstanceSchema.parse({
-      roleInstanceId: "rol:degraded980", agentId: "m3:t9", terminalId: "m3:t9",
-      machineCode: "m3", isolationMode: "owner_account_degraded", projectId: REPO_ID,
-      role: "liaison", workGroupId: null, issueNumber: null, provider: "agy",
-      configuredModel: "gemini-3.1-pro", verifiedModel: "gemini-3.1-pro",
-      modelVerificationStatus: "matched", accountSlot: null, singleProviderFallback: false,
-      lifecycleState: "running", wakeCount: 0, maxWakeCount: 3, bypassTurnCount: 0,
-      maxBypassTurnCount: 10, startedAt: "2026-12-07T10:02:00.000Z", stoppedAt: null,
+      ...baseRole, roleInstanceId: "rol:isolatedm20", agentId: "m2:t2", terminalId: "m2:t2",
+      machineCode: "m2", isolationMode: "ai_account",
     }),
-    roleSlotKey: `liaison:${REPO_ID}`, configuredModelRaw: "gemini-3.1-pro",
+    roleSlotKey: `liaison:m2:${REPO_ID}`, configuredModelRaw: "gemini-3.1-pro",
+    stagedLocation: "remote", stagedMachineName: "orca-ai",
+    stagedDirPath: "/tmp/staged-m2", logFilePath: null, stopFailureFilePath: null,
+    updatedAt: "2026-12-07T10:02:00.000Z",
+  });
+  server.store.roleRuntime.upsertRoleInstance({
+    roleInstance: RoleInstanceSchema.parse({
+      ...baseRole, roleInstanceId: "rol:degraded980", agentId: "m3:t9", terminalId: "m3:t9",
+      machineCode: "m3", isolationMode: "owner_account_degraded",
+    }),
+    roleSlotKey: `liaison:m3:${REPO_ID}`, configuredModelRaw: "gemini-3.1-pro",
     stagedLocation: "remote", stagedMachineName: "remote-box",
     stagedDirPath: "/tmp/staged-98", logFilePath: null, stopFailureFilePath: null,
     updatedAt: "2026-12-07T10:02:00.000Z",
   });
 }
 
-it("restores crashed degraded role isolationMode from hub_role_instances and keeps fail-closed badges across real server restart", async () => {
+it("enforces authoritative non-m1 ai_account and restores crashed degraded role across real server restart", async () => {
   const rootDir = makeTempDir("orca-restart-98-");
   const orcaHome = join(rootDir, "orca-home");
   const repoDir = join(rootDir, "alpha-repo");
@@ -139,12 +164,12 @@ it("restores crashed degraded role isolationMode from hub_role_instances and kee
 
   const server1 = await startIsolatedServer({ orcaHome, rootDir, fakeHcBin: hcRun1 });
   try {
-    seedDegradedRole(server1);
+    seedAuthoritativeRoles(server1);
   } finally {
     await server1.stop();
   }
 
-  writeFakeHcScript(hcRun2, terminalsRun1.slice(0, 2), [
+  writeFakeHcScript(hcRun2, terminalsRun1.slice(0, 4), [
     { name: "orca-ai", target: "via", id: "hc-m2", host: "ai-box", session: "s2", version: "1.0.0", state: "connected" },
     { name: "remote-box", target: "via", id: "hc-m3", host: "remote", session: "s3", version: "1.0.0", state: "unreachable" },
   ]);
@@ -158,7 +183,9 @@ it("restores crashed degraded role isolationMode from hub_role_instances and kee
     const boardRes = await fetch(`${server2.baseUrl}/api/agents`, { headers: authHeaders });
     expect(boardRes.status).toBe(200);
     const agents = parseJson(await boardRes.text(), ListAgentsOutputSchema).projects.flatMap((p) => p.agents);
-    expect(agents.find((a) => a.id === "m1:t5")?.isolationMode).toBe("ai_account");
+    expect(agents.find((a) => a.id === "m1:t5")?.isolationMode).toBe("owner_account_manual");
+    expect(agents.find((a) => a.id === "m2:t2")?.isolationMode).toBe("ai_account");
+    expect(agents.find((a) => a.id === "m2:t7")?.isolationMode).toBe("owner_account_manual");
     expect(agents.find((a) => a.id === "m3:t4")?.isolationMode).toBe("owner_account_manual");
     expect(agents.find((a) => a.id === "m3:t9")?.isolationMode).toBe("owner_account_degraded");
   } finally {

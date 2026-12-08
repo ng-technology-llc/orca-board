@@ -4,7 +4,7 @@ import { createActivityThrottler, type ActivityThrottler } from "./activity-thro
 import { recognizeAgentProvider } from "./agent-recognition.ts";
 import { applyFactEventToTerminal, buildScopedIds, durableSummaryEquals, filterProjectGroupsForIdentity, isLocalMachineCode, parseHerdrAddress, projectSummaryEquals } from "./board-helpers.ts";
 import { MachineRegistry, loadActiveCrashEntries, type MachineRuntimeInfo, type PublishedEntry } from "./board-machine-registry.ts";
-import { projectFinishedTerminal, projectLiveTerminal } from "./board-reconciler.ts";
+import { projectFinishedTerminal, projectLiveTerminal, resolveAuthoritativeAgentIsolationMode } from "./board-reconciler.ts";
 import { PlainTerminalRegistry, buildDecoratedOwnerProjects, executeReadTerminalScreen, handlePlainTerminalReconcile, lookupAgentRuntime, lookupTerminalRuntime, type AgentLifecycleEvent, type AgentLifecycleListener, type AgentRuntimeTarget, type BoardService, type BoardServiceOptions, type MarkReadResult, type ReadTerminalScreenResult, type TerminalRuntimeTarget } from "./board-terminal-screen.ts";
 import { createStatusClearTracker, type StatusClearTracker } from "./status-clear-tracker.ts";
 
@@ -306,6 +306,12 @@ class BoardServiceImpl implements BoardService {
   }
   notifyQuestionsChanged(changeKind: QuestionsChangedEvent["changeKind"], questionId: QuestionId | null, pendingCount: number): void { this.options.eventBus.publishQuestionsChanged(changeKind, questionId, pendingCount); }
   notifyFrontGateChanged(changeKind: FrontGateChangedEvent["changeKind"], blockId: FrontGateBlockId | null, pendingCount: number): void { this.options.eventBus.publishFrontGateChanged(changeKind, blockId, pendingCount); }
+  refreshAgentIsolation(agentId: AgentId): void {
+    const entry = this.publishedByAgentId.get(agentId);
+    if (entry === undefined) return;
+    const nextMode = resolveAuthoritativeAgentIsolationMode(entry.summary.machineCode, this.options.store, agentId);
+    if (entry.summary.isolationMode !== nextMode) this.publishIfChanged({ ...entry.summary, isolationMode: nextMode }, entry.project, this.activitiesByAgentId.get(agentId) ?? null);
+  }
   onAgentLifecycleChange(listener: AgentLifecycleListener): () => void { this.lifecycleListeners.add(listener); return () => { this.lifecycleListeners.delete(listener); }; }
   readTerminalScreen(terminalId: TerminalId, lines?: number): Promise<ReadTerminalScreenResult> { return executeReadTerminalScreen({ target: this.getTerminalRuntime(terminalId), terminalId, lines, herdrClient: this.options.herdrClient, now: this.now }); }
 }

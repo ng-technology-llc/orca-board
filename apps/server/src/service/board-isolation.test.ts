@@ -113,12 +113,46 @@ function createTestBoard(store: StoragePort, herdr: FakeHerdr, nowIso: string) {
   });
 }
 
+function makeRoleRecord(params: {
+  readonly roleInstanceId: string;
+  readonly agentId: string;
+  readonly machineCode: "m1" | "m2" | "m3";
+  readonly isolationMode: "ai_account" | "owner_account_degraded";
+  readonly stagedMachineName: string | null;
+}): UpsertRoleInstanceRecordInput {
+  return {
+    roleInstance: RoleInstanceSchema.parse({
+      roleInstanceId: params.roleInstanceId, agentId: params.agentId, terminalId: params.agentId,
+      machineCode: params.machineCode, isolationMode: params.isolationMode, projectId: REPO_ID,
+      role: "liaison", workGroupId: null, issueNumber: null, provider: "claude_code",
+      configuredModel: "claude-opus-4-6", verifiedModel: "claude-opus-4-6",
+      modelVerificationStatus: "matched", accountSlot: null, singleProviderFallback: false,
+      lifecycleState: "running", wakeCount: 0, maxWakeCount: 3, bypassTurnCount: 0,
+      maxBypassTurnCount: 10, startedAt: "2026-12-07T10:00:00.000Z", stoppedAt: null,
+    }),
+    roleSlotKey: `liaison:${params.agentId}`, configuredModelRaw: "claude-opus-4-6",
+    stagedLocation: params.stagedMachineName === null ? "local" : "remote",
+    stagedMachineName: params.stagedMachineName,
+    stagedDirPath: "/tmp/staged", logFilePath: null, stopFailureFilePath: null,
+    updatedAt: "2026-12-07T10:00:00.000Z",
+  };
+}
+
 function findAgent(agents: readonly AgentSummary[], id: string): AgentSummary | undefined {
   return agents.find((a) => a.id === id);
 }
 
-it("enforces fail-closed isolation on non-m1 unlabeled/invalid terminals and allows m1 ai_account", async () => {
+it("grants ai_account only from authoritative non-m1 hub_role_instances and rejects forged labels on m1 and remote machines", async () => {
   const store = createSqliteStore({ dbFile: ":memory:", backupsDir: "" });
+  store.roleRuntime.upsertRoleInstance(makeRoleRecord({
+    roleInstanceId: "rol:m1degraded1", agentId: "m1:t2", machineCode: "m1",
+    isolationMode: "owner_account_degraded", stagedMachineName: null,
+  }));
+  store.roleRuntime.upsertRoleInstance(makeRoleRecord({
+    roleInstanceId: "rol:m2isolated1", agentId: "m2:t2", machineCode: "m2",
+    isolationMode: "ai_account", stagedMachineName: "orca-ai",
+  }));
+
   const herdr = new FakeHerdr();
   herdr.machines = [
     { name: "orca-ai", target: "via", id: "hc-m2", host: "ai-box", session: "s2", version: "1.0.0", state: "connected" },
@@ -126,8 +160,10 @@ it("enforces fail-closed isolation on non-m1 unlabeled/invalid terminals and all
   ];
   herdr.terminals = [
     makeTerminal({ address: "t1", name: "m1-manual", labels: {} }),
-    makeTerminal({ address: "t5", name: "m1-isolated", labels: { "orca.isolation": "ai_account" } }),
-    makeTerminal({ address: "orca-ai/t2", name: "m2-isolated", labels: { "orca.isolation": "ai_account" } }),
+    makeTerminal({ address: "t2", name: "m1-degraded", labels: {} }),
+    makeTerminal({ address: "t5", name: "m1-forged-ai-label", labels: { "orca.isolation": "ai_account" } }),
+    makeTerminal({ address: "orca-ai/t2", name: "m2-authoritative-ai", labels: { "orca.isolation": "ai_account" } }),
+    makeTerminal({ address: "orca-ai/t7", name: "m2-label-only-no-role", labels: { "orca.isolation": "ai_account" } }),
     makeTerminal({ address: "remote-box/t4", name: "m3-unlabeled", labels: {} }),
     makeTerminal({ address: "remote-box/t6", name: "m3-invalid-label", labels: { "orca.isolation": "bogus_mode" } }),
   ];
@@ -137,32 +173,16 @@ it("enforces fail-closed isolation on non-m1 unlabeled/invalid terminals and all
 
   const agents = board.listAgents({ kind: "owner" }).projects.flatMap((p) => p.agents);
   expect(findAgent(agents, "m1:t1")?.isolationMode).toBe("owner_account_manual");
-  expect(findAgent(agents, "m1:t5")?.isolationMode).toBe("ai_account");
+  expect(findAgent(agents, "m1:t2")?.isolationMode).toBe("owner_account_degraded");
+  expect(findAgent(agents, "m1:t5")?.isolationMode).toBe("owner_account_manual");
   expect(findAgent(agents, "m2:t2")?.isolationMode).toBe("ai_account");
+  expect(findAgent(agents, "m2:t7")?.isolationMode).toBe("owner_account_manual");
   expect(findAgent(agents, "m3:t4")?.isolationMode).toBe("owner_account_manual");
   expect(findAgent(agents, "m3:t6")?.isolationMode).toBe("owner_account_manual");
 
   await board.stop();
   store.close();
 });
-
-function makeDegradedRoleRecord(): UpsertRoleInstanceRecordInput {
-  return {
-    roleInstance: RoleInstanceSchema.parse({
-      roleInstanceId: "rol:degraded001", agentId: "m2:t9", terminalId: "m2:t9",
-      machineCode: "m2", isolationMode: "owner_account_degraded", projectId: REPO_ID,
-      role: "liaison", workGroupId: null, issueNumber: null, provider: "claude_code",
-      configuredModel: "claude-opus-4-6", verifiedModel: "claude-opus-4-6",
-      modelVerificationStatus: "matched", accountSlot: null, singleProviderFallback: false,
-      lifecycleState: "running", wakeCount: 0, maxWakeCount: 3, bypassTurnCount: 0,
-      maxBypassTurnCount: 10, startedAt: "2026-12-07T10:00:00.000Z", stoppedAt: null,
-    }),
-    roleSlotKey: `liaison:${REPO_ID}`, configuredModelRaw: "claude-opus-4-6",
-    stagedLocation: "remote", stagedMachineName: "remote-box",
-    stagedDirPath: "/tmp/staged", logFilePath: null, stopFailureFilePath: null,
-    updatedAt: "2026-12-07T10:00:00.000Z",
-  };
-}
 
 it("restores crashed degraded role isolationMode from hub_role_instances across store reopen without agent_records copy", async () => {
   const dbFile = makeDbPath();
@@ -178,7 +198,10 @@ it("restores crashed degraded role isolationMode from hub_role_instances across 
       status: { state: "error", app: "claude-code", msg: "Process crashed" },
     }),
   ];
-  store1.roleRuntime.upsertRoleInstance(makeDegradedRoleRecord());
+  store1.roleRuntime.upsertRoleInstance(makeRoleRecord({
+    roleInstanceId: "rol:degraded001", agentId: "m2:t9", machineCode: "m2",
+    isolationMode: "owner_account_degraded", stagedMachineName: "remote-box",
+  }));
 
   const board1 = createTestBoard(store1, herdr1, "2026-12-07T10:01:00.000Z");
   await board1.start();

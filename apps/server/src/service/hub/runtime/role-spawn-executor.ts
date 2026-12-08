@@ -186,6 +186,7 @@ async function launchAndPersistRole(
     const roleInstance = persistSpawnedRoleInstance({
       options, config, input, extra, preflight, target, accountSlot, cwd, roleInstanceId, agentId, terminalId, staged, nowIso,
     });
+    options.boardService.refreshAgentIsolation?.(agentId);
     persistedRoleInstanceId = roleInstance.roleInstanceId;
     releaseReservation();
     if (extra?.handoffSummary !== undefined && extra.handoffSummary.trim().length > 0) {

@@ -133,7 +133,8 @@ const INVALID_PROJECT_GROUPS: readonly unknown[] = [
 describe("agents.list output schema", () => {
   it("groups multi-machine remote_repo agents together and keeps local projects separate", () => {
     expect(ListAgentsOutputSchema.safeParse(buildMultiMachineListPayload()).success).toBe(true);
-    expect(AgentSummarySchema.safeParse(makeWorkingAgent({ isolationMode: "ai_account" })).success).toBe(true);
+    expect(AgentSummarySchema.safeParse(makeWorkingAgent({ isolationMode: "ai_account" })).success).toBe(false);
+    expect(AgentSummarySchema.safeParse(makeWorkingAgent({ id: "m2:t3", terminalId: "m2:t3", machineCode: "m2", isolationMode: "ai_account" })).success).toBe(true);
   });
 
   it("rejects empty project groups, wrong-group agents, duplicate projects, and bad fields", () => {

@@ -1,5 +1,4 @@
 import {
-  AgentIsolationModeSchema,
   LOCAL_MACHINE_CODE,
   type AgentId,
   type AgentIsolationMode,
@@ -108,22 +107,26 @@ export function buildRestoredProject(
 }
 
 /**
- * Fail-closed agent isolation mode resolution (ADR 0018 & decisions #52/#55):
- * 1. Authoritative hub role record (`hub_role_instances.isolation_mode`) wins.
- * 2. Else valid `orca.isolation` terminal label (`ai_account` / `owner_account_degraded` / `owner_account_manual`).
- * 3. Otherwise (any machine, missing or invalid label) defaults to `owner_account_manual` (unisolated).
+ * Authoritative fail-closed agent isolation mode resolution (ADR 0018 & decisions #52/#55):
+ * - Terminal labels are untrusted and can NEVER prove `ai_account`.
+ * - `ai_account` is granted ONLY when an authoritative `hub_role_instances` record
+ *   exists for `agentId` with `isolationMode === "ai_account"` AND `machineCode !== m1`.
+ * - `m1` (`LOCAL_MACHINE_CODE`) is always the owner's system account and can only be
+ *   `owner_account_degraded` (when confirmed by `hub_role_instances`) or `owner_account_manual`.
+ * - Terminals without an authoritative `hub_role_instances` record default fail-closed to
+ *   `owner_account_manual` (unisolated).
  */
-function resolveTerminalIsolationMode(
-  terminal: HerdrTerminal,
+export function resolveAuthoritativeAgentIsolationMode(
+  machineCode: MachineCode,
   store: StoragePort,
   agentId: AgentId,
 ): AgentIsolationMode {
   const fromRole = store.roleRuntime.getRoleInstanceByAgentId(agentId)?.roleInstance.isolationMode;
-  if (fromRole !== undefined) return fromRole;
-  const raw = terminal.labels["orca.isolation"];
-  if (raw !== undefined) {
-    const parsed = AgentIsolationModeSchema.safeParse(raw);
-    if (parsed.success) return parsed.data;
+  if (fromRole === "owner_account_degraded") {
+    return "owner_account_degraded";
+  }
+  if (fromRole === "ai_account" && machineCode !== LOCAL_MACHINE_CODE) {
+    return "ai_account";
   }
   return "owner_account_manual";
 }
@@ -172,8 +175,8 @@ export async function projectFinishedTerminal(params: {
     lastName: displayName,
     updatedAt: nowIso,
   });
-  const isolationMode = resolveTerminalIsolationMode(
-    params.terminal,
+  const isolationMode = resolveAuthoritativeAgentIsolationMode(
+    params.machineInfo.machineCode,
     params.store,
     params.agentId,
   );
@@ -254,8 +257,8 @@ export async function projectLiveTerminal(params: {
     agentId: params.agentId, terminalId: params.terminalId, machineInfo: params.machineInfo,
     project, displayName, provider: params.provider, computed, statusSince, activity,
     turnSeq: params.terminal.turn,
-    isolationMode: resolveTerminalIsolationMode(
-      params.terminal,
+    isolationMode: resolveAuthoritativeAgentIsolationMode(
+      params.machineInfo.machineCode,
       params.store,
       params.agentId,
     ),

@@ -7,9 +7,12 @@ import {
   CONTRACT_VERSION_HEADER,
   GithubRepoSlugSchema,
   RemoteRepoProjectIdSchema,
+  RoleInstanceSchema,
   parseJson,
 } from "@orca-board/contract";
 import { z } from "zod";
+import { resolveServerPaths } from "./adapters/paths.ts";
+import { createSqliteStore } from "./adapters/sqlite-store.ts";
 import type { RunningServer } from "./index.ts";
 
 export const E2E_PROJECT_ID = RemoteRepoProjectIdSchema.parse("repo:989898989898989898989898");
@@ -24,45 +27,49 @@ export interface FrontGateBrowserFixture {
 }
 
 function buildE2eTerminals(repoDir: string) {
+  const shared = {
+    argv: ["claude"], cwd: repoDir, state: "live", title: "", turn: 1, reported: true, foreground: null,
+  };
   return [
     {
-      address: "t1", name: "manual-claude", labels: {}, argv: ["claude"],
-      cwd: repoDir, state: "live", created_ms: Date.parse("2026-12-07T10:00:00.000Z"),
-      title: "", turn: 1, reported: true,
+      ...shared, address: "t1", name: "manual-claude", labels: {},
+      created_ms: Date.parse("2026-12-07T10:00:00.000Z"),
       status: { state: "working", app: "claude-code", msg: "Manual session" },
-      status_ms: Date.parse("2026-12-07T10:00:00.000Z"), foreground: null,
+      status_ms: Date.parse("2026-12-07T10:00:00.000Z"),
     },
     {
-      address: "t2", name: "degraded-role",
-      labels: { "orca.isolation": "owner_account_degraded" }, argv: ["agy"],
-      cwd: repoDir, state: "live", created_ms: Date.parse("2026-12-07T10:01:00.000Z"),
-      title: "", turn: 1, reported: true,
+      ...shared, address: "t2", name: "degraded-role", argv: ["agy"],
+      labels: { "orca.isolation": "owner_account_degraded" },
+      created_ms: Date.parse("2026-12-07T10:01:00.000Z"),
       status: { state: "done", app: "antigravity", msg: "Degraded role ready" },
-      status_ms: Date.parse("2026-12-07T10:01:00.000Z"), foreground: null,
+      status_ms: Date.parse("2026-12-07T10:01:00.000Z"),
     },
     {
-      address: "t5", name: "m1-ai-worker",
-      labels: { "orca.isolation": "ai_account" }, argv: ["claude"],
-      cwd: repoDir, state: "live", created_ms: Date.parse("2026-12-07T10:01:30.000Z"),
-      title: "", turn: 1, reported: true,
-      status: { state: "working", app: "claude-code", msg: "Local AI account" },
-      status_ms: Date.parse("2026-12-07T10:01:30.000Z"), foreground: null,
+      ...shared, address: "t5", name: "m1-forged-ai-label",
+      labels: { "orca.isolation": "ai_account" },
+      created_ms: Date.parse("2026-12-07T10:01:30.000Z"),
+      status: { state: "working", app: "claude-code", msg: "Forged m1 label" },
+      status_ms: Date.parse("2026-12-07T10:01:30.000Z"),
     },
     {
-      address: "orca-ai/t3", name: "isolated-worker",
-      labels: { "orca.isolation": "ai_account" }, argv: ["claude"],
-      cwd: repoDir, state: "live", created_ms: Date.parse("2026-12-07T10:02:00.000Z"),
-      title: "", turn: 1, reported: true,
+      ...shared, address: "orca-ai/t3", name: "isolated-worker",
+      labels: { "orca.isolation": "ai_account" },
+      created_ms: Date.parse("2026-12-07T10:02:00.000Z"),
       status: { state: "working", app: "claude-code", msg: "Isolated worker" },
-      status_ms: Date.parse("2026-12-07T10:02:00.000Z"), foreground: null,
+      status_ms: Date.parse("2026-12-07T10:02:00.000Z"),
     },
     {
-      address: "remote-box/t4", name: "remote-manual-claude",
-      labels: {}, argv: ["claude"],
-      cwd: repoDir, state: "live", created_ms: Date.parse("2026-12-07T10:02:30.000Z"),
-      title: "", turn: 1, reported: true,
+      ...shared, address: "orca-ai/t6", name: "m2-label-only",
+      labels: { "orca.isolation": "ai_account" },
+      created_ms: Date.parse("2026-12-07T10:02:15.000Z"),
+      status: { state: "working", app: "claude-code", msg: "Untrusted label only" },
+      status_ms: Date.parse("2026-12-07T10:02:15.000Z"),
+    },
+    {
+      ...shared, address: "remote-box/t4", name: "remote-manual-claude", labels: {},
+      created_ms: Date.parse("2026-12-07T10:02:30.000Z"),
       status: { state: "working", app: "claude-code", msg: "Remote manual session" },
-      status_ms: Date.parse("2026-12-07T10:02:30.000Z"), foreground: null,
+      status_ms: Date.parse("2026-12-07T10:02:30.000Z"),
     },
   ];
 }
@@ -80,6 +87,40 @@ function buildE2eMachines() {
   ];
 }
 
+function seedE2eAuthoritativeRoles(orcaHome: string): void {
+  const paths = resolveServerPaths({ env: { ORCA_HOME: orcaHome }, homeDir: "/home/virtual-board-98-owner" });
+  const store = createSqliteStore({ dbFile: paths.dbFile, backupsDir: paths.backupsDir });
+  try {
+    const common = {
+      projectId: E2E_PROJECT_ID, workGroupId: null, issueNumber: null,
+      configuredModel: "claude-opus-4-6", verifiedModel: "claude-opus-4-6",
+      modelVerificationStatus: "matched" as const, accountSlot: null, singleProviderFallback: false,
+      lifecycleState: "running" as const, wakeCount: 0, maxWakeCount: 3,
+      bypassTurnCount: 0, maxBypassTurnCount: 10, startedAt: "2026-12-07T10:00:00.000Z", stoppedAt: null,
+    };
+    store.roleRuntime.upsertRoleInstance({
+      roleInstance: RoleInstanceSchema.parse({
+        ...common, roleInstanceId: "rol:e2edegr98", agentId: "m1:t2", terminalId: "m1:t2",
+        machineCode: "m1", isolationMode: "owner_account_degraded", role: "liaison", provider: "agy",
+      }),
+      roleSlotKey: `liaison:m1:${E2E_PROJECT_ID}`, configuredModelRaw: "claude-opus-4-6",
+      stagedLocation: "local", stagedMachineName: null, stagedDirPath: "/tmp/e2e-m1",
+      logFilePath: null, stopFailureFilePath: null, updatedAt: "2026-12-07T10:00:00.000Z",
+    });
+    store.roleRuntime.upsertRoleInstance({
+      roleInstance: RoleInstanceSchema.parse({
+        ...common, roleInstanceId: "rol:e2eiso980", agentId: "m2:t3", terminalId: "m2:t3",
+        machineCode: "m2", isolationMode: "ai_account", role: "liaison", provider: "claude_code",
+      }),
+      roleSlotKey: `liaison:m2:${E2E_PROJECT_ID}`, configuredModelRaw: "claude-opus-4-6",
+      stagedLocation: "remote", stagedMachineName: "orca-ai", stagedDirPath: "/tmp/e2e-m2",
+      logFilePath: null, stopFailureFilePath: null, updatedAt: "2026-12-07T10:00:00.000Z",
+    });
+  } finally {
+    store.close();
+  }
+}
+
 export function createFrontGateBrowserFixture(rootDir: string): FrontGateBrowserFixture {
   const orcaHome = join(rootDir, "orca-home");
   const repoDir = join(rootDir, "alpha-repo");
@@ -87,6 +128,7 @@ export function createFrontGateBrowserFixture(rootDir: string): FrontGateBrowser
   const fakeHcBin = join(rootDir, "fake-hc");
   mkdirSync(orcaHome, { recursive: true, mode: 0o700 });
   mkdirSync(repoDir, { recursive: true });
+  seedE2eAuthoritativeRoles(orcaHome);
   writeFileSync(
     privateCfgPath,
     `[[rules]]\nid = "e2e-canary-private"\nregex = '''${E2E_FAKE_PRIVATE_WORD}'''\n`,

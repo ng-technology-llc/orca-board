@@ -12,6 +12,7 @@ import type { StoragePort } from "../adapters/sqlite-store.ts";
 import { parseHerdrAddress } from "./board-helpers.ts";
 import {
   buildRestoredProject,
+  resolveAuthoritativeAgentIsolationMode,
   type ResolvedMachineTarget,
 } from "./board-reconciler.ts";
 
@@ -154,9 +155,12 @@ export function loadActiveCrashEntries(
     }
     const project = buildRestoredProject(record);
     if (project === null) continue;
-    const roleRecord = store.roleRuntime.getRoleInstanceByAgentId(record.agentId);
     const isolationMode: AgentIsolationMode =
-      roleRecord?.roleInstance.isolationMode ?? "owner_account_manual";
+      resolveAuthoritativeAgentIsolationMode(
+        record.machineCode,
+        store,
+        record.agentId,
+      );
     const summary: AgentSummary = {
       id: record.agentId,
       terminalId: record.terminalId,
