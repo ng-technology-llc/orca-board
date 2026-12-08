@@ -7,6 +7,7 @@ import {
 import { expect, it } from "vitest";
 import { runPermissionHook } from "../adapters/claude-permission-hook.ts";
 import type { HerdrDispatchPort } from "../adapters/herdr-dispatch.ts";
+import { fakeHcExecResult } from "../adapters/herdr-exec-test-fixture.ts";
 import type { HerdrClientPort, HerdrFactEvent, HerdrRunParams, HerdrTerminal, RemoteExecParams } from "../adapters/herdr-types.ts";
 import { createNoopLogger } from "../adapters/logger.ts";
 import { buildScrubbedSubprocessEnv } from "../adapters/paths.ts";
@@ -94,7 +95,7 @@ it("Review #1: preserves live local hook assets across server close/restart and 
     listMachines: () => Promise.resolve([]), isConnected: () => true, close: () => Promise.resolve(),
     execOnMachine: (p) => {
       execCalls.push(p);
-      return Promise.resolve({ code: 0, signal: null, stderr: "", truncated: false, timed_out: false, ms: 5, stdout: JSON.stringify({ dir: "/tmp/remote-dir-r1", hookPath: "/tmp/remote-dir-r1/permission-hook.mts", settingsPath: "/tmp/remote-dir-r1/claude-settings.json", credPath: "/tmp/remote-dir-r1/hook-credential.json" }) });
+      return Promise.resolve(fakeHcExecResult({ ms: 5, stdout: JSON.stringify({ dir: "/tmp/remote-dir-r1", hookPath: "/tmp/remote-dir-r1/permission-hook.mts", settingsPath: "/tmp/remote-dir-r1/claude-settings.json", credPath: "/tmp/remote-dir-r1/hook-credential.json" }) }));
     },
   };
   const herdrDispatch = makeRecordingDispatch(runCalls, { remotePrefix: true });

@@ -1,6 +1,7 @@
 import { expect, it } from "vitest";
 import type { Segment6BoardEvent } from "@orca-board/contract";
 import type { HerdrDispatchPort } from "../adapters/herdr-dispatch.ts";
+import { fakeHcExecResult } from "../adapters/herdr-exec-test-fixture.ts";
 import type { HerdrClientPort, HerdrRunParams, HerdrTerminal } from "../adapters/herdr-types.ts";
 import { createNoopLogger } from "../adapters/logger.ts";
 import { createSqliteStore } from "../adapters/sqlite-store.ts";
@@ -27,13 +28,13 @@ function makeHerdrStubs(runCalls: HerdrRunParams[]): {
     listTerminals: () => Promise.resolve({ terminals: [], hidden_finished: 0, machines: [] }),
     listMachines: () => Promise.resolve([]),
     execOnMachine: () =>
-      Promise.resolve({
-        code: 0, signal: null, stderr: "", truncated: false, timed_out: false, ms: 3,
+      Promise.resolve(fakeHcExecResult({
+        ms: 3,
         stdout: JSON.stringify({
           dir: "/tmp/ai-hook-dir", hookPath: "/tmp/ai-hook-dir/permission-hook.mts",
           settingsPath: "/tmp/ai-hook-dir/claude-settings.json", credPath: "/tmp/ai-hook-dir/hook-credential.json",
         }),
-      }),
+      })),
     isConnected: () => true,
     close: () => Promise.resolve(),
   };

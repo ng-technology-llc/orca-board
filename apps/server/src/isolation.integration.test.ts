@@ -12,6 +12,7 @@ import {
 import { afterEach, expect, it } from "vitest";
 import { z } from "zod";
 import type { HerdrDispatchPort } from "./adapters/herdr-dispatch.ts";
+import { fakeHcExecResult } from "./adapters/herdr-exec-test-fixture.ts";
 import type {
   HerdrClientPort,
   HerdrMachineView,
@@ -75,7 +76,7 @@ function createMockHerdr(params: {
     listMachines: () => Promise.resolve([...params.machines]),
     execOnMachine: (execParams) => {
       const res = params.onExec(execParams);
-      return Promise.resolve({ code: res.code, stdout: res.stdout, stderr: "", truncated: false, timed_out: false, ms: 5 });
+      return Promise.resolve(fakeHcExecResult({ code: res.code, stdout: res.stdout, ms: 5 }));
     },
     isConnected: () => true,
     close: () => Promise.resolve(),

@@ -13,6 +13,7 @@ import {
 import { afterEach, expect, it } from "vitest";
 import { z } from "zod";
 import type { HerdrDispatchPort } from "./adapters/herdr-dispatch.ts";
+import { fakeHcExecResult } from "./adapters/herdr-exec-test-fixture.ts";
 import type { HerdrClientPort, HerdrMachineView, RemoteExecParams } from "./adapters/herdr-types.ts";
 import { startServer, type RunningServer } from "./index.ts";
 
@@ -112,7 +113,7 @@ function buildHerdrWithForgingAi(state: AiSideState): { readonly client: HerdrCl
     listMachines: () => Promise.resolve([...machines]),
     execOnMachine: async (execParams) => {
       const stdout = await actAsAiAccount(state, execParams);
-      return { code: 0, stdout, stderr: "", truncated: false, timed_out: false, ms: 5 };
+      return fakeHcExecResult({ stdout, ms: 5 });
     },
     isConnected: () => true,
     close: () => Promise.resolve(),
