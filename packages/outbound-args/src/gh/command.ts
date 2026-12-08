@@ -1,0 +1,293 @@
+import { ArgvSchema, type EnvRecord } from "../git/argv.ts";
+import { inspectGhApiArgs, inspectGhGistArgs } from "./api-gist.ts";
+import { verifyGhTargetRepo, type ParsedGhRepoRef } from "./repo.ts";
+import {
+  GH_AI_ACCOUNT_ALLOWLIST,
+  GH_SAFE_READ_SUBCOMMANDS,
+  GH_SAFE_ROOT_SUBCOMMANDS,
+  STANDARD_GH_RULES,
+  isRootHelpOrVersion,
+  type GhFileRefItem,
+  type GhInlineTextItem,
+} from "./rules.ts";
+import { scanLeadingGhFlags, scanRepoFlagsInRest, scanStandardGhRule } from "./standard.ts";
+
+export type GhDenyCode =
+  | "unrecognized_global_flag"
+  | "unrecognized_subcommand"
+  | "invalid_target_repo"
+  | "conflicting_target_repo"
+  | "repo_mismatch"
+  | "action_not_allowed";
+
+export interface GhOutboundPlan {
+  readonly group: string;
+  readonly action: string;
+  readonly restArgs: readonly string[];
+  readonly summary: string;
+  readonly inlineTexts: readonly GhInlineTextItem[];
+  readonly fileRefs: readonly GhFileRefItem[];
+  readonly readsStdin: boolean;
+  readonly fillsFromGit?: boolean;
+  readonly baseBranch?: string;
+  readonly targetRepo?: ParsedGhRepoRef;
+  readonly targetRepoRaw?: string;
+}
+
+export type GhCommandDecision =
+  | {
+      readonly kind: "passthrough";
+      readonly group?: string;
+      readonly action?: string;
+      readonly restArgs?: readonly string[];
+      readonly targetRepo?: ParsedGhRepoRef;
+      readonly targetRepoRaw?: string;
+    }
+  | ({ readonly kind: "outbound" } & GhOutboundPlan)
+  | {
+      readonly kind: "deny";
+      readonly code: GhDenyCode;
+      readonly detail: string;
+      readonly summary?: string;
+      readonly expectedRepo?: string;
+      readonly actualRepo?: string;
+    };
+
+export interface AnalyzeGhOptions {
+  readonly stdinIsTTY?: boolean;
+  readonly env?: EnvRecord;
+  readonly boundRepo?: string;
+  readonly mode?: "guard" | "strict-allowlist";
+}
+
+interface VerifiedTargetRepo {
+  readonly targetRepo?: ParsedGhRepoRef;
+  readonly targetRepoRaw?: string;
+}
+
+function checkRepoOrDeny(params: {
+  readonly rawRepos: readonly string[];
+  readonly options: AnalyzeGhOptions | undefined;
+  readonly summary?: string;
+}):
+  | ({ readonly ok: true } & VerifiedTargetRepo)
+  | { readonly ok: false; readonly decision: GhCommandDecision } {
+  const checked = verifyGhTargetRepo({
+    rawRepos: params.rawRepos,
+    ...(params.options?.env !== undefined ? { env: params.options.env } : {}),
+    ...(params.options?.boundRepo !== undefined ? { boundRepo: params.options.boundRepo } : {}),
+  });
+  if (!checked.ok) {
+    return {
+      ok: false,
+      decision: {
+        kind: "deny",
+        code: checked.code,
+        detail: checked.detail,
+        ...(params.summary !== undefined ? { summary: params.summary } : {}),
+        ...(checked.expected !== undefined ? { expectedRepo: checked.expected } : {}),
+        ...(checked.actual !== undefined ? { actualRepo: checked.actual } : {}),
+      },
+    };
+  }
+  const lastRaw = params.rawRepos[params.rawRepos.length - 1] ?? params.options?.env?.["GH_REPO"]?.trim();
+  return {
+    ok: true,
+    ...(checked.targetRepo !== undefined ? { targetRepo: checked.targetRepo } : {}),
+    ...(lastRaw !== undefined && lastRaw.length > 0 ? { targetRepoRaw: lastRaw } : {}),
+  };
+}
+
+function makePassthroughDecision(
+  group: string,
+  action: string,
+  rest: readonly string[],
+  repo: VerifiedTargetRepo,
+): GhCommandDecision {
+  return {
+    kind: "passthrough",
+    group,
+    action,
+    restArgs: rest,
+    ...(repo.targetRepo !== undefined ? { targetRepo: repo.targetRepo } : {}),
+    ...(repo.targetRepoRaw !== undefined ? { targetRepoRaw: repo.targetRepoRaw } : {}),
+  };
+}
+
+function evaluateApiCommand(
+  rest: readonly string[],
+  leadingRepos: readonly string[],
+  options: AnalyzeGhOptions | undefined,
+): GhCommandDecision {
+  const extracted = inspectGhApiArgs(rest);
+  const summary = extracted.summary.length > 0 ? extracted.summary : "gh api";
+  const repoCheck = checkRepoOrDeny({
+    rawRepos: [...leadingRepos, ...extracted.rawRepos],
+    options,
+    summary,
+  });
+  if (!repoCheck.ok) return repoCheck.decision;
+  if (!extracted.isOutbound) return makePassthroughDecision("api", "", rest, repoCheck);
+  return {
+    kind: "outbound",
+    group: "api",
+    action: "",
+    restArgs: rest,
+    summary: extracted.summary,
+    inlineTexts: extracted.inlineTexts,
+    fileRefs: extracted.fileRefs,
+    readsStdin: extracted.readsStdin,
+    ...(repoCheck.targetRepo !== undefined ? { targetRepo: repoCheck.targetRepo } : {}),
+    ...(repoCheck.targetRepoRaw !== undefined ? { targetRepoRaw: repoCheck.targetRepoRaw } : {}),
+  };
+}
+
+function evaluateGistCommand(
+  action: "create" | "new" | "edit",
+  rest: readonly string[],
+  leadingRepos: readonly string[],
+  options: AnalyzeGhOptions | undefined,
+): GhCommandDecision {
+  const extracted = inspectGhGistArgs(action, rest, options?.stdinIsTTY ?? true);
+  const repoCheck = checkRepoOrDeny({ rawRepos: leadingRepos, options, summary: `gh gist ${action}` });
+  if (!repoCheck.ok) return repoCheck.decision;
+  if (!extracted.isOutbound) return makePassthroughDecision("gist", action, rest, repoCheck);
+  return {
+    kind: "outbound",
+    group: "gist",
+    action,
+    restArgs: rest,
+    summary: extracted.summary,
+    inlineTexts: extracted.inlineTexts,
+    fileRefs: extracted.fileRefs,
+    readsStdin: extracted.readsStdin,
+  };
+}
+
+function evaluateStandardRule(params: {
+  readonly group: string;
+  readonly action: string;
+  readonly rest: readonly string[];
+  readonly rule: NonNullable<(typeof STANDARD_GH_RULES)[string]>;
+  readonly leadingRepos: readonly string[];
+  readonly options: AnalyzeGhOptions | undefined;
+}): GhCommandDecision {
+  const { group, action, rest, rule, leadingRepos, options } = params;
+  const scanned = scanStandardGhRule(rest, rule, leadingRepos);
+  const summary = `gh ${group} ${action}`;
+  const repoCheck = checkRepoOrDeny({ rawRepos: scanned.rawRepos, options, summary });
+  if (!repoCheck.ok) return repoCheck.decision;
+  if (!scanned.isOutbound) return makePassthroughDecision(group, action, rest, repoCheck);
+  return {
+    kind: "outbound",
+    group,
+    action,
+    restArgs: rest,
+    summary,
+    inlineTexts: scanned.inlineTexts,
+    fileRefs: scanned.fileRefs,
+    readsStdin: scanned.readsStdin,
+    ...(scanned.fillsFromGit ? { fillsFromGit: true } : {}),
+    ...(scanned.baseBranch !== undefined ? { baseBranch: scanned.baseBranch } : {}),
+    ...(repoCheck.targetRepo !== undefined ? { targetRepo: repoCheck.targetRepo } : {}),
+    ...(repoCheck.targetRepoRaw !== undefined ? { targetRepoRaw: repoCheck.targetRepoRaw } : {}),
+  };
+}
+
+function evaluateGroupAction(params: {
+  readonly group: string;
+  readonly action: string;
+  readonly rest: readonly string[];
+  readonly leadingRepos: readonly string[];
+  readonly options: AnalyzeGhOptions | undefined;
+}): GhCommandDecision {
+  const { group, action, rest, leadingRepos, options } = params;
+  const key = `${group}:${action}`;
+  const mode = options?.mode ?? "guard";
+  if (mode === "strict-allowlist" && !GH_AI_ACCOUNT_ALLOWLIST.has(key)) {
+    return { kind: "deny", code: "action_not_allowed", detail: `${group} ${action}` };
+  }
+  if (group === "gist" && (action === "create" || action === "new" || action === "edit")) {
+    return evaluateGistCommand(action, rest, leadingRepos, options);
+  }
+  const rule = STANDARD_GH_RULES[key];
+  if (rule !== undefined) {
+    return evaluateStandardRule({ group, action, rest, rule, leadingRepos, options });
+  }
+  if (GH_SAFE_READ_SUBCOMMANDS.has(key)) {
+    const restRepos = scanRepoFlagsInRest(rest);
+    const repoCheck = checkRepoOrDeny({
+      rawRepos: [...leadingRepos, ...restRepos],
+      options,
+      summary: `gh ${group} ${action}`,
+    });
+    return repoCheck.ok ? makePassthroughDecision(group, action, rest, repoCheck) : repoCheck.decision;
+  }
+  return { kind: "deny", code: "unrecognized_subcommand", detail: `${group} ${action}` };
+}
+
+function resolveMissingAction(params: {
+  readonly group: string;
+  readonly sawHelp: boolean;
+  readonly leadingRepos: readonly string[];
+  readonly options: AnalyzeGhOptions | undefined;
+}): GhCommandDecision {
+  const mode = params.options?.mode ?? "guard";
+  if (mode === "strict-allowlist") {
+    return { kind: "deny", code: "action_not_allowed", detail: params.group };
+  }
+  if (params.sawHelp || GH_SAFE_ROOT_SUBCOMMANDS.has(params.group)) {
+    const repoCheck = checkRepoOrDeny({ rawRepos: params.leadingRepos, options: params.options });
+    return repoCheck.ok ? { kind: "passthrough", group: params.group } : repoCheck.decision;
+  }
+  return { kind: "deny", code: "unrecognized_subcommand", detail: params.group };
+}
+
+/**
+ * Analyzes `gh` CLI arguments, extracting outbound payloads, validating `-R`/`--repo`
+ * and `GH_REPO` against an optional bound repository, and failing closed on
+ * unrecognized leading flags or subcommands.
+ */
+export function analyzeGhCommand(
+  rawArgs: readonly string[],
+  options?: AnalyzeGhOptions,
+): GhCommandDecision {
+  const args = ArgvSchema.parse(rawArgs);
+  const mode = options?.mode ?? "guard";
+  if (args.length === 0 || isRootHelpOrVersion(args)) {
+    return mode === "strict-allowlist"
+      ? { kind: "deny", code: "action_not_allowed", detail: args[0] ?? "empty" }
+      : { kind: "passthrough" };
+  }
+  const leadingRepos: string[] = [];
+  const groupScan = scanLeadingGhFlags(args, 0, leadingRepos);
+  if (!groupScan.ok) {
+    return { kind: "deny", code: "unrecognized_global_flag", detail: groupScan.badFlag };
+  }
+  const group = args[groupScan.index];
+  if (group === undefined) {
+    return mode === "strict-allowlist"
+      ? { kind: "deny", code: "action_not_allowed", detail: "empty" }
+      : { kind: "passthrough" };
+  }
+  if (group === "api") {
+    return mode === "strict-allowlist"
+      ? { kind: "deny", code: "action_not_allowed", detail: "api" }
+      : evaluateApiCommand(args.slice(groupScan.index + 1), leadingRepos, options);
+  }
+  const actionScan = scanLeadingGhFlags(args, groupScan.index + 1, leadingRepos);
+  if (!actionScan.ok) {
+    return { kind: "deny", code: "unrecognized_global_flag", detail: actionScan.badFlag };
+  }
+  const action = args[actionScan.index];
+  if (action === undefined) {
+    return resolveMissingAction({ group, sawHelp: actionScan.sawHelp, leadingRepos, options });
+  }
+  return evaluateGroupAction({
+    group,
+    action,
+    rest: args.slice(actionScan.index + 1),
+    leadingRepos,
+    options,
+  });
+}

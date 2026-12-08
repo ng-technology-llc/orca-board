@@ -45,6 +45,7 @@ export interface GuardDeps {
   readonly env: Readonly<Record<string, string | undefined>>;
   readonly homeDir?: string;
   readonly cwd: string;
+  readonly boundRepo?: string;
   readonly stdinIsTTY: boolean;
   readonly readStdinBytes: () => Promise<Buffer>;
   readonly readFileBytes: (filePath: string) => Promise<Buffer>;
@@ -138,7 +139,12 @@ export async function checkGhInvocation(
   args: readonly string[],
   deps: GuardDeps,
 ): Promise<GuardResult> {
-  const plan = analyzeGhArgs(args, deps.stdinIsTTY);
+  const boundRepo = deps.boundRepo ?? deps.env["ORCA_BOARD_BOUND_REPO"]?.trim();
+  const plan = analyzeGhArgs(args, deps.stdinIsTTY, {
+    env: deps.env,
+    ...(boundRepo !== undefined && boundRepo.length > 0 ? { boundRepo } : {}),
+  });
+  if (plan.denied !== undefined) return { action: "deny", reason: plan.denied.reason };
   if (!plan.isOutbound) return { action: "allow", stdinBytes: null };
 
   const privRes = requireAbsoluteEnvPath(

@@ -25,6 +25,7 @@ const CATEGORY_ZH_LABELS: Readonly<Record<ProtectedPathCategory, string>> = {
   release_public_key: `发版验签公钥（${RELEASE_PUBLIC_KEY_REPO_PATH}）`,
   root_package_json: "根 package.json（全仓工具依赖、脚本、engines 与 pnpm 配置）",
   leak_scan_package: "防泄露扫描核心包（packages/leak-scan/）",
+  outbound_args_package: "外发命令参数解析与判定核心包（packages/outbound-args/）",
   unmanaged_package_json: "非受管路径的 package.json",
   ignore_or_attributes: "Git 与检查忽略/属性配置（.gitignore / .gitattributes）",
   github_config: "CI 工作流与 GitHub 配置（.github/）",

@@ -129,4 +129,10 @@ it("发版验签公钥与防泄露扫描核心包路径属于整文件受保护�
   expect(
     classifyProtectedPath("packages/leak-scan/package.json"),
   ).toMatchObject({ kind: "full" });
+  expect(
+    classifyProtectedPath("packages/outbound-args/src/index.ts"),
+  ).toMatchObject({ kind: "full" });
+  expect(
+    classifyProtectedPath("packages/outbound-args/package.json"),
+  ).toMatchObject({ kind: "full" });
 });

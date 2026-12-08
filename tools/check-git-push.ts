@@ -4,10 +4,16 @@ import { fileURLToPath } from "node:url";
 import { runCliIfMain } from "./check-shared.ts";
 import {
   analyzeGitArgs,
+  analyzeGitArgsAsync,
   stripInjectedHooksPathParam,
   type GitCommandPlan,
 } from "./guard/git-push-args.ts";
-import { captureStdout, formatPrePushScanFailure, spawnInherited } from "./guard/git-push-exec.ts";
+import {
+  captureStdout,
+  createGitAliasConfigLookup,
+  formatPrePushScanFailure,
+  spawnInherited,
+} from "./guard/git-push-exec.ts";
 import {
   GIT_WRAPPER_MARKERS,
   REINSTALL_SHIMS_HINT,
@@ -113,32 +119,18 @@ async function checkPrerequisites(ctx: EnvContext): Promise<
   | { readonly ok: true; readonly gitleaksBin: string; readonly privateConfigPath: string }
   | { readonly ok: false; readonly reason: string }
 > {
-  const integrityErr = await verifyRuntimeSnapshotIntegrity({
-    scriptPath: SELF_SCRIPT_PATH,
-    env: ctx.env,
-  });
-  if (integrityErr !== null) {
-    return { ok: false, reason: `已拦下 git push：${integrityErr}` };
-  }
+  const integrityErr = await verifyRuntimeSnapshotIntegrity({ scriptPath: SELF_SCRIPT_PATH, env: ctx.env });
+  if (integrityErr !== null) return { ok: false, reason: `已拦下 git push：${integrityErr}` };
+
   const gitleaksRes = await resolvePinnedGitleaksBin({
     env: ctx.env,
     ...(ctx.gitleaksBinOverride !== undefined ? { overrideBin: ctx.gitleaksBinOverride } : {}),
   });
-  if (!gitleaksRes.ok) {
-    return { ok: false, reason: `已拦下 git push：${gitleaksRes.reason}` };
-  }
+  if (!gitleaksRes.ok) return { ok: false, reason: `已拦下 git push：${gitleaksRes.reason}` };
 
-  const privRes = requireAbsoluteEnvPath(
-    ctx.env,
-    "ORCA_BOARD_PRIVATE_GITLEAKS",
-    "本机私人词配置",
-  );
-  if (!privRes.ok) {
-    return {
-      ok: false,
-      reason: `已拦下 git push：缺本机私人词配置（${privRes.reason}）。`,
-    };
-  }
+  const privRes = requireAbsoluteEnvPath(ctx.env, "ORCA_BOARD_PRIVATE_GITLEAKS", "本机私人词配置");
+  if (!privRes.ok) return { ok: false, reason: `已拦下 git push：缺本机私人词配置（${privRes.reason}）。` };
+
   const err = await checkPrivateConfigReadable(privRes.path);
   if (err !== null) {
     const shown = formatPathForDisplay(privRes.path, ctx.env, ctx.homeDir);
@@ -150,43 +142,23 @@ async function checkPrerequisites(ctx: EnvContext): Promise<
   return { ok: true, gitleaksBin: gitleaksRes.bin, privateConfigPath: privRes.path };
 }
 
-export async function runGitWrapper(
-  args: readonly string[],
-  options?: RunOptions,
-): Promise<number> {
-  const ctx = resolveEnvContext(options);
-  const depthCheck = checkWrapperDepthLimit({
-    env: ctx.env, envVar: "ORCA_BOARD_GIT_DEPTH", label: "git 防泄露替身", maxDepth: MAX_WRAPPER_DEPTH,
-  });
-  if (!depthCheck.ok) {
-    ctx.writeStderr(`${depthCheck.reason}\n`);
-    return 1;
-  }
-
-  const plan = analyzeGitArgs(args);
-  const realGitRes = await resolvePinnedGit(ctx.env);
-  if (!realGitRes.ok) {
-    ctx.writeStderr(`${realGitRes.reason}\n`);
-    return 127;
-  }
-  const realGit = realGitRes.path;
-  const nextDepth = depthCheck.nextDepth;
-  if (plan.kind === "passthrough") {
-    return spawnInherited(realGit, args, ctx.cwd, { ...stripShimInternalEnv(ctx.env), ORCA_BOARD_GIT_DEPTH: nextDepth });
-  }
-
+async function runCheckedGitPush(params: {
+  readonly realGit: string;
+  readonly plan: Extract<GitCommandPlan, { readonly kind: "push" }>;
+  readonly nextDepth: string;
+  readonly ctx: EnvContext;
+}): Promise<number> {
+  const { realGit, plan, nextDepth, ctx } = params;
   const prereq = await checkPrerequisites(ctx);
   if (!prereq.ok) {
     ctx.writeStderr(`${prereq.reason}\n`);
     return 1;
   }
-
   const gitErr = await verifyGitBinary(realGit, ctx.cwd, ctx.env);
   if (gitErr !== null) {
     ctx.writeStderr(`已拦下 git push：${gitErr}，不能查就不推。\n`);
     return 1;
   }
-
   const hookLookup = await captureStdout(
     realGit,
     [...plan.globalArgs, "rev-parse", "--path-format=absolute", "--git-path", "hooks/pre-push"],
@@ -211,6 +183,41 @@ export async function runGitWrapper(
       ORCA_BOARD_PUSH_SKIP_REPO_HOOK: plan.skipRepoHook ? "1" : "0",
     },
   );
+}
+
+export async function runGitWrapper(
+  args: readonly string[],
+  options?: RunOptions,
+): Promise<number> {
+  const ctx = resolveEnvContext(options);
+  const depthCheck = checkWrapperDepthLimit({
+    env: ctx.env, envVar: "ORCA_BOARD_GIT_DEPTH", label: "git 防泄露替身", maxDepth: MAX_WRAPPER_DEPTH,
+  });
+  if (!depthCheck.ok) {
+    ctx.writeStderr(`${depthCheck.reason}\n`);
+    return 1;
+  }
+  const realGitRes = await resolvePinnedGit(ctx.env);
+  if (!realGitRes.ok) {
+    ctx.writeStderr(`${realGitRes.reason}\n`);
+    return 127;
+  }
+  const realGit = realGitRes.path;
+  const plan = await analyzeGitArgsAsync(args, {
+    env: ctx.env,
+    lookupConfigAlias: createGitAliasConfigLookup(realGit, ctx.cwd, ctx.env),
+  });
+  if (plan.kind === "deny") {
+    ctx.writeStderr(`${plan.reason}\n`);
+    return 1;
+  }
+  if (plan.kind === "passthrough") {
+    return spawnInherited(realGit, args, ctx.cwd, {
+      ...stripShimInternalEnv(ctx.env),
+      ORCA_BOARD_GIT_DEPTH: depthCheck.nextDepth,
+    });
+  }
+  return runCheckedGitPush({ realGit, plan, nextDepth: depthCheck.nextDepth, ctx });
 }
 
 async function chainRepoPrePushHook(

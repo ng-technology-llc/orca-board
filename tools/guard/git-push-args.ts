@@ -1,34 +1,15 @@
-import { ArgvSchema } from "../guard-shared.ts";
+import {
+  GIT_GLOBAL_VALUE_FLAGS,
+  GIT_SAFE_PASSTHROUGH_SUBCOMMANDS,
+  resolveGitCommand,
+  resolveGitCommandSync,
+  stripInjectedHooksPathParam,
+  type GitCommandDecision,
+  type GitDenyCode,
+  type ResolveGitCommandOptions,
+} from "@orca-board/outbound-args";
 
-export const GIT_GLOBAL_VALUE_FLAGS: ReadonlySet<string> = new Set([
-  "-C",
-  "-c",
-  "--git-dir",
-  "--work-tree",
-  "--namespace",
-  "--super-prefix",
-  "--config-env",
-  "--attr-source",
-]);
-
-const GIT_GLOBAL_EXIT_FLAGS = new Set([
-  "-v",
-  "--version",
-  "-h",
-  "--help",
-  "--html-path",
-  "--man-path",
-  "--info-path",
-  "--exec-path",
-]);
-
-const GIT_PUSH_VALUE_FLAGS = new Set([
-  "-o",
-  "--push-option",
-  "--repo",
-  "--receive-pack",
-  "--exec",
-]);
+export { GIT_GLOBAL_VALUE_FLAGS, GIT_SAFE_PASSTHROUGH_SUBCOMMANDS, stripInjectedHooksPathParam };
 
 export type GitCommandPlan =
   | { readonly kind: "passthrough" }
@@ -37,125 +18,73 @@ export type GitCommandPlan =
       readonly globalArgs: readonly string[];
       readonly sanitizedPushArgs: readonly string[];
       readonly skipRepoHook: boolean;
+    }
+  | {
+      readonly kind: "deny";
+      readonly code: GitDenyCode;
+      readonly reason: string;
     };
 
-function findGitSubcommandIndex(args: readonly string[]): number {
-  for (let i = 0; i < args.length; ) {
-    const arg = args[i];
-    if (arg === undefined || arg === "--" || GIT_GLOBAL_EXIT_FLAGS.has(arg)) {
-      return -1;
-    }
-    if (GIT_GLOBAL_VALUE_FLAGS.has(arg)) {
-      i += 2;
-      continue;
-    }
-    if (arg.startsWith("-")) {
-      i += 1;
-      continue;
-    }
-    return i;
+function formatGitDenyReason(code: GitDenyCode, detail: string): string {
+  switch (code) {
+    case "disallowed_subcommand":
+      return `已拦下 git ${detail}：禁止绕过 git push 直接调用底层远端写或间接执行子命令。`;
+    case "unrecognized_subcommand":
+      return `已拦下未识别的 git 子命令（${detail}）：不能确认非远端写入，拒绝直接放行。`;
+    case "unrecognized_global_flag":
+      return `已拦下未识别的 git 全局参数（${detail}）：不能确认后续子命令类型，拒绝直接放行。`;
+    case "missing_global_flag_value":
+      return `已拦下 git 命令：全局参数 ${detail} 缺少参数值。`;
+    case "shell_alias_denied":
+      return `已拦下 git 别名 ${detail}：禁止放行以 ! 开头的 shell 别名。`;
+    case "invalid_alias":
+      return `已拦下 git 别名 ${detail}：别名语法无法解析，不能查就不放行。`;
+    case "alias_depth_exceeded":
+      return `已拦下 git 别名 ${detail}：别名展开层级超限（可能存在循环别名）。`;
+    case "alias_lookup_failed":
+      return `已拦下 git 命令：查询别名配置失败（${detail}），不能查就不放行。`;
+    case "unresolvable_config_env":
+      return `已拦下 git 命令：--config-env 指定的环境变量（${detail}）缺失或无法解析，拒绝直接放行。`;
+    case "force_refspec_denied":
+      return `已拦下 git push：禁止使用带 + 的强推 refspec（${detail}）。`;
+    case "invalid_refspec":
+      return `已拦下 git push：非法的 refspec（${detail}）。`;
   }
-  return -1;
 }
 
-function isPushValueFlag(arg: string): boolean {
-  if (GIT_PUSH_VALUE_FLAGS.has(arg)) return true;
-  return (
-    arg.startsWith("-") &&
-    !arg.startsWith("--") &&
-    arg.length > 2 &&
-    arg.endsWith("o") &&
-    /^[A-Za-z]+$/.test(arg.slice(1))
-  );
-}
-
-interface PushSanitizeState {
-  readonly sanitizedPushArgs: string[];
-  skipRepoHook: boolean;
-  afterDoubleDash: boolean;
-}
-
-function stepPushArg(
-  pushArgs: readonly string[],
-  index: number,
-  arg: string,
-  state: PushSanitizeState,
-): number | "help" {
-  if (state.afterDoubleDash) {
-    state.sanitizedPushArgs.push(arg);
-    return index + 1;
+function adaptDecisionToPlan(decision: GitCommandDecision): GitCommandPlan {
+  if (decision.kind === "passthrough") return { kind: "passthrough" };
+  if (decision.kind === "deny") {
+    return {
+      kind: "deny",
+      code: decision.code,
+      reason: formatGitDenyReason(decision.code, decision.detail),
+    };
   }
-  if (arg === "--") {
-    state.afterDoubleDash = true;
-    state.sanitizedPushArgs.push(arg);
-    return index + 1;
-  }
-  if (isPushValueFlag(arg)) {
-    state.sanitizedPushArgs.push(arg);
-    const val = pushArgs[index + 1];
-    if (val !== undefined) {
-      state.sanitizedPushArgs.push(val);
-      return index + 2;
-    }
-    return index + 1;
-  }
-  if (arg === "-h" || arg === "--help") return "help";
-  if (arg === "--no-verify") {
-    state.skipRepoHook = true;
-    return index + 1;
-  }
-  if (arg === "--verify") state.skipRepoHook = false;
-  state.sanitizedPushArgs.push(arg);
-  return index + 1;
-}
-
-/**
- * 解析 git 参数：识别是否为 push（排除 --help/-h），并处理 --no-verify 使其不绕过防泄露检查。
- */
-export function analyzeGitArgs(rawArgs: readonly string[]): GitCommandPlan {
-  const args = ArgvSchema.parse(rawArgs);
-  const subcommandIndex = findGitSubcommandIndex(args);
-  if (subcommandIndex === -1 || args[subcommandIndex] !== "push") {
-    return { kind: "passthrough" };
-  }
-
-  const pushArgs = args.slice(subcommandIndex + 1);
-  const state: PushSanitizeState = {
-    sanitizedPushArgs: [],
-    skipRepoHook: false,
-    afterDoubleDash: false,
-  };
-
-  for (let i = 0; i < pushArgs.length; ) {
-    const arg = pushArgs[i];
-    if (arg === undefined) break;
-    const next = stepPushArg(pushArgs, i, arg, state);
-    if (next === "help") return { kind: "passthrough" };
-    i = next;
-  }
-
   return {
     kind: "push",
-    globalArgs: args.slice(0, subcommandIndex),
-    sanitizedPushArgs: state.sanitizedPushArgs,
-    skipRepoHook: state.skipRepoHook,
+    globalArgs: decision.globalArgs,
+    sanitizedPushArgs: decision.sanitizedPushArgs,
+    skipRepoHook: decision.skipRepoHook,
   };
 }
 
 /**
- * 从 GIT_CONFIG_PARAMETERS 中移除为 push 临时注入的 core.hooksPath 项。
+ * 同步解析 git 参数：识别是否为 push（含内联别名展开）、底层远端写拒绝、+ 强推拒绝，并处理 --no-verify。
  */
-export function stripInjectedHooksPathParam(
-  rawParams: string | undefined,
-  injectedHooksDir: string,
-): string | undefined {
-  if (rawParams === undefined || rawParams.length === 0) return undefined;
-  const token = `'core.hooksPath'='${injectedHooksDir.replaceAll("'", "'\\''")}'`;
-  let cleaned = rawParams;
-  if (cleaned === token) cleaned = "";
-  else if (cleaned.endsWith(` ${token}`)) cleaned = cleaned.slice(0, -(token.length + 1));
-  else if (cleaned.startsWith(`${token} `)) cleaned = cleaned.slice(token.length + 1);
-  else cleaned = cleaned.replace(` ${token} `, " ");
-  const trimmed = cleaned.trim();
-  return trimmed.length > 0 ? trimmed : undefined;
+export function analyzeGitArgs(
+  rawArgs: readonly string[],
+  options?: Omit<ResolveGitCommandOptions, "lookupConfigAlias">,
+): GitCommandPlan {
+  return adaptDecisionToPlan(resolveGitCommandSync(rawArgs, options));
+}
+
+/**
+ * 异步解析 git 参数：在同步解析基础上通过受控只读 git config 查询展开仓库与全局别名。
+ */
+export async function analyzeGitArgsAsync(
+  rawArgs: readonly string[],
+  options?: ResolveGitCommandOptions,
+): Promise<GitCommandPlan> {
+  return adaptDecisionToPlan(await resolveGitCommand(rawArgs, options));
 }

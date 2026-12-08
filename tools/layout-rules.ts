@@ -38,6 +38,7 @@ export const ALLOWED_PACKAGES: ReadonlySet<string> = new Set([
   "contract",
   "i18n",
   "leak-scan",
+  "outbound-args",
 ]);
 
 const ALLOWED_I18N_DIRS: ReadonlySet<string> = new Set([
@@ -81,6 +82,7 @@ export const WORKSPACE_PACKAGES: readonly string[] = [
   "packages/contract",
   "packages/i18n",
   "packages/leak-scan",
+  "packages/outbound-args",
 ];
 
 export function suggestDestinationForRootFile(fileName: string): string {
@@ -88,7 +90,7 @@ export function suggestDestinationForRootFile(fileName: string): string {
     return `根目录 "${fileName}" 已登记为目录而非文件；请删除该文件并把内容放进 ${fileName}/ 目录内对应位置（见 docs/adr/0012-code-standards-layout-docs.md）。`;
   }
   if (/\.(?:ts|tsx|js|jsx|mjs|cjs)$/u.test(fileName)) {
-    return "根目录不放未登记源码或脚本：可运行代码请放到 apps/server、apps/board 或 apps/cli，共用模块请放到 packages/contract、packages/i18n、packages/charters 或 packages/leak-scan，仓库检查脚本请放到 tools/（见 docs/adr/0012-code-standards-layout-docs.md）。";
+    return "根目录不放未登记源码或脚本：可运行代码请放到 apps/server、apps/board 或 apps/cli，共用模块请放到 packages/contract、packages/i18n、packages/charters、packages/leak-scan 或 packages/outbound-args，仓库检查脚本请放到 tools/（见 docs/adr/0012-code-standards-layout-docs.md）。";
   }
   if (/\.md$/iu.test(fileName)) {
     return "根目录只放已登记的说明文件（AGENTS.md、CLAUDE.md、GLOSSARY.md、LICENSE、README.md、README.zh-CN.md）；其他文档请移到 docs/（ADR 放 docs/adr/，对外指南放 docs/guide/，调研放 docs/research/）。";
@@ -109,7 +111,7 @@ export function suggestDestinationForRootDir(
     return `根目录 "${dirName}" 已登记为文件而非目录${countDesc}；请删掉该目录并把内容移回对应位置。`;
   }
   if (dirName === "src") {
-    return `根目录不再保留 src/${countDesc}；请把可运行程序移到 apps/server、apps/board 或 apps/cli，共用模块移到 packages/contract、packages/i18n、packages/charters 或 packages/leak-scan（见 docs/adr/0012-code-standards-layout-docs.md）。`;
+    return `根目录不再保留 src/${countDesc}；请把可运行程序移到 apps/server、apps/board 或 apps/cli，共用模块移到 packages/contract、packages/i18n、packages/charters、packages/leak-scan 或 packages/outbound-args（见 docs/adr/0012-code-standards-layout-docs.md）。`;
   }
   if (dirName === "scripts") {
     return `根目录不使用 scripts/${countDesc}；仓库自用的检查和维护脚本请移到 tools/。`;

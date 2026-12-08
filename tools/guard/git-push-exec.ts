@@ -1,6 +1,22 @@
 import { spawn } from "node:child_process";
+import type { GitAliasLookupFn } from "@orca-board/outbound-args";
 import { REINSTALL_SHIMS_HINT } from "./shim-config.ts";
 import type { LinesScanResult } from "./types.ts";
+
+export function createGitAliasConfigLookup(
+  realGit: string,
+  cwd: string,
+  env: Readonly<Record<string, string | undefined>>,
+): GitAliasLookupFn {
+  return async ({ lookupArgs }) => {
+    const res = await captureStdout(realGit, lookupArgs, cwd, env);
+    if (res.exitCode === 0) {
+      return { kind: "found", value: res.stdout.replace(/\r?\n$/u, "") };
+    }
+    if (res.exitCode === 1) return { kind: "not_found" };
+    return { kind: "error", message: `git config 退出码 ${String(res.exitCode)}` };
+  };
+}
 
 export function formatPrePushScanFailure(outcome: LinesScanResult): string | null {
   if (outcome.kind === "clean") return null;
