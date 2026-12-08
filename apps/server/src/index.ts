@@ -1,11 +1,9 @@
 import { realpathSync } from "node:fs";
-import { homedir } from "node:os";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { ServerType } from "@hono/node-server";
 import type { MachineCode, ProjectId } from "@orca-board/contract";
 import type { AccountPoolQuotaPort } from "./adapters/account-pool-quota.ts";
-import { createBoardStaticAssetReader } from "./adapters/board-static.ts";
 import { ConfigValidationError, loadServerConfig, type LoadConfigOptions, type ServerConfig } from "./adapters/config.ts";
 import type { SessionLocatorPort } from "./adapters/conversation-types.ts";
 import { createOwnerCredentialFileStore } from "./adapters/credential-file.ts";
@@ -13,8 +11,8 @@ import { createHerdrClient } from "./adapters/herdr-client.ts";
 import { createDeniedHerdrDispatch, createHerdrDispatch, type HerdrDispatchPort } from "./adapters/herdr-dispatch.ts";
 import type { HerdrClientPort } from "./adapters/herdr-types.ts";
 import type { FileSliceReaderPort } from "./adapters/local-file-slice-reader.ts";
-import { ServerAlreadyRunningError, acquireExclusiveLock, type ExclusiveFileLock } from "./adapters/lock.ts";
-import { createFileLogger, type ServerLogger } from "./adapters/logger.ts";
+import { ServerAlreadyRunningError, type ExclusiveFileLock } from "./adapters/lock.ts";
+import type { ServerLogger } from "./adapters/logger.ts";
 import { createProjectResolver, type ProjectResolverPort } from "./adapters/project-resolver.ts";
 import { PerMachineSerialQueue } from "./adapters/remote-file-slice-reader.ts";
 import { createSessionLocator } from "./adapters/session-locator.ts";
@@ -27,7 +25,8 @@ import { createOwnerSendRouteHandler } from "./api/owner-send-route.ts";
 import { assembleFrontGateService, reloadFrontGateOwnerQuotes, type FrontGateOutboundPorts, type FrontGateService, type FrontGateStoragePort } from "./front-gate-assembly.ts";
 import { assembleIsolationService, type IsolationService } from "./isolation-assembly.ts";
 import { assembleRoleRuntime, type AssembledRoleRuntime } from "./role-runtime-assembly.ts";
-import { attachPreStartupErrorHandlers, attachProcessLifecycleHandlers, buildServerSanitizerContext, closeHttpServerGracefully, isServiceModeEnv, listenHttpServer, recordStartupFailure, type EphemeralLoopbackProbeServer } from "./server-lifecycle.ts";
+import { attachPreStartupErrorHandlers, attachProcessLifecycleHandlers, closeHttpServerGracefully, isServiceModeEnv, listenHttpServer, recordStartupFailure, type EphemeralLoopbackProbeServer } from "./server-lifecycle.ts";
+import { createDefaultLoggerAndLock, resolveBoardStaticReader, resolveEffectiveHomeDir, resolveHerdrEnv } from "./server-startup-helpers.ts";
 import { createAgentActionService, type AgentActionService } from "./service/agent-action-service.ts";
 import type { AgentLaunchService } from "./service/agent-launch-service.ts";
 import { createAuthService, type AuthService } from "./service/auth-service.ts";
@@ -77,29 +76,6 @@ export interface RunningServer {
   isShuttingDown(): boolean; stop(): Promise<void>;
 }
 
-function resolveEffectiveHomeDir(options?: StartServerOptions): string {
-  return options?.configOptions?.homeDir ?? options?.configOptions?.env?.["HOME"] ?? process.env["HOME"] ?? homedir();
-}
-
-function createDefaultLogger(config: ServerConfig, options?: StartServerOptions): ServerLogger {
-  const homeDir = resolveEffectiveHomeDir(options);
-  const extraSecrets = config.ownerTokenOverride !== null ? [config.ownerTokenOverride] : [];
-  return createFileLogger({
-    logDir: config.paths.logDir,
-    maxDiagnosticFileBytes: config.logging.max_diagnostic_file_bytes, maxDiagnosticFiles: config.logging.max_diagnostic_files,
-    maxOperationFileBytes: config.logging.max_operation_file_bytes, maxOperationFiles: config.logging.max_operation_files,
-    maxUsageFileBytes: config.logging.max_usage_file_bytes, maxUsageFiles: config.logging.max_usage_files,
-    ringBufferSize: config.logging.ring_buffer_size,
-    sanitizerContext: buildServerSanitizerContext({ homeDir, ...(options?.configOptions?.env !== undefined ? { env: options.configOptions.env } : {}), ...(extraSecrets.length > 0 ? { extraSecrets } : {}) }),
-    ...(options?.now !== undefined ? { now: options.now } : {}),
-  });
-}
-
-function resolveHerdrEnv(raw: Readonly<Record<string, string | undefined>> | undefined): Readonly<Record<string, string | undefined>> | undefined {
-  if (raw === undefined) return undefined;
-  return !("PATH" in raw) && process.env["PATH"] !== undefined ? { PATH: process.env["PATH"], ...raw } : raw;
-}
-
 interface AssembledRuntime {
   readonly store: StoragePort; readonly hubStateWriter: SqliteStoreBundle["stateWriter"];
   readonly frontGateStore: FrontGateStoragePort; readonly herdrClient: HerdrClientPort;
@@ -123,6 +99,35 @@ function resolveHerdrAdapters(config: ServerConfig, logger: ServerLogger, option
     ? createDeniedHerdrDispatch("herdrDispatch not provided with custom herdrClient")
     : createHerdrDispatch({ bin: config.herdr.bin, ...envOpt, logger }));
   return { herdrClient, herdrDispatch };
+}
+
+function assembleRoleAndIsolationBundles(params: {
+  readonly config: ServerConfig; readonly logger: ServerLogger; readonly homeDir: string;
+  readonly boundPortRef: { port: number }; readonly herdrClient: HerdrClientPort; readonly herdrDispatch: HerdrDispatchPort;
+  readonly boardService: BoardService; readonly authService: AuthService; readonly store: StoragePort;
+  readonly sessionLocator: SessionLocatorPort; readonly remoteQueue: PerMachineSerialQueue; readonly options?: StartServerOptions;
+}): { readonly isolationService: IsolationService; readonly roleRuntimeBundle: AssembledRoleRuntime } {
+  const { config, options, boundPortRef } = params;
+  const nowOpt = options?.now !== undefined ? { now: options.now } : {};
+  const isolationService = assembleIsolationService({
+    config, boardService: params.boardService, herdrClient: params.herdrClient, logger: params.logger, homeDir: params.homeDir,
+    getBackendPort: () => boundPortRef.port,
+    ...(options?.configOptions?.env !== undefined ? { env: options.configOptions.env } : {}),
+    ...(options?.openLoopbackProbeServer !== undefined ? { openLoopbackProbeServer: options.openLoopbackProbeServer } : {}), ...nowOpt,
+  });
+  const roleRuntimeBundle = assembleRoleRuntime({
+    staticConfig: config, useStaticConfigOnly: options?.config !== undefined,
+    herdrDispatch: params.herdrDispatch, herdrClient: params.herdrClient, boardService: params.boardService,
+    authService: params.authService, store: params.store, sessionLocator: params.sessionLocator,
+    remoteQueue: params.remoteQueue, logger: params.logger, homeDir: params.homeDir, isolationService,
+    isolationChecker: options?.isolationChecker ?? isolationService,
+    getLocalApiBaseUrl: () => `http://${config.server.host}:${String(boundPortRef.port)}${API_PREFIX}`,
+    ...(options?.configOptions !== undefined ? { configOptions: options.configOptions } : {}), ...(options?.localFileReader !== undefined ? { localFileReader: options.localFileReader } : {}),
+    ...(options?.quotaAdapter !== undefined ? { quotaAdapter: options.quotaAdapter } : {}), ...(options?.transcriptSource !== undefined ? { transcriptSource: options.transcriptSource } : {}),
+    ...(options?.resolveProjectCwd !== undefined ? { resolveProjectCwd: options.resolveProjectCwd } : {}),
+    ...(options?.claudeBin !== undefined ? { claudeBin: options.claudeBin } : {}), ...(options?.agyBin !== undefined ? { agyBin: options.agyBin } : {}), ...nowOpt,
+  });
+  return { isolationService, roleRuntimeBundle };
 }
 
 function assembleRuntime(config: ServerConfig, logger: ServerLogger, options?: StartServerOptions): AssembledRuntime {
@@ -172,19 +177,9 @@ function assembleRuntime(config: ServerConfig, logger: ServerLogger, options?: S
     onOwnerMessageSent: (text) => { frontGateService.recordOwnerMessage(text); }, ...homeOpt, ...nowOpt,
   });
   const boundPortRef = { port: config.server.port };
-  const isolationService = assembleIsolationService({
-    config, boardService, herdrClient, logger, homeDir, getBackendPort: () => boundPortRef.port,
-    ...(options?.configOptions?.env !== undefined ? { env: options.configOptions.env } : {}),
-    ...(options?.openLoopbackProbeServer !== undefined ? { openLoopbackProbeServer: options.openLoopbackProbeServer } : {}), ...nowOpt,
-  });
-  const roleRuntimeBundle = assembleRoleRuntime({
-    staticConfig: config, useStaticConfigOnly: options?.config !== undefined,
-    herdrDispatch, herdrClient, boardService, authService, store, sessionLocator, remoteQueue, logger, homeDir, isolationService,
-    getLocalApiBaseUrl: () => `http://${config.server.host}:${String(boundPortRef.port)}${API_PREFIX}`,
-    ...(options?.configOptions !== undefined ? { configOptions: options.configOptions } : {}), ...(options?.localFileReader !== undefined ? { localFileReader: options.localFileReader } : {}),
-    ...(options?.quotaAdapter !== undefined ? { quotaAdapter: options.quotaAdapter } : {}), isolationChecker: options?.isolationChecker ?? isolationService,
-    ...(options?.transcriptSource !== undefined ? { transcriptSource: options.transcriptSource } : {}), ...(options?.resolveProjectCwd !== undefined ? { resolveProjectCwd: options.resolveProjectCwd } : {}),
-    ...(options?.claudeBin !== undefined ? { claudeBin: options.claudeBin } : {}), ...(options?.agyBin !== undefined ? { agyBin: options.agyBin } : {}), ...nowOpt,
+  const { isolationService, roleRuntimeBundle } = assembleRoleAndIsolationBundles({
+    config, logger, homeDir, boundPortRef, herdrClient, herdrDispatch, boardService, authService, store, sessionLocator, remoteQueue,
+    ...(options !== undefined ? { options } : {}),
   });
   return { store, hubStateWriter, frontGateStore, herdrClient, remoteQueue, authService, ownerToken: authService.ensureOwnerToken(), boardService, conversationService, agentActionService, ownerSendService, questionService, agentLaunchService: roleRuntimeBundle.agentLaunchService, frontGateService, roleRuntimeBundle, isolationService, boundPortRef };
 }
@@ -223,25 +218,6 @@ function createRunningServerHandle(params: {
     isShuttingDown(): boolean { return params.shutdownState.shuttingDown; },
     stop(): Promise<void> { stopPromise ??= performStop(); return stopPromise; },
   };
-}
-
-const DEFAULT_BOARD_DIST_DIR = resolve(import.meta.dirname, "../../board/dist");
-
-function resolveBoardStaticReader(options?: StartServerOptions) {
-  if (options?.boardDistDir !== undefined) {
-    const trimmed = options.boardDistDir.trim();
-    return trimmed.length > 0 ? (createBoardStaticAssetReader(trimmed) ?? undefined) : undefined;
-  }
-  const envMap = options?.configOptions?.env ?? process.env;
-  const fromEnv = envMap["ORCA_BOARD_DIST_DIR"]?.trim();
-  const targetDir = fromEnv !== undefined && fromEnv.length > 0 ? fromEnv : DEFAULT_BOARD_DIST_DIR;
-  return createBoardStaticAssetReader(targetDir) ?? undefined;
-}
-
-function createDefaultLoggerAndLock(config: ServerConfig, options?: StartServerOptions): { readonly logger: ServerLogger; readonly lock: ExclusiveFileLock } {
-  const logger = options?.logger ?? createDefaultLogger(config, options);
-  const lock = acquireExclusiveLock({ lockFile: config.paths.lockFile, port: config.server.port, ...(options?.now !== undefined ? { now: options.now } : {}) });
-  return { logger, lock };
 }
 
 export async function startServer(options?: StartServerOptions): Promise<RunningServer> {

@@ -10,7 +10,6 @@ import type { MachineRuntimeInfo } from "../board-machine-registry.ts";
 import type {
   CreateIsolationServiceOptions,
   IsolationCheckResult,
-  IsolationCheckerPort,
   IsolationService,
   LoopbackProbeServerHandle,
   ManualIsolationCheckResult,
@@ -34,7 +33,6 @@ import {
 
 export type {
   CreateIsolationServiceOptions,
-  IsolationCheckerPort,
   IsolationService,
 };
 

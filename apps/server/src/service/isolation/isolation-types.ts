@@ -26,7 +26,7 @@ export interface IsolationCheckResult {
  * Capability port consumed by hub role runtime (#110 / PR #159) and `orca run`
  * to classify machines and gate launches on live ADR 0018 isolation checks.
  */
-export interface IsolationCheckerPort {
+interface IsolationCheckerPort {
   checkAiAccountMachine(params: {
     readonly machineCode: MachineCode;
     readonly hcMachineName: string;

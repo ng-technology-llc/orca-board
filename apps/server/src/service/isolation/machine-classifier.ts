@@ -25,9 +25,9 @@ export function classifyMachineAccountKind(
   if (machine.machineCode === LOCAL_MACHINE_CODE) return "owner_account";
   if (configuredAiMachine !== undefined && configuredAiMachine.trim().length > 0) {
     const trimmed = configuredAiMachine.trim();
-    if (machine.machineCode === trimmed || machine.hcMachineName === trimmed) {
-      return "ai_account";
-    }
+    return machine.machineCode === trimmed || machine.hcMachineName === trimmed
+      ? "ai_account"
+      : "owner_account";
   }
   if (machine.hcMachineName !== null && AI_ACCOUNT_HINT_PATTERN.test(machine.hcMachineName)) {
     return "ai_account";
