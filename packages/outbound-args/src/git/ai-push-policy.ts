@@ -1,9 +1,5 @@
 import type { GitCommandDecision, ParsedGitPushPlan } from "./push.ts";
-import {
-  isGitRemoteUrlLike,
-  normalizeBranchDestination,
-  type ParsedGitRefspec,
-} from "./refspec.ts";
+import { isGitRemoteUrlLike, type ParsedGitRefspec } from "./refspec.ts";
 
 export interface AiAccountPushPlan {
   readonly repoPath?: string;
@@ -23,41 +19,120 @@ export type AiPushSourceRefCheckResult =
   | { readonly ok: true }
   | { readonly ok: false; readonly code: "mismatched_source_ref" | "disallowed_refspec"; readonly detail: string };
 
+type ParsedAiRefToken =
+  | { readonly kind: "symbolic_head" }
+  | { readonly kind: "branch"; readonly name: string };
+
+const FORBIDDEN_BRANCH_CHAR_RE = /[\s~^:?*[\\]/u;
+
+function hasControlOrDelChar(value: string): boolean {
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    if (code <= 0x1f || code === 0x7f) return true;
+  }
+  return false;
+}
+
 /**
- * Verifies that an explicit `<src>:<dst>` refspec pushes the same branch as
- * the destination (or `HEAD` when the checked-out branch equals the destination),
- * because the front-gate `pushCode` API pushes the branch tip of
- * `destinationBranch` rather than an arbitrary `<src>` commit or other branch.
+ * Validates a concrete Git branch name (without `refs/heads/`) following
+ * `git check-ref-format --branch` rules, rejecting symbolic `HEAD`, `@`,
+ * `refs/` prefixes, revision syntax (`~`, `^`, `@{`), `..`, control/whitespace
+ * characters, leading `-`, leading/trailing `/`, trailing `.`, `//`, leading
+ * `.` path components, and `.lock` suffixes.
+ */
+function isValidGitBranchName(name: string): boolean {
+  if (name.length === 0 || name === "HEAD" || name === "@") return false;
+  if (name.startsWith("refs/") || name.startsWith("-")) return false;
+  if (name.startsWith("/") || name.endsWith("/") || name.endsWith(".")) return false;
+  if (name.includes("//") || name.includes("..") || name.includes("@{")) return false;
+  if (FORBIDDEN_BRANCH_CHAR_RE.test(name) || hasControlOrDelChar(name)) return false;
+  const segments = name.split("/");
+  return segments.every((seg) => seg.length > 0 && !seg.startsWith(".") && !seg.endsWith(".lock"));
+}
+
+/**
+ * Parses a refspec side exactly once without rewriting `refs/heads/HEAD` into
+ * symbolic `HEAD`: only bare `"HEAD"` parses as `symbolic_head`; any concrete
+ * branch or single-prefix `refs/heads/<branch>` must satisfy `isValidGitBranchName`.
+ */
+function parseStrictAiRefToken(raw: string): ParsedAiRefToken | null {
+  if (raw === "HEAD") return { kind: "symbolic_head" };
+  const branch = raw.startsWith("refs/heads/") ? raw.slice("refs/heads/".length) : raw;
+  return isValidGitBranchName(branch) ? { kind: "branch", name: branch } : null;
+}
+
+function verifyImplicitSourceRef(
+  plan: Pick<AiAccountPushPlan, "sourceRef" | "destinationBranch">,
+  validCurrent: string | null,
+): AiPushSourceRefCheckResult {
+  if (validCurrent === null) {
+    return { ok: false, code: "disallowed_refspec", detail: "detached_head" };
+  }
+  if (plan.sourceRef === undefined && plan.destinationBranch === undefined) {
+    return { ok: true };
+  }
+  const srcParsed = plan.sourceRef !== undefined ? parseStrictAiRefToken(plan.sourceRef) : undefined;
+  const dstParsed =
+    plan.destinationBranch !== undefined ? parseStrictAiRefToken(plan.destinationBranch) : undefined;
+  if (srcParsed === null) {
+    return { ok: false, code: "disallowed_refspec", detail: plan.sourceRef ?? "" };
+  }
+  if (dstParsed === null) {
+    return { ok: false, code: "disallowed_refspec", detail: plan.destinationBranch ?? "" };
+  }
+  if (
+    srcParsed !== undefined &&
+    dstParsed !== undefined &&
+    (srcParsed.kind !== dstParsed.kind ||
+      (srcParsed.kind === "branch" && dstParsed.kind === "branch" && srcParsed.name !== dstParsed.name))
+  ) {
+    return { ok: false, code: "mismatched_source_ref", detail: `${plan.sourceRef ?? ""}:${plan.destinationBranch ?? ""}` };
+  }
+  const single = srcParsed ?? dstParsed;
+  if (single === undefined) return { ok: false, code: "disallowed_refspec", detail: "missing_ref" };
+  if (single.kind === "symbolic_head") return { ok: true };
+  return single.name === validCurrent
+    ? { ok: true }
+    : { ok: false, code: "mismatched_source_ref", detail: `${single.name}:${validCurrent}` };
+}
+
+/**
+ * Verifies that an AI-account push refspec (explicit `<src>:<dst>`, single-segment
+ * refspec, or omitted refspec) targets a valid concrete Git branch and pushes
+ * the matching branch tip rather than an arbitrary revision, detached `HEAD`,
+ * `refs/heads/HEAD`, explicit `:HEAD`, or another branch.
  */
 export function verifyAiPushSourceRefMatchesBranch(
   plan: Pick<AiAccountPushPlan, "sourceRef" | "destinationBranch" | "hasExplicitSource">,
   currentBranch: string | null,
 ): AiPushSourceRefCheckResult {
-  if (!plan.hasExplicitSource) return { ok: true };
+  const validCurrent =
+    currentBranch !== null && isValidGitBranchName(currentBranch) ? currentBranch : null;
+  if (!plan.hasExplicitSource) {
+    return verifyImplicitSourceRef(plan, validCurrent);
+  }
   if (plan.sourceRef === undefined || plan.sourceRef.length === 0) {
     return { ok: false, code: "disallowed_refspec", detail: "missing_source_ref" };
   }
-  const effectiveCurrent =
-    currentBranch !== null && currentBranch.length > 0 && currentBranch !== "HEAD"
-      ? currentBranch
-      : null;
-  const targetBranch =
-    plan.destinationBranch === undefined || plan.destinationBranch === "HEAD"
-      ? effectiveCurrent
-      : plan.destinationBranch;
-  if (targetBranch === null || targetBranch.length === 0) {
-    return { ok: false, code: "mismatched_source_ref", detail: `${plan.sourceRef}:<unresolved>` };
+  if (plan.destinationBranch === undefined || plan.destinationBranch.length === 0) {
+    return { ok: false, code: "disallowed_refspec", detail: "missing_destination_branch" };
   }
-  const normalizedSource = plan.sourceRef.startsWith("refs/heads/")
-    ? plan.sourceRef.slice("refs/heads/".length)
-    : plan.sourceRef;
-  if (normalizedSource === "HEAD") {
-    return effectiveCurrent !== null && targetBranch === effectiveCurrent
+  const srcParsed = parseStrictAiRefToken(plan.sourceRef);
+  if (srcParsed === null) {
+    return { ok: false, code: "disallowed_refspec", detail: plan.sourceRef };
+  }
+  const dstParsed = parseStrictAiRefToken(plan.destinationBranch);
+  if (dstParsed === null || dstParsed.kind !== "branch") {
+    return { ok: false, code: "disallowed_refspec", detail: plan.destinationBranch };
+  }
+  if (srcParsed.kind === "symbolic_head") {
+    return validCurrent !== null && dstParsed.name === validCurrent
       ? { ok: true }
-      : { ok: false, code: "mismatched_source_ref", detail: `${plan.sourceRef}:${targetBranch}` };
+      : { ok: false, code: "mismatched_source_ref", detail: `${plan.sourceRef}:${dstParsed.name}` };
   }
-  if (normalizedSource === targetBranch) return { ok: true };
-  return { ok: false, code: "mismatched_source_ref", detail: `${plan.sourceRef}:${targetBranch}` };
+  return srcParsed.name === dstParsed.name
+    ? { ok: true }
+    : { ok: false, code: "mismatched_source_ref", detail: `${plan.sourceRef}:${dstParsed.name}` };
 }
 
 function validateAiSingleRefspec(
@@ -73,18 +148,24 @@ function validateAiSingleRefspec(
     ref.isMatching ||
     ref.hasWildcard ||
     ref.isTag ||
-    ref.isNotes
+    ref.isNotes ||
+    ref.destination === null ||
+    ref.source === null
   ) {
     return { ok: false, code: "disallowed_refspec", detail: ref.raw };
   }
-  const dest = ref.destination !== null ? normalizeBranchDestination(ref.destination) : null;
-  if (dest === null) {
+  const srcParsed = parseStrictAiRefToken(ref.source);
+  const dstParsed = parseStrictAiRefToken(ref.destination);
+  if (srcParsed === null || dstParsed === null) {
+    return { ok: false, code: "disallowed_refspec", detail: ref.raw };
+  }
+  if (ref.hasExplicitColon && dstParsed.kind !== "branch") {
     return { ok: false, code: "disallowed_refspec", detail: ref.raw };
   }
   return {
     ok: true,
-    ...(ref.source !== null ? { sourceRef: ref.source } : {}),
-    destinationBranch: dest,
+    sourceRef: ref.source,
+    destinationBranch: dstParsed.kind === "branch" ? dstParsed.name : "HEAD",
   };
 }
 
