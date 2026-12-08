@@ -55,7 +55,7 @@ afterEach(() => {
   cleanup();
 });
 
-it("renders fail-closed unisolated badges in agent rows and conversation header without m1 hardcoding", async () => {
+it("renders fail-closed unisolated badges in agent rows and conversation header", async () => {
   const user = userEvent.setup();
   const state: FakeFrontGateServerState = {
     blockedItems: [],
@@ -67,11 +67,10 @@ it("renders fail-closed unisolated badges in agent rows and conversation header 
   await screen.findByTestId("project-list");
 
   // Fail-closed badges: manual (m1:t1), degraded (m1:t2), and omitted isolationMode on remote m3:t4 show 未隔离;
-  // proven ai_account on m1 (m1:t5) and m2 (m2:t3) do NOT show 未隔离.
+  // only proven ai_account on m2 (m2:t3) does NOT show 未隔离.
   expect(within(screen.getByTestId("agent-row-m1:t1")).getByTestId("agent-unisolated-badge").textContent).toBe("未隔离");
   expect(within(screen.getByTestId("agent-row-m1:t2")).getByTestId("agent-unisolated-badge").textContent).toBe("未隔离");
   expect(within(screen.getByTestId("agent-row-m3:t4")).getByTestId("agent-unisolated-badge").textContent).toBe("未隔离");
-  expect(within(screen.getByTestId("agent-row-m1:t5")).queryByTestId("agent-unisolated-badge")).toBeNull();
   expect(within(screen.getByTestId("agent-row-m2:t3")).queryByTestId("agent-unisolated-badge")).toBeNull();
 
   await user.click(screen.getByTestId("agent-open-m3:t4"));

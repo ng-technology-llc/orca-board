@@ -50,6 +50,7 @@ export interface BoardService {
   notifyConversationUpdated(agentId: AgentId, conversationSeq: number): void;
   notifyQuestionsChanged?(changeKind: QuestionsChangedEvent["changeKind"], questionId: QuestionId | null, pendingCount: number): void;
   notifyFrontGateChanged?(changeKind: FrontGateChangedEvent["changeKind"], blockId: FrontGateBlockId | null, pendingCount: number): void;
+  refreshAgentIsolation?(agentId: AgentId): void;
   onAgentLifecycleChange(listener: AgentLifecycleListener): () => void;
   readTerminalScreen(terminalId: TerminalId, lines?: number): Promise<ReadTerminalScreenResult>;
 }

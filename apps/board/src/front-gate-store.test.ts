@@ -125,8 +125,7 @@ it("formats all finding categories bilingually, classifies approvability, and en
     activity: null,
     turnSeq: 1,
   };
-  expect(isAgentUnisolated({ ...baseAgent, isolationMode: "ai_account" })).toBe(false);
-  expect(isAgentUnisolated({ ...baseAgent, machineCode: "m1", id: "m1:t9", terminalId: "m1:t9", isolationMode: "ai_account" })).toBe(false);
+  expect(isAgentUnisolated({ ...baseAgent, machineCode: "m2", id: "m2:t3", terminalId: "m2:t3", isolationMode: "ai_account" })).toBe(false);
   expect(isAgentUnisolated(baseAgent)).toBe(true);
   expect(isAgentUnisolated({ ...baseAgent, isolationMode: "owner_account_manual" })).toBe(true);
   expect(isAgentUnisolated({ ...baseAgent, isolationMode: "owner_account_degraded" })).toBe(true);

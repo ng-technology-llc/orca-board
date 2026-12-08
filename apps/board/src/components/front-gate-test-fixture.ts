@@ -61,11 +61,6 @@ export function makeFrontGateBoardSnapshot(): Segment6BoardEvent {
             activity: null, isolationMode: "owner_account_degraded",
           }),
           buildAgentFixture({
-            id: "m1:t5", machineCode: "m1", machineLabel: null, name: "m1-ai-worker",
-            provider: "claude_code", status: "working", statusSince: "2026-12-07T10:02:30.000Z",
-            activity: "Local AI account", isolationMode: "ai_account",
-          }),
-          buildAgentFixture({
             id: "m2:t3", machineCode: "m2", machineLabel: "orca-ai", name: "isolated-worker",
             provider: "claude_code", status: "working", statusSince: "2026-12-07T10:03:00.000Z",
             activity: "Isolated run", isolationMode: "ai_account",

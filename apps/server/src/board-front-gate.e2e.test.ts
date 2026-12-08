@@ -60,15 +60,17 @@ async function readHtmlOverflow(page: Page): Promise<number> {
 }
 
 async function verifyFailClosedUnisolatedBadges(page: Page): Promise<void> {
-  // Fail-closed badges: m1 manual, m1 degraded, and remote unlabeled m3:t4 show 未隔离;
-  // proven ai_account on m1:t5 and m2:t3 do NOT show 未隔离.
+  // Fail-closed badges: m1 manual (m1:t1), m1 degraded (m1:t2), m1 forged ai_account label (m1:t5),
+  // m2 label-only without authoritative role (m2:t6), and remote unlabeled (m3:t4) ALL show 未隔离;
+  // ONLY authoritative hub_role_instances ai_account on m2 (m2:t3) has no 未隔离 badge.
   expect(await page.getByTestId("agent-row-m1:t1").getByTestId("agent-unisolated-badge").textContent()).toBe("未隔离");
   expect(await page.getByTestId("agent-row-m1:t2").getByTestId("agent-unisolated-badge").textContent()).toBe("未隔离");
+  expect(await page.getByTestId("agent-row-m1:t5").getByTestId("agent-unisolated-badge").textContent()).toBe("未隔离");
+  expect(await page.getByTestId("agent-row-m2:t6").getByTestId("agent-unisolated-badge").textContent()).toBe("未隔离");
   expect(await page.getByTestId("agent-row-m3:t4").getByTestId("agent-unisolated-badge").textContent()).toBe("未隔离");
-  expect(await page.getByTestId("agent-row-m1:t5").getByTestId("agent-unisolated-badge").count()).toBe(0);
   expect(await page.getByTestId("agent-row-m2:t3").getByTestId("agent-unisolated-badge").count()).toBe(0);
 
-  await page.getByTestId("agent-open-m3:t4").click();
+  await page.getByTestId("agent-open-m1:t5").click();
   await page.getByTestId("conversation-unisolated-badge").waitFor({ state: "visible" });
   await page.getByTestId("detail-back-button").click();
 }
