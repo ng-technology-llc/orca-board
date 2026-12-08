@@ -2,6 +2,10 @@ import { hostname } from "node:os";
 import type { ServerConfig } from "./adapters/config.ts";
 import type { HerdrClientPort } from "./adapters/herdr-types.ts";
 import type { ServerLogger } from "./adapters/logger.ts";
+import {
+  runOwnerSudoTcpProbe,
+  type OwnerSideTcpProbeFn,
+} from "./adapters/process-tree.ts";
 import type { IsolationStoragePort } from "./adapters/sqlite-isolation.ts";
 import {
   openEphemeralLoopbackProbeServer,
@@ -31,6 +35,7 @@ export function assembleIsolationService(params: {
   readonly getBackendPort: () => number;
   readonly env?: Readonly<Record<string, string | undefined>>;
   readonly openLoopbackProbeServer?: () => Promise<EphemeralLoopbackProbeServer>;
+  readonly runOwnerSideTcpProbe?: OwnerSideTcpProbeFn;
   readonly hostInspectorDeps?: OwnerHostInspectorDeps;
   readonly now?: () => Date;
 }): IsolationService {
@@ -56,6 +61,7 @@ export function assembleIsolationService(params: {
     localHostname: hostname(),
     remoteExecTimeoutSeconds: params.config.herdr.remote_exec_timeout_seconds,
     openLoopbackProbeServer: params.openLoopbackProbeServer ?? defaultOpenProbe,
+    runOwnerSideTcpProbe: params.runOwnerSideTcpProbe ?? runOwnerSudoTcpProbe,
     ...(params.isolationStore !== undefined
       ? { isolationStore: params.isolationStore }
       : {}),

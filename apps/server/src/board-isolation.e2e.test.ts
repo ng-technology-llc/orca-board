@@ -175,6 +175,7 @@ async function startRestartedMultiFailureServer(): Promise<RunningServer> {
     configOptions: { homeDir: fakeOwnerHome, env: { ORCA_HOME: orcaHome, ORCA_PORT: "0", HOME: fakeOwnerHome } },
     boardDistDir: distDir, herdrClient: firstHerdr.client, herdrDispatch: firstHerdr.dispatch,
     hostInspectorDeps: { publicTmpDirs: [fakeTmpDir] },
+    runOwnerSideTcpProbe: () => Promise.resolve({ blocked: false, code: "connected" }),
   });
   expect(srv1.isolationService.getStatus().state).toBe("unisolated_check_failed");
   await srv1.stop();

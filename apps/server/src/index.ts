@@ -13,6 +13,7 @@ import type { HerdrClientPort } from "./adapters/herdr-types.ts";
 import type { FileSliceReaderPort } from "./adapters/local-file-slice-reader.ts";
 import { ServerAlreadyRunningError, type ExclusiveFileLock } from "./adapters/lock.ts";
 import type { ServerLogger } from "./adapters/logger.ts";
+import type { OwnerSideTcpProbeFn } from "./adapters/process-tree.ts";
 import { createProjectResolver, type ProjectResolverPort } from "./adapters/project-resolver.ts";
 import { PerMachineSerialQueue } from "./adapters/remote-file-slice-reader.ts";
 import { createSessionLocator } from "./adapters/session-locator.ts";
@@ -58,7 +59,7 @@ export interface StartServerOptions {
   readonly projectResolver?: ProjectResolverPort; readonly sessionLocator?: SessionLocatorPort;
   readonly localFileReader?: FileSliceReaderPort; readonly frontGatePorts?: Partial<FrontGateOutboundPorts>;
   readonly openLoopbackProbeServer?: () => Promise<EphemeralLoopbackProbeServer>;
-  readonly hostInspectorDeps?: OwnerHostInspectorDeps;
+  readonly runOwnerSideTcpProbe?: OwnerSideTcpProbeFn; readonly hostInspectorDeps?: OwnerHostInspectorDeps;
   readonly claudeHomeDir?: string; readonly claudeBin?: string; readonly agyBin?: string;
   readonly quotaAdapter?: AccountPoolQuotaPort; readonly isolationChecker?: IsolationCheckerPort;
   readonly transcriptSource?: RoleTranscriptSourcePort;
@@ -117,6 +118,7 @@ function assembleRoleAndIsolationBundles(params: {
     getBackendPort: () => boundPortRef.port,
     ...(options?.configOptions?.env !== undefined ? { env: options.configOptions.env } : {}),
     ...(options?.openLoopbackProbeServer !== undefined ? { openLoopbackProbeServer: options.openLoopbackProbeServer } : {}),
+    ...(options?.runOwnerSideTcpProbe !== undefined ? { runOwnerSideTcpProbe: options.runOwnerSideTcpProbe } : {}),
     ...(options?.hostInspectorDeps !== undefined ? { hostInspectorDeps: options.hostInspectorDeps } : {}), ...nowOpt,
   });
   const roleRuntimeBundle = assembleRoleRuntime({

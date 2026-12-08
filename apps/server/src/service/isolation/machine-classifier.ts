@@ -61,3 +61,18 @@ export function isLocalAiAccountMachine(
   }
   return false;
 }
+
+const LOCAL_SUDO_USER_PATTERN =
+  /\bsudo\b(?:\s+-[A-Za-z]+)*\s+-u\s+(?:'([a-z_][a-z0-9_-]{0,31})'|"([a-z_][a-z0-9_-]{0,31})"|([a-z_][a-z0-9_-]{0,31}))(?:\s|$)/u;
+
+/**
+ * Extracts the local AI account username from a `herdr-core` machine target
+ * such as `via:sudo -n -u orca-ai env -i sh -c`. Returns `null` for SSH or
+ * unrecognized targets.
+ */
+export function extractLocalSudoAiUser(target: string): string | null {
+  const trimmed = target.trim();
+  if (/(?:^|[\s:])ssh(?:\s|$)/iu.test(trimmed)) return null;
+  const match = LOCAL_SUDO_USER_PATTERN.exec(trimmed);
+  return match?.[1] ?? match?.[2] ?? match?.[3] ?? null;
+}

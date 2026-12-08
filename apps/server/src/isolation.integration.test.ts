@@ -163,6 +163,7 @@ it("runs real ephemeral loopback probe via stdin, gates launches on isolation se
   const server = await startServer({
     configOptions: { homeDir: fakeOwnerHome, env: { ORCA_HOME: join(root, "orca-home"), ORCA_PORT: "0", HOME: fakeOwnerHome } },
     herdrClient: client, herdrDispatch: dispatch, hostInspectorDeps: { publicTmpDirs: [fakeTmpDir] },
+    runOwnerSideTcpProbe: () => Promise.resolve(probeFailLoopback ? { blocked: false, code: "connected" } : { blocked: true, code: "fast_rejected" }),
   });
   runningServers.push(server);
   const authHeaders = createAuthHeaders(server.ownerToken);
@@ -262,6 +263,7 @@ it("persists failed isolation check items across real stop() and startServer() r
     configOptions: { homeDir: fakeOwnerHome, env: { ORCA_HOME: orcaHome, ORCA_PORT: "0", HOME: fakeOwnerHome } },
     herdrClient: mockFail.client,
     herdrDispatch: mockFail.dispatch,
+    runOwnerSideTcpProbe: () => Promise.resolve({ blocked: false, code: "connected" }),
   });
   const preRestart = parseJson(
     await (await fetch(`${srvFail.baseUrl}/api/isolation/status`, { headers: createAuthHeaders(srvFail.ownerToken) })).text(),
