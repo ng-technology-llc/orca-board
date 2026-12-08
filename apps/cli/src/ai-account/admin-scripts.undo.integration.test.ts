@@ -111,11 +111,13 @@ it("removes the AI account's crontab and only the AI account's at jobs during un
   expect(calls.filter((c) => /^atrm\b/u.test(c) && /\b9\b/u.test(c))).toEqual([]);
 });
 
-it("restores the owner home mode even when userdel fails halfway through undo", () => {
+it("keeps the firewall and the locked owner home and exits non-zero when userdel fails halfway through undo", () => {
   const box = prepareUndoSandbox();
   writeFileSync(join(box.sandbox, "userdel-fails"), "");
-  const { calls } = box.run();
-  expect(calls).toContain(`chmod ${SAVED_OWNER_HOME_MODE} ${box.ownerHome}`);
+  const { status, calls } = box.run();
+  expect(status).not.toBe(0);
+  expect(calls.filter((c) => c.startsWith("chmod ") && c.includes(box.ownerHome))).toEqual([]);
+  expect(calls.filter((c) => REMOVE_FIREWALL_RE.test(c))).toEqual([]);
 });
 
 it("stops AI processes before tearing down the firewall during undo", () => {
@@ -138,11 +140,14 @@ it("applies the firewall in setup before enabling linger or starting the AI user
   expect(firstApply).toBeLessThan(firstLinger);
 });
 
-it("completes a normal undo: removes firewall, deletes the AI account, and restores the owner home mode", () => {
+it("completes a normal undo: deletes the AI account first, then restores the owner home mode and removes the firewall, exiting 0", () => {
   const box = prepareUndoSandbox();
   const { status, calls } = box.run();
+  const userdelAt = calls.findIndex((c) => /^userdel\b.*\borca-ai$/u.test(c));
+  const chmodAt = calls.indexOf(`chmod ${SAVED_OWNER_HOME_MODE} ${box.ownerHome}`);
+  const firewallAt = calls.findIndex((c) => REMOVE_FIREWALL_RE.test(c));
   expect(status).toBe(0);
-  expect(calls.some((c) => REMOVE_FIREWALL_RE.test(c))).toBe(true);
-  expect(calls.some((c) => /^userdel\b.*\borca-ai$/u.test(c))).toBe(true);
-  expect(calls).toContain(`chmod ${SAVED_OWNER_HOME_MODE} ${box.ownerHome}`);
+  expect(userdelAt).toBeGreaterThanOrEqual(0);
+  expect(chmodAt).toBeGreaterThan(userdelAt);
+  expect(firewallAt).toBeGreaterThan(userdelAt);
 });
