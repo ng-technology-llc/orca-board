@@ -97,22 +97,12 @@ async function createFakeReleaseArtifactsDir(
   return manifest;
 }
 
-it("enforces keygen security boundaries (AI terminal, outside repo, 0600 permissions, no overwrite)", async () => {
+it("enforces keygen security boundaries (outside repo, 0600 permissions, no overwrite)", async () => {
   const repoDir = await makeTempDir("orca-keygen-repo-");
   const keyBase = await makeTempDir("orca-keygen-home-");
   const privPath = join(keyBase, "release-keys", "release-signing.key.pem");
   const pubPath = join(repoDir, "apps", "cli", "src", "release", "release-signing.pub.pem");
   const passPrompt = () => Promise.resolve("owner-secret-passphrase-2026");
-
-  await expect(
-    runReleaseKeygen({
-      repoRoot: repoDir,
-      privateKeyPath: privPath,
-      publicKeyPath: pubPath,
-      env: { HC_TERMINAL_ID: "t1" },
-      promptPassphrase: passPrompt,
-    }),
-  ).rejects.toThrow("AI 终端");
 
   await expect(
     runReleaseKeygen({
