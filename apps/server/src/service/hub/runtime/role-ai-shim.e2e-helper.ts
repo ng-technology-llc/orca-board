@@ -184,11 +184,18 @@ function initHarnessRepos(root: string, includeMultiBranch: boolean): {
 
 function provisionRealAiAccount(root: string, aiHome: string, mockOrigin: string): void {
   const scriptsDir = join(root, "scripts");
-  execFileSync(process.execPath, [CLI_BIN_PATH, "setup", "--output-dir", scriptsDir, "--ai-user", "orca-ai", "--owner-user", "alice", "--url", mockOrigin], { env: { PATH: "/usr/local/bin:/usr/bin:/bin", HOME: root }, stdio: "pipe" });
-  execFileSync("bash", [join(scriptsDir, "orca-ai-provision.sh")], { env: { PATH: `${dirname(process.execPath)}:/usr/local/bin:/usr/bin:/bin`, HOME: aiHome }, stdio: "pipe" });
-  const orcaWrapperPath = join(aiHome, ".local/bin/orca");
+  const localBin = join(aiHome, ".local/bin");
+  mkdirSync(localBin, { recursive: true, mode: 0o700 });
+  const orcaWrapperPath = join(localBin, "orca");
   writeFileSync(orcaWrapperPath, `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(CLI_BIN_PATH)} "$@"\n`, { encoding: "utf8", mode: 0o755 });
   chmodSync(orcaWrapperPath, 0o755);
+  for (const tool of ["hc", "node", "pnpm", "gitleaks", "claude", "agy"]) {
+    const toolPath = join(localBin, tool);
+    writeFileSync(toolPath, `#!/bin/sh\necho "${tool} 1.0.0"\n`, { encoding: "utf8", mode: 0o755 });
+    chmodSync(toolPath, 0o755);
+  }
+  execFileSync(process.execPath, [CLI_BIN_PATH, "setup", "--output-dir", scriptsDir, "--ai-user", "orca-ai", "--owner-user", "alice", "--url", mockOrigin], { env: { PATH: "/usr/local/bin:/usr/bin:/bin", HOME: root }, stdio: "pipe" });
+  execFileSync("bash", [join(scriptsDir, "orca-ai-provision.sh")], { env: { PATH: `${dirname(process.execPath)}:/usr/local/bin:/usr/bin:/bin`, HOME: aiHome }, stdio: "pipe" });
 }
 
 async function startMockServer(projectId: string, requests: RecordedRequest[], isBlocked: () => boolean): Promise<{ readonly server: Server; readonly mockOrigin: string }> {
