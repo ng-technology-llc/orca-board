@@ -1,4 +1,4 @@
-import { CONTRACT_VERSION, parseJson } from "@orca-board/contract";
+import { CONTRACT_VERSION, deriveRemoteProjectId, parseJson } from "@orca-board/contract";
 import { expect, it } from "vitest";
 import { z } from "zod";
 import { CLI_EXIT_CODES } from "../exit-codes.ts";
@@ -49,8 +49,10 @@ it("maps allowlisted gh subcommands and rejects gist, release, workflow, merge, 
 });
 
 it("resolves --body-file from stdin and head branch from git before forwarding to frontGate.githubProxy", async () => {
+  const expectedProjectId = deriveRemoteProjectId("https://github.com/org/repo.git");
+  if (expectedProjectId === null) throw new Error("expected_project_id");
   const parsedArgs = parseGhCommandArgs([
-    "--project", "repo:0123456789abcdef01234567", "--", "pr", "create", "-t", "AI PR", "-F", "-",
+    "--project", expectedProjectId, "--", "pr", "create", "-t", "AI PR", "-F", "-",
   ]);
   expect(parsedArgs.ok && !parsedArgs.help).toBe(true);
   if (!parsedArgs.ok || parsedArgs.help) return;

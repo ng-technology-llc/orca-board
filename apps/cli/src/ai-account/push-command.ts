@@ -6,6 +6,7 @@ import {
   deriveRemoteProjectId,
   segment6Contract,
   type BearerToken,
+  type ProjectId,
   type PushCodeInput,
   type PushCodeOutput,
 } from "@orca-board/contract";
@@ -108,6 +109,85 @@ export function buildFrontGateClientOptions(params: {
   };
 }
 
+interface ProjectIdCandidate {
+  readonly source: "flag" | "env" | "repo" | "gh_repo";
+  readonly projectId: ProjectId;
+}
+
+function collectProjectCandidates(params: {
+  readonly flagProjectId?: ProjectId;
+  readonly env: Readonly<Record<string, string | undefined>>;
+  readonly remoteUrl: string | null;
+  readonly targetRepoCanonical?: string;
+  readonly translator?: CliTranslator;
+}):
+  | { readonly ok: true; readonly candidates: readonly ProjectIdCandidate[]; readonly hasUnverifiableRemote: boolean }
+  | { readonly ok: false; readonly failure: CliFailure } {
+  const candidates: ProjectIdCandidate[] = [];
+  if (params.flagProjectId !== undefined) {
+    candidates.push({ source: "flag", projectId: params.flagProjectId });
+  }
+  const envRaw = params.env["ORCA_PROJECT_ID"]?.trim();
+  if (envRaw !== undefined && envRaw.length > 0) {
+    const parsedEnv = ProjectIdSchema.safeParse(envRaw);
+    if (!parsedEnv.success) {
+      return { ok: false, failure: invalidOptionFailure("ORCA_PROJECT_ID", "invalid_project_id", params.translator) };
+    }
+    candidates.push({ source: "env", projectId: parsedEnv.data });
+  }
+  let hasUnverifiableRemote = false;
+  if (params.remoteUrl !== null) {
+    const derived = deriveRemoteProjectId(params.remoteUrl);
+    if (derived !== null) candidates.push({ source: "repo", projectId: derived });
+    else hasUnverifiableRemote = true;
+  }
+  if (params.targetRepoCanonical !== undefined) {
+    const targetId = deriveRemoteProjectId(`https://${params.targetRepoCanonical}.git`);
+    if (targetId === null) {
+      return { ok: false, failure: invalidOptionFailure("repo", "invalid_target_repo", params.translator) };
+    }
+    candidates.push({ source: "gh_repo", projectId: targetId });
+  }
+  return { ok: true, candidates, hasUnverifiableRemote };
+}
+
+/**
+ * Resolves the target `ProjectId` from all available sources (`--project`,
+ * `ORCA_PROJECT_ID`, target git repo's `origin` remote, and optional `gh`
+ * target repo) and rejects whenever any two present sources disagree rather
+ * than silently picking the first non-empty value.
+ */
+export function resolveConsistentProjectId(params: {
+  readonly flagProjectId?: ProjectId;
+  readonly env: Readonly<Record<string, string | undefined>>;
+  readonly remoteUrl: string | null;
+  readonly targetRepoCanonical?: string;
+  readonly translator?: CliTranslator;
+}): { readonly ok: true; readonly projectId: ProjectId } | { readonly ok: false; readonly failure: CliFailure } {
+  const collected = collectProjectCandidates(params);
+  if (!collected.ok) return collected;
+  const first = collected.candidates[0];
+  if (first === undefined) {
+    return { ok: false, failure: invalidOptionFailure("project", "cannot_resolve_project_id", params.translator) };
+  }
+  for (let i = 1; i < collected.candidates.length; i += 1) {
+    const other = collected.candidates[i];
+    if (other !== undefined && other.projectId !== first.projectId) {
+      return {
+        ok: false,
+        failure: invalidOptionFailure("project", `project_mismatch:${first.source}_vs_${other.source}`, params.translator),
+      };
+    }
+  }
+  if (collected.hasUnverifiableRemote && first.projectId.startsWith("repo:")) {
+    return {
+      ok: false,
+      failure: invalidOptionFailure("project", "project_mismatch:unverifiable_repo_remote", params.translator),
+    };
+  }
+  return { ok: true, projectId: first.projectId };
+}
+
 function buildValidatedPushInput(params: {
   readonly opts: ParsedPushOptions;
   readonly effectiveCwd: string;
@@ -131,16 +211,17 @@ function buildValidatedPushInput(params: {
   if (!parsedBranch.success) {
     return { ok: false, failure: invalidOptionFailure("branch", "cannot_resolve_branch", translator) };
   }
-  const envProject = env["ORCA_PROJECT_ID"]?.trim();
-  const derivedProject = gitMeta.remoteUrl !== null ? deriveRemoteProjectId(gitMeta.remoteUrl) : null;
-  const parsedProject = ProjectIdSchema.safeParse(opts.projectId ?? envProject ?? derivedProject ?? "");
-  if (!parsedProject.success) {
-    return { ok: false, failure: invalidOptionFailure("project", "cannot_resolve_project_id", translator) };
-  }
+  const projectRes = resolveConsistentProjectId({
+    ...(opts.projectId !== undefined ? { flagProjectId: opts.projectId } : {}),
+    env,
+    remoteUrl: gitMeta.remoteUrl,
+    ...(translator !== undefined ? { translator } : {}),
+  });
+  if (!projectRes.ok) return projectRes;
   return {
     ok: true,
     input: {
-      projectId: parsedProject.data,
+      projectId: projectRes.projectId,
       branch: parsedBranch.data,
       ...(opts.forceWithLease ? { forceWithLease: true } : {}),
       source: {

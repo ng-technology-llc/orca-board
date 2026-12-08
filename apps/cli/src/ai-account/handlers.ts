@@ -1,4 +1,4 @@
-import type { GlobalCliFlags } from "../arg-router.ts";
+import { invalidOptionFailure, type GlobalCliFlags } from "../arg-router.ts";
 import type { BuiltinHandlerContext } from "../builtin-handlers.ts";
 import { CLI_EXIT_CODES, type CliExitCode } from "../exit-codes.ts";
 import type { ReadFileOutcome } from "../fs-defaults.ts";
@@ -24,6 +24,30 @@ export interface AiAccountBuiltinExtras {
   readonly writeStderr: (text: string) => void;
   readonly readFileOutcome: (filePath: string) => Promise<ReadFileOutcome>;
   readonly readStdin?: () => Promise<string>;
+}
+
+function resolveSetupOverrides(
+  subHome: string | undefined,
+  globalHome: string | undefined,
+  subUrl: string | undefined,
+  globalUrl: string | undefined,
+  translator: BuiltinHandlerContext["translator"],
+):
+  | { readonly ok: true; readonly orcaHomeOverride?: string; readonly urlOverride?: string }
+  | { readonly ok: false; readonly failure: ReturnType<typeof invalidOptionFailure> } {
+  if (subHome !== undefined && globalHome !== undefined && subHome !== globalHome) {
+    return { ok: false, failure: invalidOptionFailure("orca-home", "conflicting_orca-home_options", translator) };
+  }
+  if (subUrl !== undefined && globalUrl !== undefined && subUrl !== globalUrl) {
+    return { ok: false, failure: invalidOptionFailure("url", "conflicting_url_options", translator) };
+  }
+  const orcaHomeOverride = subHome ?? globalHome;
+  const urlOverride = subUrl ?? globalUrl;
+  return {
+    ok: true,
+    ...(orcaHomeOverride !== undefined ? { orcaHomeOverride } : {}),
+    ...(urlOverride !== undefined ? { urlOverride } : {}),
+  };
 }
 
 async function handleSetupBuiltin(
@@ -57,11 +81,17 @@ async function handleSetupBuiltin(
     });
   }
 
-  const orcaHomeOverride = parsed.options.orcaHomeOverride ?? globals.orcaHome;
-  const urlOverride = parsed.options.urlOverride ?? globals.url;
+  const overrides = resolveSetupOverrides(
+    parsed.options.orcaHomeOverride,
+    globals.orcaHome,
+    parsed.options.urlOverride,
+    globals.url,
+    ctx.translator,
+  );
+  if (!overrides.ok) return ctx.emitFailure(overrides.failure);
   const resolved = await ctx.resolveConfig({
-    ...(orcaHomeOverride !== undefined ? { orcaHomeOverride } : {}),
-    ...(urlOverride !== undefined ? { urlOverride } : {}),
+    ...(overrides.orcaHomeOverride !== undefined ? { orcaHomeOverride: overrides.orcaHomeOverride } : {}),
+    ...(overrides.urlOverride !== undefined ? { urlOverride: overrides.urlOverride } : {}),
   });
   if (!resolved.ok) return ctx.emitFailure(resolved.failure);
   const out = await executeSetupCommand({

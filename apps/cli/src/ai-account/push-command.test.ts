@@ -1,9 +1,9 @@
-import { CONTRACT_VERSION, parseJson } from "@orca-board/contract";
+import { CONTRACT_VERSION, deriveRemoteProjectId, parseJson } from "@orca-board/contract";
 import { expect, it } from "vitest";
 import { z } from "zod";
 import { CLI_EXIT_CODES } from "../exit-codes.ts";
 import { createDefaultServicePlatformAdapter } from "../service-platform.ts";
-import { executePushCommand, parsePushCommandArgs } from "./push-command.ts";
+import { executePushCommand, parsePushCommandArgs, resolveConsistentProjectId } from "./push-command.ts";
 
 function createFakeGitAdapter() {
   return createDefaultServicePlatformAdapter({
@@ -82,8 +82,10 @@ it("forwards orca push to frontGate.pushCode with resolved git metadata", async 
 });
 
 it("flags blocked frontGate.pushCode responses cleanly", async () => {
+  const demoProjectId = deriveRemoteProjectId("https://github.com/org/demo.git");
+  if (demoProjectId === null) throw new Error("expected_demo_project_id");
   const blocked = await executePushCommand({
-    options: { forceWithLease: false, projectId: "repo:0123456789abcdef01234567", branch: "feat/97-ai-account", repoPath: "/home/orca-ai/repo" },
+    options: { forceWithLease: false, projectId: demoProjectId, branch: "feat/97-ai-account", repoPath: "/home/orca-ai/repo" },
     apiBaseUrl: "http://127.0.0.1:47821/api",
     token: "orca_role_token_0123456789abcdef0123456789",
     contractVersion: CONTRACT_VERSION,
@@ -95,7 +97,7 @@ it("flags blocked frontGate.pushCode responses cleanly", async () => {
         new Response(
           JSON.stringify({
             outcome: "blocked",
-            projectId: "repo:0123456789abcdef01234567",
+            projectId: demoProjectId,
             branch: "feat/97-ai-account",
             blockId: "fgb:abc12345",
             contentFingerprint: "b".repeat(64),
@@ -107,4 +109,20 @@ it("flags blocked frontGate.pushCode responses cleanly", async () => {
       ),
   });
   expect(blocked.ok && blocked.blocked).toBe(true);
+});
+
+it("rejects conflicting project IDs across --project, ORCA_PROJECT_ID, repo origin, and gh target repo", () => {
+  const projA = deriveRemoteProjectId("https://github.com/acme/demo.git");
+  const projB = deriveRemoteProjectId("https://github.com/other/repo.git");
+  if (projA === null || projB === null) throw new Error("expected_project_ids");
+
+  expect(resolveConsistentProjectId({ flagProjectId: projA, env: { ORCA_PROJECT_ID: projA }, remoteUrl: "https://github.com/acme/demo.git" })).toEqual({
+    ok: true,
+    projectId: projA,
+  });
+  expect(resolveConsistentProjectId({ flagProjectId: projA, env: {}, remoteUrl: "https://github.com/other/repo.git" })).toMatchObject({ ok: false });
+  expect(resolveConsistentProjectId({ env: { ORCA_PROJECT_ID: projA }, remoteUrl: "https://github.com/other/repo.git" })).toMatchObject({ ok: false });
+  expect(resolveConsistentProjectId({ flagProjectId: projA, env: { ORCA_PROJECT_ID: projB }, remoteUrl: null })).toMatchObject({ ok: false });
+  expect(resolveConsistentProjectId({ env: { ORCA_PROJECT_ID: "not-a-valid-id" }, remoteUrl: "https://github.com/acme/demo.git" })).toMatchObject({ ok: false });
+  expect(resolveConsistentProjectId({ flagProjectId: projA, env: {}, remoteUrl: "/tmp/local-bare.git" })).toMatchObject({ ok: false });
 });

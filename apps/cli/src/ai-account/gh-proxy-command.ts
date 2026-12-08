@@ -2,7 +2,6 @@ import {
   GitBranchNameSchema,
   GithubProxyOutputSchema,
   ProjectIdSchema,
-  deriveRemoteProjectId,
   type BearerToken,
   type GithubProxyOperation,
   type GithubProxyOutput,
@@ -19,7 +18,11 @@ import {
 } from "../messages.ts";
 import type { ServicePlatformAdapter } from "../service-platform.ts";
 import { parseGhCliToProxyPlan, type ParsedGhOperationPlan } from "./gh-proxy-parser.ts";
-import { buildFrontGateClientOptions, resolveGitMetadata } from "./push-command.ts";
+import {
+  buildFrontGateClientOptions,
+  resolveConsistentProjectId,
+  resolveGitMetadata,
+} from "./push-command.ts";
 
 export type GhCommandArgsResult =
   | { readonly ok: true; readonly help: true }
@@ -151,19 +154,15 @@ async function resolveProjectAndOperation(
     }
     op = { ...op, head: headParsed.data };
   }
-  const envProject = params.env["ORCA_PROJECT_ID"]?.trim();
-  const derivedProject = gitMeta.remoteUrl !== null ? deriveRemoteProjectId(gitMeta.remoteUrl) : null;
-  const parsedProject = ProjectIdSchema.safeParse(params.projectId ?? envProject ?? derivedProject ?? "");
-  if (!parsedProject.success) {
-    return { ok: false, failure: invalidOptionFailure("project", "cannot_resolve_project_id", params.translator) };
-  }
-  if (plan.targetRepo !== undefined) {
-    const targetProject = deriveRemoteProjectId(`https://${plan.targetRepo.canonical}.git`);
-    if (targetProject !== parsedProject.data) {
-      return { ok: false, failure: invalidOptionFailure("repo", "repo_mismatch", params.translator) };
-    }
-  }
-  return { ok: true, projectId: parsedProject.data, operation: op };
+  const projectRes = resolveConsistentProjectId({
+    ...(params.projectId !== undefined ? { flagProjectId: params.projectId } : {}),
+    env: params.env,
+    remoteUrl: gitMeta.remoteUrl,
+    ...(plan.targetRepo !== undefined ? { targetRepoCanonical: plan.targetRepo.canonical } : {}),
+    ...(params.translator !== undefined ? { translator: params.translator } : {}),
+  });
+  if (!projectRes.ok) return projectRes;
+  return { ok: true, projectId: projectRes.projectId, operation: op };
 }
 
 export async function executeGhCommand(
