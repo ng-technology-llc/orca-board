@@ -3,7 +3,8 @@ import {
   type IsolationStatusOutput,
 } from "@orca-board/contract";
 import { useCallback, useEffect, useState } from "react";
-import { classifyApiError, type BoardApiClientBundle, type BoardApiErrorCode } from "./api-client.ts";
+import { classifyApiError, type BoardApiErrorCode } from "./api-client.ts";
+import type { IsolationClient } from "./isolation-client.ts";
 
 export interface IsolationStatusController {
   readonly status: IsolationStatusOutput | null;
@@ -17,10 +18,10 @@ type IsolationFetchOutcome =
   | { readonly ok: false; readonly code: BoardApiErrorCode };
 
 async function fetchIsolationStatusSafe(
-  apiBundle: BoardApiClientBundle,
+  isolationClient: IsolationClient,
 ): Promise<IsolationFetchOutcome> {
   try {
-    const raw = await apiBundle.client.isolation.getStatus();
+    const raw = await isolationClient.getStatus();
     const parsed = IsolationStatusOutputSchema.safeParse(raw);
     return parsed.success ? { ok: true, data: parsed.data } : { ok: false, code: "INTERNAL_ERROR" };
   } catch (err: unknown) {
@@ -29,10 +30,10 @@ async function fetchIsolationStatusSafe(
 }
 
 async function runIsolationCheckSafe(
-  apiBundle: BoardApiClientBundle,
+  isolationClient: IsolationClient,
 ): Promise<IsolationFetchOutcome> {
   try {
-    const raw = await apiBundle.client.isolation.runCheck({});
+    const raw = await isolationClient.runCheck();
     const parsed = IsolationStatusOutputSchema.safeParse(raw);
     return parsed.success ? { ok: true, data: parsed.data } : { ok: false, code: "INTERNAL_ERROR" };
   } catch (err: unknown) {
@@ -47,16 +48,16 @@ interface TokenScopedStatus {
 
 export function useIsolationStatus(
   token: string | null,
-  apiBundle: BoardApiClientBundle,
+  isolationClient: IsolationClient | null,
 ): IsolationStatusController {
   const [scoped, setScoped] = useState<TokenScopedStatus | null>(null);
   const [isRechecking, setIsRechecking] = useState<boolean>(false);
   const [lastErrorCode, setLastErrorCode] = useState<BoardApiErrorCode | null>(null);
 
   useEffect(() => {
-    if (token === null) return;
+    if (token === null || isolationClient === null) return;
     let active = true;
-    fetchIsolationStatusSafe(apiBundle)
+    fetchIsolationStatusSafe(isolationClient)
       .then((outcome) => {
         if (!active) return;
         if (outcome.ok) {
@@ -72,12 +73,12 @@ export function useIsolationStatus(
     return () => {
       active = false;
     };
-  }, [token, apiBundle]);
+  }, [token, isolationClient]);
 
   const recheck = useCallback(() => {
-    if (token === null || isRechecking) return;
+    if (token === null || isolationClient === null || isRechecking) return;
     setIsRechecking(true);
-    runIsolationCheckSafe(apiBundle)
+    runIsolationCheckSafe(isolationClient)
       .then((outcome) => {
         if (outcome.ok) {
           setScoped({ token, status: outcome.data });
@@ -91,7 +92,7 @@ export function useIsolationStatus(
         setLastErrorCode(classifyApiError(err));
         setIsRechecking(false);
       });
-  }, [token, apiBundle, isRechecking]);
+  }, [token, isolationClient, isRechecking]);
 
   const effectiveStatus =
     token !== null && scoped !== null && scoped.token === token

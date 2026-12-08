@@ -13,7 +13,6 @@ import {
   defineProcedure,
   segment3Contract,
   segment5Contract,
-  segment6Contract,
   type ErrorCode,
   type ErrorMessageI18nKey,
   type Segment3ErrorCode,
@@ -60,7 +59,6 @@ export const boardClientContract = {
   events: {
     subscribe: boardEventsSubscribeProcedure,
   },
-  isolation: segment6Contract.isolation,
   auth: contract.auth,
 } as const;
 

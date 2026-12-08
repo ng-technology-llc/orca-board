@@ -166,7 +166,7 @@ function useBoardRuntimeState(props: BoardRuntimeProps) {
   };
   const triggerExchange = useExchangeCodeAction(actionParams);
   const { markRead, markingIds } = useMarkReadAction(actionParams);
-  const isolation = useIsolationStatus(token, props.session.apiBundle);
+  const isolation = useIsolationStatus(token, props.session.isolationClient);
   const questionsController = useQuestionsController({
     token, questionsSyncTrigger: snapshot.questionsSyncTrigger,
     apiBundle: props.session.apiBundle, questionStore: props.session.questionStore,

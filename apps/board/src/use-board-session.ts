@@ -28,6 +28,10 @@ import {
   type EventStreamAdapter,
 } from "./event-stream.ts";
 import {
+  createIsolationClient,
+  type IsolationClient,
+} from "./isolation-client.ts";
+import {
   createOwnerSendClient,
   type OwnerSendClient,
 } from "./owner-send-client.ts";
@@ -35,6 +39,7 @@ import {
 export interface BoardSessionOptions {
   readonly baseUrl?: string;
   readonly apiBundle?: BoardApiClientBundle;
+  readonly isolationClient?: IsolationClient;
   readonly ownerSendClient?: OwnerSendClient;
   readonly eventStreamAdapter?: EventStreamAdapter;
   readonly conversationStreamAdapter?: ConversationStreamAdapter;
@@ -63,6 +68,7 @@ export interface BoardSessionSetup {
   readonly frontGateStore: FrontGateStore;
   readonly queryClient: QueryClient;
   readonly apiBundle: BoardApiClientBundle;
+  readonly isolationClient: IsolationClient | null;
   readonly ownerSendClient: OwnerSendClient;
   readonly eventStreamAdapter: EventStreamAdapter;
   readonly conversationStreamAdapter: ConversationStreamAdapter;
@@ -96,6 +102,31 @@ function createDefaultQueryClient(): QueryClient {
   });
 }
 
+function createSessionClients(
+  options: BoardSessionOptions,
+  tokenHolder: TokenHolder,
+) {
+  const apiBaseUrl = options.baseUrl ?? getDefaultBaseUrl();
+  const clientOpts = { baseUrl: apiBaseUrl, getToken: () => tokenHolder.get() };
+  const apiBundle = options.apiBundle ?? createBoardApiClient(clientOpts);
+  const isolationClient =
+    options.isolationClient ??
+    (options.apiBundle === undefined ? createIsolationClient(clientOpts) : null);
+  const ownerSendClient = options.ownerSendClient ?? createOwnerSendClient(clientOpts);
+  const eventStreamAdapter =
+    options.eventStreamAdapter ?? createOrpcEventStreamAdapter(apiBundle.client);
+  const conversationStreamAdapter =
+    options.conversationStreamAdapter ??
+    createOrpcConversationStreamAdapter(apiBundle.client);
+  return {
+    apiBundle,
+    isolationClient,
+    ownerSendClient,
+    eventStreamAdapter,
+    conversationStreamAdapter,
+  };
+}
+
 export function initBoardSession(
   options: BoardSessionOptions,
 ): BoardSessionSetup {
@@ -110,23 +141,19 @@ export function initBoardSession(
     locationTarget !== undefined ? consumeOneTimeCodeFromLocation(locationTarget) : null;
   const initialToken = initialCode === null ? credentialStore.read() : null;
   const tokenHolder = createTokenHolder(initialToken);
-  const apiBaseUrl = options.baseUrl ?? getDefaultBaseUrl();
-  const apiBundle =
-    options.apiBundle ??
-    createBoardApiClient({ baseUrl: apiBaseUrl, getToken: () => tokenHolder.get() });
-  const ownerSendClient =
-    options.ownerSendClient ??
-    createOwnerSendClient({ baseUrl: apiBaseUrl, getToken: () => tokenHolder.get() });
-  const eventStreamAdapter =
-    options.eventStreamAdapter ?? createOrpcEventStreamAdapter(apiBundle.client);
-  const conversationStreamAdapter =
-    options.conversationStreamAdapter ?? createOrpcConversationStreamAdapter(apiBundle.client);
+  const clients = createSessionClients(options, tokenHolder);
 
   return {
-    credentialStore, boardStore, questionStore, frontGateStore, queryClient,
-    apiBundle, ownerSendClient, eventStreamAdapter, conversationStreamAdapter,
-    tokenHolder, locationTarget,
-    initialAttempt: initialCode !== null ? { code: initialCode, attemptId: 1 } : null,
+    credentialStore,
+    boardStore,
+    questionStore,
+    frontGateStore,
+    queryClient,
+    ...clients,
+    tokenHolder,
+    locationTarget,
+    initialAttempt:
+      initialCode !== null ? { code: initialCode, attemptId: 1 } : null,
     initialToken,
   };
 }
