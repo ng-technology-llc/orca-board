@@ -72,7 +72,10 @@ export function buildHardenedHerdrViaCommand(opts: HardenedViaOptions): string {
     "_",
   ].join(" ");
   if (opts.remoteHost !== undefined) {
-    return `ssh -o BatchMode=yes ${shellQuote(opts.remoteHost)} ${sudoCmd}`;
+    const remoteWrapper =
+      String.raw`s=$(printf "%sx" "$2" | sed "s/'/'\\\\''/g"); exec ssh -o BatchMode=yes ` +
+      `${shellQuote(opts.remoteHost)} "$1 '\${s%x}'"`;
+    return `sh -c ${shellQuote(remoteWrapper)} _ ${shellQuote(sudoCmd)}`;
   }
   return sudoCmd;
 }
@@ -159,19 +162,26 @@ function renderAiClaudeAndConfigLines(parsedUrl: ParsedOrcaUrl): readonly string
   ];
 }
 
-function renderAiToolchainVerifyLines(): readonly string[] {
+function renderAiToolchainPreflightLines(): readonly string[] {
   return [
-    "",
-    "# 5. Verify required public toolchains are installed in AI account ~/.local/bin",
-    "for tool in hc node pnpm gitleaks claude agy; do",
+    "# 0. Verify orca CLI and required public toolchains are present and runnable before installing shims",
+    'MISSING_TOOLS=()',
+    "for tool in orca hc node pnpm gitleaks claude agy; do",
     '  if command -v "$tool" >/dev/null 2>&1; then',
     '    echo "ok: $tool -> $(command -v "$tool")"',
     "  else",
-    '    echo "missing: $tool (install inside $HOME/.local/bin from official public channel)"',
+    '    MISSING_TOOLS+=("$tool")',
     "  fi",
     "done",
-    'echo "AI account provisioning complete. Remember to sign in to Claude and agy inside this account."',
-    "",
+    'if [ "${#MISSING_TOOLS[@]}" -gt 0 ]; then',
+    '  echo "Missing required tools in AI account PATH: ${MISSING_TOOLS[*]}" >&2',
+    '  echo "Install them inside $HOME/.local/bin before re-running this provisioning script." >&2',
+    "  exit 1",
+    "fi",
+    "if ! orca --version >/dev/null 2>&1; then",
+    '  echo "orca CLI found in PATH but failed to execute orca --version." >&2',
+    "  exit 1",
+    "fi",
   ];
 }
 
@@ -202,8 +212,11 @@ export function renderAiAccountProvisionScript(
     "# Runs strictly as the AI account (no sudo, never reads owner home or skills).",
     "set -euo pipefail",
     "",
-    'mkdir -p -m 0700 "$HOME/.local/bin" "$HOME/.claude" "$HOME/.config/orca-board"',
     'export PATH="$HOME/.local/bin:/usr/local/bin:/usr/bin:/bin"',
+    "",
+    ...renderAiToolchainPreflightLines(),
+    "",
+    'mkdir -p -m 0700 "$HOME/.local/bin" "$HOME/.claude" "$HOME/.config/orca-board"',
     "",
     "# 1. Install AI-account git push shim and gh front-gate shim",
     'cat <<\'ORCA_GIT_SHIM_EOF\' > "$HOME/.local/bin/git"',
@@ -227,6 +240,10 @@ export function renderAiAccountProvisionScript(
       `/usr/bin/git config --global user.email ${shellQuote(opts.gitNoreplyEmail)}`,
     );
   }
-  lines.push(...renderAiToolchainVerifyLines());
+  lines.push(
+    "",
+    'echo "AI account provisioning complete. Remember to sign in to Claude and agy inside this account."',
+    "",
+  );
   return lines.join("\n");
 }

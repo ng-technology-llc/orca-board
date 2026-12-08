@@ -135,6 +135,20 @@ const UNUSED_HERDR_CLIENT: HerdrClientPort = {
 
 function provisionAiShims(root: string, aiHome: string, mockOrigin: string): void {
   const scriptsDir = join(root, "scripts");
+  const localBin = join(aiHome, ".local/bin");
+  mkdirSync(localBin, { recursive: true, mode: 0o700 });
+  const orcaWrapperPath = join(localBin, "orca");
+  writeFileSync(
+    orcaWrapperPath,
+    `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(CLI_BIN_PATH)} "$@"\n`,
+    { encoding: "utf8", mode: 0o755 },
+  );
+  chmodSync(orcaWrapperPath, 0o755);
+  for (const tool of ["hc", "node", "pnpm", "gitleaks", "claude", "agy"]) {
+    const p = join(localBin, tool);
+    writeFileSync(p, `#!/bin/sh\necho "${tool} 1.0.0"\n`, { encoding: "utf8", mode: 0o755 });
+    chmodSync(p, 0o755);
+  }
   execFileSync(
     process.execPath,
     [CLI_BIN_PATH, "setup", "--output-dir", scriptsDir, "--ai-user", "orca-ai", "--owner-user", "alice", "--url", mockOrigin],
@@ -144,13 +158,6 @@ function provisionAiShims(root: string, aiHome: string, mockOrigin: string): voi
     env: { PATH: "/usr/local/bin:/usr/bin:/bin", HOME: aiHome },
     stdio: "pipe",
   });
-  const orcaWrapperPath = join(aiHome, ".local/bin/orca");
-  writeFileSync(
-    orcaWrapperPath,
-    `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(CLI_BIN_PATH)} "$@"\n`,
-    { encoding: "utf8", mode: 0o755 },
-  );
-  chmodSync(orcaWrapperPath, 0o755);
 }
 
 it("runs real git/gh shims through real orca CLI using stageRoleAssets ORCA_TOKEN_FILE and backendUrl", async () => {

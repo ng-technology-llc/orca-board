@@ -117,7 +117,7 @@ function renderNftablesBlockedSetsDiscoveryLines(): readonly string[] {
     "if command -v ip >/dev/null 2>&1; then",
     "  while read -r cidr; do",
     '    [[ -n "$cidr" ]] && BLOCKED_V4+=("$cidr")',
-    "  done < <(ip -4 route show scope link 2>/dev/null | awk '$1 ~ /^[0-9]+\\.[0-9]+\\.[0-9]+\\.[0-9]+(\\/[0-9]+)?$/ && $0 !~ /(^|[[:space:]])via[[:space:]]/ {print $1}' || true)",
+    "  done < <(ip -4 route show proto kernel scope link 2>/dev/null | awk '$1 ~ /^[0-9]+\\.[0-9]+\\.[0-9]+\\.[0-9]+(\\/[0-9]+)?$/ && $0 !~ /(^|[[:space:]])via[[:space:]]/ { split($1, a, \"/\"); if (a[2] == \"\" || (a[2] + 0) >= 16) print $1 }' || true)",
     "  while read -r gw; do",
     '    [[ -n "$gw" ]] && BLOCKED_V4+=("${gw}/32")',
     "  done < <(ip -4 route show default 2>/dev/null | awk '{for (i=1; i<NF; i++) if ($i==\"via\" && $(i+1) ~ /^[0-9]+\\.[0-9]+\\.[0-9]+\\.[0-9]+$/) print $(i+1)}' || true)",
@@ -126,7 +126,7 @@ function renderNftablesBlockedSetsDiscoveryLines(): readonly string[] {
     "  done < <(ip -4 -o addr show scope global 2>/dev/null | awk '{print $4}' || true)",
     "  while read -r cidr; do",
     '    [[ -n "$cidr" ]] && BLOCKED_V6+=("$cidr")',
-    "  done < <(ip -6 route show scope link 2>/dev/null | awk '$1 ~ /:/ && $1 != \"default\" && $1 != \"local\" && $1 != \"anycast\" && $1 != \"multicast\" && $0 !~ /(^|[[:space:]])via[[:space:]]/ {print $1}' || true)",
+    "  done < <(ip -6 route show scope link 2>/dev/null | awk '$1 ~ /:/ && $1 != \"default\" && $1 != \"local\" && $1 != \"anycast\" && $1 != \"multicast\" && $0 !~ /(^|[[:space:]])via[[:space:]]/ { split($1, a, \"/\"); if (a[2] == \"\" || (a[2] + 0) >= 16) print $1 }' || true)",
     "  while read -r cidr; do",
     '    [[ -n "$cidr" ]] && BLOCKED_V6+=("$cidr")',
     "  done < <(ip -6 route show proto kernel 2>/dev/null | awk '$1 ~ /:\\/?/ && $1 != \"default\" && $1 != \"local\" && $1 != \"anycast\" && $1 != \"multicast\" && $0 !~ /(^|[[:space:]])via[[:space:]]/ { split($1, a, \"/\"); if (a[2] == \"\" || (a[2] + 0) >= 16) print $1 }' || true)",
@@ -156,9 +156,7 @@ function renderNftablesBlockedSetsDiscoveryLines(): readonly string[] {
 
 function renderNftablesOutputChainLines(): readonly string[] {
   return [
-    '  printf "  chain output {\\n"',
-    '  printf "    type filter hook output priority 300; policy accept;\\n"',
-    '  printf "    meta skuid != %s accept\\n" "$AI_UID"',
+    '  printf "  chain output_ai {\\n"',
     '  for ns in "${NON_LO_DNS_V4[@]}"; do',
     '    [ -n "$ns" ] || continue',
     '    printf "    ip daddr %s udp dport 53 accept\\n" "$ns"',
@@ -176,10 +174,14 @@ function renderNftablesOutputChainLines(): readonly string[] {
     '    printf "    ip6 daddr %s tcp dport %s accept\\n" "${ep%|*}" "${ep##*|}"',
     "  done",
     '  printf "    oifname \\"lo\\" meta mark set meta mark | %s ct mark set ct mark | %s accept\\n" "$MARK_BIT" "$MARK_BIT"',
-    '  printf "    ip daddr @blocked_v4 meta l4proto tcp reject with tcp reset\\n"',
-    '  printf "    ip daddr @blocked_v4 reject\\n"',
-    '  printf "    ip6 daddr @blocked_v6 meta l4proto tcp reject with tcp reset\\n"',
-    '  printf "    ip6 daddr @blocked_v6 reject\\n"',
+    '  printf "    ip daddr @blocked_v4 meta l4proto tcp counter reject with tcp reset\\n"',
+    '  printf "    ip daddr @blocked_v4 counter reject\\n"',
+    '  printf "    ip6 daddr @blocked_v6 meta l4proto tcp counter reject with tcp reset\\n"',
+    '  printf "    ip6 daddr @blocked_v6 counter reject\\n"',
+    '  printf "  }\\n"',
+    '  printf "  chain output {\\n"',
+    '  printf "    type filter hook output priority 300; policy accept;\\n"',
+    '  printf "    meta skuid %s jump output_ai\\n" "$AI_UID"',
     '  printf "  }\\n"',
   ];
 }

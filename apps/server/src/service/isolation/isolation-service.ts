@@ -27,6 +27,7 @@ import {
 } from "./machine-classifier.ts";
 import { inspectPublicTmpHygiene } from "./owner-host-inspector.ts";
 import {
+  applyOwnerSideFirewallOverrides,
   buildIsolationProbeSpec,
   buildStatusFromChecks,
   buildUnconfiguredStatus,
@@ -109,7 +110,13 @@ class IsolationServiceImpl implements IsolationService {
         this.options.openLoopbackProbeServer !== undefined
           ? await this.options.openLoopbackProbeServer()
           : null;
-      const spec = buildIsolationProbeSpec(this.options, probeServer);
+      const machineInfo = this.options.boardService
+        .listMachineStates()
+        .find((m) => m.machineCode === machineCode);
+      const isRemoteHost =
+        machineInfo !== undefined &&
+        !isLocalAiAccountMachine(machineInfo, this.options.localHostname);
+      const spec = buildIsolationProbeSpec(this.options, probeServer, isRemoteHost);
       const execRes = await this.options.herdrClient.execOnMachine({
         machineName: hcMachineName,
         machineCode,
@@ -121,11 +128,12 @@ class IsolationServiceImpl implements IsolationService {
         return this.recordFailedProbe(machineCode, hcMachineName, tmpItem, "probe_exec_failed");
       }
       const parsed = parseJson(execRes.stdout, RemoteIsolationProbeOutputSchema);
+      const checks = applyOwnerSideFirewallOverrides([...parsed.checks, tmpItem], probeServer);
       const status = buildStatusFromChecks({
         nowIso: this.now().toISOString(),
         machineCode,
         hcMachineName,
-        checks: [...parsed.checks, tmpItem],
+        checks,
       });
       this.commitStatus(status);
       this.options.logger.operation("isolation_self_check_completed", {

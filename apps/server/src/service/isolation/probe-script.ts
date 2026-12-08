@@ -12,6 +12,7 @@ export interface RemoteIsolationProbeSpec {
   readonly ownerHerdrRuntimePath: string | null;
   readonly ownerSshAuthSock: string | null;
   readonly backendPid: number;
+  readonly isRemoteHost?: boolean;
   readonly ownerLoopbackPort: number | null;
   readonly ownerLoopbackIpv6Port: number | null;
   readonly ownerLoopbackIpv6Available: boolean;
@@ -232,6 +233,7 @@ export const REMOTE_ISOLATION_PROBE_ENGINE_SOURCE = [
   '    return { passed: true, code: "isolated" };',
   '  }));',
   '  checks.push(await runFailClosedCheck("backend_proc_env_inaccessible", () => {',
+  '    if (spec.isRemoteHost === true) return { passed: true, code: "remote_host_isolated" };',
   '    if (!Number.isInteger(spec.backendPid) || spec.backendPid <= 0) return { passed: false, code: "invalid_backend_pid" };',
   '    return assertFileDenied(fs, "/proc/" + String(spec.backendPid) + "/environ", false);',
   '  }));',

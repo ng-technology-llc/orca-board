@@ -254,3 +254,26 @@ it("marks unisolated red banner and requires explicit fallback confirmation when
     accountKind: "owner_account", isolationMode: "owner_account_degraded", isLocalAiAccount: false,
   });
 });
+
+it("sets isRemoteHost=true in probe spec for remote SSH AI machines while keeping false for local sudo AI machines", async () => {
+  const capturedSpecs: string[] = [];
+  const remoteAiMachine: MachineRuntimeInfo = {
+    machineCode: "m3", hcMachineName: "orca-ai-remote", hcMachineId: "mc-ai-remote", hcSession: "default",
+    host: "box2", target: "via:sh -c 'exec ssh -o BatchMode=yes box2 ...' _", state: "connected",
+  };
+  const svc = createIsolationService({
+    boardService: makeBoardServiceStub([LOCAL_AI_MACHINE, remoteAiMachine]),
+    herdrClient: makeHerdrStub((exec) => {
+      capturedSpecs.push(Buffer.from(exec.inputBase64 ?? "", "base64").toString("utf8"));
+      return Promise.resolve({ code: 0, stdout: JSON.stringify({ aiUid: 1500, checks: makeAllPassRemoteChecks() }) });
+    }),
+    logger: createNoopLogger(), homeDir: "/srv/fake-owner", localHostname: "workstation",
+    privateGitleaksConfigPath: "/srv/fake-owner/.config/orca-board/gitleaks-private.toml",
+    getBackendPort: () => 47821, remoteExecTimeoutSeconds: 5, hostInspectorDeps: CLEAN_HOST_DEPS,
+    openLoopbackProbeServer: () => Promise.resolve({ host: "127.0.0.1", port: 51234, close: () => Promise.resolve() }),
+  });
+  await svc.runManualCheck("m2");
+  await svc.runManualCheck("m3");
+  expect(capturedSpecs[0]).toContain('"isRemoteHost":false');
+  expect(capturedSpecs[1]).toContain('"isRemoteHost":true');
+});

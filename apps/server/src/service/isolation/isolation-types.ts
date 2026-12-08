@@ -15,13 +15,16 @@ export interface RegisteredMachineSummary {
   readonly machineCode: MachineCode;
   readonly lastHcName: string | null;
 }
-import type { OwnerHostInspectorDeps } from "./owner-host-inspector.ts";
+import type { HostProbeTarget, OwnerHostInspectorDeps } from "./owner-host-inspector.ts";
 
 export interface LoopbackProbeServerHandle {
   readonly host: "127.0.0.1";
   readonly port: number;
   readonly ipv6Port?: number | null;
   readonly ipv6Available?: boolean;
+  readonly lanTargets?: readonly HostProbeTarget[];
+  hasReceivedLoopbackConnection?(): boolean;
+  hasReceivedLanConnection?(): boolean;
   close(): Promise<void>;
 }
 
