@@ -19,6 +19,47 @@ export type AiAccountPushValidationResult =
   | { readonly ok: true; readonly kind: "push"; readonly plan: AiAccountPushPlan }
   | { readonly ok: false; readonly code: string; readonly detail: string };
 
+export type AiPushSourceRefCheckResult =
+  | { readonly ok: true }
+  | { readonly ok: false; readonly code: "mismatched_source_ref" | "disallowed_refspec"; readonly detail: string };
+
+/**
+ * Verifies that an explicit `<src>:<dst>` refspec pushes the same branch as
+ * the destination (or `HEAD` when the checked-out branch equals the destination),
+ * because the front-gate `pushCode` API pushes the branch tip of
+ * `destinationBranch` rather than an arbitrary `<src>` commit or other branch.
+ */
+export function verifyAiPushSourceRefMatchesBranch(
+  plan: Pick<AiAccountPushPlan, "sourceRef" | "destinationBranch" | "hasExplicitSource">,
+  currentBranch: string | null,
+): AiPushSourceRefCheckResult {
+  if (!plan.hasExplicitSource) return { ok: true };
+  if (plan.sourceRef === undefined || plan.sourceRef.length === 0) {
+    return { ok: false, code: "disallowed_refspec", detail: "missing_source_ref" };
+  }
+  const effectiveCurrent =
+    currentBranch !== null && currentBranch.length > 0 && currentBranch !== "HEAD"
+      ? currentBranch
+      : null;
+  const targetBranch =
+    plan.destinationBranch === undefined || plan.destinationBranch === "HEAD"
+      ? effectiveCurrent
+      : plan.destinationBranch;
+  if (targetBranch === null || targetBranch.length === 0) {
+    return { ok: false, code: "mismatched_source_ref", detail: `${plan.sourceRef}:<unresolved>` };
+  }
+  const normalizedSource = plan.sourceRef.startsWith("refs/heads/")
+    ? plan.sourceRef.slice("refs/heads/".length)
+    : plan.sourceRef;
+  if (normalizedSource === "HEAD") {
+    return effectiveCurrent !== null && targetBranch === effectiveCurrent
+      ? { ok: true }
+      : { ok: false, code: "mismatched_source_ref", detail: `${plan.sourceRef}:${targetBranch}` };
+  }
+  if (normalizedSource === targetBranch) return { ok: true };
+  return { ok: false, code: "mismatched_source_ref", detail: `${plan.sourceRef}:${targetBranch}` };
+}
+
 function validateAiSingleRefspec(
   ref: ParsedGitRefspec | undefined,
 ):
