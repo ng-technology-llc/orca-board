@@ -93,6 +93,20 @@ if [ "$fast_passthrough" -eq 1 ]; then
 fi
 
 if [ "$fast_passthrough" -eq 1 ]; then
+  for _orca_ed in EDITOR VISUAL GIT_EDITOR GIT_SEQUENCE_EDITOR; do
+    _orca_ed_val="${!_orca_ed:-}"
+    case "$_orca_ed_val" in
+      ""|:|true|vi|vim|nvim|nano|emacs|emacsclient|code|subl|micro)
+        ;;
+      *)
+        fast_passthrough=0
+        break
+        ;;
+    esac
+  done
+fi
+
+if [ "$fast_passthrough" -eq 1 ]; then
   for _orca_v in $(compgen -e); do
     case "$_orca_v" in
       CLICOLOR|CLICOLOR_FORCE|COLORTERM|COLUMNS|CURL_CA_BUNDLE|GIT_AUTHOR_DATE|GIT_AUTHOR_EMAIL|GIT_AUTHOR_NAME|GIT_COMMITTER_DATE|GIT_COMMITTER_EMAIL|GIT_COMMITTER_NAME|GNUPGHOME|GPG_AGENT_INFO|GPG_TTY|HOME|HTTPS_PROXY|HTTP_PROXY|LANG|LANGUAGE|LC_ALL|LC_COLLATE|LC_CTYPE|LC_MESSAGES|LC_TIME|LINES|LOGNAME|NO_COLOR|NO_PROXY|PATH|SSH_AGENT_PID|SSH_AUTH_SOCK|SSH_CONNECTION|SSH_TTY|SSL_CERT_DIR|SSL_CERT_FILE|TEMP|TERM|TMP|TMPDIR|TZ|USER|XDG_CACHE_HOME|XDG_CONFIG_HOME|XDG_DATA_HOME|XDG_RUNTIME_DIR|http_proxy|https_proxy|no_proxy)

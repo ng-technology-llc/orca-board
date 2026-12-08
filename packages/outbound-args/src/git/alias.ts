@@ -104,35 +104,21 @@ export function splitGitAliasCommandLine(raw: string): SplitAliasResult {
   return { ok: true, tokens: state.tokens };
 }
 
-function collectSafeChdirArgsForLookup(globalArgs: readonly string[]): readonly string[] {
-  const out: string[] = [];
-  for (let i = 0; i < globalArgs.length; ) {
-    const arg = globalArgs[i];
-    if (arg === undefined) break;
-    if (arg === "-C") {
-      const val = globalArgs[i + 1];
-      if (val !== undefined) out.push("-C", val);
-      i += 2;
-      continue;
-    }
-    if (arg.startsWith("-C") && arg.length > 2) {
-      out.push("-C", arg.slice(2));
-    }
-    i += 1;
-  }
-  return out;
-}
-
 /**
  * Builds a hardened read-only `git config --get` argv to resolve an alias from
- * repo/global/system configuration (preserving `-C` and disabling hooks/fsmonitor).
+ * repo/global/system configuration using already-parsed `-C` directory paths
+ * (never re-scanning raw global args) while disabling hooks/fsmonitor/pager.
  */
 export function buildGitAliasLookupArgs(
-  globalArgs: readonly string[],
+  chdirPaths: readonly string[],
   aliasName: string,
 ): readonly string[] {
+  const chdirArgs: string[] = [];
+  for (const dir of chdirPaths) {
+    chdirArgs.push("-C", dir);
+  }
   return [
-    ...collectSafeChdirArgsForLookup(globalArgs),
+    ...chdirArgs,
     "-c",
     "core.hooksPath=/dev/null",
     "-c",

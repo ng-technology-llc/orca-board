@@ -1,4 +1,5 @@
 import {
+  collectPositionalUrlRepos,
   extractShortClusterTail,
   matchBooleanLongFlag,
   matchValueFlag,
@@ -8,7 +9,6 @@ import {
   GENERATED_GH_READ_RULES,
   type CompactGhReadRuleTuple,
 } from "./generated-read-rules.ts";
-import { extractGhRepoFromResourceUrl } from "./repo.ts";
 
 export interface DecodedGhReadRule {
   readonly boolLong: ReadonlySet<string>;
@@ -138,9 +138,7 @@ function collectPositionalRepos(
   positionals: readonly string[],
   rawRepos: string[],
 ): { readonly ok: true } | { readonly ok: false; readonly code: "repo_mismatch"; readonly detail: string } {
-  for (const pos of positionals) {
-    if (extractGhRepoFromResourceUrl(pos) !== null) rawRepos.push(pos);
-  }
+  collectPositionalUrlRepos(positionals, rawRepos);
   if (rule.repoPosMode === 1) {
     return checkRepoSlugPositionals(key, positionals, rawRepos);
   }

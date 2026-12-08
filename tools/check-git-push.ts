@@ -23,6 +23,7 @@ import {
   requireAbsoluteEnvPath,
   resolvePinnedGitleaksBin,
   resolvePinnedRealBinary,
+  resolvePinnedTrustedGhPaths,
   stripShimInternalEnv,
   type AbsolutePathResult,
 } from "./guard/shim-config.ts";
@@ -108,11 +109,7 @@ function resolveEnvContext(options?: RunOptions): EnvContext {
     ...(options?.homeDir !== undefined ? { homeDir: options.homeDir } : {}),
     cwd: options?.cwd ?? process.cwd(),
     ...(options?.gitleaksBin !== undefined ? { gitleaksBinOverride: options.gitleaksBin } : {}),
-    writeStderr:
-      options?.writeStderr ??
-      ((text: string) => {
-        process.stderr.write(text);
-      }),
+    writeStderr: options?.writeStderr ?? ((text: string) => { process.stderr.write(text); }),
   };
 }
 
@@ -201,24 +198,17 @@ export async function runGitWrapper(
   const depthCheck = checkWrapperDepthLimit({
     env: ctx.env, envVar: "ORCA_BOARD_GIT_DEPTH", label: "git 防泄露替身", maxDepth: MAX_WRAPPER_DEPTH,
   });
-  if (!depthCheck.ok) {
-    ctx.writeStderr(`${depthCheck.reason}\n`);
-    return 1;
-  }
+  if (!depthCheck.ok) { ctx.writeStderr(`${depthCheck.reason}\n`); return 1; }
   const realGitRes = await resolvePinnedGit(ctx.env);
-  if (!realGitRes.ok) {
-    ctx.writeStderr(`${realGitRes.reason}\n`);
-    return 127;
-  }
+  if (!realGitRes.ok) { ctx.writeStderr(`${realGitRes.reason}\n`); return 127; }
   const realGit = realGitRes.path;
+  const trustedGhPaths = await resolvePinnedTrustedGhPaths(ctx.env);
   const plan = await analyzeGitArgsAsync(args, {
     env: ctx.env,
     lookupConfigAlias: createGitAliasConfigLookup(realGit, ctx.cwd, ctx.env),
+    ...(trustedGhPaths.length > 0 ? { trustedGhPaths } : {}),
   });
-  if (plan.kind === "deny") {
-    ctx.writeStderr(`${plan.reason}\n`);
-    return 1;
-  }
+  if (plan.kind === "deny") { ctx.writeStderr(`${plan.reason}\n`); return 1; }
   if (plan.kind === "passthrough") {
     return spawnInherited(realGit, args, ctx.cwd, {
       ...sanitizeGitEnv(ctx.env, "guard"),

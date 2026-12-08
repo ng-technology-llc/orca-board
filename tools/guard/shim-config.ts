@@ -1,6 +1,7 @@
+import { realpath } from "node:fs/promises";
 import { isAbsolute } from "node:path";
 import { isExecutableFile, verifyExplicitRealBinary } from "./fs-binary.ts";
-import { redactHomePrefix } from "./types.ts";
+import { isIgnorableFsProbeError, redactHomePrefix } from "./types.ts";
 
 export const REINSTALL_SHIMS_HINT =
   "请运行 node tools/install-shims.ts 重新安装防泄露替身（见 docs/push-guard.md 与 docs/outbound-guard.md）。";
@@ -160,4 +161,19 @@ export function stripShimInternalEnv(
   delete cleaned["ORCA_BOARD_SHIM_DIGEST"];
   delete cleaned["ORCA_BOARD_SHIM_VERSION"];
   return cleaned;
+}
+
+export async function resolvePinnedTrustedGhPaths(
+  env: Readonly<Record<string, string | undefined>>,
+): Promise<readonly string[]> {
+  const pinned = env["ORCA_BOARD_REAL_GH"]?.trim();
+  if (pinned === undefined || pinned.length === 0) return [];
+  const out = [pinned];
+  try {
+    const resolved = await realpath(pinned);
+    if (resolved !== pinned) out.push(resolved);
+  } catch (err: unknown) {
+    if (!isIgnorableFsProbeError(err)) throw err;
+  }
+  return out;
 }

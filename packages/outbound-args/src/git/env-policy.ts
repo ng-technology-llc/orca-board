@@ -69,6 +69,9 @@ export const GIT_GUARD_ENV_WHITELIST: ReadonlySet<string> = new Set([
   "GIT_COMMITTER_EMAIL",
   "GIT_COMMITTER_DATE",
 
+  // Non-interactive terminal prompt toggle (exact "0" or "1" only)
+  "GIT_TERMINAL_PROMPT",
+
   // HTTPS proxy & TLS CA bundle (never GIT_SSL_NO_VERIFY)
   "HTTP_PROXY",
   "HTTPS_PROXY",
@@ -92,6 +95,7 @@ export const GIT_AI_ENV_WHITELIST: ReadonlySet<string> = new Set(
       key !== "VISUAL" &&
       key !== "GIT_EDITOR" &&
       key !== "GIT_SEQUENCE_EDITOR" &&
+      key !== "GIT_TERMINAL_PROMPT" &&
       key !== "SHELL" &&
       key !== "DBUS_SESSION_BUS_ADDRESS" &&
       key !== "DISPLAY" &&
@@ -153,36 +157,87 @@ const EDITOR_ENV_KEYS: ReadonlySet<string> = new Set([
   "GIT_SEQUENCE_EDITOR",
 ]);
 
-const EDITOR_SHELL_META_RE = /[;&|`$()<>\r\n]/u;
-const DISALLOWED_EDITOR_BINS: ReadonlySet<string> = new Set([
-  "git",
-  "sh",
-  "bash",
-  "zsh",
-  "dash",
-  "ksh",
-  "fish",
-  "node",
-  "python",
-  "python3",
-  "perl",
-  "ruby",
-  "env",
-]);
+const TRUSTED_EDITOR_PREFIXES: readonly string[] = [
+  "",
+  "/bin/",
+  "/usr/bin/",
+  "/usr/local/bin/",
+  "/opt/homebrew/bin/",
+];
+
+/**
+ * Exact positive whitelist of known interactive editors and the small set of
+ * safe non-scripting flags each accepts (never `-c`, `+cmd`, `-e`, `-s`, `-S`,
+ * `--eval`, `--batch`, or arbitrary scriptable tools like `sed`/`tee`).
+ */
+const ALLOWED_EDITOR_FLAGS_BY_NAME: Readonly<Record<string, ReadonlySet<string>>> = {
+  vi: new Set(),
+  vim: new Set(["-f", "--nofork"]),
+  nvim: new Set(),
+  nano: new Set(["-w", "--nowrap", "-t", "--tempfile"]),
+  emacs: new Set(["-nw", "--no-window-system"]),
+  emacsclient: new Set(["-t", "-nw", "-c", "--tty", "--create-frame"]),
+  code: new Set(["-w", "--wait", "-n", "--new-window", "-r", "--reuse-window"]),
+  "code-insiders": new Set(["-w", "--wait", "-n", "--new-window", "-r", "--reuse-window"]),
+  cursor: new Set(["-w", "--wait", "-n", "--new-window", "-r", "--reuse-window"]),
+  subl: new Set(["-w", "--wait", "-n", "--new-window"]),
+  micro: new Set(),
+  helix: new Set(),
+  hx: new Set(),
+  pico: new Set(["-w", "-t"]),
+  gedit: new Set(["-w", "--wait", "-s", "--standalone"]),
+  kate: new Set(["-b", "--block", "-n", "--new"]),
+  zed: new Set(["-w", "--wait", "-n", "--new"]),
+};
+
+const ALLOWED_EDITOR_BIN_TO_NAME: ReadonlyMap<string, string> = new Map(
+  Object.keys(ALLOWED_EDITOR_FLAGS_BY_NAME).flatMap((name) =>
+    TRUSTED_EDITOR_PREFIXES.map((prefix): readonly [string, string] => [`${prefix}${name}`, name]),
+  ),
+);
+
+const ALLOWED_TERMINAL_PROMPT_VALUES: ReadonlySet<string> = new Set(["0", "1"]);
 
 const EXTRA_AI_ONLY_DENIED_ENV_KEYS: ReadonlySet<string> = new Set([
   "PAGER",
   "LD_LIBRARY_PATH",
 ]);
 
+function hasOnlyPrintableAsciiSpaces(raw: string): boolean {
+  for (let i = 0; i < raw.length; i += 1) {
+    const code = raw.charCodeAt(i);
+    if (code < 0x20 || code > 0x7e) return false;
+  }
+  return true;
+}
+
+/**
+ * Strict positive whitelist for editor environment variables (`EDITOR`,
+ * `VISUAL`, `GIT_EDITOR`, `GIT_SEQUENCE_EDITOR`) passed by Git to `sh -c`:
+ * accepts ONLY exact `:` / `true`, or an exact known interactive editor binary
+ * with zero or more exact whitelisted non-scripting flags.
+ */
 export function isSafeEditorEnvValue(raw: string): boolean {
-  const trimmed = raw.trim();
-  if (trimmed === ":" || trimmed === "true") return true;
-  if (trimmed.length === 0 || EDITOR_SHELL_META_RE.test(trimmed)) return false;
-  const firstToken = trimmed.split(/\s+/u)[0] ?? "";
-  const slashIdx = firstToken.lastIndexOf("/");
-  const base = (slashIdx === -1 ? firstToken : firstToken.slice(slashIdx + 1)).toLowerCase();
-  return base.length > 0 && !DISALLOWED_EDITOR_BINS.has(base);
+  if (!hasOnlyPrintableAsciiSpaces(raw)) return false;
+  const tokens = raw.split(" ").filter((t) => t.length > 0);
+  const first = tokens[0];
+  if (first === undefined) return false;
+  if (tokens.length === 1 && (first === ":" || first === "true")) return true;
+  const editorName = ALLOWED_EDITOR_BIN_TO_NAME.get(first);
+  if (editorName === undefined) return false;
+  const allowedFlags = ALLOWED_EDITOR_FLAGS_BY_NAME[editorName];
+  if (allowedFlags === undefined) return false;
+  for (let i = 1; i < tokens.length; i += 1) {
+    const tok = tokens[i];
+    if (tok === undefined || !allowedFlags.has(tok)) return false;
+  }
+  return true;
+}
+
+function isAllowedWhitelistedEnvValue(key: string, val: string): boolean {
+  if (EDITOR_ENV_KEYS.has(key)) return isSafeEditorEnvValue(val);
+  if (key === "GIT_TERMINAL_PROMPT") return ALLOWED_TERMINAL_PROMPT_VALUES.has(val);
+  return true;
 }
 
 /**
@@ -197,7 +252,7 @@ export function sanitizeGitEnv(
   const allowSet = mode === "ai-account" ? GIT_AI_ENV_WHITELIST : GIT_GUARD_ENV_WHITELIST;
   for (const [key, val] of Object.entries(env)) {
     if (val === undefined || !allowSet.has(key)) continue;
-    if (EDITOR_ENV_KEYS.has(key) && !isSafeEditorEnvValue(val)) continue;
+    if (!isAllowedWhitelistedEnvValue(key, val)) continue;
     out[key] = val;
   }
   return out;
@@ -216,8 +271,11 @@ function isDisallowedGitEnvKeyInMode(
   ) {
     return true;
   }
+  if (EDITOR_ENV_KEYS.has(key) && !isSafeEditorEnvValue(val)) {
+    return true;
+  }
   if (mode === "guard") {
-    if ((key === "GIT_EDITOR" || key === "GIT_SEQUENCE_EDITOR") && !isSafeEditorEnvValue(val)) {
+    if (key === "GIT_TERMINAL_PROMPT" && !ALLOWED_TERMINAL_PROMPT_VALUES.has(val)) {
       return true;
     }
     if (key.startsWith("GIT_") && !GIT_GUARD_ENV_WHITELIST.has(key) && !GUARD_STRIPPED_BENIGN_GIT_VARS.has(key)) {
