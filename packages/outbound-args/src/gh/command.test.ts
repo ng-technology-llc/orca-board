@@ -264,4 +264,22 @@ it("第二次复查回归：gh 读子命令不把含斜杠的分支名、文件�
       `含斜杠分支名/路径/搜索词不得误判跨仓：gh ${args.join(" ")}`,
     ).toMatchObject({ kind: "passthrough" });
   }
+  expect(
+    analyzeGhCommand(["pr", "view", " https://x@github.com/other-org/private/pull/1"], {
+      boundRepo: bound,
+      mode: "strict-allowlist",
+    }),
+  ).toMatchObject({ kind: "deny", code: "invalid_target_repo" });
+  expect(
+    analyzeGhCommand(["repo", "view", "https://x@github.com/ng-technology-llc/orca-board"], {
+      boundRepo: bound,
+      mode: "strict-allowlist",
+    }),
+  ).toMatchObject({ kind: "deny", code: "invalid_target_repo" });
+  expect(
+    analyzeGhCommand(["api", "repos/ng-technology-llc/orca-board//issues"], {
+      boundRepo: bound,
+      mode: "guard",
+    }),
+  ).toMatchObject({ kind: "deny", code: "repo_mismatch" });
 });

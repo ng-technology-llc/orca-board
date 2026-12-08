@@ -278,3 +278,39 @@ it("第二次复查回归：窄 -c 白名单、--no-ext-diff/--no-textconv、GIT
     });
   }
 });
+
+it("第三次复查回归：编辑器严格正例白名单、GIT_TERMINAL_PROMPT 精确校验与受信任 gh 路径写死比对", () => {
+  for (const badEnv of [
+    { GIT_EDITOR: '"/usr/bin/git" push origin main #' },
+    { GIT_SEQUENCE_EDITOR: "exec /usr/bin/git push origin main #" },
+    { EDITOR: "/usr/bin/tee -a" },
+    { VISUAL: "vim -c wq" },
+    { EDITOR: "emacs --batch --eval '(message \"x\")'" },
+    { GIT_TERMINAL_PROMPT: "evil" },
+  ]) {
+    expect(resolveGitCommandSync(["status"], { env: badEnv }), `必须拒绝：${JSON.stringify(badEnv)}`).toMatchObject({
+      kind: "deny",
+      code: "disallowed_env_var",
+    });
+  }
+
+  expect(resolveGitCommandSync(["fetch", "origin"], { env: { GIT_TERMINAL_PROMPT: "0" } })).toEqual({
+    kind: "passthrough",
+    subcommand: "fetch",
+  });
+  expect(
+    resolveGitCommandSync(
+      ["-c", 'credential.helper=!"/opt/custom/bin/gh" auth git-credential', "status"],
+      { trustedGhPaths: ["/opt/custom/bin/gh"] },
+    ),
+  ).toEqual({ kind: "passthrough", subcommand: "status" });
+  expect(
+    resolveGitCommandSync(
+      ["-c", 'credential.helper=!"/usr/bin/gh" auth git-credential', "status"],
+      { trustedGhPaths: ["/opt/custom/bin/gh"] },
+    ),
+  ).toMatchObject({ kind: "deny", code: "disallowed_global_flag" });
+  expect(
+    resolveGitCommandSync(["-c", "credential.https://x@github.com.helper=", "status"]),
+  ).toMatchObject({ kind: "deny", code: "disallowed_global_flag" });
+});

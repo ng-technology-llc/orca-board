@@ -232,9 +232,9 @@ it("(c) 替身放 PATH 首位：日常命令全通（含 GIT_EDITOR=: / GIT_SEQU
     { args: ["diff", "--no-ext-diff"] },
     { args: ["diff", "--staged"] },
     { args: ["log", "--no-textconv", "-3", "--oneline"] },
-    { args: ["commit", "--amend", "--allow-empty"], extraEnv: { EDITOR: fakeEditor, GIT_EDITOR: ":" } },
-    { args: ["rebase", "-i", "HEAD~2"], extraEnv: { EDITOR: fakeEditor, GIT_SEQUENCE_EDITOR: ":" } },
-    { args: ["fetch", "--prune", "origin"] },
+    { args: ["commit", "--amend", "--allow-empty"], extraEnv: { EDITOR: "vim", GIT_EDITOR: ":" } },
+    { args: ["rebase", "-i", "HEAD~2"], extraEnv: { EDITOR: "vim", GIT_SEQUENCE_EDITOR: ":" } },
+    { args: ["fetch", "--prune", "origin"], extraEnv: { GIT_TERMINAL_PROMPT: "0" } },
     { args: ["switch", "-c", "feat/daily"] },
     { args: ["push", "-u", "origin", "feat/daily"] },
   ];
@@ -252,6 +252,7 @@ it("(c) 替身放 PATH 首位：日常命令全通（含 GIT_EDITOR=: / GIT_SEQU
     { GIT_SSH_COMMAND: "/bin/false" },
     { GIT_DIR: join(fx.localRepo, ".git") },
     { GIT_INDEX_FILE: join(fx.tempDir, "alt.idx") },
+    { EDITOR: fakeEditor },
   ]) {
     const res = await spawnCommand({
       bin: gitShim,

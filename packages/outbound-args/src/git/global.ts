@@ -46,24 +46,71 @@ const ALLOWED_EXACT_GIT_CONFIG_PAIRS: Readonly<Record<string, string>> = {
   "diff.noprefix": "false",
 };
 
-const CREDENTIAL_HELPER_KEY_RE = /^credential(?:\.[^\s"'\\]+)?\.helper$/u;
-const GH_CREDENTIAL_HELPER_VAL_RE =
-  /^!(?:gh|(?:"(\/[A-Za-z0-9._/@+-]+\/gh)"|(\/[A-Za-z0-9._/@+-]+\/gh))) auth git-credential$/u;
+const TRUSTED_DEFAULT_GH_PATHS: readonly string[] = [
+  "/usr/bin/gh",
+  "/usr/local/bin/gh",
+  "/opt/homebrew/bin/gh",
+];
+
+const UNTRUSTED_GH_DIR_PREFIXES: readonly string[] = [
+  "/tmp/",
+  "/var/tmp/",
+  "/dev/shm/",
+  "/private/tmp/",
+  "/private/var/tmp/",
+];
+
+const CREDENTIAL_HOST_RE = /^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?(?::\d{1,5})?$/u;
+const SAFE_GH_PATH_SEGMENT_RE = /^[A-Za-z0-9._+-]+$/u;
+
+function isTrustedGhBinaryPath(candidate: string): boolean {
+  if (!candidate.startsWith("/") || !candidate.endsWith("/gh")) return false;
+  if (UNTRUSTED_GH_DIR_PREFIXES.some((prefix) => candidate.startsWith(prefix))) return false;
+  const segments = candidate.slice(1).split("/");
+  if (segments.length < 2) return false;
+  return segments.every(
+    (seg) => seg.length > 0 && seg !== "." && seg !== ".." && SAFE_GH_PATH_SEGMENT_RE.test(seg),
+  );
+}
+
+function isAllowedCredentialHelperKey(key: string): boolean {
+  if (key === "credential.helper") return true;
+  if (!key.startsWith("credential.https://") || !key.endsWith(".helper")) return false;
+  const host = key.slice("credential.https://".length, -".helper".length);
+  return CREDENTIAL_HOST_RE.test(host);
+}
+
+function buildAllowedGhHelperValues(trustedGhPaths?: readonly string[]): ReadonlySet<string> {
+  const validCallerPaths = (trustedGhPaths ?? []).filter((p) => isTrustedGhBinaryPath(p));
+  const activePaths = validCallerPaths.length > 0 ? validCallerPaths : TRUSTED_DEFAULT_GH_PATHS;
+  const allowed = new Set<string>(["", "!gh auth git-credential"]);
+  for (const ghPath of activePaths) {
+    allowed.add(`!"${ghPath}" auth git-credential`);
+    allowed.add(`!${ghPath} auth git-credential`);
+  }
+  return allowed;
+}
 
 /**
- * Narrow `-c` (key, value) whitelist for `guard` mode:
- * 1. `credential[.<url>].helper=` (empty) or `!"<abs-path>/gh" auth git-credential` / `!gh auth git-credential`
+ * Narrow `-c` (key, value) whitelist for `guard` mode using exact string comparison:
+ * 1. `credential.helper` / `credential.https://<host>.helper` equal to `""`,
+ *    `!gh auth git-credential`, or `!"<trusted-gh-path>" auth git-credential` /
+ *    `!<trusted-gh-path> auth git-credential` (never arbitrary dirs, `/tmp`, or `..`)
  * 2. Exact external-exec-disabling / display pairs (`core.hooksPath=/dev/null`,
  *    `core.fsmonitor=false`, `core.pager=cat`, `core.sshCommand=false`,
  *    `core.quotepath=false`, `diff.noprefix=false`).
  */
-export function isAllowedGitConfigOverride(rawEntry: string): boolean {
+export function isAllowedGitConfigOverride(
+  rawEntry: string,
+  trustedGhPaths?: readonly string[],
+): boolean {
+  if (/[\0\r\n]/u.test(rawEntry)) return false;
   const eqIdx = rawEntry.indexOf("=");
   if (eqIdx <= 0) return false;
-  const key = rawEntry.slice(0, eqIdx).trim().toLowerCase();
+  const key = rawEntry.slice(0, eqIdx).toLowerCase();
   const value = rawEntry.slice(eqIdx + 1);
-  if (CREDENTIAL_HELPER_KEY_RE.test(key)) {
-    return value === "" || GH_CREDENTIAL_HELPER_VAL_RE.test(value);
+  if (isAllowedCredentialHelperKey(key)) {
+    return buildAllowedGhHelperValues(trustedGhPaths).has(value);
   }
   const expected = ALLOWED_EXACT_GIT_CONFIG_PAIRS[key];
   return expected !== undefined && value === expected;
@@ -111,6 +158,7 @@ function stepConfigFlagToken(
   index: number,
   arg: string,
   mode: "guard" | "ai-account",
+  trustedGhPaths?: readonly string[],
 ): GlobalTokenOutcome {
   if (mode === "ai-account") {
     return { kind: "done", result: { kind: "deny", code: "disallowed_global_flag", detail: arg } };
@@ -120,12 +168,12 @@ function stepConfigFlagToken(
     if (val === undefined) {
       return { kind: "done", result: { kind: "deny", code: "missing_global_flag_value", detail: arg } };
     }
-    return isAllowedGitConfigOverride(val)
+    return isAllowedGitConfigOverride(val, trustedGhPaths)
       ? { kind: "advance", nextIndex: index + 2, sawConfigFlag: true }
       : { kind: "done", result: { kind: "deny", code: "disallowed_global_flag", detail: `-c ${val}` } };
   }
   const attachedVal = arg.slice(2);
-  return isAllowedGitConfigOverride(attachedVal)
+  return isAllowedGitConfigOverride(attachedVal, trustedGhPaths)
     ? { kind: "advance", nextIndex: index + 1, sawConfigFlag: true }
     : { kind: "done", result: { kind: "deny", code: "disallowed_global_flag", detail: arg } };
 }
@@ -138,10 +186,11 @@ function stepLeadingGlobalToken(params: {
   readonly hasConfigFlag: boolean;
   readonly disallowedEnvVars: readonly string[];
   readonly mode: "guard" | "ai-account";
+  readonly trustedGhPaths?: readonly string[];
 }): GlobalTokenOutcome {
-  const { args, index, arg, chdirPaths, hasConfigFlag, disallowedEnvVars, mode } = params;
+  const { args, index, arg, chdirPaths, hasConfigFlag, disallowedEnvVars, mode, trustedGhPaths } = params;
   if (arg === "-c" || (arg.startsWith("-c") && arg.length > 2)) {
-    return stepConfigFlagToken(args, index, arg, mode);
+    return stepConfigFlagToken(args, index, arg, mode, trustedGhPaths);
   }
   if (isDisallowedGlobalFlag(arg)) {
     return { kind: "done", result: { kind: "deny", code: "disallowed_global_flag", detail: arg } };
@@ -190,12 +239,13 @@ export function parseGitGlobalArgs(
   args: readonly string[],
   env?: EnvRecord,
   mode: "guard" | "ai-account" = "guard",
+  trustedGhPaths?: readonly string[],
 ): GitGlobalParseResult {
   const modeDeniedEnv = findDisallowedGitEnvVars(env, mode);
   if (modeDeniedEnv[0] !== undefined) {
     return { kind: "deny", code: "disallowed_env_var", detail: modeDeniedEnv[0] };
   }
-  const aiDeniedEnv = findDisallowedGitEnvVars(env, "ai-account");
+  const aiDeniedEnv = mode === "ai-account" ? modeDeniedEnv : findDisallowedGitEnvVars(env, "ai-account");
   const chdirPaths: string[] = [];
   let hasConfigFlag = false;
   for (let i = 0; i < args.length; ) {
@@ -209,6 +259,7 @@ export function parseGitGlobalArgs(
       hasConfigFlag,
       disallowedEnvVars: aiDeniedEnv,
       mode,
+      ...(trustedGhPaths !== undefined ? { trustedGhPaths } : {}),
     });
     if (outcome.kind === "done") return outcome.result;
     if (outcome.sawConfigFlag === true) hasConfigFlag = true;

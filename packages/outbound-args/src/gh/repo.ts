@@ -54,11 +54,17 @@ function parseUrlStyleRepoRef(trimmed: string): ParsedGhRepoRef | null {
   if (scpMatch !== null) {
     return buildNormalizedRepoRef(scpMatch[1] ?? "", scpMatch[2] ?? "", scpMatch[3] ?? "");
   }
-  const schemeMatch = /^(?:https?|ssh):\/\/(?:[^@/\s]+@)?([a-z0-9.-]+(?::\d{1,5})?)\/([^/\s]+)\/([^/\s]+?)\/?$/iu.exec(
+  const sshMatch = /^ssh:\/\/(?:[^@/\s]+@)?([a-z0-9.-]+(?::\d{1,5})?)\/([^/\s]+)\/([^/\s]+?)\/?$/iu.exec(
     trimmed,
   );
-  if (schemeMatch !== null) {
-    return buildNormalizedRepoRef(schemeMatch[1] ?? "", schemeMatch[2] ?? "", schemeMatch[3] ?? "");
+  if (sshMatch !== null) {
+    return buildNormalizedRepoRef(sshMatch[1] ?? "", sshMatch[2] ?? "", sshMatch[3] ?? "");
+  }
+  const httpMatch = /^https?:\/\/([a-z0-9.-]+(?::\d{1,5})?)\/([^/\s]+)\/([^/\s]+?)\/?$/iu.exec(
+    trimmed,
+  );
+  if (httpMatch !== null) {
+    return buildNormalizedRepoRef(httpMatch[1] ?? "", httpMatch[2] ?? "", httpMatch[3] ?? "");
   }
   return null;
 }
@@ -66,12 +72,25 @@ function parseUrlStyleRepoRef(trimmed: string): ParsedGhRepoRef | null {
 /**
  * Extracts `<host>/<owner>/<repo>` from a full GitHub resource URL such as
  * `https://github.com/org/repo/issues/1` or `https://github.com/org/repo/pull/2`.
+ * Fails closed (`null`) on userinfo (`@`), `%` encoding, backslashes, empty
+ * path segments (`//`), or `.`/`..` traversal segments anywhere in host/path.
  */
 export function extractGhRepoFromResourceUrl(raw: string): ParsedGhRepoRef | null {
   const trimmed = raw.trim();
-  const m = /^https?:\/\/([^/?#\s]+)\/([^/?#\s]+)\/([^/?#\s]+)(?:[/?#]|$)/iu.exec(trimmed);
+  const m = /^https?:\/\/([^/?#\s]+)(\/[^?#\s]*)(?:[?#][^\s]*)?$/iu.exec(trimmed);
   if (m === null) return null;
-  return buildNormalizedRepoRef(m[1] ?? "", m[2] ?? "", m[3] ?? "");
+  const host = m[1] ?? "";
+  const rawPath = m[2] ?? "";
+  if (host.includes("%") || host.includes("\\") || rawPath.includes("%") || rawPath.includes("\\")) {
+    return null;
+  }
+  const withoutTrailingSlash = rawPath.endsWith("/") ? rawPath.slice(0, -1) : rawPath;
+  const segments = withoutTrailingSlash.slice(1).split("/");
+  if (segments.length < 2) return null;
+  if (segments.some((seg) => seg.length === 0 || seg === "." || seg === "..")) {
+    return null;
+  }
+  return buildNormalizedRepoRef(host, segments[0] ?? "", segments[1] ?? "");
 }
 
 /**
@@ -108,10 +127,23 @@ function verifyAgainstBoundRepo(
   boundRepo: string,
   targetRepo: ParsedGhRepoRef | undefined,
   env: EnvRecord | undefined,
+  hostnames?: readonly string[],
 ): GhRepoCheckResult {
   const bound = parseGhRepoRef(boundRepo);
   if (bound === null) {
     return { ok: false, code: "invalid_target_repo", detail: boundRepo };
+  }
+  if (hostnames !== undefined) {
+    const badHost = hostnames.find((h) => h.trim().toLowerCase() !== bound.host);
+    if (badHost !== undefined) {
+      return {
+        ok: false,
+        code: "repo_mismatch",
+        detail: `${badHost} !== ${bound.host}`,
+        expected: bound.canonical,
+        actual: badHost,
+      };
+    }
   }
   const envHost = env?.["GH_HOST"]?.trim().toLowerCase();
   if (envHost !== undefined && envHost.length > 0 && envHost !== bound.host) {
@@ -141,6 +173,7 @@ function verifyAgainstBoundRepo(
  */
 export function verifyGhTargetRepo(params: {
   readonly rawRepos: readonly string[];
+  readonly hostnames?: readonly string[];
   readonly env?: EnvRecord;
   readonly boundRepo?: string;
 }): GhRepoCheckResult {
@@ -165,7 +198,7 @@ export function verifyGhTargetRepo(params: {
   }
 
   if (params.boundRepo !== undefined) {
-    return verifyAgainstBoundRepo(params.boundRepo, targetRepo, params.env);
+    return verifyAgainstBoundRepo(params.boundRepo, targetRepo, params.env, params.hostnames);
   }
   return { ok: true, ...(targetRepo !== undefined ? { targetRepo } : {}) };
 }
@@ -176,10 +209,11 @@ function normalizeApiHost(rawHost: string | undefined, env?: EnvRecord): string 
 }
 
 function hasUnsafeApiPath(rawPath: string, cleanPath: string): boolean {
+  const withoutTrailingSlash = cleanPath.endsWith("/") ? cleanPath.slice(0, -1) : cleanPath;
   return (
     rawPath.includes("%") ||
     rawPath.includes("\\") ||
-    cleanPath.split("/").some((seg) => seg === "." || seg === "..")
+    withoutTrailingSlash.split("/").some((seg) => seg.length === 0 || seg === "." || seg === "..")
   );
 }
 

@@ -49,15 +49,11 @@ function matchShortValueFlag(
   index: number,
   arg: string,
   shortChars: readonly string[],
-  allowClusterTail: boolean,
 ): { readonly value: string; readonly nextIndex: number } | null {
   for (const sc of shortChars) {
     if (arg === `-${sc}`) return { value: args[index + 1] ?? "", nextIndex: index + 2 };
     if (arg.startsWith(`-${sc}=`)) return { value: arg.slice(3), nextIndex: index + 1 };
     if (arg.startsWith(`-${sc}`) && arg.length > 2) return { value: arg.slice(2), nextIndex: index + 1 };
-    if (allowClusterTail && arg.length > 2 && arg.endsWith(sc) && /^[A-Za-z]+$/u.test(arg.slice(1))) {
-      return { value: args[index + 1] ?? "", nextIndex: index + 2 };
-    }
   }
   return null;
 }
@@ -67,7 +63,6 @@ export function matchValueFlag(
   index: number,
   longNames: readonly string[],
   shortChars: readonly string[],
-  allowClusterTail = false,
 ): { readonly value: string; readonly nextIndex: number } | null {
   const arg = args[index];
   if (arg === undefined) return null;
@@ -76,7 +71,7 @@ export function matchValueFlag(
     if (arg.startsWith(`${name}=`)) return { value: arg.slice(name.length + 1), nextIndex: index + 1 };
   }
   if (arg.startsWith("-") && !arg.startsWith("--") && arg.length >= 2) {
-    return matchShortValueFlag(args, index, arg, shortChars, allowClusterTail);
+    return matchShortValueFlag(args, index, arg, shortChars);
   }
   return null;
 }
@@ -135,7 +130,7 @@ export function scanArgsWithDoubleDash(
 
 export function collectPositionalUrlRepos(positionals: readonly string[], rawRepos: string[]): void {
   for (const pos of positionals) {
-    if (/^https?:\/\//iu.test(pos)) rawRepos.push(pos);
+    if (/^https?:\/\//iu.test(pos.trim())) rawRepos.push(pos);
   }
 }
 

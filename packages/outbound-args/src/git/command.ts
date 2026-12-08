@@ -19,6 +19,7 @@ export interface ResolveGitCommandOptions {
   readonly mode?: "guard" | "ai-account";
   readonly aliases?: Readonly<Record<string, string>>;
   readonly lookupConfigAlias?: GitAliasLookupFn;
+  readonly trustedGhPaths?: readonly string[];
 }
 
 function buildStaticAliasMap(aliases?: Readonly<Record<string, string>>): ReadonlyMap<string, string> {
@@ -106,8 +107,9 @@ function stepBuiltInOrPrepareAlias(
   state: ResolutionState,
   env: EnvRecord | undefined,
   mode: "guard" | "ai-account",
+  trustedGhPaths: readonly string[] | undefined,
 ): ParseStepOutcome {
-  const parsed = parseGitGlobalArgs(state.currentArgs, env, mode);
+  const parsed = parseGitGlobalArgs(state.currentArgs, env, mode, trustedGhPaths);
   if (parsed.kind === "exit_flag" || parsed.kind === "no_subcommand") {
     return { kind: "done", decision: { kind: "passthrough" } };
   }
@@ -154,7 +156,7 @@ async function lookupAliasAsync(params: {
   if (params.lookupConfigAlias !== undefined) {
     const lookedUp = await params.lookupConfigAlias({
       aliasName,
-      lookupArgs: buildGitAliasLookupArgs(params.state.accumulatedGlobalArgs, aliasName),
+      lookupArgs: buildGitAliasLookupArgs(params.state.accumulatedChdirPaths, aliasName),
     });
     if (lookedUp.kind === "error") {
       return { ok: false, decision: { kind: "deny", code: "alias_lookup_failed", detail: lookedUp.message } };
@@ -178,7 +180,7 @@ export function resolveGitCommandSync(
   const mode = options?.mode ?? "guard";
   const state = createResolutionState(rawArgs, options?.aliases);
   for (let depth = 0; depth <= MAX_GIT_ALIAS_DEPTH; depth += 1) {
-    const step = stepBuiltInOrPrepareAlias(state, options?.env, mode);
+    const step = stepBuiltInOrPrepareAlias(state, options?.env, mode, options?.trustedGhPaths);
     if (step.kind === "done") return step.decision;
     const aliasValue = state.staticAliases.get(step.subcommand.toLowerCase());
     if (aliasValue === undefined) {
@@ -201,7 +203,7 @@ export async function resolveGitCommand(
   const mode = options?.mode ?? "guard";
   const state = createResolutionState(rawArgs, options?.aliases);
   for (let depth = 0; depth <= MAX_GIT_ALIAS_DEPTH; depth += 1) {
-    const step = stepBuiltInOrPrepareAlias(state, options?.env, mode);
+    const step = stepBuiltInOrPrepareAlias(state, options?.env, mode, options?.trustedGhPaths);
     if (step.kind === "done") return step.decision;
     const aliasRes = await lookupAliasAsync({
       subcommand: step.subcommand,
