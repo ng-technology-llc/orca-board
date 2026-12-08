@@ -24,6 +24,7 @@ import { createOwnerLaunchRouteHandler } from "./api/owner-launch-route.ts";
 import { createOwnerSendRouteHandler } from "./api/owner-send-route.ts";
 import { assembleFrontGateService, reloadFrontGateOwnerQuotes, type FrontGateOutboundPorts, type FrontGateService, type FrontGateStoragePort } from "./front-gate-assembly.ts";
 import { assembleIsolationService, type IsolationService } from "./isolation-assembly.ts";
+import type { OwnerHostInspectorDeps } from "./service/isolation/owner-host-inspector.ts";
 import { assembleRoleRuntime, type AssembledRoleRuntime } from "./role-runtime-assembly.ts";
 import { attachPreStartupErrorHandlers, attachProcessLifecycleHandlers, closeHttpServerGracefully, isServiceModeEnv, listenHttpServer, recordStartupFailure, type EphemeralLoopbackProbeServer } from "./server-lifecycle.ts";
 import { createDefaultLoggerAndLock, resolveBoardStaticReader, resolveEffectiveHomeDir, resolveHerdrEnv } from "./server-bootstrap.ts";
@@ -57,6 +58,7 @@ export interface StartServerOptions {
   readonly projectResolver?: ProjectResolverPort; readonly sessionLocator?: SessionLocatorPort;
   readonly localFileReader?: FileSliceReaderPort; readonly frontGatePorts?: Partial<FrontGateOutboundPorts>;
   readonly openLoopbackProbeServer?: () => Promise<EphemeralLoopbackProbeServer>;
+  readonly hostInspectorDeps?: OwnerHostInspectorDeps;
   readonly claudeHomeDir?: string; readonly claudeBin?: string; readonly agyBin?: string;
   readonly quotaAdapter?: AccountPoolQuotaPort; readonly isolationChecker?: IsolationCheckerPort;
   readonly transcriptSource?: RoleTranscriptSourcePort;
@@ -114,7 +116,8 @@ function assembleRoleAndIsolationBundles(params: {
     listRegisteredMachines: () => params.store.listMachines(), logger: params.logger, homeDir: params.homeDir,
     getBackendPort: () => boundPortRef.port,
     ...(options?.configOptions?.env !== undefined ? { env: options.configOptions.env } : {}),
-    ...(options?.openLoopbackProbeServer !== undefined ? { openLoopbackProbeServer: options.openLoopbackProbeServer } : {}), ...nowOpt,
+    ...(options?.openLoopbackProbeServer !== undefined ? { openLoopbackProbeServer: options.openLoopbackProbeServer } : {}),
+    ...(options?.hostInspectorDeps !== undefined ? { hostInspectorDeps: options.hostInspectorDeps } : {}), ...nowOpt,
   });
   const roleRuntimeBundle = assembleRoleRuntime({
     staticConfig: config, useStaticConfigOnly: options?.config !== undefined,

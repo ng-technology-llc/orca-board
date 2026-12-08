@@ -157,7 +157,9 @@ async function startRestartedMultiFailureServer(): Promise<RunningServer> {
   const distDir = join(root, "board-dist");
   mkdirSync(fakeOwnerHome, { recursive: true, mode: 0o700 });
   chmodSync(fakeOwnerHome, 0o700);
+  const fakeTmpDir = join(root, "fake-tmp");
   mkdirSync(repoDir, { recursive: true });
+  mkdirSync(fakeTmpDir, { recursive: true, mode: 0o700 });
   await viteBuild({
     root: BOARD_DIR,
     plugins: [react()],
@@ -172,6 +174,7 @@ async function startRestartedMultiFailureServer(): Promise<RunningServer> {
   const srv1 = await startServer({
     configOptions: { homeDir: fakeOwnerHome, env: { ORCA_HOME: orcaHome, ORCA_PORT: "0", HOME: fakeOwnerHome } },
     boardDistDir: distDir, herdrClient: firstHerdr.client, herdrDispatch: firstHerdr.dispatch,
+    hostInspectorDeps: { publicTmpDirs: [fakeTmpDir] },
   });
   expect(srv1.isolationService.getStatus().state).toBe("unisolated_check_failed");
   await srv1.stop();
@@ -180,6 +183,7 @@ async function startRestartedMultiFailureServer(): Promise<RunningServer> {
   return startServer({
     configOptions: { homeDir: fakeOwnerHome, env: { ORCA_HOME: orcaHome, ORCA_PORT: "0", HOME: fakeOwnerHome } },
     boardDistDir: distDir, herdrClient: secondHerdr.client, herdrDispatch: secondHerdr.dispatch,
+    hostInspectorDeps: { publicTmpDirs: [fakeTmpDir] },
   });
 }
 

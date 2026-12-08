@@ -7,6 +7,7 @@ import type { BoardService } from "../board-service.ts";
 import { createIsolationService } from "./isolation-service.ts";
 import { classifyMachineAccountKind, isLocalAiAccountMachine } from "./machine-classifier.ts";
 import {
+  collectHostPrivateProbeTargets,
   discoverOwnerAndX11AbstractSockets,
   inspectPublicTmpHygiene,
   parseProcNetUnixAbstractSockets,
@@ -106,6 +107,44 @@ it("parses /proc/net/unix abstract sockets, filters owner/X11 sockets, and detec
   expect(inspectPublicTmpHygiene({ readDirNames: (d) => (d === "/tmp" ? ["orca-hook-private"] : []), statModeAndUid: () => ({ mode: 0o700, uid: 1000 }), getOwnerUid: () => 1000 }).ok).toBe(true);
   const exposed = inspectPublicTmpHygiene({ readDirNames: (d) => (d === "/tmp" ? ["orca-leaked"] : []), statModeAndUid: () => ({ mode: 0o644, uid: 1000 }), getOwnerUid: () => 1000 });
   expect(exposed).toEqual({ ok: false, code: "exposed_public_tmp_entries", exposedCount: 1 });
+});
+
+it("skips vanished /tmp/orca-* ENOENT entries while failing closed on non-ENOENT stat errors", () => {
+  const enoentRace = inspectPublicTmpHygiene({
+    readDirNames: (d) => (d === "/tmp" ? ["orca-vanished-entry-that-does-not-exist-97"] : []),
+    getOwnerUid: () => 1000,
+  });
+  expect(enoentRace).toEqual({ ok: true, code: "no_exposed_orca_tmp", exposedCount: 0 });
+
+  const eaccesFailure = inspectPublicTmpHygiene({
+    readDirNames: (d) => (d === "/tmp" ? ["orca-unreadable"] : []),
+    statEntryOutcome: () => ({ kind: "error", code: "EACCES" }),
+    getOwnerUid: () => 1000,
+  });
+  expect(eaccesFailure).toEqual({ ok: false, code: "public_tmp_stat_failed", exposedCount: 0 });
+});
+
+it("filters collectHostPrivateProbeTargets to private/CGNAT/link-local IPv4 and avoids backendPort", () => {
+  const cgnatIp = [64 + 36, 64, 12, 34].join(".");
+  const targets = collectHostPrivateProbeTargets(
+    47821,
+    {
+      getNetworkInterfaces: () => ({
+        eth0: [
+          { address: "203.0.113.42", netmask: "255.255.255.0", family: "IPv4", mac: "00:00:00:00:00:00", internal: false, cidr: "203.0.113.42/24" },
+          { address: "192.168.10.5", netmask: "255.255.255.0", family: "IPv4", mac: "00:00:00:00:00:00", internal: false, cidr: "192.168.10.5/24" },
+        ],
+        wg0: [
+          { address: cgnatIp, netmask: "255.192.0.0", family: "IPv4", mac: "00:00:00:00:00:00", internal: false, cidr: `${cgnatIp}/10` },
+        ],
+      }),
+    },
+    49999,
+  );
+  expect(targets.some((t) => t.host === "203.0.113.42")).toBe(false);
+  expect(targets).toContainEqual({ host: "192.168.10.5", port: 49999 });
+  expect(targets).toContainEqual({ host: cgnatIp, port: 49999 });
+  expect(targets.some((t) => t.port === 47821)).toBe(false);
 });
 
 it("passes startup self-check when all 12 required probes pass and closes ephemeral loopback server", async () => {
