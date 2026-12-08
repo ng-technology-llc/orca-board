@@ -3,13 +3,11 @@ import { resolveCliConfig } from "../config.ts";
 import { CLI_EXIT_CODES } from "../exit-codes.ts";
 import { createDefaultServicePlatformAdapter } from "../service-platform.ts";
 import {
-  checkSetupTerminalGuard,
   executeSetupCommand,
   parseSetupCommandArgs,
 } from "./setup-command.ts";
 
-it("parses orca setup flags, blocks inside herdr terminal, and rejects non-linux platforms", async () => {
-  expect(checkSetupTerminalGuard({ HC_TERMINAL_ID: "t1" })?.exitCode).toBe(CLI_EXIT_CODES.AUTH);
+it("parses orca setup flags and rejects non-linux platforms", async () => {
 
   const parsed = parseSetupCommandArgs([
     "--ai-user", "orca-ai",

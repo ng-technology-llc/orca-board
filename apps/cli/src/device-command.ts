@@ -17,7 +17,6 @@ import {
   type CliFailure,
   type CliTranslator,
 } from "./messages.ts";
-import { isInsideHerdrTerminal } from "./credentials.ts";
 import {
   formatBuiltinCommandHelp,
   invalidOptionFailure,
@@ -217,23 +216,6 @@ export function formatDeviceRevokeHelp(
   );
 }
 
-export function checkDeviceTerminalGuard(
-  env: Readonly<Record<string, string | undefined>>,
-  translator?: CliTranslator,
-): CliFailure | null {
-  if (!isInsideHerdrTerminal(env)) {
-    return null;
-  }
-  return buildCliFailure({
-    code: "FORBIDDEN",
-    params: { identity: "standalone_agent", procedure: "orca.device" },
-    retryable: false,
-    aiHint: "request_owner_action",
-    detailKey: CLI_DETAIL_I18N_KEYS.DEVICE_DISALLOWED_IN_TERMINAL,
-    ...(translator !== undefined ? { translator } : {}),
-  });
-}
-
 export interface ExecuteDeviceRpcOptions {
   readonly env?: Readonly<Record<string, string | undefined>>;
   readonly router: AnyContractRouter;
@@ -253,10 +235,6 @@ async function callDeviceProcedure<T>(
   | { readonly ok: true; readonly output: T }
   | { readonly ok: false; readonly failure: CliFailure }
 > {
-  if (options.env !== undefined) {
-    const blocked = checkDeviceTerminalGuard(options.env, options.translator);
-    if (blocked !== null) return { ok: false, failure: blocked };
-  }
   const rpcResult = await callParsedContractProcedure(
     {
       router: resolveSegment2Router(options.router, "devices"),

@@ -144,7 +144,7 @@ it("formats board open URL with #code fragment and resolves platform browser com
   });
 });
 
-it("refuses orca serve inside herdr-core terminal, removes --host, and launches server on 127.0.0.1 outside terminal", async () => {
+it("removes --host and launches server on 127.0.0.1 with or without HC_TERMINAL_ID", async () => {
   const cfg = await resolveCliConfig({
     env: { ORCA_HOME: "/tmp/orca-serve-test" },
     homeDir: "/tmp/home",
@@ -157,8 +157,8 @@ it("refuses orca serve inside herdr-core terminal, removes --host, and launches 
   }
 
   const launches: ServerLaunchSpec[] = [];
-  const blocked = await executeServeCommand({
-    env: { HC_TERMINAL_ID: "t9", ORCA_SERVER_ENTRY: "/tmp/fake-server.js" },
+  const inTerminal = await executeServeCommand({
+    env: { HC_TERMINAL_ID: "t9", ORCA_HOME: "/tmp/orca-serve-test", ORCA_SERVER_ENTRY: "/tmp/fake-server.js" },
     config: cfg.config,
     fileExists: () => Promise.resolve(true),
     launchServer: (spec) => {
@@ -166,11 +166,11 @@ it("refuses orca serve inside herdr-core terminal, removes --host, and launches 
       return Promise.resolve(0);
     },
   });
-  expect(blocked.ok).toBe(false);
-  expect(launches).toHaveLength(0);
-  expect(!blocked.ok ? blocked.failure.exitCode : -1).toBe(CLI_EXIT_CODES.AUTH);
+  expect(inTerminal).toEqual({ ok: true, exitCode: CLI_EXIT_CODES.OK });
+  expect(launches).toHaveLength(1);
+  expect(launches[0]?.env["HC_TERMINAL_ID"]).toBeUndefined();
 
-  const allowed = await executeServeCommand({
+  const outsideTerminal = await executeServeCommand({
     env: { ORCA_HOME: "/tmp/orca-serve-test", ORCA_SERVER_ENTRY: "/tmp/fake-server.js" },
     config: cfg.config,
     fileExists: () => Promise.resolve(true),
@@ -179,9 +179,9 @@ it("refuses orca serve inside herdr-core terminal, removes --host, and launches 
       return Promise.resolve(0);
     },
   });
-  expect(allowed).toEqual({ ok: true, exitCode: CLI_EXIT_CODES.OK });
-  expect(launches[0]?.host).toBe("127.0.0.1");
-  expect(launches[0]?.env["ORCA_PORT"]).toBe(String(cfg.config.port));
+  expect(outsideTerminal).toEqual({ ok: true, exitCode: CLI_EXIT_CODES.OK });
+  expect(launches[1]?.host).toBe("127.0.0.1");
+  expect(launches[1]?.env["ORCA_PORT"]).toBe(String(cfg.config.port));
 });
 
 it("renders real zh-CN and en help and error copy from @orca-board/i18n by default", async () => {

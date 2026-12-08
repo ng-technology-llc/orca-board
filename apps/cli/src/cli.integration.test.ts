@@ -118,25 +118,21 @@ it("executes orca ls against fake backend using owner credential outside termina
   expect(backend.requests[0]?.authorization).toBe(`Bearer ${TEST_OWNER_TOKEN}`);
 });
 
-it("proves terminal isolation: with HC_TERMINAL_ID set and owner token on disk, CLI never reads or sends owner token", async () => {
+it("uses owner credential by default inside HC_TERMINAL_ID and prefers explicit ORCA_TOKEN for roles", async () => {
   const orcaHome = await createTempOrcaHomeWithOwnerToken();
   const backend = await launchBackend();
 
-  const denied = await invokeCliCaptured(
+  const ownerInTerminal = await invokeCliCaptured(
     ["agents", "list"],
     { ORCA_HOME: orcaHome, ORCA_URL: backend.baseUrl, HC_TERMINAL_ID: "t99" },
     orcaHome,
   );
-  expect(denied.exitCode).toBe(CLI_EXIT_CODES.AUTH);
-  expect(denied.stdout).toBe("");
-  expect(backend.requests).toHaveLength(0);
-  const errPayload = parseJson(denied.stderr, ErrorEnvelopeSchema);
-  expect(errPayload.error.code).toBe("UNAUTHORIZED");
-  expect(errPayload.error.detailKey).toBe(
-    CLI_DETAIL_I18N_KEYS.RESTRICTED_TERMINAL_CREDENTIAL_REQUIRED,
-  );
+  expect(ownerInTerminal.exitCode).toBe(CLI_EXIT_CODES.OK);
+  expect(ownerInTerminal.stderr).toBe("");
+  expect(backend.requests).toHaveLength(1);
+  expect(backend.requests[0]?.authorization).toBe(`Bearer ${TEST_OWNER_TOKEN}`);
 
-  const allowed = await invokeCliCaptured(
+  const roleInTerminal = await invokeCliCaptured(
     ["agents", "list"],
     {
       ORCA_HOME: orcaHome,
@@ -146,11 +142,11 @@ it("proves terminal isolation: with HC_TERMINAL_ID set and owner token on disk, 
     },
     orcaHome,
   );
-  expect(allowed.exitCode).toBe(CLI_EXIT_CODES.OK);
-  const roleData = parseJson(allowed.stdout, ListAgentsOutputSchema);
+  expect(roleInTerminal.exitCode).toBe(CLI_EXIT_CODES.OK);
+  const roleData = parseJson(roleInTerminal.stdout, ListAgentsOutputSchema);
   expect(roleData.projects[0]?.agents[0]?.machineLabel).toBeNull();
-  expect(backend.requests).toHaveLength(1);
-  expect(backend.requests[0]?.authorization).toBe(`Bearer ${TEST_ROLE_TOKEN}`);
+  expect(backend.requests).toHaveLength(2);
+  expect(backend.requests[1]?.authorization).toBe(`Bearer ${TEST_ROLE_TOKEN}`);
 });
 
 it("executes orca open with #code fragment and rejects role token on owner-only one-time-code", async () => {

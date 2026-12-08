@@ -11,7 +11,6 @@ import {
   LOOPBACK_HOST,
   type ResolvedCliConfig,
 } from "./config.ts";
-import { isInsideHerdrTerminal } from "./credentials.ts";
 import { CLI_EXIT_CODES, type CliExitCode } from "./exit-codes.ts";
 import { defaultFileExists } from "./fs-defaults.ts";
 import {
@@ -175,23 +174,6 @@ function buildServeLaunchEnv(
   };
 }
 
-export function checkServeTerminalGuard(
-  env: Readonly<Record<string, string | undefined>>,
-  translator?: CliTranslator,
-): CliFailure | null {
-  if (!isInsideHerdrTerminal(env)) {
-    return null;
-  }
-  return buildCliFailure({
-    code: "FORBIDDEN",
-    params: { identity: "standalone_agent", procedure: "orca.serve" },
-    retryable: false,
-    aiHint: "request_owner_action",
-    detailKey: CLI_DETAIL_I18N_KEYS.SERVE_DISALLOWED_IN_TERMINAL,
-    ...(translator !== undefined ? { translator } : {}),
-  });
-}
-
 export async function executeServeCommand(
   options: ExecuteServeCommandOptions,
 ): Promise<
@@ -200,10 +182,6 @@ export async function executeServeCommand(
 > {
   const translatorOpt =
     options.translator !== undefined ? { translator: options.translator } : {};
-  const blocked = checkServeTerminalGuard(options.env, options.translator);
-  if (blocked !== null) {
-    return { ok: false, failure: blocked };
-  }
 
   const entryPath = await resolveServerEntryPath(
     options.env,

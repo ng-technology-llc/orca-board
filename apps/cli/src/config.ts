@@ -3,8 +3,6 @@ import { fileURLToPath } from "node:url";
 import {
   defaultReadFileOutcome,
   type ReadFileOutcome,
-  type RealPathOutcome,
-  type StatFileOutcome,
 } from "./fs-defaults.ts";
 import {
   CLI_DETAIL_I18N_KEYS,
@@ -13,14 +11,12 @@ import {
   type CliFailure,
   type CliTranslator,
 } from "./messages.ts";
-import { guardConfigFileInTerminal } from "./owner-file-guard.ts";
 import {
   CONFIG_FILE_NAME,
   DEFAULT_API_PREFIX,
   DEFAULT_PORT,
   LOOPBACK_HOST,
   OWNER_CREDENTIAL_FILE_NAME,
-  collectCandidateOwnerCredentialPaths,
   deriveIsolatedPort,
   readNonEmptyEnv,
   resolveCliPaths,
@@ -41,7 +37,6 @@ export {
   DEFAULT_PORT,
   LOOPBACK_HOST,
   OWNER_CREDENTIAL_FILE_NAME,
-  collectCandidateOwnerCredentialPaths,
   deriveIsolatedPort,
   readNonEmptyEnv,
   resolveCliPaths,
@@ -72,8 +67,6 @@ export interface ResolveCliConfigOptions {
   readonly urlOverride?: string;
   readonly portOverride?: string;
   readonly readFileOutcome?: (filePath: string) => Promise<ReadFileOutcome>;
-  readonly resolveRealPathOutcome?: (filePath: string) => Promise<RealPathOutcome>;
-  readonly statFileOutcome?: (filePath: string) => Promise<StatFileOutcome>;
   readonly translator?: CliTranslator;
 }
 
@@ -122,9 +115,6 @@ async function loadOverrideTomlLayer(
   paths: CliPaths,
   readFileOutcome: (filePath: string) => Promise<ReadFileOutcome>,
 ): Promise<TomlOverrideResult> {
-  const guard = await guardConfigFileInTerminal({ ...options, paths });
-  if (guard.kind === "missing") return { ok: true, text: null, data: null, filePort: null };
-  if (guard.kind === "failure") return { ok: false, failure: guard.failure };
   const overrideRead = await readFileOutcome(paths.configFilePath);
   if (!overrideRead.ok) {
     return overrideRead.kind === "fs_error"

@@ -13,7 +13,6 @@ import {
   parsePushCommandArgs,
 } from "./push-command.ts";
 import {
-  checkSetupTerminalGuard,
   executeSetupCommand,
   formatSetupHelp,
   parseSetupCommandArgs,
@@ -62,8 +61,6 @@ async function handleSetupBuiltin(
     ctx.writeStdout(formatSetupHelp(contractVersion, ctx.translator));
     return CLI_EXIT_CODES.OK;
   }
-  const blocked = checkSetupTerminalGuard(ctx.env, ctx.translator);
-  if (blocked !== null) return ctx.emitFailure(blocked);
 
   if (parsed.options.check) {
     return ctx.runAuthenticated(globals, parsed.options, contractVersion, async (opts, cfg) => {

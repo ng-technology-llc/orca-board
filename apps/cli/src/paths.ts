@@ -102,39 +102,3 @@ export function resolveCliPaths(
     isolated: false,
   };
 }
-
-/**
- * Enumerates all plausible owner credential locations (real OS home, env HOME,
- * XDG_CONFIG_HOME, ORCA_HOME, and --orca-home) so spoofing env vars or flags
- * inside HC_TERMINAL_ID cannot shift the owner-file protection baseline.
- */
-export function collectCandidateOwnerCredentialPaths(params: {
-  readonly env: Readonly<Record<string, string | undefined>>;
-  readonly realHomeDir: string;
-  readonly resolvedOwnerPath: string;
-  readonly orcaHomeOverride?: string;
-}): readonly string[] {
-  const candidates = new Set<string>([resolve(params.resolvedOwnerPath)]);
-  candidates.add(
-    resolve(params.realHomeDir, ".config", "orca-board", OWNER_CREDENTIAL_FILE_NAME),
-  );
-  const envHome = readAbsoluteEnvPath(params.env, "HOME");
-  if (envHome !== undefined) {
-    candidates.add(
-      resolve(envHome, ".config", "orca-board", OWNER_CREDENTIAL_FILE_NAME),
-    );
-  }
-  const xdgConfig = readAbsoluteEnvPath(params.env, "XDG_CONFIG_HOME");
-  if (xdgConfig !== undefined) {
-    candidates.add(resolve(xdgConfig, "orca-board", OWNER_CREDENTIAL_FILE_NAME));
-  }
-  const envOrcaHome = readNonEmptyEnv(params.env, "ORCA_HOME");
-  if (envOrcaHome !== undefined) {
-    candidates.add(resolve(envOrcaHome, "config", OWNER_CREDENTIAL_FILE_NAME));
-  }
-  const overrideHome = params.orcaHomeOverride?.trim();
-  if (overrideHome !== undefined && overrideHome.length > 0) {
-    candidates.add(resolve(overrideHome, "config", OWNER_CREDENTIAL_FILE_NAME));
-  }
-  return [...candidates];
-}

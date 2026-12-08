@@ -7,7 +7,6 @@ import {
   type ResolvedCliConfig,
 } from "./config.ts";
 import {
-  checkDeviceTerminalGuard,
   executeDeviceListCommand,
   executeDeviceRevokeCommand,
   formatDeviceHelp,
@@ -18,14 +17,12 @@ import {
 import { CLI_EXIT_CODES, type CliExitCode } from "./exit-codes.ts";
 import type { CliFailure, CliTranslator } from "./messages.ts";
 import {
-  checkOpenTerminalGuard,
   executeOpenCommand,
   formatOpenHelp,
   parseOpenCommandArgs,
   type BrowserOpener,
 } from "./open-command.ts";
 import {
-  checkPairTerminalGuard,
   checkPairTtyGuard,
   executePairCommand,
   formatPairHelp,
@@ -33,14 +30,12 @@ import {
 } from "./pair-command.ts";
 import type { PairingScreenSession } from "./qr.ts";
 import {
-  checkServeTerminalGuard,
   executeServeCommand,
   formatServeHelp,
   parseServeCommandArgs,
   type ServerLauncher,
 } from "./serve-command.ts";
 import {
-  checkServiceTerminalGuard,
   executeServiceCommand,
   formatServiceHelp,
   parseServiceCommandArgs,
@@ -52,7 +47,6 @@ import {
   type TailscaleCommandRunner,
 } from "./tailscale.ts";
 import {
-  checkTailscaleTerminalGuard,
   formatTailscaleCheckHelp,
   formatTailscaleHelp,
   parseTailscaleCommandArgs,
@@ -112,8 +106,6 @@ export async function handleOpenCommand(
     ctx.writeStdout(formatOpenHelp(contractVersion, ctx.translator));
     return CLI_EXIT_CODES.OK;
   }
-  const blocked = checkOpenTerminalGuard(ctx.env, ctx.translator);
-  if (blocked !== null) return ctx.emitFailure(blocked);
   return ctx.runAuthenticated(globals, parsed, contractVersion, async (opts, cfg) => {
     const out = await executeOpenCommand({
       ...opts,
@@ -137,8 +129,6 @@ export async function handleServeCommand(
     ctx.writeStdout(formatServeHelp(contractVersion, ctx.translator));
     return CLI_EXIT_CODES.OK;
   }
-  const blocked = checkServeTerminalGuard(ctx.env, ctx.translator);
-  if (blocked !== null) return ctx.emitFailure(blocked);
   const orcaHomeOverride = parsed.orcaHomeOverride ?? globals.orcaHome;
   const resolved = await ctx.resolveConfig({
     ...(orcaHomeOverride !== undefined ? { orcaHomeOverride } : {}),
@@ -168,8 +158,6 @@ export async function handleServiceCommand(
     ctx.writeStdout(formatServiceHelp(contractVersion, ctx.translator));
     return CLI_EXIT_CODES.OK;
   }
-  const blocked = checkServiceTerminalGuard(ctx.env, ctx.translator);
-  if (blocked !== null) return ctx.emitFailure(blocked);
   const orcaHomeOverride = parsed.orcaHomeOverride ?? globals.orcaHome;
   const resolved = await ctx.resolveConfig({
     ...(orcaHomeOverride !== undefined ? { orcaHomeOverride } : {}),
@@ -205,8 +193,6 @@ export async function handlePairCommand(
     ctx.writeStdout(formatPairHelp(contractVersion, ctx.translator));
     return CLI_EXIT_CODES.OK;
   }
-  const blocked = checkPairTerminalGuard(ctx.env, ctx.translator);
-  if (blocked !== null) return ctx.emitFailure(blocked);
   const ttyBlocked = checkPairTtyGuard(ctx.pairingScreen, ctx.translator);
   if (ttyBlocked !== null) return ctx.emitFailure(ttyBlocked);
   return ctx.runAuthenticated(globals, parsed, contractVersion, async (opts, cfg) => {
@@ -243,8 +229,6 @@ export async function handleDeviceCommand(
     ctx.writeStdout(formatDeviceRevokeHelp(contractVersion, ctx.translator));
     return CLI_EXIT_CODES.OK;
   }
-  const blocked = checkDeviceTerminalGuard(ctx.env, ctx.translator);
-  if (blocked !== null) return ctx.emitFailure(blocked);
   if (parsed.kind === "ls") {
     return ctx.runAuthenticated(globals, parsed, contractVersion, async (opts) => {
       const out = await executeDeviceListCommand({ ...opts, env: ctx.env });
@@ -279,8 +263,6 @@ export async function handleTailscaleCommand(
     );
     return CLI_EXIT_CODES.OK;
   }
-  const blocked = checkTailscaleTerminalGuard(ctx.env, ctx.translator);
-  if (blocked !== null) return ctx.emitFailure(blocked);
   const orcaHomeOverride = parsed.orcaHomeOverride ?? globals.orcaHome;
   const urlOverride = parsed.urlOverride ?? globals.url;
   const resolved = await ctx.resolveConfig({

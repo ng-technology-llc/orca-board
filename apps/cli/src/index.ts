@@ -24,7 +24,6 @@ export {
   DEFAULT_PORT,
   LOOPBACK_HOST,
   OWNER_CREDENTIAL_FILE_NAME,
-  collectCandidateOwnerCredentialPaths,
   deriveIsolatedPort,
   resolveCliConfig,
   resolveCliPaths,
@@ -36,14 +35,12 @@ export {
 export {
   OwnerCredentialFileSchema,
   RestrictedCredentialFileSchema,
-  isInsideHerdrTerminal,
   resolveCliCredential,
   type CredentialResolutionResult,
   type CredentialSource,
   type ResolveCredentialOptions,
 } from "./credentials.ts";
 export {
-  checkDeviceTerminalGuard,
   executeDeviceListCommand,
   executeDeviceRevokeCommand,
   formatDeviceHelp,
@@ -95,7 +92,6 @@ export {
 } from "./messages.ts";
 export {
   buildBoardOpenUrl,
-  checkOpenTerminalGuard,
   createDefaultBrowserOpener,
   executeOpenCommand,
   formatOpenHelp,
@@ -108,7 +104,6 @@ export {
   type OpenCommandOutput,
 } from "./open-command.ts";
 export {
-  checkPairTerminalGuard,
   checkPairTtyGuard,
   executePairCommand,
   formatPairHelp,
@@ -140,7 +135,6 @@ export {
   type CliRuntimeDeps,
 } from "./runner.ts";
 export {
-  checkRunTerminalGuard,
   executeRunCommand,
   formatRunHelp,
   parseRunCommandArgs,
@@ -148,7 +142,6 @@ export {
   type RunCommandArgsResult,
 } from "./run-command.ts";
 export {
-  checkServeTerminalGuard,
   createDefaultServerLauncher,
   executeServeCommand,
   formatServeHelp,
@@ -160,7 +153,6 @@ export {
   type ServerLauncher,
 } from "./serve-command.ts";
 export {
-  checkServiceTerminalGuard,
   DEFAULT_SERVICE_READY_TIMEOUT_MS,
   executeServiceCommand,
   formatServiceHelp,
@@ -238,7 +230,6 @@ export {
 } from "./tailscale.ts";
 export {
   buildTailscaleNotReadyFailure,
-  checkTailscaleTerminalGuard,
   formatTailscaleCheckHelp,
   formatTailscaleHelp,
   parseTailscaleCommandArgs,

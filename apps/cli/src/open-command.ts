@@ -10,10 +10,8 @@ import {
   parseStrictStringFlags,
 } from "./arg-router.ts";
 import { callParsedContractProcedure, type CliFetchFn } from "./client.ts";
-import { isInsideHerdrTerminal } from "./credentials.ts";
 import {
   CLI_DETAIL_I18N_KEYS,
-  buildCliFailure,
   defaultCliTranslator,
   type CliFailure,
   type CliTranslator,
@@ -116,23 +114,6 @@ export function createDefaultBrowserOpener(
     });
 }
 
-export function checkOpenTerminalGuard(
-  env: Readonly<Record<string, string | undefined>>,
-  translator?: CliTranslator,
-): CliFailure | null {
-  if (!isInsideHerdrTerminal(env)) {
-    return null;
-  }
-  return buildCliFailure({
-    code: "FORBIDDEN",
-    params: { identity: "standalone_agent", procedure: "orca.open" },
-    retryable: false,
-    aiHint: "request_owner_action",
-    detailKey: CLI_DETAIL_I18N_KEYS.OPEN_DISALLOWED_IN_TERMINAL,
-    ...(translator !== undefined ? { translator } : {}),
-  });
-}
-
 export interface ExecuteOpenCommandOptions {
   readonly env?: Readonly<Record<string, string | undefined>>;
   readonly router: AnyContractRouter;
@@ -151,13 +132,6 @@ export async function executeOpenCommand(
   | { readonly ok: true; readonly output: OpenCommandOutput }
   | { readonly ok: false; readonly failure: CliFailure }
 > {
-  if (options.env !== undefined) {
-    const blocked = checkOpenTerminalGuard(options.env, options.translator);
-    if (blocked !== null) {
-      return { ok: false, failure: blocked };
-    }
-  }
-
   const rpcOptions = {
     router: options.router,
     apiBaseUrl: options.apiBaseUrl,

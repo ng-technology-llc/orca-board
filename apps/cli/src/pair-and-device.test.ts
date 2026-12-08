@@ -133,65 +133,6 @@ it("renders high-contrast compact terminal QR codes and localized pairing screen
   expect(enScreen).toContain("Home Screen");
 });
 
-it("refuses orca pair, orca device, and orca tailscale inside herdr-core terminal before reading credentials or Tailscale", async () => {
-  let fileReads = 0;
-  let tsCalls = 0;
-  let screenCalls = 0;
-  const ctx = createBaseDeps({
-    env: { ORCA_HOME: "/tmp/orca-unit-seg2", HC_TERMINAL_ID: "t42", ORCA_LANG: "zh-CN" },
-    readFileOutcome: () => {
-      fileReads += 1;
-      return Promise.resolve({ ok: true, text: OWNER_CRED_JSON });
-    },
-    runTailscaleCommand: () => {
-      tsCalls += 1;
-      return Promise.resolve({ ok: false, kind: "not_installed" });
-    },
-    pairingScreen: {
-      isInteractiveTty: () => true,
-      show: () => {
-        screenCalls += 1;
-        return Promise.resolve({ reason: "user_exit" });
-      },
-    },
-  });
-
-  const pairCode = await runOrcaCli(["pair"], ctx.deps);
-  expect(pairCode).toBe(CLI_EXIT_CODES.AUTH);
-  const pairErr = parseJson(ctx.getStderr(), ErrSchema);
-  expect(pairErr.error.code).toBe("FORBIDDEN");
-  expect(pairErr.error.detailKey).toBe(CLI_DETAIL_I18N_KEYS.PAIR_DISALLOWED_IN_TERMINAL);
-  expect(pairErr.error.detail).toContain("交办人凭证文件");
-  expect(pairErr.error.detail).toContain("普通本机终端");
-
-  const devCtx = createBaseDeps({
-    env: { ORCA_HOME: "/tmp/orca-unit-seg2", HC_TERMINAL_ID: "t42" },
-    readFileOutcome: () => {
-      fileReads += 1;
-      return Promise.resolve({ ok: true, text: OWNER_CRED_JSON });
-    },
-  });
-  expect(await runOrcaCli(["device", "ls"], devCtx.deps)).toBe(CLI_EXIT_CODES.AUTH);
-  expect(parseJson(devCtx.getStderr(), ErrSchema).error.detailKey).toBe(
-    CLI_DETAIL_I18N_KEYS.DEVICE_DISALLOWED_IN_TERMINAL,
-  );
-
-  const tsCtx = createBaseDeps({
-    env: { ORCA_HOME: "/tmp/orca-unit-seg2", HC_TERMINAL_ID: "t42" },
-    runTailscaleCommand: () => {
-      tsCalls += 1;
-      return Promise.resolve({ ok: false, kind: "not_installed" });
-    },
-  });
-  expect(await runOrcaCli(["tailscale", "check"], tsCtx.deps)).toBe(CLI_EXIT_CODES.AUTH);
-  expect(parseJson(tsCtx.getStderr(), ErrSchema).error.detailKey).toBe(
-    CLI_DETAIL_I18N_KEYS.TAILSCALE_DISALLOWED_IN_TERMINAL,
-  );
-  expect(fileReads).toBe(0);
-  expect(tsCalls).toBe(0);
-  expect(screenCalls).toBe(0);
-});
-
 it("refuses orca pair in non-TTY and when Tailscale is not ready before contacting backend", async () => {
   let fetchCalls = 0;
   const nonTty = createBaseDeps({

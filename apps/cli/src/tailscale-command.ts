@@ -3,7 +3,6 @@ import {
   invalidOptionFailure,
   parseStrictStringFlags,
 } from "./arg-router.ts";
-import { isInsideHerdrTerminal } from "./credentials.ts";
 import {
   CLI_DETAIL_I18N_KEYS,
   buildCliFailure,
@@ -110,23 +109,6 @@ export function formatTailscaleCheckHelp(
     contractVersion,
     translator,
   );
-}
-
-export function checkTailscaleTerminalGuard(
-  env: Readonly<Record<string, string | undefined>>,
-  translator?: CliTranslator,
-): CliFailure | null {
-  if (!isInsideHerdrTerminal(env)) {
-    return null;
-  }
-  return buildCliFailure({
-    code: "FORBIDDEN",
-    params: { identity: "standalone_agent", procedure: "orca.tailscale" },
-    retryable: false,
-    aiHint: "request_owner_action",
-    detailKey: CLI_DETAIL_I18N_KEYS.TAILSCALE_DISALLOWED_IN_TERMINAL,
-    ...(translator !== undefined ? { translator } : {}),
-  });
 }
 
 export function buildTailscaleNotReadyFailure(

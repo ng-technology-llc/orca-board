@@ -9,7 +9,6 @@ import {
 import { invalidOptionFailure } from "../arg-router.ts";
 import { callParsedContractProcedure, type CliFetchFn } from "../client.ts";
 import type { ResolvedCliConfig } from "../config.ts";
-import { isInsideHerdrTerminal } from "../credentials.ts";
 import {
   CLI_DETAIL_I18N_KEYS,
   buildCliFailure,
@@ -64,21 +63,6 @@ export interface ExecuteSetupCommandOptions {
   readonly contractVersion?: string;
   readonly fetchImpl?: CliFetchFn;
   readonly translator?: CliTranslator;
-}
-
-export function checkSetupTerminalGuard(
-  env: Readonly<Record<string, string | undefined>>,
-  translator?: CliTranslator,
-): CliFailure | null {
-  if (!isInsideHerdrTerminal(env)) return null;
-  return buildCliFailure({
-    code: "FORBIDDEN",
-    params: { identity: "standalone_agent", procedure: "orca.setup" },
-    retryable: false,
-    aiHint: "request_owner_action",
-    detailKey: CLI_DETAIL_I18N_KEYS.SETUP_DISALLOWED_IN_TERMINAL,
-    ...(translator !== undefined ? { translator } : {}),
-  });
 }
 
 function resolveOwnerUsername(
@@ -193,8 +177,6 @@ export async function executeSetupCommand(
   | { readonly ok: true; readonly output: SetupCommandOutput }
   | { readonly ok: false; readonly failure: CliFailure }
 > {
-  const blocked = checkSetupTerminalGuard(params.env, params.translator);
-  if (blocked !== null) return { ok: false, failure: blocked };
   if (params.adapter.platform !== "linux") {
     return {
       ok: false,

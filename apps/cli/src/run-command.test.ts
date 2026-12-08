@@ -5,9 +5,7 @@ import { routeCliArgv } from "./arg-router.ts";
 import { resolveCliConfig } from "./config.ts";
 import { CLI_EXIT_CODES } from "./exit-codes.ts";
 import { generateCliCommands } from "./generator.ts";
-import { CLI_DETAIL_I18N_KEYS } from "./messages.ts";
 import {
-  checkRunTerminalGuard,
   executeRunCommand,
   formatRunHelp,
   parseRunCommandArgs,
@@ -67,14 +65,7 @@ it("parses orca run options before provider and forwards all provider args verba
   );
 });
 
-it("blocks orca run inside herdr-core terminals and routes orca ask / questions commands", () => {
-  expect(checkRunTerminalGuard({})).toBeNull();
-  const blocked = checkRunTerminalGuard({ HC_TERMINAL_ID: "t5" });
-  expect(blocked?.exitCode).toBe(CLI_EXIT_CODES.AUTH);
-  expect(blocked?.envelope.error.detailKey).toBe(
-    CLI_DETAIL_I18N_KEYS.RUN_DISALLOWED_IN_TERMINAL,
-  );
-
+it("routes orca ask / questions and orca run commands", () => {
   const commands = generateCliCommands(
     { ...contract, questions: segment5Contract.questions },
     { aliases: { "agents.list": [["ls"]], "questions.register": [["ask"]] } },
@@ -92,7 +83,7 @@ it("blocks orca run inside herdr-core terminals and routes orca ask / questions 
   expect(runRoute.ok && runRoute.match.kind === "builtin" ? runRoute.match.name : null).toBe("run");
 });
 
-it("executes orca run requests with correct payload/cwd rules and rejects inside herdr terminal or backend errors", async () => {
+it("executes orca run requests with correct payload/cwd rules with or without terminal env and propagates backend errors", async () => {
   const requests: Array<{ readonly url: string; readonly method: string; readonly headers: Headers; readonly body: string }> = [];
   const token = "orca_test_owner_token_0123456789abcdef0123456789";
   const okFetch = (req: Request): Promise<Response> => {
@@ -128,13 +119,13 @@ it("executes orca run requests with correct payload/cwd rules and rejects inside
   expect("cwd" in remoteBody).toBe(false);
   expect(remoteBody["machine"]).toBe("remote-box");
 
-  const blocked = await executeRunCommand({
+  const inTerminal = await executeRunCommand({
     router: segment5Contract, apiBaseUrl: "http://127.0.0.1:47821/api", token, contractVersion: CONTRACT_VERSION,
     fetchImpl: okFetch, env: { HC_TERMINAL_ID: "t9" }, defaultCwd: "/work", provider: "claude_code",
     providerArgs: [], isWorkerRole: false,
   });
-  expect(blocked.ok).toBe(false);
-  expect(requests).toHaveLength(2);
+  expect(inTerminal.ok).toBe(true);
+  expect(requests).toHaveLength(3);
 
   const errRes = await executeRunCommand({
     router: segment5Contract, apiBaseUrl: "http://127.0.0.1:47821/api", token, contractVersion: CONTRACT_VERSION,

@@ -17,7 +17,7 @@ import { resolveCliCredential } from "./credentials.ts";
 import { CLI_EXIT_CODES, type CliExitCode } from "./exit-codes.ts";
 import { formatCommandHelp, formatRootHelp, generateCliCommands, type GeneratedCommandSpec } from "./generator.ts";
 import { buildCliFailure, type CliFailure, type CliTranslator } from "./messages.ts";
-import { checkRunTerminalGuard, executeRunCommand, formatRunHelp, parseRunCommandArgs } from "./run-command.ts";
+import { executeRunCommand, formatRunHelp, parseRunCommandArgs } from "./run-command.ts";
 import { createDefaultCliDeps, type CliRuntimeDeps } from "./runtime-deps.ts";
 
 export { createDefaultCliDeps, type CliRuntimeDeps };
@@ -156,8 +156,6 @@ async function handleRunBuiltin(
     ctx.writeStdout(formatRunHelp(contractVersion, ctx.translator));
     return CLI_EXIT_CODES.OK;
   }
-  const blocked = checkRunTerminalGuard(ctx.env, ctx.translator);
-  if (blocked !== null) return ctx.emitFailure(blocked);
   return ctx.runAuthenticated(globals, parsed, contractVersion, async (opts) => {
     const out = await executeRunCommand({
       ...opts,
