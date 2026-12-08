@@ -1,4 +1,5 @@
-import { CONTRACT_VERSION, computeContractVersion, contract, segment5Contract, type AnyContractRouter, type BearerToken } from "@orca-board/contract";
+import { CONTRACT_VERSION, computeContractVersion, contract, segment5Contract, segment6Contract, type AnyContractRouter, type BearerToken } from "@orca-board/contract";
+import { dispatchAiAccountBuiltin } from "./ai-account/handlers.ts";
 import { parseGeneratedCommandArgs } from "./arg-input.ts";
 import { routeCliArgv, type GlobalCliFlags } from "./arg-router.ts";
 import {
@@ -10,74 +11,16 @@ import {
   handleTailscaleCommand,
   type BuiltinHandlerContext,
 } from "./builtin-handlers.ts";
-import { callContractProcedure, resolveSegment5Router, type CliFetchFn } from "./client.ts";
+import { callContractProcedure, resolveSegment5Router, resolveSegment6Router, type CliFetchFn } from "./client.ts";
 import { resolveCliConfig, type ResolvedCliConfig } from "./config.ts";
 import { resolveCliCredential } from "./credentials.ts";
 import { CLI_EXIT_CODES, type CliExitCode } from "./exit-codes.ts";
-import { defaultFileExists, defaultReadFileOutcome, defaultRealPathOutcome, defaultStatFileOutcome, resolveSystemHomeDir, type ReadFileOutcome, type RealPathOutcome, type StatFileOutcome } from "./fs-defaults.ts";
-import { DEFAULT_CLI_ALIASES, formatCommandHelp, formatRootHelp, generateCliCommands, type GeneratedCommandSpec } from "./generator.ts";
-import { buildCliFailure, createI18nCliTranslator, resolveCliLocale, type CliFailure, type CliTranslator } from "./messages.ts";
-import { createDefaultBrowserOpener, type BrowserOpener } from "./open-command.ts";
-import { createDefaultPairingScreenSession, type PairingScreenSession } from "./qr.ts";
+import { formatCommandHelp, formatRootHelp, generateCliCommands, type GeneratedCommandSpec } from "./generator.ts";
+import { buildCliFailure, type CliFailure, type CliTranslator } from "./messages.ts";
 import { checkRunTerminalGuard, executeRunCommand, formatRunHelp, parseRunCommandArgs } from "./run-command.ts";
-import { createDefaultServerLauncher, type ServerLauncher } from "./serve-command.ts";
-import { createDefaultServicePlatformAdapter, type ServicePlatformAdapter } from "./service-platform.ts";
-import { createDefaultTailscaleRunner, type TailscaleCommandRunner } from "./tailscale.ts";
+import { createDefaultCliDeps, type CliRuntimeDeps } from "./runtime-deps.ts";
 
-export interface CliRuntimeDeps {
-  readonly env: Readonly<Record<string, string | undefined>>;
-  readonly homeDir: string;
-  readonly realHomeDir: string;
-  readonly router: AnyContractRouter;
-  readonly aliases: Readonly<Record<string, readonly (readonly string[])[]>>;
-  readonly writeStdout: (text: string) => void;
-  readonly writeStderr: (text: string) => void;
-  readonly readFileOutcome: (filePath: string) => Promise<ReadFileOutcome>;
-  readonly resolveRealPathOutcome: (filePath: string) => Promise<RealPathOutcome>;
-  readonly statFileOutcome: (filePath: string) => Promise<StatFileOutcome>;
-  readonly fileExists: (filePath: string) => Promise<boolean>;
-  readonly fetchImpl?: CliFetchFn;
-  readonly openBrowser: BrowserOpener;
-  readonly launchServer: ServerLauncher;
-  readonly serviceAdapter: ServicePlatformAdapter;
-  readonly runTailscaleCommand: TailscaleCommandRunner;
-  readonly pairingScreen: PairingScreenSession;
-  readonly translator: CliTranslator;
-  readonly cwd?: string;
-}
-
-export function createDefaultCliDeps(overrides?: Partial<CliRuntimeDeps>): CliRuntimeDeps {
-  const env = overrides?.env ?? process.env;
-  const realHome = overrides?.realHomeDir ?? overrides?.homeDir ?? resolveSystemHomeDir();
-  return {
-    env,
-    homeDir: overrides?.homeDir ?? env["HOME"] ?? realHome,
-    realHomeDir: realHome,
-    router: overrides?.router ?? contract,
-    aliases: overrides?.aliases ?? DEFAULT_CLI_ALIASES,
-    writeStdout: overrides?.writeStdout ?? ((t: string) => { process.stdout.write(t); }),
-    writeStderr: overrides?.writeStderr ?? ((t: string) => { process.stderr.write(t); }),
-    readFileOutcome: overrides?.readFileOutcome ?? defaultReadFileOutcome,
-    resolveRealPathOutcome: overrides?.resolveRealPathOutcome ?? defaultRealPathOutcome,
-    statFileOutcome: overrides?.statFileOutcome ?? defaultStatFileOutcome,
-    fileExists: overrides?.fileExists ?? defaultFileExists,
-    ...(overrides?.fetchImpl !== undefined ? { fetchImpl: overrides.fetchImpl } : {}),
-    openBrowser: overrides?.openBrowser ?? createDefaultBrowserOpener(),
-    launchServer: overrides?.launchServer ?? createDefaultServerLauncher(),
-    serviceAdapter:
-      overrides?.serviceAdapter ??
-      createDefaultServicePlatformAdapter({
-        fileExists: overrides?.fileExists ?? defaultFileExists,
-        ...(overrides?.fetchImpl !== undefined ? { fetchImpl: overrides.fetchImpl } : {}),
-      }),
-    runTailscaleCommand:
-      overrides?.runTailscaleCommand ?? createDefaultTailscaleRunner(),
-    pairingScreen:
-      overrides?.pairingScreen ?? createDefaultPairingScreenSession(),
-    translator: overrides?.translator ?? createI18nCliTranslator(resolveCliLocale(env)),
-    ...(overrides?.cwd !== undefined ? { cwd: overrides.cwd } : {}),
-  };
-}
+export { createDefaultCliDeps, type CliRuntimeDeps };
 
 function emitJson(write: (text: string) => void, value: unknown): void {
   write(`${JSON.stringify(value, null, 2)}\n`);
@@ -197,6 +140,7 @@ async function handleRunBuiltin(
       provider: parsed.provider,
       providerArgs: parsed.providerArgs,
       isWorkerRole: parsed.isWorkerRole,
+      allowUnisolatedFallback: parsed.allowUnisolatedFallback,
       ...(parsed.machine !== undefined ? { machine: parsed.machine } : {}),
       ...(parsed.cwd !== undefined ? { cwd: parsed.cwd } : {}),
       ...(parsed.name !== undefined ? { name: parsed.name } : {}),
@@ -207,13 +151,21 @@ async function handleRunBuiltin(
 }
 
 function dispatchBuiltinCommand(
-  name: "open" | "serve" | "service" | "pair" | "device" | "tailscale" | "run",
+  name: "open" | "serve" | "service" | "pair" | "device" | "tailscale" | "run" | "setup" | "push" | "gh",
   args: readonly string[],
   globals: GlobalCliFlags,
   contractVersion: string,
   deps: CliRuntimeDeps,
 ): Promise<CliExitCode> {
   const ctx = buildBuiltinContext(deps);
+  if (name === "setup" || name === "push" || name === "gh") {
+    return dispatchAiAccountBuiltin(name, args, globals, contractVersion, ctx, {
+      cwd: deps.cwd ?? process.cwd(),
+      writeStderr: deps.writeStderr,
+      readFileOutcome: deps.readFileOutcome,
+      ...(deps.readStdin !== undefined ? { readStdin: deps.readStdin } : {}),
+    });
+  }
   switch (name) {
     case "open": return handleOpenCommand(args, globals, contractVersion, ctx);
     case "serve": return handleServeCommand(args, globals, contractVersion, ctx);
@@ -242,7 +194,9 @@ async function handleGeneratedCommand(
     const targetRouter =
       command.pathSegments[0] === "questions"
         ? resolveSegment5Router(opts.router, "questions")
-        : opts.router;
+        : command.pathSegments[0] === "frontGate"
+          ? resolveSegment6Router(opts.router)
+          : opts.router;
     return callContractProcedure({ ...opts, router: targetRouter }, command.pathSegments, parsed.input);
   });
 }
@@ -250,7 +204,9 @@ async function handleGeneratedCommand(
 async function dispatchCli(argv: readonly string[], deps: CliRuntimeDeps): Promise<CliExitCode> {
   const ver = deps.router === contract ? CONTRACT_VERSION : computeContractVersion(deps.router);
   const effectiveRouter: AnyContractRouter =
-    deps.router === contract ? { ...contract, questions: segment5Contract.questions } : deps.router;
+    deps.router === contract
+      ? { ...contract, questions: segment5Contract.questions, frontGate: segment6Contract.frontGate }
+      : deps.router;
   const effectiveAliases: Readonly<Record<string, readonly (readonly string[])[]>> =
     deps.router === contract ? { "questions.register": [["ask"]], ...deps.aliases } : deps.aliases;
   const commands = generateCliCommands(effectiveRouter, { aliases: effectiveAliases });
