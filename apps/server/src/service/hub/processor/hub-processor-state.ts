@@ -148,17 +148,34 @@ function writeLiaisonStateInTx(ctx: SyncStepContext, projectId: ProjectId, nextS
   });
 }
 
+function writeWorkGroupStateInTx(
+  ctx: SyncStepContext,
+  workGroupId: WorkGroupId,
+  triggerEvent: HubTriggerEvent,
+  nextState: HubEntityState,
+): void {
+  const wg = ctx.hubStore.getWorkGroup(workGroupId);
+  const parsed = WorkGroupStateSchema.safeParse(nextState);
+  if (wg === null || !parsed.success || wg.state === parsed.data) return;
+  const isExplicitHalt =
+    parsed.data === "halted" &&
+    (triggerEvent === "fast_track_escalated" || triggerEvent === "step7_escalate_owner");
+  ctx.stateWriter.updateWorkGroup({
+    ...wg,
+    state: parsed.data,
+    stateEpoch: wg.stateEpoch + 1,
+    haltedReason: isExplicitHalt ? triggerEvent : wg.haltedReason,
+    updatedAt: ctx.nowIso,
+  });
+}
+
 export function writeEntityStateInTx(
   ctx: SyncStepContext,
   params: BusinessTriggerParams,
   nextState: HubEntityState,
 ): void {
   if (params.layer === "work_group" && params.workGroupId !== null) {
-    const wg = ctx.hubStore.getWorkGroup(params.workGroupId);
-    const parsed = WorkGroupStateSchema.safeParse(nextState);
-    if (wg !== null && parsed.success && wg.state !== parsed.data) {
-      ctx.stateWriter.updateWorkGroup({ ...wg, state: parsed.data, stateEpoch: wg.stateEpoch + 1, updatedAt: ctx.nowIso });
-    }
+    writeWorkGroupStateInTx(ctx, params.workGroupId, params.triggerEvent, nextState);
     return;
   }
   if (params.layer === "sub_task" && params.workGroupId !== null && params.issueNumber !== null) {

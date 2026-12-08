@@ -42,7 +42,9 @@ function checkDeliveredReads(
 function checkHaltAndParkedConsistency(repo: HubStoragePort, violations: InvariantViolation[]): void {
   const roles = repo.listRoles();
   for (const wg of repo.listWorkGroups()) {
-    if (wg.state === "halted" && !roles.some((r) => r.workGroupId === wg.workGroupId && r.trippedReason !== null)) {
+    const explicitEscalationHalt =
+      wg.haltedReason === "fast_track_escalated" || wg.haltedReason === "step7_escalate_owner";
+    if (wg.state === "halted" && !explicitEscalationHalt && !roles.some((r) => r.workGroupId === wg.workGroupId && r.trippedReason !== null)) {
       violations.push({ code: "INV3_STATE_WAKE_MISMATCH", detail: `work_group ${wg.workGroupId} stayed halted with 0 tripped roles` });
     }
   }

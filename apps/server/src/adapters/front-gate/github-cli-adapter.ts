@@ -300,15 +300,12 @@ async function executeGhOperation(
   return primary;
 }
 
-export function createGithubCliAdapter(
-  options: CreateGithubCliAdapterOptions,
-): GithubCliPort {
-  const ctx: GhExecCtx = {
-    ghBin: options.ghBin,
-    env: options.env ?? process.env,
-    timeoutMs: options.timeoutMs ?? DEFAULT_GH_TIMEOUT_MS,
-  };
-  return {
-    execute: ({ repo, operation }) => executeGhOperation(ctx, repo, operation),
-  };
+export function createGithubCliAdapter(options: CreateGithubCliAdapterOptions): GithubCliPort {
+  const ctx: GhExecCtx = { ghBin: options.ghBin, env: options.env ?? process.env, timeoutMs: options.timeoutMs ?? DEFAULT_GH_TIMEOUT_MS };
+  return { execute: ({ repo, operation }) => executeGhOperation(ctx, repo, operation) };
+}
+
+export function createGithubApiRunner(options: CreateGithubCliAdapterOptions): (args: readonly string[], stdinJson?: Record<string, unknown>) => Promise<GithubExecuteResult> {
+  const ctx: GhExecCtx = { ghBin: options.ghBin, env: options.env ?? process.env, timeoutMs: options.timeoutMs ?? DEFAULT_GH_TIMEOUT_MS };
+  return (args, stdinJson) => runGhChild(ctx, stdinJson !== undefined ? { args, stdinJson } : { args });
 }

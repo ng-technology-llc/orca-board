@@ -230,6 +230,8 @@ export interface AssembledRoleRuntime {
   readonly roleRuntime: HubRoleRuntimeService;
   readonly ownerRoleSpawnService: OwnerRoleSpawnService;
   readonly ownerRoleSpawnRoute: ApiRouteHandler;
+  readonly transcriptSource: RoleTranscriptSourcePort;
+  readonly loadLiveConfig: () => ServerConfig;
 }
 
 export function assembleRoleRuntime(options: AssembleRoleRuntimeOptions): AssembledRoleRuntime {
@@ -275,5 +277,5 @@ export function assembleRoleRuntime(options: AssembleRoleRuntimeOptions): Assemb
   const ownerRoleSpawnRoute = createOwnerRoleSpawnRouteHandler({
     authService: options.authService, ownerRoleSpawnService, logger: options.logger,
   });
-  return { agentLaunchService, roleRuntime, ownerRoleSpawnService, ownerRoleSpawnRoute };
+  return { agentLaunchService, roleRuntime, ownerRoleSpawnService, ownerRoleSpawnRoute, transcriptSource, loadLiveConfig };
 }

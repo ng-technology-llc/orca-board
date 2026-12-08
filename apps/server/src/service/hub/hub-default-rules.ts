@@ -1,4 +1,5 @@
 import type { RoleKind, WorkGroupState } from "@orca-board/contract";
+import { FAST_LANE_SUB_TASK_RULES, FAST_LANE_WORK_GROUP_RULES } from "./fast-lane/fast-lane-rules.ts";
 import type { HubTransitionRule } from "./hub-types.ts";
 
 const WORK_GROUP_CORE_RULES: readonly HubTransitionRule[] = [
@@ -254,7 +255,9 @@ function buildCrossStageRecoveryRules(): readonly HubTransitionRule[] {
  */
 export const DEFAULT_HUB_RULES: readonly HubTransitionRule[] = [
   ...WORK_GROUP_CORE_RULES,
+  ...FAST_LANE_WORK_GROUP_RULES,
   ...buildCrossStageRecoveryRules(),
   ...SUB_TASK_RULES,
+  ...FAST_LANE_SUB_TASK_RULES,
   ...LIAISON_RULES,
 ];

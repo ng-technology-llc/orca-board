@@ -61,6 +61,30 @@ export {
   type HubWorkGroupInitInput,
 } from "./hub-types.ts";
 export {
+  createTaskAccountingService,
+  type TaskAccountingService,
+  type TaskAccountingServiceOptions,
+} from "./accounting/task-accounting-service.ts";
+export {
+  createFastLaneRelayService,
+} from "./fast-lane/fast-lane-relay-service.ts";
+export type {
+  FastLaneError,
+  FastLaneRelayService,
+  FastLaneRelayServiceOptions,
+  FastLaneResult,
+  FastLaneRoleControlPort,
+} from "./fast-lane/fast-lane-types.ts";
+export {
+  evaluateCommitMergeGate,
+  type CommitMergeGateEvidence,
+  type CommitMergeGateResult,
+  type MergeGateSabotage,
+} from "./merge-gate/commit-merge-gate.ts";
+export {
+  evaluateFastTrackBounds,
+} from "./merge-gate/fast-track-bounds.ts";
+export {
   DEFAULT_HUB_RULES,
   InvalidWakeRuleTableError,
   assertValidHubRules,
