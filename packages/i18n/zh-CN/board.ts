@@ -68,6 +68,12 @@ export const zhCnBoard = {
   "board.marking_read": "标记中...",
   "board.unreported_hint": "启动时错过上报，重开这个 AI 即可恢复报状态",
   "board.error_banner_dismiss": "知道了",
+  "board.isolation_check_failed_banner":
+    "AI 账号隔离自检未通过（失败项：{check}），已阻止起角色。请修复后重新自检。",
+  "board.isolation_not_configured_banner":
+    "尚未配置独立 AI 账号，当前未隔离。运行 orca setup 完成配置。",
+  "board.isolation_recheck_button": "重新自检",
+  "board.isolation_rechecking_button": "自检中...",
   "board.duration_under_minute": "不到 1 分钟",
   "board.duration_minutes": { other: "{count} 分钟" },
   "board.duration_hours": { other: "{count} 小时" },

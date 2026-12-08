@@ -30,8 +30,10 @@ import {
   type PendingCodeAttempt,
 } from "../use-board-session.ts";
 import { useFrontGateController } from "../use-front-gate.ts";
+import { useIsolationStatus } from "../use-isolation-status.ts";
 import { useQuestionsController } from "../use-questions.ts";
 import { BoardHeader } from "./BoardHeader.tsx";
+import { IsolationBanner } from "./IsolationBanner.tsx";
 import {
   BoardAlerts,
   BoardMainView,
@@ -164,6 +166,7 @@ function useBoardRuntimeState(props: BoardRuntimeProps) {
   };
   const triggerExchange = useExchangeCodeAction(actionParams);
   const { markRead, markingIds } = useMarkReadAction(actionParams);
+  const isolation = useIsolationStatus(token, props.session.apiBundle);
   const questionsController = useQuestionsController({
     token, questionsSyncTrigger: snapshot.questionsSyncTrigger,
     apiBundle: props.session.apiBundle, questionStore: props.session.questionStore,
@@ -190,7 +193,7 @@ function useBoardRuntimeState(props: BoardRuntimeProps) {
   return {
     token, pendingAttempt, bannerError, setBannerError, versionMismatch,
     nowMs, snapshot, selection, setSelection, markRead, markingIds,
-    questionsController, frontGateController, ...nav, handleUnauthorized, handleVersionMismatch,
+    isolation, questionsController, frontGateController, ...nav, handleUnauthorized, handleVersionMismatch,
   };
 }
 
@@ -214,6 +217,12 @@ function BoardRuntime(props: BoardRuntimeProps): ReactElement {
         pendingQuestionCount={pendingQuestionCount} isQuestionsOpen={state.selection?.kind === "questions"} onOpenQuestions={toggleQuestions}
         pendingBlockedCount={pendingBlockedCount} isBlockedOpen={state.selection?.kind === "blocked"} onOpenBlocked={toggleBlocked}
         onToggleLocale={props.onToggleLocale}
+      />
+      <IsolationBanner
+        locale={props.locale}
+        status={state.isolation.status}
+        isRechecking={state.isolation.isRechecking}
+        onRecheck={state.isolation.recheck}
       />
       <BoardAlerts
         locale={props.locale} versionMismatch={state.versionMismatch}

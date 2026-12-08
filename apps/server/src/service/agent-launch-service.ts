@@ -34,6 +34,7 @@ export interface AgentLaunchServiceOptions {
   readonly getLocalApiBaseUrl: () => string;
   readonly remoteExecTimeoutSeconds: number;
   readonly isolationService?: IsolationService;
+  readonly ownerHomeDir?: string;
   readonly hookBaseDir?: string;
   readonly hookCredentialTtlSeconds?: number;
   readonly claudeBin?: string;
@@ -74,6 +75,19 @@ function buildProviderArgv(params: {
   if (params.provider === "agy") return [params.agyBin, ...params.extraArgs];
   const hookFlags = params.settingsFilePath !== null ? ["--settings", params.settingsFilePath] : [];
   return [params.claudeBin, ...hookFlags, ...params.extraArgs];
+}
+
+function resolveLaunchCwd(
+  cwd: string | undefined,
+  isolationMode: RoleIsolationMode,
+  ownerHomeDir: string | undefined,
+): string | undefined {
+  if (cwd === undefined || isolationMode !== "ai_account" || ownerHomeDir === undefined) return cwd;
+  const normalizedHome = ownerHomeDir.endsWith("/") ? ownerHomeDir.slice(0, -1) : ownerHomeDir;
+  if (normalizedHome.length > 0 && (cwd === normalizedHome || cwd.startsWith(`${normalizedHome}/`))) {
+    return undefined;
+  }
+  return cwd;
 }
 
 class AgentLaunchServiceImpl implements AgentLaunchService {
@@ -247,12 +261,13 @@ class AgentLaunchServiceImpl implements AgentLaunchService {
       if (preparedToken !== null && urlRes.url !== null) {
         staged = await this.stageClaudeAssets({ target, token: preparedToken, backendUrl: urlRes.url, isWorkerRole: input.isWorkerRole });
       }
+      const effectiveCwd = resolveLaunchCwd(input.cwd, target.isolationMode, this.options.ownerHomeDir);
       const terminal = await this.options.herdrDispatch.runTerminal({
         argv: buildProviderArgv({
           provider: input.provider, claudeBin: this.options.claudeBin ?? "claude", agyBin: this.options.agyBin ?? "agy",
           extraArgs: input.args, settingsFilePath: staged?.settingsFilePath ?? null,
         }),
-        ...(input.cwd !== undefined ? { cwd: input.cwd } : {}),
+        ...(effectiveCwd !== undefined ? { cwd: effectiveCwd } : {}),
         ...(target.hcMachineName !== null ? { on: target.hcMachineName } : {}),
         ...(input.name !== undefined ? { name: input.name } : {}),
         labels: {
