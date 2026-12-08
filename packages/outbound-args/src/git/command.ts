@@ -56,6 +56,7 @@ interface ResolutionState {
   readonly accumulatedChdirPaths: string[];
   readonly staticAliases: ReadonlyMap<string, string>;
   readonly disallowedEnvVars: string[];
+  hasConfigFlag: boolean;
 }
 
 function createResolutionState(
@@ -68,6 +69,7 @@ function createResolutionState(
     accumulatedChdirPaths: [],
     staticAliases: buildStaticAliasMap(aliases),
     disallowedEnvVars: [],
+    hasConfigFlag: false,
   };
 }
 
@@ -80,6 +82,7 @@ function classifyBuiltInSubcommand(
     const repoPath = joinPosixPaths(state.accumulatedChdirPaths);
     return parseGitPushInvocation(state.accumulatedGlobalArgs, subcommandArgs, {
       ...(repoPath !== undefined ? { repoPath } : {}),
+      hasConfigFlag: state.hasConfigFlag,
       disallowedEnvVars: state.disallowedEnvVars,
     });
   }
@@ -112,6 +115,7 @@ function stepBuiltInOrPrepareAlias(
 
   state.accumulatedGlobalArgs.push(...parsed.globalArgs);
   state.accumulatedChdirPaths.push(...parsed.chdirPaths);
+  if (parsed.hasConfigFlag) state.hasConfigFlag = true;
   if (state.disallowedEnvVars.length === 0 && parsed.disallowedEnvVars.length > 0) {
     state.disallowedEnvVars.push(...parsed.disallowedEnvVars);
   }

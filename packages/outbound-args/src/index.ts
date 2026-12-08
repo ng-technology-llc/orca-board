@@ -4,6 +4,7 @@ export {
 } from "./git/argv.ts";
 export {
   GIT_AI_ENV_WHITELIST,
+  GIT_GUARD_DENIED_ENV_KEYS,
   GIT_GUARD_ENV_WHITELIST,
   findDisallowedGitEnvVars,
   isSafeEditorEnvValue,
@@ -34,6 +35,7 @@ export {
   type SubcommandArgsCheckResult,
 } from "./git/subcommand-args.ts";
 export {
+  isAllowedGitConfigOverride,
   parseGitGlobalArgs,
   stripInjectedHooksPathParam,
   type GitGlobalParseResult,

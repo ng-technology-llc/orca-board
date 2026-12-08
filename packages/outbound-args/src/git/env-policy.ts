@@ -5,12 +5,8 @@ import type { EnvRecord } from "./argv.ts";
  * (alias lookup, remote URL lookup, pre-push extraction, push, and passthrough).
  *
  * Every entry exists for a concrete developer workflow reason (system paths,
- * terminal/locale, SSH agent, GPG/SSH signing, interactive editor, commit
- * identity, HTTPS proxy/CA). Everything NOT listed here — including ALL
- * `GIT_CONFIG*`, `GIT_DIR`, `GIT_COMMON_DIR`, `GIT_WORK_TREE`, `GIT_EXEC_PATH`,
- * `GIT_SSH*`, `GIT_PAGER`, `GIT_EDITOR`, `GIT_ASKPASS`, `GIT_EXTERNAL_DIFF`,
- * `PAGER`, `SSH_ASKPASS`, `LD_PRELOAD`, `BASH_ENV`, `NODE_OPTIONS` — is stripped
- * so real `git` sees the exact same environment the guard inspected.
+ * terminal/locale, SSH agent, GPG/SSH signing, validated interactive editor,
+ * commit identity, HTTPS proxy/CA).
  */
 export const GIT_GUARD_ENV_WHITELIST: ReadonlySet<string> = new Set([
   // System & process essentials (locate ~/.gitconfig, ~/.ssh, ~/.gnupg, helpers, temp files)
@@ -62,6 +58,8 @@ export const GIT_GUARD_ENV_WHITELIST: ReadonlySet<string> = new Set([
   // Interactive commit/rebase editor (guard mode only; validated against command injection)
   "EDITOR",
   "VISUAL",
+  "GIT_EDITOR",
+  "GIT_SEQUENCE_EDITOR",
 
   // Author & committer identity
   "GIT_AUTHOR_NAME",
@@ -92,6 +90,8 @@ export const GIT_AI_ENV_WHITELIST: ReadonlySet<string> = new Set(
     (key) =>
       key !== "EDITOR" &&
       key !== "VISUAL" &&
+      key !== "GIT_EDITOR" &&
+      key !== "GIT_SEQUENCE_EDITOR" &&
       key !== "SHELL" &&
       key !== "DBUS_SESSION_BUS_ADDRESS" &&
       key !== "DISPLAY" &&
@@ -99,6 +99,59 @@ export const GIT_AI_ENV_WHITELIST: ReadonlySet<string> = new Set(
       key !== "XAUTHORITY",
   ),
 );
+
+/**
+ * Behavior-changing / config-injecting / repo-switching environment variables
+ * explicitly DENIED (never silently dropped) in both `guard` and `ai-account` modes.
+ */
+export const GIT_GUARD_DENIED_ENV_KEYS: ReadonlySet<string> = new Set([
+  "GIT_CONFIG",
+  "GIT_CONFIG_COUNT",
+  "GIT_CONFIG_PARAMETERS",
+  "GIT_CONFIG_SYSTEM",
+  "GIT_DIR",
+  "GIT_COMMON_DIR",
+  "GIT_WORK_TREE",
+  "GIT_INDEX_FILE",
+  "GIT_OBJECT_DIRECTORY",
+  "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+  "GIT_NAMESPACE",
+  "GIT_SUPER_PREFIX",
+  "GIT_ATTR_SOURCE",
+  "GIT_TEMPLATE_DIR",
+  "GIT_SSH",
+  "GIT_SSH_COMMAND",
+  "GIT_ASKPASS",
+  "GIT_PAGER",
+  "GIT_EXTERNAL_DIFF",
+  "GIT_PROXY_COMMAND",
+  "GIT_UPLOAD_PACK",
+  "GIT_RECEIVE_PACK",
+  "SSH_ASKPASS",
+  "LD_PRELOAD",
+  "BASH_ENV",
+  "ENV",
+]);
+
+/**
+ * Benign hook/test-isolation vars stripped in `guard` mode (e.g. real `git`
+ * automatically sets `GIT_EXEC_PATH` and `GIT_PREFIX` inside repo hooks, and
+ * test harnesses set `GIT_CONFIG_GLOBAL=/dev/null` + `GIT_CONFIG_NOSYSTEM=1`),
+ * while still explicitly rejected in `ai-account` mode.
+ */
+const GUARD_STRIPPED_BENIGN_GIT_VARS: ReadonlySet<string> = new Set([
+  "GIT_EXEC_PATH",
+  "GIT_PREFIX",
+  "GIT_CONFIG_GLOBAL",
+  "GIT_CONFIG_NOSYSTEM",
+]);
+
+const EDITOR_ENV_KEYS: ReadonlySet<string> = new Set([
+  "EDITOR",
+  "VISUAL",
+  "GIT_EDITOR",
+  "GIT_SEQUENCE_EDITOR",
+]);
 
 const EDITOR_SHELL_META_RE = /[;&|`$()<>\r\n]/u;
 const DISALLOWED_EDITOR_BINS: ReadonlySet<string> = new Set([
@@ -117,17 +170,14 @@ const DISALLOWED_EDITOR_BINS: ReadonlySet<string> = new Set([
   "env",
 ]);
 
-const EXTRA_DISALLOWED_NON_GIT_ENV_KEYS: ReadonlySet<string> = new Set([
+const EXTRA_AI_ONLY_DENIED_ENV_KEYS: ReadonlySet<string> = new Set([
   "PAGER",
-  "SSH_ASKPASS",
-  "LD_PRELOAD",
   "LD_LIBRARY_PATH",
-  "BASH_ENV",
-  "ENV",
 ]);
 
 export function isSafeEditorEnvValue(raw: string): boolean {
   const trimmed = raw.trim();
+  if (trimmed === ":" || trimmed === "true") return true;
   if (trimmed.length === 0 || EDITOR_SHELL_META_RE.test(trimmed)) return false;
   const firstToken = trimmed.split(/\s+/u)[0] ?? "";
   const slashIdx = firstToken.lastIndexOf("/");
@@ -147,26 +197,53 @@ export function sanitizeGitEnv(
   const allowSet = mode === "ai-account" ? GIT_AI_ENV_WHITELIST : GIT_GUARD_ENV_WHITELIST;
   for (const [key, val] of Object.entries(env)) {
     if (val === undefined || !allowSet.has(key)) continue;
-    if ((key === "EDITOR" || key === "VISUAL") && !isSafeEditorEnvValue(val)) continue;
+    if (EDITOR_ENV_KEYS.has(key) && !isSafeEditorEnvValue(val)) continue;
     out[key] = val;
   }
   return out;
 }
 
+function isDisallowedGitEnvKeyInMode(
+  key: string,
+  val: string,
+  mode: "guard" | "ai-account",
+): boolean {
+  if (
+    GIT_GUARD_DENIED_ENV_KEYS.has(key) ||
+    key.startsWith("GIT_CONFIG_KEY_") ||
+    key.startsWith("GIT_CONFIG_VALUE_") ||
+    key.startsWith("DYLD_")
+  ) {
+    return true;
+  }
+  if (mode === "guard") {
+    if ((key === "GIT_EDITOR" || key === "GIT_SEQUENCE_EDITOR") && !isSafeEditorEnvValue(val)) {
+      return true;
+    }
+    if (key.startsWith("GIT_") && !GIT_GUARD_ENV_WHITELIST.has(key) && !GUARD_STRIPPED_BENIGN_GIT_VARS.has(key)) {
+      return true;
+    }
+    return false;
+  }
+  return (
+    (key.startsWith("GIT_") && !GIT_AI_ENV_WHITELIST.has(key)) ||
+    EXTRA_AI_ONLY_DENIED_ENV_KEYS.has(key)
+  );
+}
+
 /**
- * Lists non-whitelisted `GIT_*` or command-injecting environment variables set
- * by the caller (used by AI-account mode to fail closed instead of silently dropping).
+ * Lists disallowed environment variables that must be rejected explicitly
+ * (never silently dropped) for the given mode.
  */
-export function findDisallowedGitEnvVars(env: EnvRecord | undefined): readonly string[] {
+export function findDisallowedGitEnvVars(
+  env: EnvRecord | undefined,
+  mode: "guard" | "ai-account" = "ai-account",
+): readonly string[] {
   if (env === undefined) return [];
   const bad: string[] = [];
   for (const [key, val] of Object.entries(env)) {
     if (val === undefined || val.length === 0) continue;
-    if (key.startsWith("GIT_") && !GIT_AI_ENV_WHITELIST.has(key)) {
-      bad.push(key);
-    } else if (EXTRA_DISALLOWED_NON_GIT_ENV_KEYS.has(key) || key.startsWith("DYLD_")) {
-      bad.push(key);
-    }
+    if (isDisallowedGitEnvKeyInMode(key, val, mode)) bad.push(key);
   }
   return bad.sort();
 }

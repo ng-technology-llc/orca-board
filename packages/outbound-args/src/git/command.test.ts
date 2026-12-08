@@ -217,3 +217,64 @@ it("复查回归：rebase -x、bisect run、grep -O、fetch/pull/clone/ls-remote
   expect(resolveGitCommandSync(["fetch", "origin"])).toEqual({ kind: "passthrough", subcommand: "fetch" });
   expect(resolveGitCommandSync(["commit", "-t", "tpl.txt"])).toEqual({ kind: "passthrough", subcommand: "commit" });
 });
+
+it("第二次复查回归：窄 -c 白名单、--no-ext-diff/--no-textconv、GIT_EDITOR 安全放行与行为变更环境变量显式拒绝", () => {
+  const allowedConfigArgs: ReadonlyArray<readonly string[]> = [
+    ["-c", "credential.helper=", "-c", 'credential.helper=!"/usr/bin/gh" auth git-credential', "fetch", "origin"],
+    ["-c", "credential.https://github.com.helper=", "-c", 'credential.https://github.com.helper=!"/usr/bin/gh" auth git-credential', "clone", "https://github.com/octocat/Hello-World.git", "dir"],
+    ["-c", "credential.helper=!gh auth git-credential", "fetch", "origin"],
+    ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-c", "core.pager=cat", "-c", "core.sshCommand=false", "-c", "credential.helper=", "-c", "core.quotepath=false", "-c", "diff.noprefix=false", "diff", "--no-ext-diff", "--no-textconv"],
+  ];
+  for (const args of allowedConfigArgs) {
+    expect(resolveGitCommandSync(args), `窄白名单 -c 应放行：git ${args.join(" ")}`).toMatchObject({ kind: "passthrough" });
+  }
+
+  expect(
+    resolveGitCommandSync(["-c", "credential.helper=", "-c", 'credential.helper=!"/usr/bin/gh" auth git-credential', "push", "origin", "main"]),
+  ).toMatchObject({ kind: "push", remote: "origin" });
+
+  for (const bad of [
+    ["-c", "core.hooksPath=/tmp/evil", "status"],
+    ["-c", "core.fsmonitor=true", "status"],
+    ["-c", "core.pager=sh -c id", "log"],
+    ["-c", "core.sshCommand=sh -c id", "fetch", "origin"],
+    ["-c", 'credential.helper=!"/usr/bin/gh" auth git-credential; id', "fetch", "origin"],
+    ["-c", "credential.helper=!sh -c id", "fetch", "origin"],
+  ]) {
+    expect(resolveGitCommandSync(bad), `非精确白名单值必须拒：git ${bad.join(" ")}`).toMatchObject({
+      kind: "deny",
+      code: "disallowed_global_flag",
+    });
+  }
+
+  expect(resolveGitCommandSync(["diff", "--no-ext-diff"])).toEqual({ kind: "passthrough", subcommand: "diff" });
+  expect(resolveGitCommandSync(["log", "--no-textconv", "-1"])).toEqual({ kind: "passthrough", subcommand: "log" });
+  expect(resolveGitCommandSync(["diff", "--ext-diff"])).toMatchObject({ kind: "deny", code: "disallowed_subcommand_flag" });
+  expect(resolveGitCommandSync(["log", "--textconv", "-1"])).toMatchObject({ kind: "deny", code: "disallowed_subcommand_flag" });
+
+  expect(sanitizeGitEnv({ GIT_EDITOR: ":", GIT_SEQUENCE_EDITOR: "true" }, "guard")).toEqual({
+    GIT_EDITOR: ":",
+    GIT_SEQUENCE_EDITOR: "true",
+  });
+  expect(resolveGitCommandSync(["commit", "--amend", "--allow-empty"], { env: { GIT_EDITOR: ":" } })).toEqual({
+    kind: "passthrough",
+    subcommand: "commit",
+  });
+  expect(resolveGitCommandSync(["rebase", "-i", "HEAD~2"], { env: { GIT_SEQUENCE_EDITOR: ":" } })).toEqual({
+    kind: "passthrough",
+    subcommand: "rebase",
+  });
+
+  for (const badEnv of [
+    { GIT_SSH_COMMAND: "ssh -i /tmp/k" },
+    { GIT_DIR: "/other/.git" },
+    { GIT_WORK_TREE: "/other" },
+    { GIT_INDEX_FILE: "/tmp/idx" },
+    { GIT_EDITOR: "git push origin main;:" },
+  ]) {
+    expect(resolveGitCommandSync(["status"], { env: badEnv }), `guard 模式不得悄悄丢弃危险环境变量：${JSON.stringify(badEnv)}`).toMatchObject({
+      kind: "deny",
+      code: "disallowed_env_var",
+    });
+  }
+});

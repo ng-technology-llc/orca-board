@@ -6,6 +6,7 @@ import {
   GIT_GLOBAL_EQUALS_FLAGS,
   GIT_GLOBAL_EXIT_FLAGS,
   GIT_GLOBAL_VALUE_FLAGS,
+  GIT_GUARD_DENIED_ENV_KEYS,
 } from "@orca-board/outbound-args";
 
 export interface InstallShimsCliOptions {
@@ -102,6 +103,34 @@ export function rewriteScriptShebang(scriptContent: string, bashBin: string): st
     : `#!${bashBin}${normalized.slice(firstNewline)}`;
 }
 
+function renderGitFastPathEnvLines(): readonly string[] {
+  const deniedEnvCase = [
+    ...[...GIT_GUARD_DENIED_ENV_KEYS].sort(),
+    "GIT_CONFIG_KEY_*",
+    "GIT_CONFIG_VALUE_*",
+    "DYLD_*",
+  ].join("|");
+  const envWhitelistCase = [...GIT_AI_ENV_WHITELIST].sort().join("|");
+  return [
+    'if [ "$fast_passthrough" -eq 1 ]; then',
+    "  for _orca_v in $(compgen -e); do",
+    '    case "$_orca_v" in',
+    `      ${deniedEnvCase}) fast_passthrough=0; break ;;`,
+    "    esac",
+    "  done",
+    "fi",
+    'if [ "$fast_passthrough" -eq 1 ]; then',
+    "  for _orca_v in $(compgen -e); do",
+    '    case "$_orca_v" in',
+    `      ${envWhitelistCase}) ;;`,
+    '      *) unset -v "$_orca_v" 2>/dev/null || true ;;',
+    "    esac",
+    "  done",
+    '  ORCA_BOARD_GIT_DEPTH="$((depth + 1))" exec "$real_git" "$@"',
+    "fi",
+  ];
+}
+
 function renderGitFastPathLines(): readonly string[] {
   const valueFlagsCase = [...GIT_GLOBAL_VALUE_FLAGS].join("|");
   const exitFlagsCase = [...GIT_GLOBAL_EXIT_FLAGS].join("|");
@@ -110,7 +139,6 @@ function renderGitFastPathLines(): readonly string[] {
     ...[...GIT_GLOBAL_EQUALS_FLAGS].map((flag) => `${flag}=*`),
   ].join("|");
   const revParseFlagsCase = [...GIT_FAST_PATH_REV_PARSE_FLAGS].sort().join("|");
-  const envWhitelistCase = [...GIT_AI_ENV_WHITELIST].sort().join("|");
   return [
     'subcmd=""',
     "skip_next=0",
@@ -142,15 +170,7 @@ function renderGitFastPathLines(): readonly string[] {
     "    fast_passthrough=1",
     "  fi",
     "fi",
-    'if [ "$fast_passthrough" -eq 1 ]; then',
-    "  for _orca_v in $(compgen -e); do",
-    '    case "$_orca_v" in',
-    `      ${envWhitelistCase}) ;;`,
-    '      *) unset -v "$_orca_v" 2>/dev/null || true ;;',
-    "    esac",
-    "  done",
-    '  ORCA_BOARD_GIT_DEPTH="$((depth + 1))" exec "$real_git" "$@"',
-    "fi",
+    ...renderGitFastPathEnvLines(),
   ];
 }
 

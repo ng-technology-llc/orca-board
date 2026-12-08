@@ -248,3 +248,20 @@ it("审查回归：位置参数 URL、repo view 位置仓库与 gh api 端点/ho
     }),
   ).toMatchObject({ kind: "outbound" });
 });
+
+it("第二次复查回归：gh 读子命令不把含斜杠的分支名、文件路径或搜索词误判为跨仓 OWNER/REPO", () => {
+  const bound = "ng-technology-llc/orca-board";
+  for (const args of [
+    ["pr", "view", "feat/166-outbound-args"],
+    ["pr", "checks", "feat/166-outbound-args"],
+    ["pr", "diff", "feat/166-outbound-args"],
+    ["pr", "checkout", "feat/166-outbound-args"],
+    ["search", "code", "packages/outbound-args", "-R", bound],
+    ["release", "verify-asset", "v1.0.0", "dist/app.tar.gz", "-R", bound],
+  ]) {
+    expect(
+      analyzeGhCommand(args, { boundRepo: bound }),
+      `含斜杠分支名/路径/搜索词不得误判跨仓：gh ${args.join(" ")}`,
+    ).toMatchObject({ kind: "passthrough" });
+  }
+});

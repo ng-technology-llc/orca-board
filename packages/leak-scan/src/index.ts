@@ -17,6 +17,7 @@ export {
   resolvePrivateConfigPath,
   type PrivateConfigCheckResult,
 } from "./fs-utils.ts";
+export { resolveNonShimGitBinary } from "./git-binary-resolve.ts";
 export {
   assertReadOnlyGitArgs,
   captureReadOnlyGitBuffer,
