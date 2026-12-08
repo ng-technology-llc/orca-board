@@ -121,6 +121,14 @@ const ProjectRepoRowSchema = z.object({
 });
 
 const CountRowSchema = z.object({ cnt: z.number().int().nonnegative() });
+const PushedCommitRowSchema = z.object({
+  project_id: ProjectIdSchema,
+  commit_sha: z.string().min(40),
+  branch: z.string().min(1),
+  all_noreply: z.number().int().min(0).max(1),
+  approved_block_id: FrontGateBlockIdSchema.nullable(),
+  pushed_at: z.string(),
+});
 
 function mapBlockedRow(row: z.infer<typeof BlockedRowSchema>): FrontGateBlockedItem {
   return {
@@ -192,6 +200,8 @@ const UPSERT_PROJECT_REPO_SQL = `
     github_repo = excluded.github_repo, remote_url = excluded.remote_url, updated_at = excluded.updated_at
 `;
 const SELECT_PROJECT_REPO_SQL = "SELECT project_id, github_repo, remote_url FROM front_gate_project_repos WHERE project_id = ?";
+const UPSERT_PUSHED_COMMIT_SQL = `INSERT INTO front_gate_pushed_commits (project_id, commit_sha, branch, all_noreply, approved_block_id, pushed_at) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(project_id, commit_sha) DO UPDATE SET branch = excluded.branch, all_noreply = excluded.all_noreply, approved_block_id = excluded.approved_block_id, pushed_at = excluded.pushed_at`;
+const SELECT_PUSHED_COMMIT_SQL = "SELECT project_id, commit_sha, branch, all_noreply, approved_block_id, pushed_at FROM front_gate_pushed_commits WHERE project_id = ? AND commit_sha = ?";
 
 export class SqliteFrontGateRepo implements FrontGateStoragePort {
   private readonly db: DatabaseSync;
@@ -300,5 +310,16 @@ export class SqliteFrontGateRepo implements FrontGateStoragePort {
     if (row === undefined) return null;
     const parsed = ProjectRepoRowSchema.parse(row);
     return { projectId: parsed.project_id, githubRepo: parsed.github_repo, remoteUrl: parsed.remote_url };
+  }
+
+  recordPushedCommit(params: { readonly projectId: ProjectId; readonly commitSha: string; readonly branch: string; readonly allNoreply: boolean; readonly approvedBlockId: FrontGateBlockId | null; readonly pushedAt: string }): void {
+    this.db.prepare(UPSERT_PUSHED_COMMIT_SQL).run(params.projectId, params.commitSha.toLowerCase(), params.branch, params.allNoreply ? 1 : 0, params.approvedBlockId, params.pushedAt);
+  }
+
+  getVerifiedPushedCommit(projectId: ProjectId, commitSha: string): { readonly projectId: ProjectId; readonly commitSha: string; readonly branch: string; readonly allNoreply: boolean; readonly approvedBlockId: FrontGateBlockId | null; readonly pushedAt: string } | null {
+    const row = this.db.prepare(SELECT_PUSHED_COMMIT_SQL).get(projectId, commitSha.toLowerCase());
+    if (row === undefined) return null;
+    const p = PushedCommitRowSchema.parse(row);
+    return { projectId: p.project_id, commitSha: p.commit_sha, branch: p.branch, allNoreply: p.all_noreply === 1, approvedBlockId: p.approved_block_id, pushedAt: p.pushed_at };
   }
 }

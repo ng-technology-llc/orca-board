@@ -39,6 +39,10 @@ max_rework_rounds = 2
 max_fast_track_rework_rounds = 1
 max_audit_rounds = 2
 reconcile_timeout_ms = 15000
+auto_merge_enabled = false
+default_token_budget = 2000000
+fast_track_max_files = 3
+cache_read_token_weight_bps = 500
 
 [front_gate]
 gitleaks_bin = "gitleaks"

@@ -82,6 +82,10 @@ const HubSectionSchema = z.strictObject({
   max_fast_track_rework_rounds: z.number().int().min(1).max(10),
   max_audit_rounds: z.number().int().min(1).max(10),
   reconcile_timeout_ms: z.number().int().min(1000).max(120000),
+  auto_merge_enabled: z.boolean().default(false),
+  default_token_budget: z.number().int().min(1000).max(50_000_000).default(2_000_000),
+  fast_track_max_files: z.number().int().min(1).max(20).default(3),
+  cache_read_token_weight_bps: z.number().int().min(0).max(10_000).default(500),
 });
 
 const FrontGateSectionSchema = z.strictObject({
@@ -239,18 +243,9 @@ function isTargetPathMatch(
   key: string,
   target: readonly string[],
 ): boolean {
-  const fullPath =
-    arrayIndex === null
-      ? [...sectionPath, key]
-      : [...sectionPath, String(arrayIndex), key];
-  if (matchesSectionPath(fullPath, target)) {
-    return true;
-  }
-  return (
-    target.length > 0 &&
-    fullPath.length > target.length &&
-    matchesSectionPath(fullPath.slice(0, target.length), target)
-  );
+  const fullPath = arrayIndex === null ? [...sectionPath, key] : [...sectionPath, String(arrayIndex), key];
+  if (matchesSectionPath(fullPath, target)) return true;
+  return target.length > 0 && fullPath.length > target.length && matchesSectionPath(fullPath.slice(0, target.length), target);
 }
 
 interface TomlScanState {

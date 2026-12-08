@@ -3,6 +3,7 @@ import { join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
 import { MIGRATION_V5_FRONT_GATE_SQL } from "./front-gate/sqlite-front-gate-store.ts";
+import { MIGRATION_V8_FAST_LANE_SQL } from "./sqlite-fast-lane-schema.ts";
 import {
   MIGRATION_V4_HUB_SQL,
   MIGRATION_V5_HUB_INBOX_DROP_AUDIT_SQL,
@@ -200,6 +201,13 @@ export const SQLITE_MIGRATIONS: readonly SqliteMigration[] = [
     name: "segment_7_role_instances_and_blacklist",
     up(db: DatabaseSync): void {
       db.exec(MIGRATION_V7_ROLE_RUNTIME_SQL);
+    },
+  },
+  {
+    version: 8,
+    name: "fast_lane_relay_and_accounting",
+    up(db: DatabaseSync): void {
+      db.exec(MIGRATION_V8_FAST_LANE_SQL);
     },
   },
 ];

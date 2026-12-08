@@ -24,9 +24,11 @@ import {
   type TerminalUpsertedEvent,
 } from "@orca-board/contract";
 import { z } from "zod";
+import type { FastLaneStoragePort } from "./sqlite-fast-lane.ts";
 import type { HubStoragePort } from "./sqlite-hub-types.ts";
 import type { MigrationRunResult } from "./sqlite-migrations.ts";
 import type { RoleRuntimeStoragePort } from "./sqlite-role-runtime.ts";
+import type { TaskAccountingStoragePort } from "./sqlite-task-accounting.ts";
 
 const CREDENTIAL_ORIGINS = [
   "owner_cli_file",
@@ -145,6 +147,8 @@ export interface EventRetentionBounds {
 export interface StoragePort {
   readonly hub: HubStoragePort;
   readonly roleRuntime: RoleRuntimeStoragePort;
+  readonly fastLane: FastLaneStoragePort;
+  readonly taskAccounting: TaskAccountingStoragePort;
   getMigrationResult(): MigrationRunResult;
   listMachines(): readonly StoredMachine[];
   ensureMachineCode(params: {

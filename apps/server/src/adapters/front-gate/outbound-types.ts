@@ -203,4 +203,23 @@ export interface FrontGateStoragePort {
     readonly githubRepo: GithubRepoSlug;
     readonly remoteUrl: string;
   } | null;
+  recordPushedCommit(params: {
+    readonly projectId: ProjectId;
+    readonly commitSha: string;
+    readonly branch: string;
+    readonly allNoreply: boolean;
+    readonly approvedBlockId: FrontGateBlockId | null;
+    readonly pushedAt: string;
+  }): void;
+  getVerifiedPushedCommit(
+    projectId: ProjectId,
+    commitSha: string,
+  ): {
+    readonly projectId: ProjectId;
+    readonly commitSha: string;
+    readonly branch: string;
+    readonly allNoreply: boolean;
+    readonly approvedBlockId: FrontGateBlockId | null;
+    readonly pushedAt: string;
+  } | null;
 }

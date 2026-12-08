@@ -13,6 +13,8 @@ export * from "./segment7-report-records.ts";
 export * from "./segment7-liaison.ts";
 export * from "./segment7-access.ts";
 export * from "./segment7-events.ts";
+export * from "./fast-lane-schemas.ts";
+export * from "./fast-lane-procedures.ts";
 export * from "./segment7-procedures-core.ts";
 export * from "./segment7-procedures-collab.ts";
 export * from "./segment7-contract.ts";

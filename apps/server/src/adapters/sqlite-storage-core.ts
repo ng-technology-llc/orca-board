@@ -12,9 +12,11 @@ import {
 import { z } from "zod";
 import { SqliteAuthAndEventRepo } from "./sqlite-auth-events.ts";
 import { SqliteConversationSessionRepo } from "./sqlite-conversation-sessions.ts";
+import { SqliteFastLaneRepo, type FastLaneStoragePort } from "./sqlite-fast-lane.ts";
 import type { HubStoragePort } from "./sqlite-hub-types.ts";
 import { runSqliteMigrations, type MigrationRunResult, type SqliteMigration } from "./sqlite-migrations.ts";
 import { SqliteRoleRuntimeRepo, type RoleRuntimeStoragePort } from "./sqlite-role-runtime.ts";
+import { SqliteTaskAccountingRepo, type TaskAccountingStoragePort } from "./sqlite-task-accounting.ts";
 import {
   AgentRecordRowSchema,
   MachineRowSchema,
@@ -98,8 +100,8 @@ export function openMigratedSqliteDb(options: CreateSqliteStoreOptions): OpenedS
 }
 
 export class SqliteStorage implements StoragePort {
-  readonly hub: HubStoragePort;
-  readonly roleRuntime: RoleRuntimeStoragePort;
+  readonly hub: HubStoragePort; readonly roleRuntime: RoleRuntimeStoragePort;
+  readonly fastLane: FastLaneStoragePort; readonly taskAccounting: TaskAccountingStoragePort;
   private readonly db: DatabaseSync;
   private readonly isMemory: boolean;
   private readonly authEvents: SqliteAuthAndEventRepo;
@@ -112,8 +114,8 @@ export class SqliteStorage implements StoragePort {
     this.migrationResult = params.migrationResult;
     this.authEvents = new SqliteAuthAndEventRepo(params.db);
     this.sessions = new SqliteConversationSessionRepo(params.db);
-    this.hub = params.hub;
-    this.roleRuntime = new SqliteRoleRuntimeRepo(params.db);
+    this.hub = params.hub; this.roleRuntime = new SqliteRoleRuntimeRepo(params.db);
+    this.fastLane = new SqliteFastLaneRepo(params.db); this.taskAccounting = new SqliteTaskAccountingRepo(params.db);
   }
 
   getMigrationResult(): MigrationRunResult {

@@ -89,29 +89,40 @@ function makeRoleIdentity(role: RoleKind, projectId = PROJECT_A): Identity {
   };
 }
 
+const EXPECTED_SEGMENT7_PROCEDURES = [
+  "liaison.deleteNote",
+  "liaison.getDossier",
+  "liaison.upsertNote",
+  "panelReviews.decideDivergences",
+  "panelReviews.get",
+  "quota.list",
+  "roleQuestions.answer",
+  "roleQuestions.ask",
+  "roleQuestions.list",
+  "roleReports.list",
+  "roleReports.submit",
+  "roles.list",
+  "roles.spawn",
+  "roles.stop",
+  "workGroups.createFastTrack",
+  "workGroups.decideMerge",
+  "workGroups.decidePlan",
+  "workGroups.decideScopeChange",
+  "workGroups.get",
+  "workGroups.getAccounting",
+  "workGroups.getMergePolicy",
+  "workGroups.list",
+  "workGroups.listAccounting",
+  "workGroups.recordPostMergeIssue",
+  "workGroups.requestScopeChange",
+  "workGroups.setMergePolicy",
+] as const;
+
 describe("Segment 7 sub-contract procedures and combined router validation", () => {
-  it("exports all 19 Segment 7 procedures with valid metadata and integrates cleanly with Segments 1+2+3", () => {
-    expect(listContractProcedures(segment7Contract).map((e) => e.keyPath)).toEqual([
-      "liaison.deleteNote",
-      "liaison.getDossier",
-      "liaison.upsertNote",
-      "panelReviews.decideDivergences",
-      "panelReviews.get",
-      "quota.list",
-      "roleQuestions.answer",
-      "roleQuestions.ask",
-      "roleQuestions.list",
-      "roleReports.list",
-      "roleReports.submit",
-      "roles.list",
-      "roles.spawn",
-      "roles.stop",
-      "workGroups.decidePlan",
-      "workGroups.decideScopeChange",
-      "workGroups.get",
-      "workGroups.list",
-      "workGroups.requestScopeChange",
-    ]);
+  it("exports all Segment 7 procedures with valid metadata and integrates cleanly with Segments 1+2+3", () => {
+    expect(listContractProcedures(segment7Contract).map((e) => e.keyPath)).toEqual(
+      EXPECTED_SEGMENT7_PROCEDURES,
+    );
     expect(SEGMENT7_CONTRACT_VERSION).toMatch(/^v1-[0-9a-f]{16}$/u);
     expect(validateContractMetadata(segment7Contract)).toEqual([]);
     expect(Object.keys(SEGMENT7_COMMON_SCHEMAS).length).toBeGreaterThanOrEqual(40);
@@ -160,8 +171,15 @@ describe("Segment 7 owner-only and machine isolation guards", () => {
       standalone,
     ];
     const ownerOnlyProcs = [
+      segment7Contract.workGroups.createFastTrack,
+      segment7Contract.workGroups.decideMerge,
       segment7Contract.workGroups.decidePlan,
       segment7Contract.workGroups.decideScopeChange,
+      segment7Contract.workGroups.getAccounting,
+      segment7Contract.workGroups.getMergePolicy,
+      segment7Contract.workGroups.listAccounting,
+      segment7Contract.workGroups.recordPostMergeIssue,
+      segment7Contract.workGroups.setMergePolicy,
       segment7Contract.roles.spawn,
       segment7Contract.roles.stop,
       segment7Contract.roleQuestions.answer,

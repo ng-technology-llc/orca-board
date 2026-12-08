@@ -2,6 +2,29 @@ import type {
   InferContractRouterInputs,
   InferContractRouterOutputs,
 } from "@orpc/contract";
+import {
+  createFastTrackWorkGroupProcedure,
+  decideMergeProcedure,
+  getMergePolicyProcedure,
+  getTaskAccountingProcedure,
+  listTaskAccountingProcedure,
+  recordPostMergeIssueProcedure,
+  setMergePolicyProcedure,
+} from "./fast-lane-procedures.ts";
+import {
+  CreateFastTrackWorkGroupInputSchema,
+  CreateFastTrackWorkGroupOutputSchema,
+  DecideMergeInputSchema,
+  DecideMergeOutputSchema,
+  GetTaskAccountingInputSchema,
+  ListTaskAccountingInputSchema,
+  ListTaskAccountingOutputSchema,
+  MergePolicySchema,
+  RecordPostMergeIssueInputSchema,
+  RecordPostMergeIssueOutputSchema,
+  SetMergePolicyInputSchema,
+  TaskAccountingRecordSchema,
+} from "./fast-lane-schemas.ts";
 import { HubAlertSchema } from "./segment7-alerts.ts";
 import {
   AnswerRoleQuestionInputSchema,
@@ -102,9 +125,16 @@ export const segment7Contract = {
   workGroups: {
     list: listWorkGroupsProcedure,
     get: getWorkGroupProcedure,
+    createFastTrack: createFastTrackWorkGroupProcedure,
     decidePlan: decidePlanProcedure,
     requestScopeChange: requestScopeChangeProcedure,
     decideScopeChange: decideScopeChangeProcedure,
+    decideMerge: decideMergeProcedure,
+    getMergePolicy: getMergePolicyProcedure,
+    setMergePolicy: setMergePolicyProcedure,
+    getAccounting: getTaskAccountingProcedure,
+    listAccounting: listTaskAccountingProcedure,
+    recordPostMergeIssue: recordPostMergeIssueProcedure,
   },
   roles: {
     list: listRolesProcedure,
@@ -193,4 +223,16 @@ export const SEGMENT7_COMMON_SCHEMAS = {
   Segment7BoardEvent: { schema: Segment7BoardEventSchema },
   WakeRule: { schema: WakeRuleSchema },
   WakeRuleTable: { schema: WakeRuleTableSchema },
+  CreateFastTrackWorkGroupInput: { schema: CreateFastTrackWorkGroupInputSchema },
+  CreateFastTrackWorkGroupOutput: { schema: CreateFastTrackWorkGroupOutputSchema },
+  DecideMergeInput: { schema: DecideMergeInputSchema },
+  DecideMergeOutput: { schema: DecideMergeOutputSchema },
+  MergePolicy: { schema: MergePolicySchema },
+  SetMergePolicyInput: { schema: SetMergePolicyInputSchema },
+  TaskAccountingRecord: { schema: TaskAccountingRecordSchema },
+  GetTaskAccountingInput: { schema: GetTaskAccountingInputSchema },
+  ListTaskAccountingInput: { schema: ListTaskAccountingInputSchema },
+  ListTaskAccountingOutput: { schema: ListTaskAccountingOutputSchema },
+  RecordPostMergeIssueInput: { schema: RecordPostMergeIssueInputSchema },
+  RecordPostMergeIssueOutput: { schema: RecordPostMergeIssueOutputSchema },
 } as const;

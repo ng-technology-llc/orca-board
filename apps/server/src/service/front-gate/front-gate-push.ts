@@ -128,6 +128,29 @@ function buildBlockedPushOutput(params: {
   };
 }
 
+function recordVerifiedPushedCommit(params: {
+  readonly options: FrontGateServiceOptions;
+  readonly input: PushCodeInput;
+  readonly prepared: PreparedBundleInspection;
+  readonly approvedBlockId: FrontGateBlockId | null;
+}): string {
+  const headSha = params.prepared.headSha ?? "0".repeat(40);
+  const allowed = params.options.allowedGitAuthorEmail?.trim().toLowerCase();
+  const allNoreply = params.prepared.commits.every((c) => {
+    const email = c.authorEmail.trim().toLowerCase();
+    return email.endsWith("@users.noreply.github.com") || (allowed !== undefined && email === allowed);
+  });
+  params.options.store.recordPushedCommit({
+    projectId: params.input.projectId,
+    commitSha: headSha,
+    branch: params.input.branch,
+    allNoreply,
+    approvedBlockId: params.approvedBlockId,
+    pushedAt: (params.options.now ?? (() => new Date()))().toISOString(),
+  });
+  return headSha;
+}
+
 async function finalizePreparedPush(params: {
   readonly options: FrontGateServiceOptions;
   readonly hooks: FrontGateInternalHooks;
@@ -166,6 +189,7 @@ async function finalizePreparedPush(params: {
       reason: normalizeSafeErrorCode(pushRes.reason, "git_push_failed"),
     };
   }
+  const headSha = recordVerifiedPushedCommit({ options, input, prepared, approvedBlockId });
   hooks.recordAllowedAudit({
     caller, channel: "git_push", action: "push_branch", projectId: input.projectId,
     contentFingerprint: fp, findings: findingsRes.findings, approvedBlockId,
@@ -174,7 +198,7 @@ async function finalizePreparedPush(params: {
     ok: true,
     output: {
       outcome: "pushed", projectId: input.projectId, branch: input.branch,
-      pushedCommitCount: prepared.commits.length, headSha: prepared.headSha ?? "0".repeat(40), approvedBlockId,
+      pushedCommitCount: prepared.commits.length, headSha, approvedBlockId,
     },
   };
 }
