@@ -2,6 +2,7 @@ import {
   shouldApplySegment6BoardEvent,
   type AgentId,
   type AgentSummary,
+  type IsolationStatusOutput,
   type PlainTerminalSummary,
   type ProjectGroup,
   type ProjectId,
@@ -44,6 +45,8 @@ export interface BoardStoreSnapshot {
   readonly hintPendingQuestionCount: number | null;
   readonly frontGateSyncTrigger: number;
   readonly hintPendingBlockedCount: number | null;
+  readonly isolationStatusFromEvent: IsolationStatusOutput | null;
+  readonly isolationEventSeq: number;
 }
 
 export interface BoardStore {
@@ -71,6 +74,8 @@ const EMPTY_SNAPSHOT: BoardStoreSnapshot = {
   hintPendingQuestionCount: null,
   frontGateSyncTrigger: 0,
   hintPendingBlockedCount: null,
+  isolationStatusFromEvent: null,
+  isolationEventSeq: 0,
 };
 
 type DurableBoardEvent = Exclude<
@@ -80,7 +85,12 @@ type DurableBoardEvent = Exclude<
       | "agent_activity"
       | "conversation_updated"
       | "questions_changed"
+<<<<<<< HEAD
       | "front_gate_changed";
+=======
+      | "front_gate_changed"
+      | "isolation_changed";
+>>>>>>> f7700a4 (fix(isolation,board,server): persist self-check in SQLite v8, push SSE, fail-closed banner, full i18n, and mobile scroll bounds (#97))
   }
 >;
 
@@ -224,6 +234,15 @@ class BoardStoreImpl extends ObservableState<BoardStoreSnapshot> implements Boar
     if (!decision.apply) return "ignored";
     if (event.kind === "questions_changed") {
       return this.applyQuestionsChanged(event.serverTime, event.pendingCount, localNowMs);
+    }
+    if (event.kind === "isolation_changed") {
+      this.setSnapshot({
+        ...this.snapshot,
+        serverTimeOffsetMs: computeServerOffset(event.serverTime, localNowMs, this.snapshot.serverTimeOffsetMs),
+        isolationStatusFromEvent: event.status,
+        isolationEventSeq: this.snapshot.isolationEventSeq + 1,
+      });
+      return "applied";
     }
     if (event.kind === "front_gate_changed") {
       return this.applyFrontGateChanged(event.serverTime, event.pendingCount, localNowMs);

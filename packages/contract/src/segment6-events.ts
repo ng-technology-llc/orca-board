@@ -18,9 +18,13 @@ import {
   QuestionsChangedEventSchema,
   shouldApplySegment5BoardEvent,
 } from "./segment5-events.ts";
+import { IsolationStatusOutputSchema } from "./isolation.ts";
 import { FrontGateBlockIdSchema } from "./segment6-identifiers.ts";
 
-export const SEGMENT6_EVENT_KINDS = ["front_gate_changed"] as const;
+export const SEGMENT6_EVENT_KINDS = [
+  "front_gate_changed",
+  "isolation_changed",
+] as const;
 
 export const ALL_SEGMENT6_EVENT_KINDS = [
   ...ALL_SEGMENT5_EVENT_KINDS,
@@ -44,6 +48,19 @@ export const FrontGateChangedEventSchema = z.strictObject({
 });
 export type FrontGateChangedEvent = z.infer<typeof FrontGateChangedEventSchema>;
 
+/**
+ * Ephemeral isolation self-check update emitted on the shared board SSE stream
+ * whenever isolation status changes. Carries the sanitized status snapshot so
+ * the board updates immediately even if a follow-up HTTP detail fetch fails.
+ */
+export const IsolationChangedEventSchema = z.strictObject({
+  kind: z.literal("isolation_changed"),
+  seq: EventSeqSchema,
+  serverTime: IsoTimestampSchema,
+  status: IsolationStatusOutputSchema,
+});
+export type IsolationChangedEvent = z.infer<typeof IsolationChangedEventSchema>;
+
 export const Segment6BoardEventSchema = z.discriminatedUnion("kind", [
   SnapshotEventSchema,
   AgentUpsertedEventSchema,
@@ -54,6 +71,7 @@ export const Segment6BoardEventSchema = z.discriminatedUnion("kind", [
   ConversationUpdatedEventSchema,
   QuestionsChangedEventSchema,
   FrontGateChangedEventSchema,
+  IsolationChangedEventSchema,
 ]);
 export type Segment6BoardEvent = z.infer<typeof Segment6BoardEventSchema>;
 
@@ -61,7 +79,7 @@ export function shouldApplySegment6BoardEvent(
   event: Segment6BoardEvent,
   lastAppliedDurableSeq: number | null,
 ): BoardEventApplyDecision {
-  if (event.kind !== "front_gate_changed") {
+  if (event.kind !== "front_gate_changed" && event.kind !== "isolation_changed") {
     return shouldApplySegment5BoardEvent(event, lastAppliedDurableSeq);
   }
   if (lastAppliedDurableSeq === null) {

@@ -50,22 +50,27 @@ class IsolationServiceImpl implements IsolationService {
   private readonly options: CreateIsolationServiceOptions;
   private readonly now: () => Date;
   private latestStatus: IsolationStatusOutput;
+  private loadedPersistedStatus: boolean;
 
   constructor(options: CreateIsolationServiceOptions) {
     this.options = options;
     this.now = options.now ?? (() => new Date());
-    this.latestStatus = {
-      serverTime: this.now().toISOString(),
-      state: "unchecked",
-      aiAccountInstalled: false,
-      selfCheckPassed: false,
-      bannerRed: true,
-      machineCode: null,
-      machineLabel: null,
-      checkedAt: null,
-      failedCheckName: null,
-      checks: [],
-    };
+    const persisted = options.isolationStore?.getStatus() ?? null;
+    if (persisted !== null) {
+      this.latestStatus = persisted;
+      this.loadedPersistedStatus = true;
+    } else {
+      this.latestStatus = buildUnconfiguredStatus(this.now().toISOString());
+      this.loadedPersistedStatus = false;
+    }
+  }
+
+  private commitStatus(status: IsolationStatusOutput): IsolationStatusOutput {
+    this.latestStatus = status;
+    this.loadedPersistedStatus = true;
+    this.options.isolationStore?.saveStatus(status);
+    this.options.onStatusChanged?.(status);
+    return status;
   }
 
   classifyMachineAccountKind(params: MachineKindDescriptor): MachineAccountKind {
@@ -97,8 +102,7 @@ class IsolationServiceImpl implements IsolationService {
       hcMachineName,
       checks: [{ name: "owner_loopback_port_blocked", status: "fail", code }, tmpItem],
     });
-    this.latestStatus = status;
-    return status;
+    return this.commitStatus(status);
   }
 
   private async executeProbeForMachine(
@@ -135,7 +139,7 @@ class IsolationServiceImpl implements IsolationService {
         hcMachineName,
         checks: [...parsed.checks, tmpItem],
       });
-      this.latestStatus = status;
+      this.commitStatus(status);
       this.options.logger.operation("isolation_self_check_completed", {
         machineCode,
         passed: status.selfCheckPassed,
@@ -167,9 +171,31 @@ class IsolationServiceImpl implements IsolationService {
   async runStartupCheck(): Promise<IsolationStatusOutput> {
     const aiMachine = this.findConnectedAiAccountMachine();
     if (aiMachine === null) {
-      this.latestStatus = buildUnconfiguredStatus(this.now().toISOString());
-      this.options.logger.operation("isolation_startup_unisolated", { reason: "ai_account_not_configured" });
-      return this.latestStatus;
+      if (
+        this.loadedPersistedStatus &&
+        this.latestStatus.state === "unisolated_check_failed"
+      ) {
+        const preserved: IsolationStatusOutput = {
+          ...this.latestStatus,
+          serverTime: this.now().toISOString(),
+          bannerRed: true,
+          selfCheckPassed: false,
+        };
+        this.latestStatus = preserved;
+        this.options.onStatusChanged?.(preserved);
+        this.options.logger.operation("isolation_startup_preserved_failure", {
+          failedCheckName: preserved.failedCheckName,
+          failedCount: preserved.checks.filter((c) => c.status === "fail").length,
+        });
+        return preserved;
+      }
+      const unconfigured = this.commitStatus(
+        buildUnconfiguredStatus(this.now().toISOString()),
+      );
+      this.options.logger.operation("isolation_startup_unisolated", {
+        reason: "ai_account_not_configured",
+      });
+      return unconfigured;
     }
     return this.executeProbeForMachine(aiMachine.machineCode, aiMachine.hcMachineName);
   }

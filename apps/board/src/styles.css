@@ -309,6 +309,46 @@ body {
   cursor: pointer;
 }
 
+.isolation-banner {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+  max-height: 168px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.isolation-banner-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.isolation-banner-headline {
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.isolation-recheck-button {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.isolation-banner-list {
+  margin: 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.isolation-banner-item {
+  word-break: break-word;
+}
+
 .state-card {
   background: var(--bg-surface);
   border: 1px solid var(--border-subtle);
@@ -2114,6 +2154,19 @@ body {
 
   .board-shell--detail-open {
     padding: 8px 8px 0;
+  }
+
+  .isolation-banner {
+    padding: 8px 10px;
+    margin-bottom: 8px;
+    gap: 6px;
+    font-size: 12px;
+    max-height: 112px;
+  }
+
+  .board-shell--detail-open .isolation-banner {
+    max-height: 88px;
+    margin-bottom: 6px;
   }
 
   .board-header {

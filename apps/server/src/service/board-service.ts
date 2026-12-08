@@ -1,4 +1,4 @@
-import { AgentIdSchema, TerminalIdSchema, type AgentId, type AgentSummary, type FrontGateBlockId, type FrontGateChangedEvent, type Identity, type ListAgentsOutput, type MachineCode, type ProjectGroup, type ProjectSummary, type QuestionId, type QuestionsChangedEvent, type Segment6BoardEvent, type TerminalId } from "@orca-board/contract";
+import { AgentIdSchema, TerminalIdSchema, type AgentId, type AgentSummary, type FrontGateBlockId, type FrontGateChangedEvent, type Identity, type IsolationStatusOutput, type ListAgentsOutput, type MachineCode, type ProjectGroup, type ProjectSummary, type QuestionId, type QuestionsChangedEvent, type Segment6BoardEvent, type TerminalId } from "@orca-board/contract";
 import type { HerdrFactEvent, HerdrSnapshotPayload, HerdrTerminal } from "../adapters/herdr-types.ts";
 import { createActivityThrottler, type ActivityThrottler } from "./activity-throttler.ts";
 import { recognizeAgentProvider } from "./agent-recognition.ts";
@@ -312,6 +312,7 @@ class BoardServiceImpl implements BoardService {
     const nextMode = resolveAuthoritativeAgentIsolationMode(entry.summary.machineCode, this.options.store, agentId);
     if (entry.summary.isolationMode !== nextMode) this.publishIfChanged({ ...entry.summary, isolationMode: nextMode }, entry.project, this.activitiesByAgentId.get(agentId) ?? null);
   }
+  notifyIsolationChanged(status: IsolationStatusOutput): void { this.options.eventBus.publishIsolationChanged(status); }
   onAgentLifecycleChange(listener: AgentLifecycleListener): () => void { this.lifecycleListeners.add(listener); return () => { this.lifecycleListeners.delete(listener); }; }
   readTerminalScreen(terminalId: TerminalId, lines?: number): Promise<ReadTerminalScreenResult> { return executeReadTerminalScreen({ target: this.getTerminalRuntime(terminalId), terminalId, lines, herdrClient: this.options.herdrClient, now: this.now }); }
 }

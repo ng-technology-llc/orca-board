@@ -44,6 +44,7 @@ export interface BoardAppProps extends BoardSessionOptions {
   readonly initialLocale?: Locale;
   readonly now?: () => number;
   readonly tickIntervalMs?: number;
+  readonly isolationRetryDelayMs?: number;
   readonly onReload?: () => void;
 }
 
@@ -63,6 +64,7 @@ interface BoardRuntimeProps {
   readonly session: BoardSessionSetup;
   readonly now: () => number;
   readonly tickIntervalMs: number;
+  readonly isolationRetryDelayMs?: number;
   readonly onReload: () => void;
 }
 
@@ -166,7 +168,16 @@ function useBoardRuntimeState(props: BoardRuntimeProps) {
   };
   const triggerExchange = useExchangeCodeAction(actionParams);
   const { markRead, markingIds } = useMarkReadAction(actionParams);
-  const isolation = useIsolationStatus(token, props.session.isolationClient);
+  const isolation = useIsolationStatus({
+    token,
+    isolationClient: props.session.isolationClient,
+    eventStatus: snapshot.isolationStatusFromEvent,
+    eventSeq: snapshot.isolationEventSeq,
+    connectionState: snapshot.connectionState,
+    ...(props.isolationRetryDelayMs !== undefined
+      ? { retryDelayMs: props.isolationRetryDelayMs }
+      : {}),
+  });
   const questionsController = useQuestionsController({
     token, questionsSyncTrigger: snapshot.questionsSyncTrigger,
     apiBundle: props.session.apiBundle, questionStore: props.session.questionStore,
@@ -220,7 +231,9 @@ function BoardRuntime(props: BoardRuntimeProps): ReactElement {
       />
       <IsolationBanner
         locale={props.locale}
+        isAuthenticated={state.token !== null}
         status={state.isolation.status}
+        isUnconfirmed={state.isolation.isUnconfirmed}
         isRechecking={state.isolation.isRechecking}
         onRecheck={state.isolation.recheck}
       />
@@ -272,6 +285,9 @@ export function BoardApp(props: BoardAppProps): ReactElement {
       <BoardRuntime
         locale={locale} onToggleLocale={handleToggleLocale} session={session}
         now={props.now ?? Date.now} tickIntervalMs={props.tickIntervalMs ?? DEFAULT_TICK_INTERVAL_MS}
+        {...(props.isolationRetryDelayMs !== undefined
+          ? { isolationRetryDelayMs: props.isolationRetryDelayMs }
+          : {})}
         onReload={props.onReload ?? defaultReloadPage}
       />
     </QueryClientProvider>

@@ -13,6 +13,7 @@ import { z } from "zod";
 import { SqliteAuthAndEventRepo } from "./sqlite-auth-events.ts";
 import { SqliteConversationSessionRepo } from "./sqlite-conversation-sessions.ts";
 import type { HubStoragePort } from "./sqlite-hub-types.ts";
+import { SqliteIsolationRepo, type IsolationStoragePort } from "./sqlite-isolation.ts";
 import { runSqliteMigrations, type MigrationRunResult, type SqliteMigration } from "./sqlite-migrations.ts";
 import { SqliteRoleRuntimeRepo, type RoleRuntimeStoragePort } from "./sqlite-role-runtime.ts";
 import {
@@ -100,6 +101,7 @@ export function openMigratedSqliteDb(options: CreateSqliteStoreOptions): OpenedS
 export class SqliteStorage implements StoragePort {
   readonly hub: HubStoragePort;
   readonly roleRuntime: RoleRuntimeStoragePort;
+  readonly isolation: IsolationStoragePort;
   private readonly db: DatabaseSync;
   private readonly isMemory: boolean;
   private readonly authEvents: SqliteAuthAndEventRepo;
@@ -114,6 +116,7 @@ export class SqliteStorage implements StoragePort {
     this.sessions = new SqliteConversationSessionRepo(params.db);
     this.hub = params.hub;
     this.roleRuntime = new SqliteRoleRuntimeRepo(params.db);
+    this.isolation = new SqliteIsolationRepo(params.db);
   }
 
   getMigrationResult(): MigrationRunResult {
