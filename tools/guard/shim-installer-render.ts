@@ -1,5 +1,11 @@
 import { isAbsolute } from "node:path";
-import { GIT_GLOBAL_VALUE_FLAGS } from "./git-push-args.ts";
+import {
+  GIT_GLOBAL_BOOLEAN_FLAGS,
+  GIT_GLOBAL_EQUALS_FLAGS,
+  GIT_GLOBAL_EXIT_FLAGS,
+  GIT_GLOBAL_VALUE_FLAGS,
+  GIT_SAFE_PASSTHROUGH_SUBCOMMANDS,
+} from "@orca-board/outbound-args";
 
 export interface InstallShimsCliOptions {
   readonly showHelp: boolean;
@@ -95,11 +101,49 @@ export function rewriteScriptShebang(scriptContent: string, bashBin: string): st
     : `#!${bashBin}${normalized.slice(firstNewline)}`;
 }
 
+function renderGitFastPathLines(): readonly string[] {
+  const valueFlagsCase = [...GIT_GLOBAL_VALUE_FLAGS].join("|");
+  const exitFlagsCase = [...GIT_GLOBAL_EXIT_FLAGS].join("|");
+  const singleGlobalCase = [
+    ...GIT_GLOBAL_BOOLEAN_FLAGS,
+    ...[...GIT_GLOBAL_EQUALS_FLAGS].map((flag) => `${flag}=*`),
+  ].join("|");
+  const safeSubcmdsCase = [...GIT_SAFE_PASSTHROUGH_SUBCOMMANDS].join("|");
+  return [
+    'subcmd=""',
+    "skip_next=0",
+    "fast_exit=0",
+    "needs_guard=0",
+    'for arg in "$@"; do',
+    '  if [ "$skip_next" -eq 1 ]; then skip_next=0; continue; fi',
+    '  case "$arg" in',
+    `    ${valueFlagsCase}) skip_next=1 ;;`,
+    `    ${exitFlagsCase}) fast_exit=1; break ;;`,
+    `    ${singleGlobalCase}) ;;`,
+    "    -*) needs_guard=1; break ;;",
+    '    *) subcmd="$arg"; break ;;',
+    "  esac",
+    "done",
+    "fast_passthrough=0",
+    'if [ "$needs_guard" -eq 0 ] && [ "$skip_next" -eq 0 ]; then',
+    '  if [ "$fast_exit" -eq 1 ] || [ -z "$subcmd" ]; then',
+    "    fast_passthrough=1",
+    "  else",
+    '    case "$subcmd" in',
+    `      ${safeSubcmdsCase}) fast_passthrough=1 ;;`,
+    "    esac",
+    "  fi",
+    "fi",
+    'if [ "$fast_passthrough" -eq 1 ]; then',
+    '  ORCA_BOARD_GIT_DEPTH="$((depth + 1))" exec "$real_git" "$@"',
+    "fi",
+  ];
+}
+
 export function renderGitLauncherScript(params: LauncherRenderParams): string {
   assertValidShebangBinary(params.bashBin);
   const checkEntry = `${params.releaseDir}/check-git-push.mjs`;
   const reinstallHint = "请运行 node tools/install-shims.ts 重新安装防泄露替身（见 docs/push-guard.md）。";
-  const valueFlagsCase = [...GIT_GLOBAL_VALUE_FLAGS].join("|");
   return [
     `#!${params.bashBin}`,
     `# 由 orca-board tools/install-shims.ts 生成（version: ${params.version}）`,
@@ -121,20 +165,7 @@ export function renderGitLauncherScript(params: LauncherRenderParams): string {
     '  echo "git 防泄露替身配置的 ORCA_BOARD_REAL_GIT 无效或指向替身自身（${real_git}）。${reinstall_hint}" >&2',
     "  exit 127",
     "fi",
-    'subcmd=""',
-    "skip_next=0",
-    'for arg in "$@"; do',
-    '  if [ "$skip_next" -eq 1 ]; then skip_next=0; continue; fi',
-    '  case "$arg" in',
-    `    ${valueFlagsCase}) skip_next=1 ;;`,
-    "    --|-v|--version|-h|--help|--html-path|--man-path|--info-path|--exec-path) break ;;",
-    "    -*) ;;",
-    '    *) subcmd="$arg"; break ;;',
-    "  esac",
-    "done",
-    'if [ "$subcmd" != "push" ]; then',
-    '  ORCA_BOARD_GIT_DEPTH="$((depth + 1))" exec "$real_git" "$@"',
-    "fi",
+    ...renderGitFastPathLines(),
     `ORCA_BOARD_SHIM_VERSION=${shellSingleQuote(params.version)} \\`,
     `ORCA_BOARD_SHIM_DIGEST=${shellSingleQuote(params.digest)} \\`,
     `ORCA_BOARD_GIT_SHIM=${shellSingleQuote(params.gitShimPath)} \\`,

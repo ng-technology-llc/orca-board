@@ -1,5 +1,5 @@
 #!/bin/bash
-# git 防泄露替身快速入口：非 push 命令直接 exec 真 git（不启 Node）；push 交给 check-git-push。
+# git 防泄露替身快速入口：仅受审安全内置命令直通真 git（不启 Node）；push、别名、底层写与未识别写法交 check-git-push。
 # 本脚本不依赖 PATH 查找 bash/env/dirname/readlink/git/node，必需绝对路径由安装脚本写入启动文件。
 set -euo pipefail
 
@@ -27,6 +27,8 @@ fi
 
 subcmd=""
 skip_next=0
+fast_exit=0
+needs_guard=0
 for arg in "$@"; do
   if [ "$skip_next" -eq 1 ]; then
     skip_next=0
@@ -36,10 +38,15 @@ for arg in "$@"; do
     -C|-c|--git-dir|--work-tree|--namespace|--super-prefix|--config-env|--attr-source)
       skip_next=1
       ;;
-    --|-v|--version|-h|--help|--html-path|--man-path|--info-path|--exec-path)
+    -v|--version|-h|--help|--html-path|--man-path|--info-path|--exec-path)
+      fast_exit=1
       break
       ;;
+    -p|--paginate|-P|--no-pager|--bare|--no-replace-objects|--no-lazy-fetch|--literal-pathspecs|--glob-pathspecs|--noglob-pathspecs|--icase-pathspecs|--no-optional-locks|--no-advice|--git-dir=*|--work-tree=*|--namespace=*|--super-prefix=*|--config-env=*|--attr-source=*|--exec-path=*|--list-cmds=*)
+      ;;
     -*)
+      needs_guard=1
+      break
       ;;
     *)
       subcmd="$arg"
@@ -48,7 +55,20 @@ for arg in "$@"; do
   esac
 done
 
-if [ "$subcmd" != "push" ]; then
+fast_passthrough=0
+if [ "$needs_guard" -eq 0 ] && [ "$skip_next" -eq 0 ]; then
+  if [ "$fast_exit" -eq 1 ] || [ -z "$subcmd" ]; then
+    fast_passthrough=1
+  else
+    case "$subcmd" in
+      add|am|annotate|apply|archive|bisect|blame|branch|bugreport|bundle|cat-file|check-attr|check-ignore|check-mailmap|check-ref-format|checkout|checkout-index|cherry|cherry-pick|clean|clone|column|commit|commit-graph|commit-tree|config|count-objects|describe|diagnose|diff|diff-files|diff-index|diff-tree|fast-export|fast-import|fetch|fetch-pack|fmt-merge-msg|for-each-ref|format-patch|fsck|fsck-objects|gc|grep|hash-object|help|index-pack|init|init-db|interpret-trailers|log|ls-files|ls-remote|ls-tree|mailinfo|mailsplit|maintenance|merge|merge-base|merge-file|merge-index|merge-tree|mktag|mktree|multi-pack-index|mv|name-rev|notes|pack-objects|pack-redundant|pack-refs|patch-id|prune|prune-packed|pull|range-diff|read-tree|rebase|reflog|remote|repack|replace|rerere|reset|restore|rev-list|rev-parse|revert|rm|shortlog|show|show-branch|show-index|show-ref|sparse-checkout|stage|stash|status|stripspace|switch|symbolic-ref|tag|unpack-file|unpack-objects|update-index|update-ref|update-server-info|var|verify-commit|verify-pack|verify-tag|version|whatchanged|worktree|write-tree)
+        fast_passthrough=1
+        ;;
+    esac
+  fi
+fi
+
+if [ "$fast_passthrough" -eq 1 ]; then
   ORCA_BOARD_GIT_DEPTH="$((depth + 1))" exec "$real_git" "$@"
 fi
 

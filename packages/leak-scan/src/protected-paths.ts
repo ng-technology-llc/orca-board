@@ -8,6 +8,7 @@ export type ProtectedPathCategory =
   | "release_public_key"
   | "root_package_json"
   | "leak_scan_package"
+  | "outbound_args_package"
   | "unmanaged_package_json"
   | "ignore_or_attributes"
   | "github_config"
@@ -124,6 +125,9 @@ export function classifyProtectedPath(
   }
   if (filePath.startsWith("packages/leak-scan/")) {
     return { kind: "full", category: "leak_scan_package" };
+  }
+  if (filePath.startsWith("packages/outbound-args/")) {
+    return { kind: "full", category: "outbound_args_package" };
   }
   if (WORKSPACE_PACKAGE_JSON_RE.test(filePath)) {
     return { kind: "package-json-scripts" };

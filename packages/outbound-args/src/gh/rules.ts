@@ -4,24 +4,101 @@ export const GH_API_READ_METHODS: ReadonlySet<string> = new Set([
   "OPTIONS",
 ]);
 
-export interface InlineTextItem {
+export const GH_AI_ACCOUNT_ALLOWLIST: ReadonlySet<string> = new Set([
+  "repo:view",
+  "issue:list",
+  "issue:view",
+  "issue:create",
+  "issue:comment",
+  "issue:edit",
+  "pr:list",
+  "pr:view",
+  "pr:checks",
+  "pr:diff",
+  "pr:create",
+  "pr:comment",
+  "pr:edit",
+  "pr:review",
+]);
+
+export const GH_SAFE_READ_SUBCOMMANDS: ReadonlySet<string> = new Set([
+  "issue:list",
+  "issue:view",
+  "issue:status",
+  "issue:develop",
+  "issue:pin",
+  "issue:unpin",
+  "issue:lock",
+  "issue:unlock",
+  "pr:list",
+  "pr:view",
+  "pr:status",
+  "pr:checks",
+  "pr:diff",
+  "pr:checkout",
+  "pr:ready",
+  "pr:lock",
+  "pr:unlock",
+  "pr:update-branch",
+  "repo:view",
+  "repo:list",
+  "repo:clone",
+  "repo:sync",
+  "release:view",
+  "release:list",
+  "release:download",
+  "release:verify",
+  "release:verify-asset",
+  "gist:list",
+  "gist:view",
+  "gist:clone",
+  "run:list",
+  "run:view",
+  "run:watch",
+  "run:download",
+  "workflow:list",
+  "workflow:view",
+  "label:list",
+  "search:code",
+  "search:commits",
+  "search:issues",
+  "search:prs",
+  "search:repos",
+  "auth:status",
+  "config:get",
+  "config:list",
+  "project:list",
+  "project:view",
+  "ruleset:list",
+  "ruleset:view",
+  "cache:list",
+]);
+
+export const GH_SAFE_ROOT_SUBCOMMANDS: ReadonlySet<string> = new Set([
+  "help",
+  "status",
+  "browse",
+  "completion",
+]);
+
+export type GhPayloadLabelKind =
+  | "flag"
+  | "endpoint"
+  | "api_field_file"
+  | "release_asset"
+  | "release_asset_label"
+  | "gist_file";
+
+export interface GhInlineTextItem {
+  readonly kind: GhPayloadLabelKind;
   readonly label: string;
   readonly text: string;
 }
 
-export interface FileRefItem {
+export interface GhFileRefItem {
+  readonly kind: GhPayloadLabelKind;
   readonly label: string;
   readonly pathText: string;
-}
-
-export interface OutboundCommandPlan {
-  readonly isOutbound: boolean;
-  readonly summary: string;
-  readonly inlineTexts: readonly InlineTextItem[];
-  readonly fileRefs: readonly FileRefItem[];
-  readonly readsStdin: boolean;
-  readonly fillsFromGit?: boolean;
-  readonly baseBranch?: string;
 }
 
 export interface FlagSpec {
@@ -39,14 +116,6 @@ export interface SubcommandRule {
   readonly otherValueLong?: readonly string[];
   readonly otherValueShort?: readonly string[];
 }
-
-export const NOT_OUTBOUND: OutboundCommandPlan = {
-  isOutbound: false,
-  summary: "",
-  inlineTexts: [],
-  fileRefs: [],
-  readsStdin: false,
-};
 
 const COMMON_VALUE_LONG = [
   "--repo",
@@ -109,7 +178,7 @@ const RELEASE_UPLOAD_RULE: SubcommandRule = {
   otherValueShort: ["R"],
 };
 
-export const STANDARD_RULES: Readonly<Record<string, SubcommandRule>> = {
+export const STANDARD_GH_RULES: Readonly<Record<string, SubcommandRule>> = {
   "issue:create": TITLE_AND_BODY_RULE,
   "issue:new": TITLE_AND_BODY_RULE,
   "issue:comment": TITLE_AND_BODY_RULE,
@@ -149,7 +218,7 @@ function matchShortValueFlag(
     if (arg === `-${sc}`) return { value: args[index + 1] ?? "", nextIndex: index + 2 };
     if (arg.startsWith(`-${sc}=`)) return { value: arg.slice(3), nextIndex: index + 1 };
     if (arg.startsWith(`-${sc}`) && arg.length > 2) return { value: arg.slice(2), nextIndex: index + 1 };
-    if (allowClusterTail && arg.length > 2 && arg.endsWith(sc) && /^[A-Za-z]+$/.test(arg.slice(1))) {
+    if (allowClusterTail && arg.length > 2 && arg.endsWith(sc) && /^[A-Za-z]+$/u.test(arg.slice(1))) {
       return { value: args[index + 1] ?? "", nextIndex: index + 2 };
     }
   }
@@ -165,16 +234,27 @@ export function matchValueFlag(
 ): { readonly value: string; readonly nextIndex: number } | null {
   const arg = args[index];
   if (arg === undefined) return null;
-
   for (const name of longNames) {
     if (arg === name) return { value: args[index + 1] ?? "", nextIndex: index + 2 };
     if (arg.startsWith(`${name}=`)) return { value: arg.slice(name.length + 1), nextIndex: index + 1 };
   }
-
   if (arg.startsWith("-") && !arg.startsWith("--") && arg.length >= 2) {
     return matchShortValueFlag(args, index, arg, shortChars, allowClusterTail);
   }
   return null;
+}
+
+export function extractShortClusterTail(
+  args: readonly string[],
+  index: number,
+  arg: string,
+  pos: number,
+): { readonly value: string; readonly nextIdx: number } {
+  if (pos < arg.length - 1) {
+    const value = pos === 1 && arg[2] === "=" ? arg.slice(3) : arg.slice(pos + 1);
+    return { value, nextIdx: index + 1 };
+  }
+  return { value: args[index + 1] ?? "", nextIdx: index + 2 };
 }
 
 export function isRootHelpOrVersion(args: readonly string[]): boolean {
@@ -205,20 +285,4 @@ export function scanArgsWithDoubleDash(
       i = onArg(i, arg);
     }
   }
-}
-
-export function skipLeadingGlobalFlags(args: readonly string[], start: number): number {
-  let i = start;
-  while (i < args.length) {
-    const arg = args[i];
-    if (arg === undefined || arg === "--") return args.length;
-    const repo = matchValueFlag(args, i, ["--repo"], ["R"]);
-    if (repo !== null) {
-      i = repo.nextIndex;
-      continue;
-    }
-    if (!arg.startsWith("-")) return i;
-    i += 1;
-  }
-  return args.length;
 }

@@ -65,6 +65,7 @@ async function createTempWorkspace(
     ["packages/contract", "@orca-board/contract"],
     ["packages/i18n", "@orca-board/i18n"],
     ["packages/leak-scan", "@orca-board/leak-scan"],
+    ["packages/outbound-args", "@orca-board/outbound-args"],
   ] as const;
 
   await writeFile(

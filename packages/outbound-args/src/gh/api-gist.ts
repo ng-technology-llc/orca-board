@@ -1,12 +1,19 @@
 import {
   GH_API_READ_METHODS,
-  NOT_OUTBOUND,
   matchValueFlag,
   scanArgsWithDoubleDash,
-  type FileRefItem,
-  type InlineTextItem,
-  type OutboundCommandPlan,
-} from "./gh-rules.ts";
+  type GhFileRefItem,
+  type GhInlineTextItem,
+} from "./rules.ts";
+
+export interface RawGhOutboundExtract {
+  readonly isOutbound: boolean;
+  readonly summary: string;
+  readonly inlineTexts: readonly GhInlineTextItem[];
+  readonly fileRefs: readonly GhFileRefItem[];
+  readonly readsStdin: boolean;
+  readonly rawRepos: readonly string[];
+}
 
 interface ApiScanState {
   explicitMethod: string | undefined;
@@ -14,9 +21,10 @@ interface ApiScanState {
   hasHeader: boolean;
   readsStdin: boolean;
   sawStandaloneHelp: boolean;
-  readonly inlineTexts: InlineTextItem[];
+  readonly inlineTexts: GhInlineTextItem[];
   readonly endpoints: string[];
-  readonly fileRefs: FileRefItem[];
+  readonly fileRefs: GhFileRefItem[];
+  readonly rawRepos: string[];
 }
 
 function recordApiFieldValue(rawValue: string, state: ApiScanState): void {
@@ -25,9 +33,11 @@ function recordApiFieldValue(rawValue: string, state: ApiScanState): void {
   if (val.startsWith("@")) {
     const target = val.slice(1);
     if (target === "-") state.readsStdin = true;
-    else if (target.length > 0) state.fileRefs.push({ label: "-F @文件", pathText: target });
+    else if (target.length > 0) {
+      state.fileRefs.push({ kind: "api_field_file", label: "-F @file", pathText: target });
+    }
   } else if (rawValue.length > 0) {
-    state.inlineTexts.push({ label: "--field", text: rawValue });
+    state.inlineTexts.push({ kind: "flag", label: "--field", text: rawValue });
   }
 }
 
@@ -40,7 +50,9 @@ function stepApiPayloadFlags(
   if (inputFlag !== null) {
     state.hasWritePayload = true;
     if (inputFlag.value === "-") state.readsStdin = true;
-    else if (inputFlag.value.length > 0) state.fileRefs.push({ label: "--input", pathText: inputFlag.value });
+    else if (inputFlag.value.length > 0) {
+      state.fileRefs.push({ kind: "flag", label: "--input", pathText: inputFlag.value });
+    }
     return inputFlag.nextIndex;
   }
   const fieldFlag = matchValueFlag(args, index, ["--field"], ["F"]);
@@ -52,7 +64,9 @@ function stepApiPayloadFlags(
   const rawFieldFlag = matchValueFlag(args, index, ["--raw-field"], ["f"]);
   if (rawFieldFlag !== null) {
     state.hasWritePayload = true;
-    if (rawFieldFlag.value.length > 0) state.inlineTexts.push({ label: "--raw-field", text: rawFieldFlag.value });
+    if (rawFieldFlag.value.length > 0) {
+      state.inlineTexts.push({ kind: "flag", label: "--raw-field", text: rawFieldFlag.value });
+    }
     return rawFieldFlag.nextIndex;
   }
   return null;
@@ -71,7 +85,9 @@ function stepApiArg(args: readonly string[], index: number, arg: string, state: 
   const headerFlag = matchValueFlag(args, index, ["--header"], ["H"]);
   if (headerFlag !== null) {
     state.hasHeader = true;
-    if (headerFlag.value.length > 0) state.inlineTexts.push({ label: "--header", text: headerFlag.value });
+    if (headerFlag.value.length > 0) {
+      state.inlineTexts.push({ kind: "flag", label: "--header", text: headerFlag.value });
+    }
     return headerFlag.nextIndex;
   }
   const payloadNext = stepApiPayloadFlags(args, index, state);
@@ -88,7 +104,7 @@ function stepApiArg(args: readonly string[], index: number, arg: string, state: 
   return index + 1;
 }
 
-export function inspectGhApiArgs(args: readonly string[]): OutboundCommandPlan {
+export function inspectGhApiArgs(args: readonly string[]): RawGhOutboundExtract {
   const state: ApiScanState = {
     explicitMethod: undefined,
     hasWritePayload: false,
@@ -98,8 +114,8 @@ export function inspectGhApiArgs(args: readonly string[]): OutboundCommandPlan {
     inlineTexts: [],
     endpoints: [],
     fileRefs: [],
+    rawRepos: [],
   };
-
   scanArgsWithDoubleDash(
     args,
     (arg) => {
@@ -107,7 +123,6 @@ export function inspectGhApiArgs(args: readonly string[]): OutboundCommandPlan {
     },
     (i, arg) => stepApiArg(args, i, arg, state),
   );
-
   const effectiveMethod =
     state.explicitMethod !== undefined && state.explicitMethod.length > 0
       ? state.explicitMethod
@@ -116,22 +131,34 @@ export function inspectGhApiArgs(args: readonly string[]): OutboundCommandPlan {
         : "GET";
   const hasQueryEndpoint = state.endpoints.some((e) => e.includes("?"));
   const isWrite = !GH_API_READ_METHODS.has(effectiveMethod);
-  if (!isWrite && !state.hasHeader && !hasQueryEndpoint) return NOT_OUTBOUND;
-
+  if (!isWrite && !state.hasHeader && !hasQueryEndpoint) {
+    return {
+      isOutbound: false,
+      summary: "",
+      inlineTexts: [],
+      fileRefs: [],
+      readsStdin: false,
+      rawRepos: state.rawRepos,
+    };
+  }
   return {
     isOutbound: true,
     summary: `gh api (${effectiveMethod})`,
-    inlineTexts: [...state.endpoints.map((ep) => ({ label: "endpoint", text: ep })), ...state.inlineTexts],
+    inlineTexts: [
+      ...state.endpoints.map((ep): GhInlineTextItem => ({ kind: "endpoint", label: "endpoint", text: ep })),
+      ...state.inlineTexts,
+    ],
     fileRefs: state.fileRefs,
     readsStdin: state.readsStdin,
+    rawRepos: state.rawRepos,
   };
 }
 
 interface GistScanState {
   readsStdin: boolean;
   sawStandaloneHelp: boolean;
-  readonly inlineTexts: InlineTextItem[];
-  readonly fileRefs: FileRefItem[];
+  readonly inlineTexts: GhInlineTextItem[];
+  readonly fileRefs: GhFileRefItem[];
 }
 
 function stepGistFlag(
@@ -147,19 +174,23 @@ function stepGistFlag(
   }
   const desc = matchValueFlag(args, index, ["--desc"], ["d"]);
   if (desc !== null) {
-    if (desc.value.length > 0) state.inlineTexts.push({ label: "--desc", text: desc.value });
+    if (desc.value.length > 0) state.inlineTexts.push({ kind: "flag", label: "--desc", text: desc.value });
     return desc.nextIndex;
   }
   const fname = matchValueFlag(args, index, ["--filename"], ["f"]);
   if (fname !== null) {
-    if (fname.value.length > 0) state.inlineTexts.push({ label: "--filename", text: fname.value });
+    if (fname.value.length > 0) {
+      state.inlineTexts.push({ kind: "flag", label: "--filename", text: fname.value });
+    }
     return fname.nextIndex;
   }
   if (action !== "edit") return null;
   const add = matchValueFlag(args, index, ["--add"], ["a"]);
   if (add !== null) {
     if (add.value === "-") state.readsStdin = true;
-    else if (add.value.length > 0) state.fileRefs.push({ label: "--add", pathText: add.value });
+    else if (add.value.length > 0) {
+      state.fileRefs.push({ kind: "flag", label: "--add", pathText: add.value });
+    }
     return add.nextIndex;
   }
   const rem = matchValueFlag(args, index, ["--remove"], ["r"]);
@@ -179,7 +210,9 @@ function collectGistTargets(
   }
   for (const target of fileTargets) {
     if (target === "-") state.readsStdin = true;
-    else if (target.length > 0) state.fileRefs.push({ label: "gist 文件", pathText: target });
+    else if (target.length > 0) {
+      state.fileRefs.push({ kind: "gist_file", label: "gist file", pathText: target });
+    }
   }
 }
 
@@ -187,11 +220,15 @@ export function inspectGhGistArgs(
   action: "create" | "new" | "edit",
   args: readonly string[],
   stdinIsTTY: boolean,
-): OutboundCommandPlan {
-  const state: GistScanState = { readsStdin: false, sawStandaloneHelp: false, inlineTexts: [], fileRefs: [] };
+): RawGhOutboundExtract {
+  const state: GistScanState = {
+    readsStdin: false,
+    sawStandaloneHelp: false,
+    inlineTexts: [],
+    fileRefs: [],
+  };
   const positionals: string[] = [];
   let afterDoubleDash = false;
-
   for (let i = 0; i < args.length; ) {
     const arg = args[i];
     if (arg === undefined) break;
@@ -212,10 +249,9 @@ export function inspectGhGistArgs(
     positionals.push(arg);
     i += 1;
   }
-
   collectGistTargets(action, positionals, stdinIsTTY, state);
   if (state.sawStandaloneHelp && state.inlineTexts.length === 0 && state.fileRefs.length === 0 && !state.readsStdin) {
-    return NOT_OUTBOUND;
+    return { isOutbound: false, summary: "", inlineTexts: [], fileRefs: [], readsStdin: false, rawRepos: [] };
   }
   return {
     isOutbound: true,
@@ -223,5 +259,6 @@ export function inspectGhGistArgs(
     inlineTexts: state.inlineTexts,
     fileRefs: state.fileRefs,
     readsStdin: state.readsStdin,
+    rawRepos: [],
   };
 }

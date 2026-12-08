@@ -228,3 +228,15 @@ it("反例：packages/leak-scan 引用网络模块（含 /promises 子路径）�
   );
   expect(violations.length).toBeGreaterThanOrEqual(2);
 });
+
+it("反例：packages/outbound-args 引用任何 Node 内置模块（子进程/网络/文件）会被 outbound-args-no-node-io 拦下", async () => {
+  const outcome = await cruiseTempWorkspace({
+    "packages/outbound-args/src/index.ts":
+      'import { spawn } from "node:child_process";\nimport { request } from "node:https";\nexport const bad = [spawn, request];\n',
+  });
+  expect(outcome.exitCode).not.toBe(0);
+  const violations = outcome.result.summary.violations.filter(
+    (v) => v.rule.name === "outbound-args-no-node-io",
+  );
+  expect(violations.length).toBeGreaterThanOrEqual(2);
+});

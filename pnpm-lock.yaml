@@ -316,6 +316,9 @@ importers:
       '@orca-board/leak-scan':
         specifier: workspace:*
         version: link:packages/leak-scan
+      '@orca-board/outbound-args':
+        specifier: workspace:*
+        version: link:packages/outbound-args
       zod:
         specifier: 'catalog:'
         version: 4.6.7
@@ -538,6 +541,12 @@ importers:
       '@orca-board/contract':
         specifier: workspace:*
         version: link:../contract
+      zod:
+        specifier: 'catalog:'
+        version: 4.6.7
+
+  packages/outbound-args:
+    dependencies:
       zod:
         specifier: 'catalog:'
         version: 4.6.7

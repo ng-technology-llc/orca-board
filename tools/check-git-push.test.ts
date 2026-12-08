@@ -10,7 +10,10 @@ import {
   stripInjectedHooksPathParam,
 } from "./check-git-push.ts";
 import { writeExecutableScript } from "./guard/fs-test-utils.ts";
-import { GIT_GLOBAL_VALUE_FLAGS } from "./guard/git-push-args.ts";
+import {
+  GIT_GLOBAL_VALUE_FLAGS,
+  GIT_SAFE_PASSTHROUGH_SUBCOMMANDS,
+} from "./guard/git-push-args.ts";
 import { parseWrapperDepth } from "./guard/shim-config.ts";
 import { renderGitLauncherScript } from "./guard/shim-installer-render.ts";
 
@@ -242,4 +245,31 @@ it("parseWrapperDepth 与 runGitWrapper 拒绝负数、小数与算术注入字�
   });
   expect(code).toBe(1);
   expect(stderrOut).toContain("非法");
+});
+
+it("安全内置直通白名单在 outbound-args、git-push-shim.sh 与内联启动脚本三处完全一致", async () => {
+  const expectedSorted = [...GIT_SAFE_PASSTHROUGH_SUBCOMMANDS].sort();
+  const shimSource = await readFile(SHIM_SCRIPT_PATH, "utf8");
+  const shimMatch = /^\s+([^\n)]+)\)\n\s+fast_passthrough=1/mu.exec(shimSource);
+  expect(shimMatch).not.toBeNull();
+  const shimCmds = (shimMatch?.[1] ?? "").split("|").sort();
+  expect(shimCmds).toEqual(expectedSorted);
+
+  const launcher = renderGitLauncherScript({
+    version: "v1-deadbeef",
+    digest: "a".repeat(64),
+    bashBin: "/usr/bin/bash",
+    nodeBin: "/usr/bin/node",
+    realGit: "/usr/bin/git",
+    realGh: "/usr/bin/gh",
+    gitleaksBin: "/usr/bin/gitleaks",
+    privateConfig: "/opt/private.toml",
+    gitShimPath: "/opt/bin/git",
+    ghShimPath: "/opt/bin/gh",
+    releaseDir: "/opt/releases/v1-deadbeef",
+  });
+  const launcherMatch = /^\s+([^\n)]+)\)\s*fast_passthrough=1\s*;;/mu.exec(launcher);
+  expect(launcherMatch).not.toBeNull();
+  const launcherCmds = (launcherMatch?.[1] ?? "").split("|").sort();
+  expect(launcherCmds).toEqual(expectedSorted);
 });

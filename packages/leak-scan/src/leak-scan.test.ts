@@ -201,6 +201,8 @@ it("classifyProtectedPath 覆盖 ADR 0012 全量受保护路径（含发版公�
     "package.json",
     "packages/leak-scan/src/index.ts",
     "packages/leak-scan/package.json",
+    "packages/outbound-args/src/index.ts",
+    "packages/outbound-args/package.json",
     "tools/check-layout.ts",
     ".github/workflows/ci.yml",
     ".githooks/pre-commit",
@@ -217,6 +219,10 @@ it("classifyProtectedPath 覆盖 ADR 0012 全量受保护路径（含发版公�
   expect(classifyProtectedPath("packages/leak-scan/src/payload.ts")).toEqual({
     kind: "full",
     category: "leak_scan_package",
+  });
+  expect(classifyProtectedPath("packages/outbound-args/src/git-command.ts")).toEqual({
+    kind: "full",
+    category: "outbound_args_package",
   });
   expect(isProtectedPath("apps/server/src/index.ts")).toBe(false);
 

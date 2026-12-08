@@ -123,6 +123,19 @@ export default {
       },
     },
     {
+      name: "outbound-args-no-node-io",
+      severity: "error",
+      comment:
+        "packages/outbound-args 只做 git / gh 参数解析与判定，不带任何进程执行、文件系统或网络外发能力，禁止导入任何 Node 内置模块（node:*）（见工单 #166 与 ADR 0018）。",
+      from: {
+        path: "^packages/outbound-args/src/",
+        pathNot: "\\.test\\.ts$",
+      },
+      to: {
+        dependencyTypes: ["core"],
+      },
+    },
+    {
       name: "server-adapters-no-upward-import",
       severity: "error",
       comment:

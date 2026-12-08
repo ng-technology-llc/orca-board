@@ -4,6 +4,7 @@ import { delimiter, join, resolve } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import {
   analyzeGhArgs,
+  checkGhInvocation,
   findRealGhBinary,
   resolvePrivateConfigPath,
   runGhWrapper,
@@ -248,4 +249,44 @@ it("交互式发文字不吃掉终端输入，且递归深度超限时中止不�
   expect(loopCode).toBe(1);
   expect(stderrOut).toContain("递归");
   expect(execCalledWith).toBeNull();
+});
+
+it("checkGhInvocation 对绑定项目的 -R/--repo 不一致与未识别子命令直接拒绝", async () => {
+  const deps: GuardDeps = {
+    env: {
+      ORCA_BOARD_PRIVATE_GITLEAKS: join(tempDir, "fake-private.toml"),
+      ORCA_BOARD_GITLEAKS_BIN: join(tempDir, "fake-gitleaks"),
+    },
+    homeDir: tempDir,
+    cwd: tempDir,
+    boundRepo: "ng-technology-llc/orca-board",
+    stdinIsTTY: true,
+    readStdinBytes: () => Promise.resolve(Buffer.alloc(0)),
+    readFileBytes: () => Promise.reject(new Error("unexpected")),
+    checkPrivateConfigReadable: () => Promise.resolve(null),
+    runGitleaksStdin: () => Promise.resolve({ kind: "clean" }),
+    findRealGh: () => Promise.resolve("/usr/bin/gh"),
+    execRealGh: () => Promise.resolve({ exitCode: 0, signal: null }),
+  };
+
+  const mismatch = await checkGhInvocation(
+    ["issue", "comment", "97", "-R", "other-org/other-repo", "-b", "hello"],
+    deps,
+  );
+  expect(mismatch.action).toBe("deny");
+
+  const envMismatch = await checkGhInvocation(
+    ["issue", "comment", "97", "-b", "hello"],
+    { ...deps, env: { ...deps.env, GH_REPO: "other-org/other-repo" } },
+  );
+  expect(envMismatch.action).toBe("deny");
+
+  const unknownSub = await checkGhInvocation(["my-custom-alias", "1", "-b", "hello"], deps);
+  expect(unknownSub.action).toBe("deny");
+
+  const matched = await checkGhInvocation(
+    ["issue", "comment", "97", "-R", "ng-technology-llc/orca-board", "-b", "hello"],
+    deps,
+  );
+  expect(matched.action).toBe("allow");
 });
