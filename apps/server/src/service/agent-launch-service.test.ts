@@ -3,6 +3,7 @@ import { CONTRACT_VERSION, parseJson, type Segment5BoardEvent } from "@orca-boar
 import { expect, it } from "vitest";
 import { z } from "zod";
 import type { HerdrDispatchPort } from "../adapters/herdr-dispatch.ts";
+import { fakeHcExecResult } from "../adapters/herdr-exec-test-fixture.ts";
 import type { HerdrClientPort, HerdrRunParams, HerdrTerminal, RemoteExecParams } from "../adapters/herdr-types.ts";
 import { CLAUDE_HOOK_TIMEOUT_SECONDS } from "../adapters/hook-assets.ts";
 import { createNoopLogger } from "../adapters/logger.ts";
@@ -30,13 +31,13 @@ function makeFakeHerdr(
     listMachines: () => Promise.resolve([]),
     execOnMachine: (params) => {
       execCalls.push(params);
-      return Promise.resolve({
-        code: 0, signal: null, stderr: "", truncated: false, timed_out: false, ms: 5,
+      return Promise.resolve(fakeHcExecResult({
+        ms: 5,
         stdout: JSON.stringify({
           dir: "/tmp/remote-hook-dir", hookPath: "/tmp/remote-hook-dir/permission-hook.mts",
           settingsPath: "/tmp/remote-hook-dir/claude-settings.json", credPath: "/tmp/remote-hook-dir/hook-credential.json",
         }),
-      });
+      }));
     },
     isConnected: () => true,
     close: () => Promise.resolve(),

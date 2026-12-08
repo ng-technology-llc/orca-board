@@ -13,6 +13,7 @@ import { build as viteBuild } from "vite";
 import { afterEach, expect, it } from "vitest";
 import { z } from "zod";
 import type { HerdrDispatchPort } from "./adapters/herdr-dispatch.ts";
+import { fakeHcExecResult } from "./adapters/herdr-exec-test-fixture.ts";
 import type { HerdrClientPort, HerdrMachineView, HerdrTerminal } from "./adapters/herdr-types.ts";
 import { CHROMIUM_LAUNCH_ARGS, resolveBoardBrowserExecutable } from "./board-browser-test-fixture.ts";
 import { startServer, type RunningServer } from "./index.ts";
@@ -69,7 +70,7 @@ function createFakeHerdr(params: {
     },
     listTerminals: () => Promise.resolve({ terminals: [terminal], hidden_finished: 0, machines: [...params.machines] }),
     listMachines: () => Promise.resolve([...params.machines]),
-    execOnMachine: () => Promise.resolve({ code: 0, stdout: params.getProbeJson(), stderr: "", truncated: false, timed_out: false, ms: 5 }),
+    execOnMachine: () => Promise.resolve(fakeHcExecResult({ stdout: params.getProbeJson(), ms: 5 })),
     isConnected: () => true,
     close: () => Promise.resolve(),
   };
