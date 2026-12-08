@@ -125,7 +125,7 @@ function setupMockNftablesFixtures(dir: string): {
   const fakeIpScript = [
     "#!/bin/sh",
     'case "$*" in',
-    '  "-4 route show scope link") echo "192.168.50.0/24 dev eth0 proto kernel scope link src 192.168.50.10"; echo "0.0.0.0/1 via 10.8.0.1 dev tun0" ;;',
+    '  "-4 route show proto kernel scope link") echo "192.168.50.0/24 dev eth0 proto kernel scope link src 192.168.50.10"; echo "0.0.0.0/1 dev wg0 scope link"; echo "128.0.0.0/1 dev wg0 scope link"; echo "0.0.0.0/1 via 10.8.0.1 dev tun0" ;;',
     '  "-4 route show default") echo "default via 192.168.50.1 dev eth0 proto dhcp" ;;',
     '  "-4 route show") echo "0.0.0.0/1 via 10.8.0.1 dev tun0"; echo "128.0.0.0/1 via 10.8.0.1 dev tun0" ;;',
     '  "-4 -o addr show scope global") echo "2: eth0 inet 192.168.50.10/24 brd 192.168.50.255 scope global eth0" ;;',

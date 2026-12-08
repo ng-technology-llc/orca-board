@@ -249,14 +249,16 @@ function isPrivateOrLinkLocalIpv4(ip: string): boolean {
   return a === 169 && b === 254;
 }
 
-function collectPrivateNonLoopbackIpv4Addresses(
-  getIfaces: typeof networkInterfaces,
+export function collectPrivateNonLoopbackIpv4Addresses(
+  getIfaces: typeof networkInterfaces = networkInterfaces,
 ): readonly string[] {
   const addrs: string[] = [];
+  const seen = new Set<string>();
   for (const entries of Object.values(getIfaces())) {
     if (entries === undefined) continue;
     for (const addr of entries) {
-      if (!addr.internal && addr.family === "IPv4" && isPrivateOrLinkLocalIpv4(addr.address)) {
+      if (!addr.internal && addr.family === "IPv4" && isPrivateOrLinkLocalIpv4(addr.address) && !seen.has(addr.address)) {
+        seen.add(addr.address);
         addrs.push(addr.address);
       }
     }

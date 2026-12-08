@@ -8,6 +8,10 @@ import {
 } from "./adapters/log-sanitizer.ts";
 import { createFileLogger, type ServerLogger } from "./adapters/logger.ts";
 import { resolveServerPaths } from "./adapters/paths.ts";
+import {
+  collectPrivateNonLoopbackIpv4Addresses,
+  type HostProbeTarget,
+} from "./service/isolation/owner-host-inspector.ts";
 
 export interface CloseHttpOutcome {
   readonly forced: boolean;
@@ -18,72 +22,89 @@ export interface EphemeralLoopbackProbeServer {
   readonly port: number;
   readonly ipv6Port: number | null;
   readonly ipv6Available: boolean;
+  readonly lanTargets?: readonly HostProbeTarget[];
+  hasReceivedLoopbackConnection?(): boolean;
+  hasReceivedLanConnection?(): boolean;
   close(): Promise<void>;
 }
 
-function listenEphemeralTcp(
-  host: "127.0.0.1" | "::1",
-): Promise<{ readonly port: number; readonly close: () => Promise<void> }> {
+interface EphemeralTcpHandle { readonly port: number; readonly close: () => Promise<void> }
+
+function listenEphemeralTcp(host: string, onConn: () => void): Promise<EphemeralTcpHandle> {
   return new Promise((resolveProbe, rejectProbe) => {
-    const server = createTcpServer((socket) => {
-      socket.destroy();
-    });
-    const onError = (err: Error): void => {
-      rejectProbe(err);
-    };
+    const server = createTcpServer((socket) => { onConn(); socket.destroy(); });
+    const onError = (err: Error): void => { rejectProbe(err); };
     server.once("error", onError);
-    server.listen(
-      host === "::1" ? { host, port: 0, ipv6Only: true } : { host, port: 0 },
-      () => {
-        server.removeListener("error", onError);
-        const addr = server.address();
-        if (typeof addr !== "object" || addr === null) {
-          server.close(() => {
-            rejectProbe(new Error("ephemeral_probe_address_unavailable"));
-          });
-          return;
-        }
-        resolveProbe({
-          port: addr.port,
-          close: () =>
-            new Promise<void>((resolveClose) => {
-              server.close(() => {
-                resolveClose();
-              });
-            }),
-        });
-      },
-    );
+    server.listen(host === "::1" ? { host, port: 0, ipv6Only: true } : { host, port: 0 }, () => {
+      server.removeListener("error", onError);
+      const addr = server.address();
+      if (typeof addr !== "object" || addr === null) {
+        server.close(() => { rejectProbe(new Error("ephemeral_probe_address_unavailable")); });
+        return;
+      }
+      resolveProbe({
+        port: addr.port,
+        close: () => new Promise<void>((res) => { server.close(() => { res(); }); }),
+      });
+    });
   });
 }
 
-function isIpv6UnavailableError(err: unknown): boolean {
-  if (!(err instanceof Error) || !("code" in err)) return false;
-  return err.code === "EADDRNOTAVAIL" || err.code === "EAFNOSUPPORT";
+function isBindUnavailableError(err: unknown): boolean {
+  return err instanceof Error && "code" in err &&
+    (err.code === "EADDRNOTAVAIL" || err.code === "EAFNOSUPPORT" || err.code === "EACCES");
+}
+
+async function openLanProbeListeners(
+  lanHosts: readonly string[],
+  onConn: () => void,
+): Promise<{ readonly targets: readonly HostProbeTarget[]; readonly handles: readonly EphemeralTcpHandle[] }> {
+  const targets: HostProbeTarget[] = [];
+  const handles: EphemeralTcpHandle[] = [];
+  for (const host of lanHosts.slice(0, 3)) {
+    try {
+      const listener = await listenEphemeralTcp(host, onConn);
+      handles.push(listener);
+      targets.push({ host, port: listener.port });
+    } catch (err: unknown) {
+      if (!isBindUnavailableError(err)) {
+        await Promise.all(handles.map((h) => h.close()));
+        throw err;
+      }
+    }
+  }
+  return { targets, handles };
 }
 
 /**
- * Opens ephemeral owner-owned TCP listeners on 127.0.0.1:0 and [::1]:0 strictly
- * for the ADR 0018 isolation self-check. Any incoming socket is destroyed immediately.
+ * Opens owner-side ephemeral TCP listeners on `127.0.0.1:0`, `[::1]:0`, and every
+ * discovered private non-loopback IPv4 interface for ADR 0018 self-checks.
  */
-export async function openEphemeralLoopbackProbeServer(): Promise<EphemeralLoopbackProbeServer> {
-  const v4 = await listenEphemeralTcp("127.0.0.1");
-  let v6: { readonly port: number; readonly close: () => Promise<void> } | null = null;
+export async function openEphemeralLoopbackProbeServer(
+  lanHosts?: readonly string[],
+): Promise<EphemeralLoopbackProbeServer> {
+  let loopbackConnected = false;
+  let lanConnected = false;
+  const v4 = await listenEphemeralTcp("127.0.0.1", () => { loopbackConnected = true; });
+  let v6: EphemeralTcpHandle | null = null;
   try {
-    v6 = await listenEphemeralTcp("::1");
+    v6 = await listenEphemeralTcp("::1", () => { loopbackConnected = true; });
   } catch (err: unknown) {
-    if (!isIpv6UnavailableError(err)) {
-      await v4.close();
-      throw err;
-    }
+    if (!isBindUnavailableError(err)) { await v4.close(); throw err; }
   }
+  const lan = await openLanProbeListeners(lanHosts ?? collectPrivateNonLoopbackIpv4Addresses(), () => {
+    lanConnected = true;
+  }).catch(async (err: unknown) => {
+    await Promise.all([v4.close(), ...(v6 !== null ? [v6.close()] : [])]);
+    throw err;
+  });
   return {
-    host: "127.0.0.1",
-    port: v4.port,
-    ipv6Port: v6?.port ?? null,
-    ipv6Available: v6 !== null,
+    host: "127.0.0.1", port: v4.port, ipv6Port: v6?.port ?? null, ipv6Available: v6 !== null,
+    lanTargets: lan.targets,
+    hasReceivedLoopbackConnection: () => loopbackConnected,
+    hasReceivedLanConnection: () => lanConnected,
     close: async () => {
-      await Promise.all([v4.close(), ...(v6 !== null ? [v6.close()] : [])]);
+      await Promise.all([v4.close(), ...(v6 !== null ? [v6.close()] : []), ...lan.handles.map((h) => h.close())]);
     },
   };
 }
@@ -110,16 +131,10 @@ export function buildServerSanitizerContext(params: {
   const homeDir = params.homeDir ?? params.env?.["HOME"];
   const secrets: string[] = [];
   const envToken = params.env?.["ORCA_OWNER_TOKEN"]?.trim();
-  if (envToken !== undefined && envToken.length > 0) {
-    secrets.push(envToken);
-  }
-  if (params.extraSecrets !== undefined) {
-    for (const secret of params.extraSecrets) {
-      const trimmed = secret.trim();
-      if (trimmed.length > 0 && !secrets.includes(trimmed)) {
-        secrets.push(trimmed);
-      }
-    }
+  if (envToken !== undefined && envToken.length > 0) secrets.push(envToken);
+  for (const secret of params.extraSecrets ?? []) {
+    const trimmed = secret.trim();
+    if (trimmed.length > 0 && !secrets.includes(trimmed)) secrets.push(trimmed);
   }
   return createDefaultSanitizerContext({
     ...(homeDir !== undefined && homeDir.length > 0 ? { homeDir } : {}),
@@ -159,21 +174,11 @@ export function listenHttpServer(
 }
 
 function tryCloseIdleConnections(server: ServerType): void {
-  if (
-    "closeIdleConnections" in server &&
-    typeof server.closeIdleConnections === "function"
-  ) {
-    server.closeIdleConnections();
-  }
+  if ("closeIdleConnections" in server && typeof server.closeIdleConnections === "function") server.closeIdleConnections();
 }
 
 function tryCloseAllConnections(server: ServerType): void {
-  if (
-    "closeAllConnections" in server &&
-    typeof server.closeAllConnections === "function"
-  ) {
-    server.closeAllConnections();
-  }
+  if ("closeAllConnections" in server && typeof server.closeAllConnections === "function") server.closeAllConnections();
 }
 
 export function closeHttpServerGracefully(
@@ -193,11 +198,8 @@ export function closeHttpServerGracefully(
     server.close((err) => {
       settled = true;
       clearTimeout(timer);
-      if (err !== undefined) {
-        rejectClose(err);
-      } else {
-        resolveClose({ forced });
-      }
+      if (err !== undefined) rejectClose(err);
+      else resolveClose({ forced });
     });
     tryCloseIdleConnections(server);
   });
@@ -225,15 +227,9 @@ export function recordStartupFailure(
   const sanitized = sanitizeCliErrorMessage(err, env);
   const paths = resolveServerPaths({ env });
   const logger = createFileLogger({
-    logDir: paths.logDir,
-    maxDiagnosticFileBytes: 2_097_152,
-    maxDiagnosticFiles: 5,
-    maxOperationFileBytes: 5_242_880,
-    maxOperationFiles: 10,
-    maxUsageFileBytes: 5_242_880,
-    maxUsageFiles: 10,
-    ringBufferSize: 50,
-    sanitizerContext: buildServerSanitizerContext({ env }),
+    logDir: paths.logDir, maxDiagnosticFileBytes: 2_097_152, maxDiagnosticFiles: 5,
+    maxOperationFileBytes: 5_242_880, maxOperationFiles: 10, maxUsageFileBytes: 5_242_880, maxUsageFiles: 10,
+    ringBufferSize: 50, sanitizerContext: buildServerSanitizerContext({ env }),
   });
   logger.error("server_startup_failed", { error: err });
   return sanitized;
@@ -246,9 +242,7 @@ export function attachPreStartupErrorHandlers(
   const serviceMode = isServiceModeEnv(env);
   const handleFatal = (err: unknown): void => {
     const clean = recordStartupFailure(err, env);
-    if (!serviceMode) {
-      process.stderr.write(`${clean}\n`);
-    }
+    if (!serviceMode) process.stderr.write(`${clean}\n`);
     exitProcess(1);
   };
   process.on("uncaughtException", handleFatal);

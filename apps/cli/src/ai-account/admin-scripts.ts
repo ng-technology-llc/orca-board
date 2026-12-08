@@ -99,20 +99,14 @@ function renderSetupAccessAndFirewallLines(
     "  fi",
     "fi",
     "",
-    "echo '[4/7] Enabling systemd linger for AI account'",
-    "if command -v loginctl >/dev/null 2>&1; then",
-    '  loginctl enable-linger "$AI_USER"',
-    '  systemctl start "user@${AI_UID}.service" 2>/dev/null || true',
-    "fi",
-    "",
-    "echo '[5/7] Installing one-way sudoers rule (owner -> AI account only)'",
+    "echo '[4/7] Installing one-way sudoers rule (owner -> AI account only)'",
     `SUDOERS_TMP="$(mktemp /etc/sudoers.d/.orca-ai-tmp.XXXXXX)"`,
     'printf "%s ALL=(%s) NOPASSWD: ALL\\n" "$OWNER_USER" "$AI_USER" > "$SUDOERS_TMP"',
     'chmod 0440 "$SUDOERS_TMP"',
     'visudo -cf "$SUDOERS_TMP"',
     `mv "$SUDOERS_TMP" ${shellQuote(SUDOERS_DROPIN_PATH)}`,
     "",
-    "echo '[6/7] Installing two-stage Linux nftables egress firewall'",
+    "echo '[5/7] Installing two-stage Linux nftables egress firewall'",
     `cat <<'ORCA_FW_CONF_EOF' > ${shellQuote(AI_FIREWALL_CONF_PATH)}`,
     fw.configFileContent.trimEnd(),
     "ORCA_FW_CONF_EOF",
@@ -130,10 +124,16 @@ function renderSetupAccessAndFirewallLines(
     "ORCA_FW_FULL_UNIT_EOF",
     `chmod 0644 /etc/systemd/system/${AI_FIREWALL_FULL_UNIT}`,
     "",
-    "echo '[7/7] Enabling firewall units and applying rules atomically'",
+    "echo '[6/7] Enabling firewall units and applying baseline rules before linger'",
     "systemctl daemon-reload",
     `systemctl enable ${AI_FIREWALL_BASELINE_UNIT} ${AI_FIREWALL_FULL_UNIT}`,
     `${AI_FIREWALL_HELPER_PATH} baseline`,
+    "",
+    "echo '[7/7] Enabling systemd linger and upgrading firewall to full mode'",
+    "if command -v loginctl >/dev/null 2>&1; then",
+    '  loginctl enable-linger "$AI_USER"',
+    '  systemctl start "user@${AI_UID}.service" 2>/dev/null || true',
+    "fi",
     `${AI_FIREWALL_HELPER_PATH} full`,
     'echo "Done. AI account $AI_USER (uid=$AI_UID) and nftables firewall are active."',
     "",
@@ -166,7 +166,7 @@ export function renderLinuxAdminSetupScript(
   ].join("\n");
 }
 
-function renderUndoHeaderAndFirewallLines(
+function renderUndoLockAndStopLines(
   opts: Pick<LinuxAdminScriptOptions, "aiUser" | "ownerUser">,
 ): readonly string[] {
   return [
@@ -184,36 +184,25 @@ function renderUndoHeaderAndFirewallLines(
     'if [ "${1:-}" = "--remove-home" ]; then REMOVE_HOME="1"; fi',
     `AI_USER=${shellQuote(opts.aiUser)}`,
     `OWNER_USER=${shellQuote(opts.ownerUser)}`,
+    'AI_UID="$(id -u "$AI_USER" 2>/dev/null || true)"',
+    'AI_HOME="$(getent passwd "$AI_USER" 2>/dev/null | cut -d: -f6 || true)"',
+    'if [ -z "$AI_HOME" ]; then AI_HOME="/home/${AI_USER}"; fi',
     "",
-    "echo '[1/6] Removing nftables rules and systemd firewall units'",
-    `systemctl disable --now ${AI_FIREWALL_FULL_UNIT} ${AI_FIREWALL_BASELINE_UNIT} 2>/dev/null || true`,
-    `rm -f /etc/systemd/system/${AI_FIREWALL_FULL_UNIT} /etc/systemd/system/${AI_FIREWALL_BASELINE_UNIT}`,
-    "systemctl daemon-reload 2>/dev/null || true",
-    `nft delete table inet ${AI_FIREWALL_TABLE_NAME} 2>/dev/null || true`,
-    `rm -f ${shellQuote(AI_FIREWALL_HELPER_PATH)} ${shellQuote(AI_FIREWALL_CONF_PATH)}`,
-    "",
-    "echo '[2/6] Removing sudoers drop-in'",
+    "echo '[1/7] Locking AI account and removing sudoers/sshd drop-ins'",
+    'if [ -n "$AI_UID" ]; then',
+    '  passwd -l "$AI_USER" >/dev/null 2>&1 || true',
+    '  usermod -L "$AI_USER" >/dev/null 2>&1 || true',
+    "fi",
     `rm -f ${shellQuote(SUDOERS_DROPIN_PATH)}`,
-    "",
-    "echo '[3/6] Removing sshd DenyUsers drop-in'",
     `if [ -f ${shellQuote(SSHD_DENY_DROPIN_PATH)} ]; then`,
     `  rm -f ${shellQuote(SSHD_DENY_DROPIN_PATH)}`,
     "  if command -v sshd >/dev/null 2>&1 && sshd -t 2>/dev/null; then",
     "    systemctl reload ssh 2>/dev/null || systemctl reload sshd 2>/dev/null || true",
     "  fi",
     "fi",
-  ];
-}
-
-function renderUndoAccountAndHomeLines(): readonly string[] {
-  return [
     "",
-    'AI_HOME="$(getent passwd "$AI_USER" 2>/dev/null | cut -d: -f6 || true)"',
-    'if [ -z "$AI_HOME" ]; then AI_HOME="/home/${AI_USER}"; fi',
-    "",
-    "echo '[4/6] Disabling linger and stopping AI user processes'",
-    'if id -u "$AI_USER" >/dev/null 2>&1; then',
-    '  AI_UID="$(id -u "$AI_USER")"',
+    "echo '[2/7] Disabling linger and stopping all AI user processes'",
+    'if [ -n "$AI_UID" ]; then',
     '  loginctl disable-linger "$AI_USER" 2>/dev/null || true',
     '  systemctl stop "user@${AI_UID}.service" 2>/dev/null || true',
     '  pkill -TERM -u "$AI_USER" 2>/dev/null || true',
@@ -229,21 +218,64 @@ function renderUndoAccountAndHomeLines(): readonly string[] {
     "    done",
     "  fi",
     "fi",
+  ];
+}
+
+function renderUndoFirewallRemovalLines(): readonly string[] {
+  return [
     "",
-    "echo '[5/6] Removing AI account'",
+    "echo '[7/7] Removing nftables rules and systemd firewall units'",
+    'if [ "$USERDEL_RC" -ne 0 ]; then',
+    '  echo "Warning: userdel failed (rc=$USERDEL_RC); keeping firewall active while account still exists." >&2',
+    '  exit "$USERDEL_RC"',
+    "fi",
+    `systemctl disable --now ${AI_FIREWALL_FULL_UNIT} ${AI_FIREWALL_BASELINE_UNIT} 2>/dev/null || true`,
+    `rm -f /etc/systemd/system/${AI_FIREWALL_FULL_UNIT} /etc/systemd/system/${AI_FIREWALL_BASELINE_UNIT}`,
+    "systemctl daemon-reload 2>/dev/null || true",
+    `nft delete table inet ${AI_FIREWALL_TABLE_NAME} 2>/dev/null || true`,
+    `rm -f ${shellQuote(AI_FIREWALL_HELPER_PATH)} ${shellQuote(AI_FIREWALL_CONF_PATH)}`,
+    "rmdir /etc/orca-board 2>/dev/null || true",
+    'echo "Undo complete."',
+    "",
+  ];
+}
+
+function renderUndoCleanupAndHomeLines(): readonly string[] {
+  return [
+    "",
+    "echo '[3/7] Removing AI crontab and at jobs'",
+    "if command -v crontab >/dev/null 2>&1; then",
+    '  crontab -r -u "$AI_USER" 2>/dev/null || true',
+    "fi",
+    "if command -v atq >/dev/null 2>&1 && command -v atrm >/dev/null 2>&1; then",
+    "  while read -r job_id; do",
+    '    [ -n "$job_id" ] && atrm "$job_id" 2>/dev/null || true',
+    '  done < <(atq 2>/dev/null | awk -v u="$AI_USER" \'$NF == u { print $1 }\' || true)',
+    "fi",
+    "",
+    "echo '[4/7] Cleaning AI-owned files in /tmp, /var/tmp, and /dev/shm'",
+    'if [ -n "$AI_UID" ]; then',
+    "  for tmp_dir in /tmp /var/tmp /dev/shm; do",
+    '    if [ -d "$tmp_dir" ]; then',
+    '      find "$tmp_dir" -mindepth 1 -uid "$AI_UID" -delete 2>/dev/null || true',
+    "    fi",
+    "  done",
+    "fi",
+    "",
+    "echo '[5/7] Removing AI account'",
+    "USERDEL_RC=0",
     'if id -u "$AI_USER" >/dev/null 2>&1; then',
     '  if [ "$REMOVE_HOME" = "1" ]; then',
-    '    userdel -r "$AI_USER"',
+    '    if ! userdel -r "$AI_USER"; then USERDEL_RC=$?; fi',
     "  else",
-    '    userdel "$AI_USER"',
-    '    echo "AI account removed; home directory preserved at $AI_HOME (re-run with --remove-home to remove)."',
+    '    if ! userdel "$AI_USER"; then USERDEL_RC=$?; else echo "AI account removed; home directory preserved at $AI_HOME (re-run with --remove-home to remove)."; fi',
     "  fi",
     'elif [ "$REMOVE_HOME" = "1" ] && [ "$AI_HOME" = "/home/${AI_USER}" ] && [ -d "$AI_HOME" ]; then',
     '  rm -rf -- "$AI_HOME"',
     '  echo "Removed preserved AI home directory $AI_HOME."',
     "fi",
     "",
-    "echo '[6/6] Restoring owner home permissions from backup'",
+    "echo '[6/7] Restoring owner home permissions from backup'",
     `if [ -f ${shellQuote(OWNER_HOME_MODE_RECORD_PATH)} ]; then`,
     `  ORIG_MODE="$(tr -d '[:space:]' < ${shellQuote(OWNER_HOME_MODE_RECORD_PATH)})"`,
     '  OWNER_HOME="$(getent passwd "$OWNER_USER" | cut -d: -f6 || true)"',
@@ -255,9 +287,6 @@ function renderUndoAccountAndHomeLines(): readonly string[] {
     `    echo "Could not validate saved owner home mode; backup preserved at ${OWNER_HOME_MODE_RECORD_PATH}." >&2`,
     "  fi",
     "fi",
-    "rmdir /etc/orca-board 2>/dev/null || true",
-    'echo "Undo complete."',
-    "",
   ];
 }
 
@@ -273,7 +302,8 @@ export function renderLinuxAdminUndoScript(
     throw new Error("Invalid username for Linux admin undo script");
   }
   return [
-    ...renderUndoHeaderAndFirewallLines(opts),
-    ...renderUndoAccountAndHomeLines(),
+    ...renderUndoLockAndStopLines(opts),
+    ...renderUndoCleanupAndHomeLines(),
+    ...renderUndoFirewallRemovalLines(),
   ].join("\n");
 }

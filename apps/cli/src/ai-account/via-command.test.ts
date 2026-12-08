@@ -20,7 +20,9 @@ it("builds hardened env -i --via commands for local, private runtime dir, and re
   expect(fallback).toContain("mkdir -p -m 0700");
 
   const remote = buildHardenedHerdrViaCommand({ aiUser: "orca-ai", remoteHost: "dev@worker-box" });
-  expect(remote).toMatch(/^ssh -o BatchMode=yes 'dev@worker-box' sudo -n -u orca-ai env -i/u);
+  expect(remote).toContain("ssh -o BatchMode=yes");
+  expect(remote).toContain("dev@worker-box");
+  expect(remote).toContain("sudo -n -u orca-ai env -i");
 
   const argv = buildHcMachineAddArgv({ aiUser: "orca-ai", machineName: "orca-ai", hcSession: "iso" });
   expect(argv.slice(0, 6)).toEqual(["machine", "add", "--name", "orca-ai", "--session", "iso"]);

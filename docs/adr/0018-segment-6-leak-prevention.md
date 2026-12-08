@@ -65,6 +65,7 @@
 - Linux 上抽象命名空间的 Unix socket（名称以 `\0` 开头）归网络命名空间管，不受文件权限和 `nftables` 限制，且 `/proc/net/unix` 全局可读（`0444`）：实测 AI 账号能直接连上交办人起的测试抽象 socket，只能靠服务端自己校验 `SO_PEERCRED` 拦截。`orca-board` 和 `herdr-core` 均不使用抽象命名空间 socket，但如果本机有其它不校验对端 UID 的交办人服务（含配过 `xhost +local:` 的 X11 `@/tmp/.X11-unix/X*`，可读剪贴板、截屏、注按键）监听了抽象 socket，AI 账号连得到，需靠上面的隔离自检报警。
 - Linux 系统级 D-Bus（`/run/dbus/system_bus_socket`，`0666`）对所有本地账号开放：AI 账号可经 `NetworkManager`/`network1`/`resolve1`/`login1`/`Avahi` 读到交办人的系统账号名、Wi-Fi SSID/BSSID（物理位置）、内网网段、VPN 与内部搜索域，装有 `avahi-daemon` 时还能绕过 `nftables` 浏览局域网 `.local` 设备并经公网传出。
 - 公共 `/tmp`、`/dev/shm` 与 `/proc/*/cmdline`（默认 `hidepid=0` 下 `0444` 全局可读）对同机账号可见：`orca-board` 交办人侧程序自身按规范写私有目录且不经命令行参数传敏感内容，但同机其它交办人程序留在公共 `/tmp` 或命令行参数里的内容仍可能被 AI 账号读到。
+- 隔离自检的防火墙判定（`owner_loopback_port_blocked`、`lan_and_private_network_blocked`）由交办人侧临时监听端口直接判结果（探测窗口内只要收到连接即判失败，不信 AI 账号回报），但其余在 AI 账号内经 `node` 执行的探针项（目录权限、`sudo -n`、`ssh-add -l`、抽象 socket 等）用于发现配错或环境漂移，不防 AI 账号家目录已被攻破后故意替换假 `node` 伪造回报。
 - 交办人手动起、不经 `orca run` 的 AI 还在交办人账号里，只有现在那层 git、gh 替身拦着。
 - 两家模型服务看得到 AI 读到的代码和对话，用它们就得接受。
 

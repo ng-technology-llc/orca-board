@@ -27,13 +27,14 @@ it("renders ADR 0018 Linux nftables helper script with skuid output, dual mark, 
   expect(bundle.configFileContent).toContain("REMOTE_FRONT_GATE_V6='2001:db8::10|443'");
 
   const script = bundle.helperScriptContent;
-  // Output chain invariants
+  // Output chain invariants: positive skuid match jumping to dedicated output_ai chain
   expect(script).toContain("type filter hook output priority 300; policy accept;");
-  expect(script).toContain('meta skuid != %s accept');
+  expect(script).toContain("meta skuid %s jump output_ai");
+  expect(script).not.toMatch(/meta\s+skuid\s+!=/u);
   expect(script).toContain(`oifname \\"lo\\" meta mark set meta mark | %s ct mark set ct mark | %s accept`);
   expect(script).toContain(`MARK_BIT=${AI_FIREWALL_MARK_BIT}`);
   // Output chain must NOT contain ct state established,related accept
-  const outputSection = script.slice(script.indexOf("chain output"), script.indexOf("chain input_ai_lo"));
+  const outputSection = script.slice(script.indexOf("chain output_ai"), script.indexOf("chain input_ai_lo"));
   expect(outputSection).not.toContain("established,related");
   // Dual-stack private/link-local/CGNAT/ULA/multicast/broadcast/NAT64/on-link sets with auto-merge
   expect(script).toContain("auto-merge");

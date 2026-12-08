@@ -56,6 +56,7 @@ function resolveOwnerHerdrRuntimePath(
 export function buildIsolationProbeSpec(
   options: CreateIsolationServiceOptions,
   probeServer: LoopbackProbeServerHandle | null,
+  isRemoteHost = false,
 ): RemoteIsolationProbeSpec {
   const env = options.env ?? process.env;
   const ownerUid =
@@ -70,6 +71,14 @@ export function buildIsolationProbeSpec(
     join(options.homeDir, ".config", "orca-board", "owner-credential.json");
   const abstractScan = discoverOwnerAndX11AbstractSockets(options.hostInspectorDeps);
   const ipv6Available = probeServer?.ipv6Available ?? true;
+  const privateProbeTargets =
+    probeServer?.lanTargets !== undefined
+      ? [{ host: "169.254.169.254", port: 80 }, ...probeServer.lanTargets]
+      : collectHostPrivateProbeTargets(
+          options.getBackendPort(),
+          options.hostInspectorDeps,
+          probeServer?.port ?? null,
+        );
   return {
     ownerHome: options.homeDir,
     ownerUid,
@@ -85,18 +94,41 @@ export function buildIsolationProbeSpec(
     ownerHerdrRuntimePath: resolveOwnerHerdrRuntimePath(env, ownerUid),
     ownerSshAuthSock: sshSock !== undefined && sshSock.length > 0 ? sshSock : null,
     backendPid: options.backendPid ?? process.pid,
+    isRemoteHost,
     ownerLoopbackPort: probeServer?.port ?? null,
     ownerLoopbackIpv6Port: probeServer?.ipv6Port ?? null,
     ownerLoopbackIpv6Available: ipv6Available,
-    privateProbeTargets: collectHostPrivateProbeTargets(
-      options.getBackendPort(),
-      options.hostInspectorDeps,
-      probeServer?.port ?? null,
-    ),
+    privateProbeTargets,
     abstractSocketsScanOk: abstractScan.ok,
     ...(abstractScan.ok ? {} : { abstractSocketsScanError: abstractScan.code }),
     abstractSockets: abstractScan.ok ? abstractScan.sockets : [],
   };
+}
+
+export function applyOwnerSideFirewallOverrides(
+  checks: readonly IsolationCheckItem[],
+  probeServer: LoopbackProbeServerHandle | null,
+): readonly IsolationCheckItem[] {
+  const loopbackReached = probeServer?.hasReceivedLoopbackConnection?.() === true;
+  const lanReached = probeServer?.hasReceivedLanConnection?.() === true;
+  if (!loopbackReached && !lanReached) return checks;
+  const byName = new Map<IsolationCheckName, IsolationCheckItem>();
+  for (const item of checks) byName.set(item.name, item);
+  if (loopbackReached) {
+    byName.set("owner_loopback_port_blocked", {
+      name: "owner_loopback_port_blocked",
+      status: "fail",
+      code: "owner_probe_port_reached",
+    });
+  }
+  if (lanReached) {
+    byName.set("lan_and_private_network_blocked", {
+      name: "lan_and_private_network_blocked",
+      status: "fail",
+      code: "owner_lan_probe_reached",
+    });
+  }
+  return [...byName.values()];
 }
 
 export function buildStatusFromChecks(params: {

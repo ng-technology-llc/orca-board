@@ -13,7 +13,10 @@ import {
   type IsolationService,
 } from "./service/isolation/isolation-service.ts";
 import type { RegisteredMachineSummary } from "./service/isolation/isolation-types.ts";
-import type { OwnerHostInspectorDeps } from "./service/isolation/owner-host-inspector.ts";
+import {
+  collectPrivateNonLoopbackIpv4Addresses,
+  type OwnerHostInspectorDeps,
+} from "./service/isolation/owner-host-inspector.ts";
 
 export type { IsolationService };
 
@@ -31,6 +34,10 @@ export function assembleIsolationService(params: {
   readonly hostInspectorDeps?: OwnerHostInspectorDeps;
   readonly now?: () => Date;
 }): IsolationService {
+  const defaultOpenProbe = (): Promise<EphemeralLoopbackProbeServer> =>
+    openEphemeralLoopbackProbeServer(
+      collectPrivateNonLoopbackIpv4Addresses(params.hostInspectorDeps?.getNetworkInterfaces),
+    );
   return createIsolationService({
     boardService: params.boardService,
     herdrClient: params.herdrClient,
@@ -48,8 +55,7 @@ export function assembleIsolationService(params: {
     ...(params.env !== undefined ? { env: params.env } : {}),
     localHostname: hostname(),
     remoteExecTimeoutSeconds: params.config.herdr.remote_exec_timeout_seconds,
-    openLoopbackProbeServer:
-      params.openLoopbackProbeServer ?? openEphemeralLoopbackProbeServer,
+    openLoopbackProbeServer: params.openLoopbackProbeServer ?? defaultOpenProbe,
     ...(params.isolationStore !== undefined
       ? { isolationStore: params.isolationStore }
       : {}),
