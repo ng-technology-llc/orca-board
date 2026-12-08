@@ -79,6 +79,12 @@ export const enBoard = defineTranslation<typeof zhCnBoard>()({
   "board.unreported_hint":
     "Missed startup status handshake; restart this AI to report status",
   "board.error_banner_dismiss": "Dismiss",
+  "board.isolation_check_failed_banner":
+    "AI account isolation self-check failed ({check}). Role launches are blocked until fixed and re-checked.",
+  "board.isolation_not_configured_banner":
+    "No dedicated AI account is configured (unisolated). Run orca setup to configure isolation.",
+  "board.isolation_recheck_button": "Re-run check",
+  "board.isolation_rechecking_button": "Checking...",
   "board.duration_under_minute": "< 1m",
   "board.duration_minutes": { other: "{count}m" },
   "board.duration_hours": { other: "{count}h" },

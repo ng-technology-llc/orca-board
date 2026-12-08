@@ -60,6 +60,7 @@ export const boardClientContract = {
   events: {
     subscribe: boardEventsSubscribeProcedure,
   },
+  isolation: segment6Contract.isolation,
   auth: contract.auth,
 } as const;
 

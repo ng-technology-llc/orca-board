@@ -240,6 +240,7 @@ export function assembleRoleRuntime(options: AssembleRoleRuntimeOptions): Assemb
     authService: options.authService, boardService: options.boardService, herdrClient: options.herdrClient,
     herdrDispatch: options.herdrDispatch, store: options.store, logger: options.logger,
     ...(options.isolationService !== undefined ? { isolationService: options.isolationService } : {}),
+    ownerHomeDir: options.homeDir,
     hookBaseDir: join(options.staticConfig.paths.stateDir, "hooks"),
     getLocalApiBaseUrl: options.getLocalApiBaseUrl,
     remoteExecTimeoutSeconds: options.staticConfig.herdr.remote_exec_timeout_seconds,
