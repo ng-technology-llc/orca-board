@@ -64,6 +64,7 @@ it("gh -R/--repo（前置、中间、后置、连写、短参数簇）与 GH_REP
     { args: ["pr", "comment", "12", "-Rother-org/other-repo", "-b", "hi"] },
     { args: ["issue", "view", "97", "-cR", "other-org/other-repo"] },
     { args: ["issue", "comment", "97", "-b", "hi"], env: { GH_REPO: "other-org/other-repo" } },
+    { args: ["issue", "comment", "97", "-b", "hi"], env: { GH_HOST: "ghe.example.com" } },
   ];
 
   for (const tc of mismatchCases) {
@@ -115,4 +116,122 @@ it("未知前置参数与未知 gh 子命令（别名/扩展）在 guard 与 str
     group: "issue",
     action: "view",
   });
+});
+
+it("审查回归：gh api/gist 短参数簇、pr review 布尔短参与 --attach 提取", () => {
+  // gh api short cluster -if / -iF / -iX / -iH
+  expect(
+    analyzeGhCommand(["api", "-if", "body=token=secret", "repos/o/r/issues/1/comments"]),
+  ).toMatchObject({
+    kind: "outbound",
+    inlineTexts: [
+      { kind: "endpoint", label: "endpoint", text: "repos/o/r/issues/1/comments" },
+      { kind: "flag", label: "--raw-field", text: "body=token=secret" },
+    ],
+  });
+  expect(
+    analyzeGhCommand(["api", "-iF", "body=@secret.md", "repos/o/r/issues/1/comments"]),
+  ).toMatchObject({
+    kind: "outbound",
+    fileRefs: [{ kind: "api_field_file", pathText: "secret.md" }],
+  });
+
+  // gh gist create short cluster -pd
+  expect(
+    analyzeGhCommand(["gist", "create", "-pdtoken=secret", "clean.txt"]),
+  ).toMatchObject({
+    kind: "outbound",
+    inlineTexts: [{ kind: "flag", label: "--desc", text: "token=secret" }],
+  });
+
+  // gh pr review -r -b and -a -R (boolean short flags must NOT swallow next flag)
+  expect(
+    analyzeGhCommand(["pr", "review", "167", "-r", "-b", "token=secret"]),
+  ).toMatchObject({
+    kind: "outbound",
+    inlineTexts: [{ kind: "flag", label: "--body", text: "token=secret" }],
+  });
+  expect(
+    analyzeGhCommand(["pr", "review", "167", "-a", "-R", "other-org/other-repo", "-b", "LGTM"], {
+      boundRepo: "ng-technology-llc/orca-board",
+    }),
+  ).toMatchObject({ kind: "deny", code: "repo_mismatch" });
+
+  // --attach <file>#<alt>
+  expect(
+    analyzeGhCommand(["issue", "comment", "12", "--attach", "./img.png#含私人词说明"]),
+  ).toMatchObject({
+    kind: "outbound",
+    fileRefs: [{ kind: "attach_file", pathText: "./img.png" }],
+    inlineTexts: [{ kind: "attach_alt", text: "含私人词说明" }],
+  });
+});
+
+it("审查回归：未知子命令参数 fail-closed、写子命令移出只读与 auth 按模式放行", () => {
+  expect(
+    analyzeGhCommand(["issue", "comment", "12", "--future-secret-flag", "val", "-b", "hi"]),
+  ).toMatchObject({ kind: "deny", code: "unrecognized_flag" });
+
+  for (const args of [
+    ["issue", "develop", "1", "-n", "feat/priv"],
+    ["issue", "pin", "1"],
+    ["issue", "lock", "1"],
+    ["pr", "ready", "1"],
+    ["pr", "lock", "1"],
+    ["pr", "update-branch", "1"],
+    ["repo", "sync"],
+  ]) {
+    expect(analyzeGhCommand(args), `写操作不应判为只读放行：gh ${args.join(" ")}`).toMatchObject({
+      kind: "deny",
+      code: "unrecognized_subcommand",
+    });
+  }
+
+  expect(analyzeGhCommand(["auth", "token"])).toMatchObject({ kind: "passthrough", group: "auth", action: "token" });
+  expect(analyzeGhCommand(["auth", "login"])).toMatchObject({ kind: "passthrough", group: "auth", action: "login" });
+  expect(analyzeGhCommand(["auth", "token"], { mode: "strict-allowlist" })).toMatchObject({
+    kind: "deny",
+    code: "action_not_allowed",
+  });
+});
+
+it("审查回归：位置参数 URL、repo view 位置仓库与 gh api 端点/hostname/graphql 在绑定项目下跨仓必拒", () => {
+  const bound = "ng-technology-llc/orca-board";
+  const crossRepoCases: ReadonlyArray<readonly string[]> = [
+    ["issue", "comment", "https://github.com/other-org/other-repo/issues/1", "-b", "hi"],
+    ["issue", "view", "https://github.com/other-org/private/issues/1"],
+    ["pr", "comment", "https://github.com/other-org/other-repo/pull/2", "-b", "hi"],
+    ["pr", "review", "https://github.com/other-org/other-repo/pull/2", "-c", "-b", "hi"],
+    ["repo", "view", "other-org/private"],
+    ["api", "-X", "POST", "repos/other-org/other-repo/issues/1/comments", "-f", "body=clean"],
+    ["api", "-X", "POST", "graphql", "-f", "query=mutation { x }"],
+    ["api", "--hostname", "ghe.example.com", "repos/ng-technology-llc/orca-board/issues"],
+  ];
+
+  for (const args of crossRepoCases) {
+    expect(
+      analyzeGhCommand(args, { boundRepo: bound }),
+      `绑定仓库下应拒绝跨仓：gh ${args.join(" ")}`,
+    ).toMatchObject({ kind: "deny", code: "repo_mismatch" });
+  }
+
+  expect(
+    analyzeGhCommand(["issue", "comment", "https://github.com/ng-technology-llc/orca-board/issues/1", "-b", "ok"], {
+      boundRepo: bound,
+      mode: "strict-allowlist",
+    }),
+  ).toMatchObject({ kind: "outbound" });
+
+  expect(
+    analyzeGhCommand(["repo", "view", "ng-technology-llc/orca-board"], {
+      boundRepo: bound,
+      mode: "strict-allowlist",
+    }),
+  ).toMatchObject({ kind: "passthrough" });
+
+  expect(
+    analyzeGhCommand(["api", "-X", "POST", "repos/ng-technology-llc/orca-board/issues/1/comments", "-f", "body=ok"], {
+      boundRepo: bound,
+    }),
+  ).toMatchObject({ kind: "outbound" });
 });

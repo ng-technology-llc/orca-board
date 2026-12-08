@@ -283,6 +283,7 @@ async function runPrePushHook(
     cwd: ctx.cwd,
     env: ctx.env,
     ...(hookArgs[0] !== undefined ? { remoteName: hookArgs[0] } : {}),
+    ...(hookArgs[1] !== undefined ? { remoteUrl: hookArgs[1] } : {}),
   });
   if (!extracted.ok) {
     ctx.writeStderr(`已拦下 git push：${extracted.message}，不能查就不推。\n`);

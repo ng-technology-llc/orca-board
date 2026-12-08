@@ -36,12 +36,14 @@ export interface OutboundCommandPlan {
 
 function mapInlineLabel(item: GhInlineTextItem): string {
   if (item.kind === "release_asset_label") return "release 附件标签";
+  if (item.kind === "attach_alt") return "--attach 说明";
   return item.label;
 }
 
 function mapFileRefLabel(item: GhFileRefItem): string {
   if (item.kind === "api_field_file") return "-F @文件";
   if (item.kind === "release_asset") return "release 附件";
+  if (item.kind === "attach_file") return "--attach 附件";
   if (item.kind === "gist_file") return "gist 文件";
   return item.label;
 }
@@ -57,6 +59,8 @@ function formatGhDenyReason(decision: Extract<GhCommandDecision, { readonly kind
       return `${prefix}：-R/--repo 目标仓库格式非法（${decision.detail}），已拒绝。`;
     case "unrecognized_global_flag":
       return `${prefix}：未识别的前置全局参数（${decision.detail}），不能确认命令类型，拒绝直接放行。`;
+    case "unrecognized_flag":
+      return `${prefix}：未识别的子命令参数（${decision.detail}），不能确认是否夹带外发内容或跨仓目标，拒绝直接放行。`;
     case "unrecognized_subcommand":
       return `${prefix}：未识别的 gh 子命令（${decision.detail}，可能为自定义别名或扩展），不能确认是否往外写，拒绝直接放行。`;
     case "action_not_allowed":

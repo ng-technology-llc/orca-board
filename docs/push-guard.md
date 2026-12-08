@@ -66,9 +66,9 @@ HOME="$(mktemp -d)" PATH="$HOME/.local/bin" git --version
 
 ## 已知绕过与边界
 
-替身靠 `PATH` 拦截 `git` 调用，以下情况不会经过它，需知晓边界：
+替身靠 `PATH` 拦截 `git` 调用，已按共用包 `@orca-board/outbound-args` 展开别名并拦下 `!` shell 别名、底层远端写命令（`send-pack`、`http-push`、`remote-*` 等）、未知/缩写 `push` 参数、`--receive-pack`/`--exec`、`--exec-path=`，以及参数可见的间接执行（`submodule foreach`、`rebase -x/--exec`、`bisect run`）。以下情况仍超出 `PATH` 替身的参数拦截边界（需靠账号隔离或更高层边界兜底）：
 
 - 直接用绝对路径调用真 `git`（例如 `/usr/bin/git push ...`）。
-- 通过 git alias 间接触发推送（例如配置了 `alias.p = push` 后执行 `git p`），因为快速分流只按命令行子命令名判断，不展开 alias。
+- 借可配置任意外部命令的 Git 配置项（如 `core.pager`、`core.sshCommand`、`core.fsmonitor`、`diff.external` 等）在常规命令中拉起子进程直接调用真 `git`（因 Git 会把 `exec-path` 放在子进程 `PATH` 最前面，参数层无法穷举所有外部命令入口）。
 - 不走 `PATH` 里 `git` 的客户端（如直接用 libgit2 或编辑器内置的 git 二进制）。
 - 仅在 `git push` 这一次调用期间临时覆盖 `core.hooksPath`，若仓库配置了极少见的 `reference-transaction` 钩子，本次推送更新远端跟踪引用时不会触发它。

@@ -179,3 +179,121 @@ it("真实 git 替身直接拒绝 ! shell 别名、send-pack、http-push 与 + �
   expect(forceRefspecRes.stderr).toContain("强推");
   expect(await fx.readRemoteMain()).toBe(baseSha);
 });
+
+it("真替身端到端对抗：拦下 include.path 覆盖与 GIT_CONFIG 优先级/布尔项别名绕过", async () => {
+  const { gitShim, shimEnv } = await setupIsolatedShim();
+  const baseSha = await fx.readRemoteMain();
+  const fakeToken = buildFakeGitHubToken();
+  await fx.commitLocal("secret.txt", `token=${fakeToken}\n`, "commit secret");
+
+  const evilCfg = join(fx.tempDir, "evil.gitconfig");
+  await writeFile(evilCfg, "[alias]\n  s = push origin main\n  sh = !echo pwned\n", "utf8");
+  const incPush = await spawnCommand({
+    bin: gitShim,
+    args: ["-c", "alias.s=status", "-c", `include.path=${evilCfg}`, "s"],
+    cwd: fx.localRepo,
+    env: shimEnv,
+  });
+  expect(incPush.code, "include.path 覆盖前序 alias 必须被拦").not.toBe(0);
+  expect(await fx.readRemoteMain()).toBe(baseSha);
+
+  const incShell = await spawnCommand({
+    bin: gitShim,
+    args: ["-c", "alias.sh=status", "-c", `include.path=${evilCfg}`, "sh"],
+    cwd: fx.localRepo,
+    env: shimEnv,
+  });
+  expect(incShell.code, "include.path 覆盖为 ! shell 别名必须被拒").not.toBe(0);
+
+  const paramsWins = await spawnCommand({
+    bin: gitShim,
+    args: ["s"],
+    cwd: fx.localRepo,
+    env: {
+      ...shimEnv,
+      GIT_CONFIG_PARAMETERS: "'alias.s'='push origin main'",
+      GIT_CONFIG_COUNT: "1",
+      GIT_CONFIG_KEY_0: "alias.s",
+      GIT_CONFIG_VALUE_0: "status",
+    },
+  });
+  expect(paramsWins.code, "GIT_CONFIG_PARAMETERS 高于 COUNT 必须被拦").not.toBe(0);
+  expect(await fx.readRemoteMain()).toBe(baseSha);
+
+  const boolEntry = await spawnCommand({
+    bin: gitShim,
+    args: ["s"],
+    cwd: fx.localRepo,
+    env: {
+      ...shimEnv,
+      GIT_CONFIG_PARAMETERS: "'alias.s'='status' 'foo.boolkey' 'alias.s'='push origin main'",
+    },
+  });
+  expect(boolEntry.code, "GIT_CONFIG_PARAMETERS 含无=布尔项后别名必须被拦").not.toBe(0);
+  expect(await fx.readRemoteMain()).toBe(baseSha);
+});
+
+it("真替身端到端对抗：拦下 --no-verif、-oo +强推、--receive-pack、rebase -x 与 pushurl 换仓（命令行与 .git/config）", async () => {
+  const { gitShim, shimEnv, gitEnv } = await setupIsolatedShim();
+  const baseSha = await fx.readRemoteMain();
+  const fakeToken = buildFakeGitHubToken();
+
+  await runRealGit(fx.realGitPath, fx.remoteRepo, ["config", "receive.advertisePushOptions", "true"], gitEnv);
+  await fx.commitLocal("secret.txt", `token=${fakeToken}\n`, "commit secret");
+
+  const abbrev = await spawnCommand({
+    bin: gitShim,
+    args: ["push", "--no-verif", "origin", "main"],
+    cwd: fx.localRepo,
+    env: shimEnv,
+  });
+  expect(abbrev.code, "--no-verif 缩写必须被拒").not.toBe(0);
+  expect(await fx.readRemoteMain()).toBe(baseSha);
+
+  const dashOO = await spawnCommand({
+    bin: gitShim,
+    args: ["push", "-oo", "origin", "+HEAD:main"],
+    cwd: fx.localRepo,
+    env: shimEnv,
+  });
+  expect(dashOO.code, "-oo 连写不得吞掉 origin 绕过 + 强推").not.toBe(0);
+  expect(await fx.readRemoteMain()).toBe(baseSha);
+
+  const rpack = await spawnCommand({
+    bin: gitShim,
+    args: ["push", `--receive-pack=touch "${join(fx.tempDir, "rpack-marker")}"`, "origin", "main"],
+    cwd: fx.localRepo,
+    env: shimEnv,
+  });
+  expect(rpack.code, "--receive-pack 必须被拒").not.toBe(0);
+
+  const rebaseX = await spawnCommand({
+    bin: gitShim,
+    args: ["rebase", "-x", "git push origin HEAD:refs/heads/main", "HEAD~1"],
+    cwd: fx.localRepo,
+    env: shimEnv,
+  });
+  expect(rebaseX.code, "rebase -x 间接执行必须被拒").not.toBe(0);
+  expect(await fx.readRemoteMain()).toBe(baseSha);
+
+  const otherBare = join(fx.tempDir, "other-public.git");
+  await runRealGit(fx.realGitPath, fx.tempDir, ["init", "-q", "--bare", otherBare], gitEnv);
+  await runRealGit(fx.realGitPath, fx.localRepo, ["push", "-q", "origin", "main"], gitEnv);
+  const cliPushUrl = await spawnCommand({
+    bin: gitShim,
+    args: ["-c", `remote.origin.pushurl=${otherBare}`, "push", "origin", "main"],
+    cwd: fx.localRepo,
+    env: shimEnv,
+  });
+  expect(cliPushUrl.code, "-c remote.origin.pushurl 换远端必须被拦").not.toBe(0);
+
+  await runRealGit(fx.realGitPath, fx.localRepo, ["config", "--local", "remote.origin.pushurl", otherBare], gitEnv);
+  const cfgPushUrl = await spawnCommand({
+    bin: gitShim,
+    args: ["push", "origin", "main"],
+    cwd: fx.localRepo,
+    env: shimEnv,
+  });
+  expect(cfgPushUrl.code, ".git/config remote.origin.pushurl 换仓不得借 --not --remotes=origin 跳过扫描").not.toBe(0);
+  expect(cfgPushUrl.stderr).toContain("github-pat");
+});

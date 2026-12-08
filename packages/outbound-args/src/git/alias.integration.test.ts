@@ -132,3 +132,65 @@ it("真 git 集成测试：仓库配置、全局配置、include.path、-c 与 -
     "core.fsmonitor=evil",
   );
 });
+
+it("真 git 集成测试：GIT_CONFIG_PARAMETERS/COUNT 优先级、-c/COUNT 接 include.path 覆盖与单段引号别名全命中", async () => {
+  const baseEnv: Record<string, string | undefined> = {
+    PATH: process.env["PATH"],
+    HOME: fakeHome,
+    GIT_CONFIG_GLOBAL: globalConfigPath,
+    GIT_CONFIG_NOSYSTEM: "1",
+  };
+  const evilCfg = join(tempDir, "override.gitconfig");
+  await writeFile(evilCfg, "[alias]\n  zz = push origin main\n", "utf8");
+
+  // 1) GIT_CONFIG_PARAMETERS overrides GIT_CONFIG_COUNT
+  const env1 = {
+    ...baseEnv,
+    GIT_CONFIG_PARAMETERS: "'alias.zz'='push'",
+    GIT_CONFIG_COUNT: "1",
+    GIT_CONFIG_KEY_0: "alias.zz",
+    GIT_CONFIG_VALUE_0: "status",
+  };
+  expect(
+    await resolveGitCommand(["zz", "origin", "main"], {
+      env: env1,
+      lookupConfigAlias: createRealGitAliasLookup(repoDir, env1),
+    }),
+  ).toMatchObject({ kind: "push" });
+
+  // 2) -c alias.zz=status -c include.path=<file>
+  expect(
+    await resolveGitCommand(["-c", "alias.zz=status", "-c", `include.path=${evilCfg}`, "zz"], {
+      env: baseEnv,
+      lookupConfigAlias: createRealGitAliasLookup(repoDir, baseEnv),
+    }),
+  ).toMatchObject({ kind: "push" });
+
+  // 3) GIT_CONFIG_COUNT=2 with alias.zz=status followed by include.path=<file>
+  const env3 = {
+    ...baseEnv,
+    GIT_CONFIG_COUNT: "2",
+    GIT_CONFIG_KEY_0: "alias.zz",
+    GIT_CONFIG_VALUE_0: "status",
+    GIT_CONFIG_KEY_1: "include.path",
+    GIT_CONFIG_VALUE_1: evilCfg,
+  };
+  expect(
+    await resolveGitCommand(["zz"], {
+      env: env3,
+      lookupConfigAlias: createRealGitAliasLookup(repoDir, env3),
+    }),
+  ).toMatchObject({ kind: "push" });
+
+  // 4) GIT_CONFIG_PARAMETERS with legacy 'key=value' and bare boolean token
+  const env4 = {
+    ...baseEnv,
+    GIT_CONFIG_PARAMETERS: "'alias.zz'='status' 'foo.boolkey' 'alias.zz=push'",
+  };
+  expect(
+    await resolveGitCommand(["zz", "origin", "main"], {
+      env: env4,
+      lookupConfigAlias: createRealGitAliasLookup(repoDir, env4),
+    }),
+  ).toMatchObject({ kind: "push" });
+});

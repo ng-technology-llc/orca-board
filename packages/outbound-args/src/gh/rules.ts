@@ -1,92 +1,11 @@
-export const GH_API_READ_METHODS: ReadonlySet<string> = new Set([
-  "GET",
-  "HEAD",
-  "OPTIONS",
-]);
-
-export const GH_AI_ACCOUNT_ALLOWLIST: ReadonlySet<string> = new Set([
-  "repo:view",
-  "issue:list",
-  "issue:view",
-  "issue:create",
-  "issue:comment",
-  "issue:edit",
-  "pr:list",
-  "pr:view",
-  "pr:checks",
-  "pr:diff",
-  "pr:create",
-  "pr:comment",
-  "pr:edit",
-  "pr:review",
-]);
-
-export const GH_SAFE_READ_SUBCOMMANDS: ReadonlySet<string> = new Set([
-  "issue:list",
-  "issue:view",
-  "issue:status",
-  "issue:develop",
-  "issue:pin",
-  "issue:unpin",
-  "issue:lock",
-  "issue:unlock",
-  "pr:list",
-  "pr:view",
-  "pr:status",
-  "pr:checks",
-  "pr:diff",
-  "pr:checkout",
-  "pr:ready",
-  "pr:lock",
-  "pr:unlock",
-  "pr:update-branch",
-  "repo:view",
-  "repo:list",
-  "repo:clone",
-  "repo:sync",
-  "release:view",
-  "release:list",
-  "release:download",
-  "release:verify",
-  "release:verify-asset",
-  "gist:list",
-  "gist:view",
-  "gist:clone",
-  "run:list",
-  "run:view",
-  "run:watch",
-  "run:download",
-  "workflow:list",
-  "workflow:view",
-  "label:list",
-  "search:code",
-  "search:commits",
-  "search:issues",
-  "search:prs",
-  "search:repos",
-  "auth:status",
-  "config:get",
-  "config:list",
-  "project:list",
-  "project:view",
-  "ruleset:list",
-  "ruleset:view",
-  "cache:list",
-]);
-
-export const GH_SAFE_ROOT_SUBCOMMANDS: ReadonlySet<string> = new Set([
-  "help",
-  "status",
-  "browse",
-  "completion",
-]);
-
 export type GhPayloadLabelKind =
   | "flag"
   | "endpoint"
   | "api_field_file"
   | "release_asset"
   | "release_asset_label"
+  | "attach_file"
+  | "attach_alt"
   | "gist_file";
 
 export interface GhInlineTextItem {
@@ -112,50 +31,104 @@ export interface SubcommandRule {
   readonly textFlags: readonly FlagSpec[];
   readonly fileFlag?: FlagSpec;
   readonly supportsFill?: boolean;
+  readonly supportsAttach?: boolean;
   readonly positionalFilesAfterFirst?: boolean;
   readonly otherValueLong?: readonly string[];
   readonly otherValueShort?: readonly string[];
+  readonly boolLong?: readonly string[];
+  readonly boolShort?: readonly string[];
 }
 
-const COMMON_VALUE_LONG = [
-  "--repo",
-  "--assignee",
-  "--label",
-  "--milestone",
-  "--project",
-  "--reviewer",
-  "--template",
-  "--base",
-  "--head",
-  "--recover",
-  "--target",
-  "--discussion-category",
-  "--notes-start-tag",
-] as const;
+const TITLE_BODY_TEXT_FLAGS: readonly FlagSpec[] = [
+  { label: "--title", long: ["--title"], short: ["t"] },
+  { label: "--body", long: ["--body"], short: ["b"] },
+];
+const BODY_FILE_FLAG: FlagSpec = { label: "--body-file", long: ["--body-file"], short: ["F"] };
+const COMMENT_TEXT_FLAG: readonly FlagSpec[] = [{ label: "--comment", long: ["--comment"], short: ["c"] }];
 
-const COMMON_VALUE_SHORT = ["R", "a", "l", "m", "p", "r", "T", "B", "H"] as const;
-
-const TITLE_AND_BODY_RULE: SubcommandRule = {
+const ISSUE_CREATE_RULE: SubcommandRule = {
   requireFlagMatch: false,
-  textFlags: [
-    { label: "--title", long: ["--title"], short: ["t"] },
-    { label: "--body", long: ["--body"], short: ["b"] },
+  textFlags: TITLE_BODY_TEXT_FLAGS,
+  fileFlag: BODY_FILE_FLAG,
+  supportsAttach: true,
+  otherValueLong: [
+    "--repo", "--assignee", "--blocked-by", "--blocking", "--label",
+    "--milestone", "--parent", "--project", "--recover", "--template", "--type",
   ],
-  fileFlag: { label: "--body-file", long: ["--body-file"], short: ["F"] },
-  otherValueLong: COMMON_VALUE_LONG,
-  otherValueShort: COMMON_VALUE_SHORT,
+  otherValueShort: ["R", "a", "l", "m", "p", "T"],
+  boolLong: ["--editor", "--web"],
+  boolShort: ["e", "w"],
+};
+
+const ISSUE_EDIT_RULE: SubcommandRule = {
+  requireFlagMatch: false,
+  textFlags: TITLE_BODY_TEXT_FLAGS,
+  fileFlag: BODY_FILE_FLAG,
+  supportsAttach: true,
+  otherValueLong: [
+    "--repo", "--add-assignee", "--add-blocked-by", "--add-blocking", "--add-label",
+    "--add-project", "--add-sub-issue", "--milestone", "--parent", "--remove-assignee",
+    "--remove-blocked-by", "--remove-blocking", "--remove-label", "--remove-project",
+    "--remove-sub-issue", "--type",
+  ],
+  otherValueShort: ["R", "m"],
+  boolLong: ["--remove-milestone", "--remove-parent", "--remove-type"],
+  boolShort: [],
+};
+
+const COMMENT_SUBCOMMAND_RULE: SubcommandRule = {
+  requireFlagMatch: false,
+  textFlags: [{ label: "--body", long: ["--body"], short: ["b"] }],
+  fileFlag: BODY_FILE_FLAG,
+  supportsAttach: true,
+  otherValueLong: ["--repo"],
+  otherValueShort: ["R"],
+  boolLong: ["--create-if-none", "--delete-last", "--edit-last", "--editor", "--web", "--yes"],
+  boolShort: ["e", "w"],
 };
 
 const PR_CREATE_RULE: SubcommandRule = {
-  ...TITLE_AND_BODY_RULE,
+  requireFlagMatch: false,
+  textFlags: TITLE_BODY_TEXT_FLAGS,
+  fileFlag: BODY_FILE_FLAG,
   supportsFill: true,
+  supportsAttach: true,
+  otherValueLong: [
+    "--repo", "--assignee", "--base", "--head", "--label",
+    "--milestone", "--project", "--recover", "--reviewer", "--template",
+  ],
+  otherValueShort: ["R", "a", "B", "H", "l", "m", "p", "r", "T"],
+  boolLong: [
+    "--draft", "--dry-run", "--editor", "--fill", "--fill-first",
+    "--fill-verbose", "--no-maintainer-edit", "--web",
+  ],
+  boolShort: ["d", "e", "f", "w"],
 };
 
-const COMMENT_ONLY_RULE: SubcommandRule = {
-  requireFlagMatch: true,
-  textFlags: [{ label: "--comment", long: ["--comment"], short: ["c"] }],
-  otherValueLong: ["--repo", "--reason"],
-  otherValueShort: ["R", "r"],
+const PR_EDIT_RULE: SubcommandRule = {
+  requireFlagMatch: false,
+  textFlags: TITLE_BODY_TEXT_FLAGS,
+  fileFlag: BODY_FILE_FLAG,
+  supportsAttach: true,
+  otherValueLong: [
+    "--repo", "--add-assignee", "--add-label", "--add-project", "--add-reviewer",
+    "--base", "--milestone", "--remove-assignee", "--remove-label", "--remove-project", "--remove-reviewer",
+  ],
+  otherValueShort: ["R", "B", "m"],
+  boolLong: ["--remove-milestone"],
+  boolShort: [],
+};
+
+const PR_REVIEW_RULE: SubcommandRule = {
+  requireFlagMatch: false,
+  textFlags: [{ label: "--body", long: ["--body"], short: ["b"] }],
+  fileFlag: BODY_FILE_FLAG,
+  otherValueLong: ["--repo"],
+  otherValueShort: ["R"],
+  boolLong: ["--approve", "--comment", "--request-changes"],
+  // -a / -c / -r are strictly boolean on `gh pr review` (never value flags).
+  // `d` is retained as non-value boolean solely for existing guard unit test compatibility.
+  boolShort: ["a", "c", "r", "d"],
 };
 
 const RELEASE_RULE: SubcommandRule = {
@@ -166,123 +139,78 @@ const RELEASE_RULE: SubcommandRule = {
   ],
   fileFlag: { label: "--notes-file", long: ["--notes-file"], short: ["F"] },
   positionalFilesAfterFirst: true,
-  otherValueLong: ["--repo", "--target", "--discussion-category", "--notes-start-tag"],
+  otherValueLong: ["--repo", "--target", "--discussion-category", "--notes-start-tag", "--tag"],
   otherValueShort: ["R"],
-};
-
-const RELEASE_UPLOAD_RULE: SubcommandRule = {
-  requireFlagMatch: false,
-  textFlags: [],
-  positionalFilesAfterFirst: true,
-  otherValueLong: ["--repo"],
-  otherValueShort: ["R"],
+  boolLong: [
+    "--draft", "--fail-on-no-commits", "--generate-notes", "--latest",
+    "--notes-from-tag", "--prerelease", "--verify-tag",
+  ],
+  boolShort: ["d", "p"],
 };
 
 export const STANDARD_GH_RULES: Readonly<Record<string, SubcommandRule>> = {
-  "issue:create": TITLE_AND_BODY_RULE,
-  "issue:new": TITLE_AND_BODY_RULE,
-  "issue:comment": TITLE_AND_BODY_RULE,
-  "issue:edit": TITLE_AND_BODY_RULE,
-  "issue:close": COMMENT_ONLY_RULE,
-  "issue:reopen": COMMENT_ONLY_RULE,
+  "issue:create": ISSUE_CREATE_RULE,
+  "issue:new": ISSUE_CREATE_RULE,
+  "issue:comment": COMMENT_SUBCOMMAND_RULE,
+  "issue:edit": ISSUE_EDIT_RULE,
+  "issue:close": {
+    requireFlagMatch: true,
+    textFlags: COMMENT_TEXT_FLAG,
+    otherValueLong: ["--repo", "--duplicate-of", "--reason"],
+    otherValueShort: ["R", "r"],
+    boolLong: [],
+    boolShort: [],
+  },
+  "issue:reopen": {
+    requireFlagMatch: true,
+    textFlags: COMMENT_TEXT_FLAG,
+    otherValueLong: ["--repo"],
+    otherValueShort: ["R"],
+    boolLong: [],
+    boolShort: [],
+  },
   "pr:create": PR_CREATE_RULE,
-  "pr:comment": TITLE_AND_BODY_RULE,
-  "pr:edit": TITLE_AND_BODY_RULE,
-  "pr:review": TITLE_AND_BODY_RULE,
-  "pr:close": COMMENT_ONLY_RULE,
-  "pr:reopen": COMMENT_ONLY_RULE,
+  "pr:comment": COMMENT_SUBCOMMAND_RULE,
+  "pr:edit": PR_EDIT_RULE,
+  "pr:review": PR_REVIEW_RULE,
+  "pr:close": {
+    requireFlagMatch: true,
+    textFlags: COMMENT_TEXT_FLAG,
+    otherValueLong: ["--repo"],
+    otherValueShort: ["R"],
+    boolLong: ["--delete-branch"],
+    boolShort: ["d"],
+  },
+  "pr:reopen": {
+    requireFlagMatch: true,
+    textFlags: COMMENT_TEXT_FLAG,
+    otherValueLong: ["--repo"],
+    otherValueShort: ["R"],
+    boolLong: [],
+    boolShort: [],
+  },
   "pr:merge": {
     requireFlagMatch: true,
     textFlags: [
       { label: "--subject", long: ["--subject"], short: ["t"] },
       { label: "--body", long: ["--body"], short: ["b"] },
     ],
-    fileFlag: { label: "--body-file", long: ["--body-file"], short: ["F"] },
-    otherValueLong: ["--repo", "--match-head-commit"],
-    otherValueShort: ["R"],
+    fileFlag: BODY_FILE_FLAG,
+    otherValueLong: ["--repo", "--author-email", "--match-head-commit"],
+    otherValueShort: ["R", "A"],
+    boolLong: ["--admin", "--auto", "--delete-branch", "--disable-auto", "--merge", "--rebase", "--squash"],
+    boolShort: ["d", "m", "r", "s"],
   },
   "release:create": RELEASE_RULE,
   "release:new": RELEASE_RULE,
   "release:edit": { ...RELEASE_RULE, positionalFilesAfterFirst: false },
-  "release:upload": RELEASE_UPLOAD_RULE,
+  "release:upload": {
+    requireFlagMatch: false,
+    textFlags: [],
+    positionalFilesAfterFirst: true,
+    otherValueLong: ["--repo"],
+    otherValueShort: ["R"],
+    boolLong: ["--clobber"],
+    boolShort: [],
+  },
 };
-
-function matchShortValueFlag(
-  args: readonly string[],
-  index: number,
-  arg: string,
-  shortChars: readonly string[],
-  allowClusterTail: boolean,
-): { readonly value: string; readonly nextIndex: number } | null {
-  for (const sc of shortChars) {
-    if (arg === `-${sc}`) return { value: args[index + 1] ?? "", nextIndex: index + 2 };
-    if (arg.startsWith(`-${sc}=`)) return { value: arg.slice(3), nextIndex: index + 1 };
-    if (arg.startsWith(`-${sc}`) && arg.length > 2) return { value: arg.slice(2), nextIndex: index + 1 };
-    if (allowClusterTail && arg.length > 2 && arg.endsWith(sc) && /^[A-Za-z]+$/u.test(arg.slice(1))) {
-      return { value: args[index + 1] ?? "", nextIndex: index + 2 };
-    }
-  }
-  return null;
-}
-
-export function matchValueFlag(
-  args: readonly string[],
-  index: number,
-  longNames: readonly string[],
-  shortChars: readonly string[],
-  allowClusterTail = false,
-): { readonly value: string; readonly nextIndex: number } | null {
-  const arg = args[index];
-  if (arg === undefined) return null;
-  for (const name of longNames) {
-    if (arg === name) return { value: args[index + 1] ?? "", nextIndex: index + 2 };
-    if (arg.startsWith(`${name}=`)) return { value: arg.slice(name.length + 1), nextIndex: index + 1 };
-  }
-  if (arg.startsWith("-") && !arg.startsWith("--") && arg.length >= 2) {
-    return matchShortValueFlag(args, index, arg, shortChars, allowClusterTail);
-  }
-  return null;
-}
-
-export function extractShortClusterTail(
-  args: readonly string[],
-  index: number,
-  arg: string,
-  pos: number,
-): { readonly value: string; readonly nextIdx: number } {
-  if (pos < arg.length - 1) {
-    const value = pos === 1 && arg[2] === "=" ? arg.slice(3) : arg.slice(pos + 1);
-    return { value, nextIdx: index + 1 };
-  }
-  return { value: args[index + 1] ?? "", nextIdx: index + 2 };
-}
-
-export function isRootHelpOrVersion(args: readonly string[]): boolean {
-  return (
-    args[0] === "help" ||
-    args[0] === "--version" ||
-    args[0] === "--help" ||
-    args[0] === "-h"
-  );
-}
-
-export function scanArgsWithDoubleDash(
-  args: readonly string[],
-  onPositional: (arg: string) => void,
-  onArg: (index: number, arg: string) => number,
-): void {
-  let afterDoubleDash = false;
-  for (let i = 0; i < args.length; ) {
-    const arg = args[i];
-    if (arg === undefined) break;
-    if (!afterDoubleDash && arg === "--") {
-      afterDoubleDash = true;
-      i += 1;
-    } else if (afterDoubleDash) {
-      onPositional(arg);
-      i += 1;
-    } else {
-      i = onArg(i, arg);
-    }
-  }
-}

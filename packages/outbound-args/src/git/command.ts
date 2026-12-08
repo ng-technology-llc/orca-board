@@ -36,6 +36,35 @@ function classifySubmoduleArgs(subcommandArgs: readonly string[]): GitCommandDec
   return { kind: "passthrough", subcommand: "submodule" };
 }
 
+function isRebaseExecFlag(arg: string): boolean {
+  if (arg === "-x" || arg.startsWith("-x")) return true;
+  if (arg.startsWith("--ex")) {
+    const name = arg.includes("=") ? arg.slice(0, arg.indexOf("=")) : arg;
+    return "--exec".startsWith(name);
+  }
+  return arg.startsWith("-") && !arg.startsWith("--") && arg.length > 2 && arg.slice(1).includes("x");
+}
+
+function classifyRebaseArgs(subcommandArgs: readonly string[]): GitCommandDecision {
+  for (const arg of subcommandArgs) {
+    if (arg === "--") break;
+    if (isRebaseExecFlag(arg)) {
+      return { kind: "deny", code: "disallowed_subcommand", detail: `rebase ${arg}` };
+    }
+  }
+  return { kind: "passthrough", subcommand: "rebase" };
+}
+
+function classifyBisectArgs(subcommandArgs: readonly string[]): GitCommandDecision {
+  for (const arg of subcommandArgs) {
+    if (arg === "-h" || arg === "--help") return { kind: "passthrough", subcommand: "bisect" };
+    if (arg.startsWith("-")) continue;
+    if (arg === "run") return { kind: "deny", code: "disallowed_subcommand", detail: "bisect run" };
+    return { kind: "passthrough", subcommand: "bisect" };
+  }
+  return { kind: "passthrough", subcommand: "bisect" };
+}
+
 function buildStaticAliasMap(aliases?: Readonly<Record<string, string>>): ReadonlyMap<string, string> {
   const map = new Map<string, string>();
   if (aliases === undefined) return map;
@@ -78,30 +107,18 @@ function expandAliasTokens(
   return { ok: true, tokens: split.tokens };
 }
 
-function classifyBuiltInSubcommand(params: {
-  readonly subcommand: string;
-  readonly globalArgs: readonly string[];
-  readonly subcommandArgs: readonly string[];
-  readonly repoPath: string | undefined;
-}): GitCommandDecision | null {
-  const { subcommand, globalArgs, subcommandArgs, repoPath } = params;
-  if (subcommand === "push") return parseGitPushInvocation(globalArgs, subcommandArgs, repoPath);
-  if (GIT_REMOTE_WRITE_SUBCOMMANDS.has(subcommand)) {
-    return { kind: "deny", code: "disallowed_subcommand", detail: subcommand };
-  }
-  if (subcommand === "submodule") return classifySubmoduleArgs(subcommandArgs);
-  if (GIT_SAFE_PASSTHROUGH_SUBCOMMANDS.has(subcommand)) {
-    return { kind: "passthrough", subcommand };
-  }
-  return null;
-}
-
 interface ResolutionState {
   currentArgs: readonly string[];
   readonly accumulatedGlobalArgs: string[];
   readonly accumulatedChdirPaths: string[];
   readonly mergedInlineAliases: Map<string, InlineAliasOverride>;
   readonly staticAliases: ReadonlyMap<string, string>;
+  readonly remoteOverrideKeys: string[];
+  hasConfigInclude: boolean;
+  hasUnresolvableConfigEnv: boolean;
+  unresolvableConfigEnvVar: string | undefined;
+  hasGitDirOrWorkTree: boolean;
+  hasExecPathEnv: boolean;
 }
 
 function createResolutionState(
@@ -114,7 +131,39 @@ function createResolutionState(
     accumulatedChdirPaths: [],
     mergedInlineAliases: new Map<string, InlineAliasOverride>(),
     staticAliases: buildStaticAliasMap(aliases),
+    remoteOverrideKeys: [],
+    hasConfigInclude: false,
+    hasUnresolvableConfigEnv: false,
+    unresolvableConfigEnvVar: undefined,
+    hasGitDirOrWorkTree: false,
+    hasExecPathEnv: false,
   };
+}
+
+function classifyBuiltInSubcommand(
+  subcommand: string,
+  subcommandArgs: readonly string[],
+  state: ResolutionState,
+): GitCommandDecision | null {
+  if (subcommand === "push") {
+    const repoPath = joinPosixPaths(state.accumulatedChdirPaths);
+    return parseGitPushInvocation(state.accumulatedGlobalArgs, subcommandArgs, {
+      ...(repoPath !== undefined ? { repoPath } : {}),
+      hasGitDirOrWorkTree: state.hasGitDirOrWorkTree,
+      hasExecPathEnv: state.hasExecPathEnv,
+      remoteConfigOverrideKeys: state.remoteOverrideKeys,
+    });
+  }
+  if (GIT_REMOTE_WRITE_SUBCOMMANDS.has(subcommand)) {
+    return { kind: "deny", code: "disallowed_subcommand", detail: subcommand };
+  }
+  if (subcommand === "submodule") return classifySubmoduleArgs(subcommandArgs);
+  if (subcommand === "rebase") return classifyRebaseArgs(subcommandArgs);
+  if (subcommand === "bisect") return classifyBisectArgs(subcommandArgs);
+  if (GIT_SAFE_PASSTHROUGH_SUBCOMMANDS.has(subcommand)) {
+    return { kind: "passthrough", subcommand };
+  }
+  return null;
 }
 
 type ParseStepOutcome =
@@ -137,53 +186,23 @@ function stepBuiltInOrPrepareAlias(
 
   state.accumulatedGlobalArgs.push(...parsed.globalArgs);
   state.accumulatedChdirPaths.push(...parsed.chdirPaths);
+  state.remoteOverrideKeys.push(...parsed.remoteOverrideKeys);
+  if (parsed.hasConfigInclude) state.hasConfigInclude = true;
+  if (parsed.hasGitDirOrWorkTree) state.hasGitDirOrWorkTree = true;
+  if (parsed.hasExecPathEnv) state.hasExecPathEnv = true;
+  if (parsed.hasUnresolvableConfigEnv) {
+    state.hasUnresolvableConfigEnv = true;
+    state.unresolvableConfigEnvVar ??= parsed.unresolvableConfigEnvVar;
+  }
   for (const [k, v] of parsed.inlineAliases) state.mergedInlineAliases.set(k, v);
 
-  const builtIn = classifyBuiltInSubcommand({
-    subcommand: parsed.subcommand,
-    globalArgs: state.accumulatedGlobalArgs,
-    subcommandArgs: parsed.subcommandArgs,
-    repoPath: joinPosixPaths(state.accumulatedChdirPaths),
-  });
+  const builtIn = classifyBuiltInSubcommand(parsed.subcommand, parsed.subcommandArgs, state);
   if (builtIn !== null) return { kind: "done", decision: builtIn };
   return {
     kind: "need_alias",
     subcommand: parsed.subcommand,
     subcommandArgs: parsed.subcommandArgs,
   };
-}
-
-async function lookupAliasAsync(params: {
-  readonly subcommand: string;
-  readonly state: ResolutionState;
-  readonly lookupConfigAlias: GitAliasLookupFn | undefined;
-}): Promise<
-  | { readonly ok: true; readonly value: string }
-  | { readonly ok: false; readonly decision: GitCommandDecision }
-> {
-  const aliasName = params.subcommand.toLowerCase();
-  const inlineHit = resolveInlineOrStaticAlias(
-    aliasName,
-    params.state.mergedInlineAliases,
-    params.state.staticAliases,
-  );
-  if (inlineHit !== null) {
-    return inlineHit.kind === "unresolvable"
-      ? { ok: false, decision: { kind: "deny", code: "unresolvable_config_env", detail: inlineHit.envVar } }
-      : { ok: true, value: inlineHit.value };
-  }
-  if (params.lookupConfigAlias === undefined) {
-    return { ok: false, decision: { kind: "deny", code: "unrecognized_subcommand", detail: params.subcommand } };
-  }
-  const lookedUp = await params.lookupConfigAlias({
-    aliasName,
-    lookupArgs: buildGitAliasLookupArgs(params.state.accumulatedGlobalArgs, aliasName),
-  });
-  if (lookedUp.kind === "error") {
-    return { ok: false, decision: { kind: "deny", code: "alias_lookup_failed", detail: lookedUp.message } };
-  }
-  if (lookedUp.kind === "found") return { ok: true, value: lookedUp.value };
-  return { ok: false, decision: { kind: "deny", code: "unrecognized_subcommand", detail: params.subcommand } };
 }
 
 function advanceAliasStep(
@@ -199,9 +218,60 @@ function advanceAliasStep(
   return null;
 }
 
+async function lookupAliasAsync(params: {
+  readonly subcommand: string;
+  readonly state: ResolutionState;
+  readonly lookupConfigAlias: GitAliasLookupFn | undefined;
+}): Promise<
+  | { readonly ok: true; readonly value: string }
+  | { readonly ok: false; readonly decision: GitCommandDecision }
+> {
+  const aliasName = params.subcommand.toLowerCase();
+  if (params.state.hasUnresolvableConfigEnv) {
+    return {
+      ok: false,
+      decision: {
+        kind: "deny",
+        code: "unresolvable_config_env",
+        detail: params.state.unresolvableConfigEnvVar ?? aliasName,
+      },
+    };
+  }
+  // When real git config lookup is available, NEVER short-circuit on in-memory
+  // inlineAliases: real git resolves exact precedence across -c, include.path,
+  // GIT_CONFIG_COUNT, GIT_CONFIG_PARAMETERS, repo config, and global config.
+  if (params.lookupConfigAlias !== undefined) {
+    const lookedUp = await params.lookupConfigAlias({
+      aliasName,
+      lookupArgs: buildGitAliasLookupArgs(params.state.accumulatedGlobalArgs, aliasName),
+    });
+    if (lookedUp.kind === "error") {
+      return { ok: false, decision: { kind: "deny", code: "alias_lookup_failed", detail: lookedUp.message } };
+    }
+    if (lookedUp.kind === "found") return { ok: true, value: lookedUp.value };
+    const statFallback = params.state.staticAliases.get(aliasName);
+    if (statFallback !== undefined) return { ok: true, value: statFallback };
+    return { ok: false, decision: { kind: "deny", code: "unrecognized_subcommand", detail: params.subcommand } };
+  }
+  if (params.state.hasConfigInclude) {
+    return { ok: false, decision: { kind: "deny", code: "unresolvable_config_include", detail: aliasName } };
+  }
+  const inlineHit = resolveInlineOrStaticAlias(
+    aliasName,
+    params.state.mergedInlineAliases,
+    params.state.staticAliases,
+  );
+  if (inlineHit === null) {
+    return { ok: false, decision: { kind: "deny", code: "unrecognized_subcommand", detail: params.subcommand } };
+  }
+  return inlineHit.kind === "unresolvable"
+    ? { ok: false, decision: { kind: "deny", code: "unresolvable_config_env", detail: inlineHit.envVar } }
+    : { ok: true, value: inlineHit.value };
+}
+
 /**
- * Synchronously parses and classifies a Git invocation (resolving inline `-c`,
- * `--config-env`, env config overrides, and optional static `aliases`).
+ * Synchronously parses and classifies a Git invocation (fails closed when
+ * `include.*` overrides are present and real git lookup is unavailable).
  */
 export function resolveGitCommandSync(
   rawArgs: readonly string[],
@@ -211,7 +281,9 @@ export function resolveGitCommandSync(
   for (let depth = 0; depth <= MAX_GIT_ALIAS_DEPTH; depth += 1) {
     const step = stepBuiltInOrPrepareAlias(state, options?.env);
     if (step.kind === "done") return step.decision;
-
+    if (state.hasConfigInclude) {
+      return { kind: "deny", code: "unresolvable_config_include", detail: step.subcommand };
+    }
     const aliasHit = resolveInlineOrStaticAlias(
       step.subcommand.toLowerCase(),
       state.mergedInlineAliases,
@@ -230,8 +302,8 @@ export function resolveGitCommandSync(
 }
 
 /**
- * Asynchronously parses and classifies a Git invocation, supporting real
- * repo/global/system Git config alias resolution via `lookupConfigAlias`.
+ * Asynchronously parses and classifies a Git invocation, delegating alias
+ * lookup to `lookupConfigAlias` (real `git config --get`) when supplied.
  */
 export async function resolveGitCommand(
   rawArgs: readonly string[],
@@ -241,14 +313,12 @@ export async function resolveGitCommand(
   for (let depth = 0; depth <= MAX_GIT_ALIAS_DEPTH; depth += 1) {
     const step = stepBuiltInOrPrepareAlias(state, options?.env);
     if (step.kind === "done") return step.decision;
-
     const aliasRes = await lookupAliasAsync({
       subcommand: step.subcommand,
       state,
       lookupConfigAlias: options?.lookupConfigAlias,
     });
     if (!aliasRes.ok) return aliasRes.decision;
-
     const denied = advanceAliasStep(state, step.subcommand, step.subcommandArgs, aliasRes.value, depth);
     if (denied !== null) return denied;
   }
