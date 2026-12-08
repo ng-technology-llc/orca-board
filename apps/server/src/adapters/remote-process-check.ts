@@ -8,6 +8,92 @@ export interface LocalProcessStatus {
   readonly argv: readonly string[];
 }
 
+export interface ProcessNodeInfo {
+  readonly pid: number;
+  readonly ppid: number;
+  readonly startTimeTicks: number | null;
+}
+
+/**
+ * Parses Linux `/proc/<pid>/stat` safely even when `comm` inside parentheses
+ * contains spaces or nested parentheses (uses lastIndexOf `)`).
+ */
+export function parseLinuxProcStatWithState(raw: string): {
+  readonly pid: number;
+  readonly ppid: number;
+  readonly comm: string;
+  readonly state: string;
+  readonly startTimeTicks: number;
+} | null {
+  const openParen = raw.indexOf("(");
+  const closeParen = raw.lastIndexOf(")");
+  if (openParen < 0 || closeParen <= openParen) return null;
+  const pid = Number.parseInt(raw.slice(0, openParen).trim(), 10);
+  const comm = raw.slice(openParen + 1, closeParen);
+  const rest = raw.slice(closeParen + 1).trim().split(/\s+/u);
+  const state = rest[0] ?? "";
+  const ppid = Number.parseInt(rest[1] ?? "", 10);
+  const startTimeTicks = Number.parseInt(rest[19] ?? "", 10);
+  if (
+    state.length === 0 ||
+    !Number.isSafeInteger(pid) ||
+    !Number.isSafeInteger(ppid) ||
+    !Number.isSafeInteger(startTimeTicks)
+  ) {
+    return null;
+  }
+  return { pid, ppid, comm, state, startTimeTicks };
+}
+
+export function parseLinuxProcStat(
+  raw: string,
+): { readonly pid: number; readonly ppid: number; readonly startTimeTicks: number } | null {
+  const full = parseLinuxProcStatWithState(raw);
+  if (full === null || full.state === "Z" || full.state === "X" || full.state === "x") {
+    return null;
+  }
+  return { pid: full.pid, ppid: full.ppid, startTimeTicks: full.startTimeTicks };
+}
+
+export function buildProcessIndex(allProcesses: readonly ProcessNodeInfo[]): {
+  readonly byPid: ReadonlyMap<number, ProcessNodeInfo>;
+  readonly childrenByPpid: ReadonlyMap<number, readonly ProcessNodeInfo[]>;
+} {
+  const byPid = new Map<number, ProcessNodeInfo>();
+  const childrenByPpid = new Map<number, ProcessNodeInfo[]>();
+  for (const proc of allProcesses) {
+    byPid.set(proc.pid, proc);
+    const list = childrenByPpid.get(proc.ppid);
+    if (list === undefined) childrenByPpid.set(proc.ppid, [proc]);
+    else list.push(proc);
+  }
+  for (const children of childrenByPpid.values()) {
+    children.sort((a, b) => a.pid - b.pid);
+  }
+  return { byPid, childrenByPpid };
+}
+
+export function bfsFromStartPid(
+  startPid: number,
+  byPid: ReadonlyMap<number, ProcessNodeInfo>,
+  childrenByPpid: ReadonlyMap<number, readonly ProcessNodeInfo[]>,
+  visited: Set<number>,
+  ordered: ProcessNodeInfo[],
+): void {
+  const queue: number[] = [startPid];
+  while (queue.length > 0) {
+    const currentPid = queue.shift();
+    if (currentPid === undefined || visited.has(currentPid)) continue;
+    visited.add(currentPid);
+    const node = byPid.get(currentPid);
+    if (node !== undefined) ordered.push(node);
+    const children = childrenByPpid.get(currentPid) ?? [];
+    for (const child of children) {
+      if (!visited.has(child.pid)) queue.push(child.pid);
+    }
+  }
+}
+
 export type RemoteProcessCheckResult =
   | { readonly kind: "ok"; readonly status: LocalProcessStatus }
   | { readonly kind: "unreachable" };

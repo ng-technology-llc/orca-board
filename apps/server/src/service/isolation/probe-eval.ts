@@ -8,6 +8,7 @@ import {
   type IsolationStatusOutput,
   type MachineCode,
 } from "@orca-board/contract";
+import type { OwnerSideTcpProbeFn } from "../../adapters/process-tree.ts";
 import type { CreateIsolationServiceOptions, LoopbackProbeServerHandle } from "./isolation-types.ts";
 import {
   collectHostPrivateProbeTargets,
@@ -128,6 +129,123 @@ export function applyOwnerSideFirewallOverrides(
       code: "owner_lan_probe_reached",
     });
   }
+  return [...byName.values()];
+}
+
+const OWNER_TCP_PROBE_TIMEOUT_MS = 1500;
+
+async function probeTargetsFromOwnerSide(params: {
+  readonly runProbe: OwnerSideTcpProbeFn;
+  readonly aiUser: string;
+  readonly targets: readonly { readonly host: string; readonly port: number }[];
+  readonly env?: Readonly<Record<string, string | undefined>>;
+}): Promise<{ readonly blocked: boolean; readonly code: string }> {
+  const results = await Promise.all(
+    params.targets.map((target) =>
+      params.runProbe({
+        aiUser: params.aiUser,
+        host: target.host,
+        port: target.port,
+        timeoutMs: OWNER_TCP_PROBE_TIMEOUT_MS,
+        ...(params.env !== undefined ? { env: params.env } : {}),
+      }),
+    ),
+  );
+  const failed = results.find((res) => !res.blocked);
+  return failed === undefined
+    ? { blocked: true, code: "blocked" }
+    : { blocked: false, code: failed.code };
+}
+
+async function evaluateOwnerLoopbackCheck(params: {
+  readonly probeServer: LoopbackProbeServerHandle | null;
+  readonly aiUser: string | null;
+  readonly runOwnerSideTcpProbe: OwnerSideTcpProbeFn;
+  readonly env?: Readonly<Record<string, string | undefined>>;
+}): Promise<IsolationCheckItem> {
+  if (params.probeServer === null) {
+    return { name: "owner_loopback_port_blocked", status: "fail", code: "owner_probe_server_unavailable" };
+  }
+  if (params.aiUser === null) {
+    return { name: "owner_loopback_port_blocked", status: "fail", code: "owner_probe_ai_user_unknown" };
+  }
+  const targets: { readonly host: string; readonly port: number }[] = [
+    { host: params.probeServer.host, port: params.probeServer.port },
+  ];
+  if (
+    params.probeServer.ipv6Available !== false &&
+    params.probeServer.ipv6Port !== null &&
+    params.probeServer.ipv6Port !== undefined
+  ) {
+    targets.push({ host: "::1", port: params.probeServer.ipv6Port });
+  }
+  const probeOutcome = await probeTargetsFromOwnerSide({
+    runProbe: params.runOwnerSideTcpProbe,
+    aiUser: params.aiUser,
+    targets,
+    ...(params.env !== undefined ? { env: params.env } : {}),
+  });
+  if (params.probeServer.hasReceivedLoopbackConnection?.() === true) {
+    return { name: "owner_loopback_port_blocked", status: "fail", code: "owner_probe_port_reached" };
+  }
+  return {
+    name: "owner_loopback_port_blocked",
+    status: probeOutcome.blocked ? "pass" : "fail",
+    code: probeOutcome.code,
+  };
+}
+
+async function evaluateOwnerLanCheck(params: {
+  readonly probeServer: LoopbackProbeServerHandle | null;
+  readonly privateProbeTargets: readonly { readonly host: string; readonly port: number }[];
+  readonly aiUser: string | null;
+  readonly runOwnerSideTcpProbe: OwnerSideTcpProbeFn;
+  readonly env?: Readonly<Record<string, string | undefined>>;
+}): Promise<IsolationCheckItem> {
+  if (params.aiUser === null) {
+    return { name: "lan_and_private_network_blocked", status: "fail", code: "owner_probe_ai_user_unknown" };
+  }
+  if (params.privateProbeTargets.length === 0) {
+    return { name: "lan_and_private_network_blocked", status: "fail", code: "private_probe_targets_empty" };
+  }
+  const probeOutcome = await probeTargetsFromOwnerSide({
+    runProbe: params.runOwnerSideTcpProbe,
+    aiUser: params.aiUser,
+    targets: params.privateProbeTargets,
+    ...(params.env !== undefined ? { env: params.env } : {}),
+  });
+  if (params.probeServer?.hasReceivedLanConnection?.() === true) {
+    return { name: "lan_and_private_network_blocked", status: "fail", code: "owner_lan_probe_reached" };
+  }
+  return {
+    name: "lan_and_private_network_blocked",
+    status: probeOutcome.blocked ? "pass" : "fail",
+    code: probeOutcome.code,
+  };
+}
+
+/**
+ * Evaluates both firewall checks for a local AI account exclusively on the
+ * owner side (owner-initiated `sudo -n -u <aiUser>` `/bin/bash` `/dev/tcp`
+ * probes plus owner listener connection counters), discarding any AI-reported
+ * statuses for those two items.
+ */
+export async function evaluateOwnerSideFirewallChecks(params: {
+  readonly checks: readonly IsolationCheckItem[];
+  readonly probeServer: LoopbackProbeServerHandle | null;
+  readonly privateProbeTargets: readonly { readonly host: string; readonly port: number }[];
+  readonly aiUser: string | null;
+  readonly runOwnerSideTcpProbe: OwnerSideTcpProbeFn;
+  readonly env?: Readonly<Record<string, string | undefined>>;
+}): Promise<readonly IsolationCheckItem[]> {
+  const [loopbackItem, lanItem] = await Promise.all([
+    evaluateOwnerLoopbackCheck(params),
+    evaluateOwnerLanCheck(params),
+  ]);
+  const byName = new Map<IsolationCheckName, IsolationCheckItem>();
+  for (const item of params.checks) byName.set(item.name, item);
+  byName.set("owner_loopback_port_blocked", loopbackItem);
+  byName.set("lan_and_private_network_blocked", lanItem);
   return [...byName.values()];
 }
 

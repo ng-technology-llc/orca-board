@@ -22,6 +22,7 @@ import {
 } from "./launch-gate.ts";
 import {
   classifyMachineAccountKind,
+  extractLocalSudoAiUser,
   isLocalAiAccountMachine,
   type MachineKindDescriptor,
 } from "./machine-classifier.ts";
@@ -31,6 +32,7 @@ import {
   buildIsolationProbeSpec,
   buildStatusFromChecks,
   buildUnconfiguredStatus,
+  evaluateOwnerSideFirewallChecks,
 } from "./probe-eval.ts";
 import {
   REMOTE_ISOLATION_PROBE_SCRIPT,
@@ -96,6 +98,72 @@ class IsolationServiceImpl implements IsolationService {
     return this.commitStatus(status);
   }
 
+  private resolveFirewallChecks(params: {
+    readonly baseChecks: readonly IsolationCheckItem[];
+    readonly probeServer: LoopbackProbeServerHandle | null;
+    readonly privateProbeTargets: readonly { readonly host: string; readonly port: number }[];
+    readonly isRemoteHost: boolean;
+    readonly machineTarget: string | null;
+  }): Promise<readonly IsolationCheckItem[]> | readonly IsolationCheckItem[] {
+    if (!params.isRemoteHost && this.options.runOwnerSideTcpProbe !== undefined) {
+      return evaluateOwnerSideFirewallChecks({
+        checks: params.baseChecks,
+        probeServer: params.probeServer,
+        privateProbeTargets: params.privateProbeTargets,
+        aiUser: params.machineTarget !== null ? extractLocalSudoAiUser(params.machineTarget) : null,
+        runOwnerSideTcpProbe: this.options.runOwnerSideTcpProbe,
+        ...(this.options.env !== undefined ? { env: this.options.env } : {}),
+      });
+    }
+    return applyOwnerSideFirewallOverrides(params.baseChecks, params.probeServer);
+  }
+
+  private async runRemoteAndOwnerProbes(params: {
+    readonly machineCode: MachineCode;
+    readonly hcMachineName: string;
+    readonly probeServer: LoopbackProbeServerHandle | null;
+    readonly tmpItem: IsolationCheckItem;
+  }): Promise<IsolationStatusOutput> {
+    const machineInfo = this.options.boardService
+      .listMachineStates()
+      .find((m) => m.machineCode === params.machineCode);
+    const isRemoteHost =
+      machineInfo !== undefined &&
+      !isLocalAiAccountMachine(machineInfo, this.options.localHostname);
+    const spec = buildIsolationProbeSpec(this.options, params.probeServer, isRemoteHost);
+    const execRes = await this.options.herdrClient.execOnMachine({
+      machineName: params.hcMachineName,
+      machineCode: params.machineCode,
+      argv: ["node", "-e", REMOTE_ISOLATION_PROBE_SCRIPT],
+      inputBase64: Buffer.from(JSON.stringify(spec), "utf8").toString("base64"),
+      timeoutSeconds: Math.max(this.options.remoteExecTimeoutSeconds, 10),
+    });
+    if (execRes.timed_out || execRes.code !== 0) {
+      return this.recordFailedProbe(params.machineCode, params.hcMachineName, params.tmpItem, "probe_exec_failed");
+    }
+    const parsed = parseJson(execRes.stdout, RemoteIsolationProbeOutputSchema);
+    const checks = await this.resolveFirewallChecks({
+      baseChecks: [...parsed.checks, params.tmpItem],
+      probeServer: params.probeServer,
+      privateProbeTargets: spec.privateProbeTargets,
+      isRemoteHost,
+      machineTarget: machineInfo?.target ?? null,
+    });
+    const status = buildStatusFromChecks({
+      nowIso: this.now().toISOString(),
+      machineCode: params.machineCode,
+      hcMachineName: params.hcMachineName,
+      checks,
+    });
+    this.commitStatus(status);
+    this.options.logger.operation("isolation_self_check_completed", {
+      machineCode: params.machineCode,
+      passed: status.selfCheckPassed,
+      failedCheckName: status.failedCheckName,
+    });
+    return status;
+  }
+
   private async executeProbeForMachine(
     machineCode: MachineCode,
     hcMachineName: string,
@@ -110,38 +178,7 @@ class IsolationServiceImpl implements IsolationService {
         this.options.openLoopbackProbeServer !== undefined
           ? await this.options.openLoopbackProbeServer()
           : null;
-      const machineInfo = this.options.boardService
-        .listMachineStates()
-        .find((m) => m.machineCode === machineCode);
-      const isRemoteHost =
-        machineInfo !== undefined &&
-        !isLocalAiAccountMachine(machineInfo, this.options.localHostname);
-      const spec = buildIsolationProbeSpec(this.options, probeServer, isRemoteHost);
-      const execRes = await this.options.herdrClient.execOnMachine({
-        machineName: hcMachineName,
-        machineCode,
-        argv: ["node", "-e", REMOTE_ISOLATION_PROBE_SCRIPT],
-        inputBase64: Buffer.from(JSON.stringify(spec), "utf8").toString("base64"),
-        timeoutSeconds: Math.max(this.options.remoteExecTimeoutSeconds, 10),
-      });
-      if (execRes.timed_out || execRes.code !== 0) {
-        return this.recordFailedProbe(machineCode, hcMachineName, tmpItem, "probe_exec_failed");
-      }
-      const parsed = parseJson(execRes.stdout, RemoteIsolationProbeOutputSchema);
-      const checks = applyOwnerSideFirewallOverrides([...parsed.checks, tmpItem], probeServer);
-      const status = buildStatusFromChecks({
-        nowIso: this.now().toISOString(),
-        machineCode,
-        hcMachineName,
-        checks,
-      });
-      this.commitStatus(status);
-      this.options.logger.operation("isolation_self_check_completed", {
-        machineCode,
-        passed: status.selfCheckPassed,
-        failedCheckName: status.failedCheckName,
-      });
-      return status;
+      return await this.runRemoteAndOwnerProbes({ machineCode, hcMachineName, probeServer, tmpItem });
     } catch (err: unknown) {
       this.options.logger.warn("isolation_self_check_error", { machineCode, error: err });
       return this.recordFailedProbe(machineCode, hcMachineName, tmpItem, "probe_exception");

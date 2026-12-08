@@ -2,9 +2,17 @@ import { execFile } from "node:child_process";
 import { readdir, readFile, readlink, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
-import { parsePosixPsOutput, type LocalProcessStatus } from "./remote-process-check.ts";
+import {
+  bfsFromStartPid,
+  buildProcessIndex,
+  parseLinuxProcStat,
+  parseLinuxProcStatWithState,
+  parsePosixPsOutput,
+  type LocalProcessStatus,
+  type ProcessNodeInfo,
+} from "./remote-process-check.ts";
 
-export type { LocalProcessStatus };
+export type { LocalProcessStatus, ProcessNodeInfo };
 
 const execFileAsync = promisify(execFile);
 
@@ -26,103 +34,12 @@ function isExpectedFsAccessError(err: unknown): boolean {
   );
 }
 
-export interface ProcessNodeInfo {
-  readonly pid: number;
-  readonly ppid: number;
-  readonly startTimeTicks: number | null;
-}
-
 export interface LocalProcessProbe {
   listProcesses(): Promise<readonly ProcessNodeInfo[]>;
   listOpenFiles(pid: number): Promise<readonly string[]>;
   readFileText(filePath: string): Promise<string | null>;
   fileExists(filePath: string): Promise<boolean>;
   listDirEntries(dirPath: string): Promise<readonly string[]>;
-}
-
-/**
- * Parses Linux `/proc/<pid>/stat` safely even when `comm` inside parentheses
- * contains spaces or nested parentheses (uses lastIndexOf `)`).
- */
-function parseLinuxProcStatWithState(raw: string): {
-  readonly pid: number;
-  readonly ppid: number;
-  readonly comm: string;
-  readonly state: string;
-  readonly startTimeTicks: number;
-} | null {
-  const openParen = raw.indexOf("(");
-  const closeParen = raw.lastIndexOf(")");
-  if (openParen < 0 || closeParen <= openParen) {
-    return null;
-  }
-  const pid = Number.parseInt(raw.slice(0, openParen).trim(), 10);
-  const comm = raw.slice(openParen + 1, closeParen);
-  const rest = raw.slice(closeParen + 1).trim().split(/\s+/u);
-  const state = rest[0] ?? "";
-  const ppid = Number.parseInt(rest[1] ?? "", 10);
-  const startTimeTicks = Number.parseInt(rest[19] ?? "", 10);
-  if (
-    state.length === 0 ||
-    !Number.isSafeInteger(pid) ||
-    !Number.isSafeInteger(ppid) ||
-    !Number.isSafeInteger(startTimeTicks)
-  ) {
-    return null;
-  }
-  return { pid, ppid, comm, state, startTimeTicks };
-}
-
-function parseLinuxProcStat(
-  raw: string,
-): { readonly pid: number; readonly ppid: number; readonly startTimeTicks: number } | null {
-  const full = parseLinuxProcStatWithState(raw);
-  if (full === null || full.state === "Z" || full.state === "X" || full.state === "x") {
-    return null;
-  }
-  return { pid: full.pid, ppid: full.ppid, startTimeTicks: full.startTimeTicks };
-}
-
-function buildProcessIndex(allProcesses: readonly ProcessNodeInfo[]): {
-  readonly byPid: ReadonlyMap<number, ProcessNodeInfo>;
-  readonly childrenByPpid: ReadonlyMap<number, readonly ProcessNodeInfo[]>;
-} {
-  const byPid = new Map<number, ProcessNodeInfo>();
-  const childrenByPpid = new Map<number, ProcessNodeInfo[]>();
-  for (const proc of allProcesses) {
-    byPid.set(proc.pid, proc);
-    const list = childrenByPpid.get(proc.ppid);
-    if (list === undefined) {
-      childrenByPpid.set(proc.ppid, [proc]);
-    } else {
-      list.push(proc);
-    }
-  }
-  for (const children of childrenByPpid.values()) {
-    children.sort((a, b) => a.pid - b.pid);
-  }
-  return { byPid, childrenByPpid };
-}
-
-function bfsFromStartPid(
-  startPid: number,
-  byPid: ReadonlyMap<number, ProcessNodeInfo>,
-  childrenByPpid: ReadonlyMap<number, readonly ProcessNodeInfo[]>,
-  visited: Set<number>,
-  ordered: ProcessNodeInfo[],
-): void {
-  const queue: number[] = [startPid];
-  while (queue.length > 0) {
-    const currentPid = queue.shift();
-    if (currentPid === undefined || visited.has(currentPid)) continue;
-    visited.add(currentPid);
-    const node = byPid.get(currentPid);
-    if (node !== undefined) ordered.push(node);
-    const children = childrenByPpid.get(currentPid) ?? [];
-    for (const child of children) {
-      if (!visited.has(child.pid)) queue.push(child.pid);
-    }
-  }
 }
 
 /**
@@ -320,4 +237,78 @@ export function createLocalProcessProbe(): LocalProcessProbe {
       }
     },
   };
+}
+
+export interface OwnerSideTcpProbeParams {
+  readonly aiUser: string;
+  readonly host: string;
+  readonly port: number;
+  readonly timeoutMs: number;
+  readonly env?: Readonly<Record<string, string | undefined>>;
+}
+
+export interface OwnerSideTcpProbeResult {
+  readonly blocked: boolean;
+  readonly code: string;
+}
+
+export type OwnerSideTcpProbeFn = (
+  params: OwnerSideTcpProbeParams,
+) => Promise<OwnerSideTcpProbeResult>;
+
+const SAFE_AI_USER_RE = /^[a-z_][a-z0-9_-]{0,31}$/u;
+const SAFE_PROBE_IP_RE = /^[0-9a-fA-F:.]+$/u;
+const FAST_REJECT_STDERR_RE =
+  /connection refused|permission denied|operation not permitted|network is unreachable|no route to host|connection reset/iu;
+
+function readExecErrorField(err: unknown, key: "stderr" | "signal" | "killed"): unknown {
+  return typeof err === "object" && err !== null && key in err ? Reflect.get(err, key) : undefined;
+}
+
+/**
+ * Probes whether a local AI account can reach `host:port` by running `/bin/bash`
+ * directly via `sudo -n -u <aiUser> env -i /bin/bash --noprofile --norc -c`,
+ * bypassing mutable `node` or `herdr-core` binaries in the AI account home.
+ * Resolves `sudo` via `PATH` and fails closed on connect, timeout, or sudo errors.
+ */
+export async function runOwnerSudoTcpProbe(
+  params: OwnerSideTcpProbeParams,
+): Promise<OwnerSideTcpProbeResult> {
+  if (
+    !SAFE_AI_USER_RE.test(params.aiUser) ||
+    !SAFE_PROBE_IP_RE.test(params.host) ||
+    !Number.isInteger(params.port) ||
+    params.port < 1 ||
+    params.port > 65535
+  ) {
+    return { blocked: false, code: "invalid_probe_target" };
+  }
+  const script = `exec 3<>/dev/tcp/${params.host}/${String(params.port)}`;
+  try {
+    await execFileAsync(
+      "sudo",
+      ["-n", "-u", params.aiUser, "env", "-i", "/bin/bash", "--noprofile", "--norc", "-c", script],
+      {
+        timeout: params.timeoutMs,
+        maxBuffer: 64 * 1024,
+        env: { ...process.env, ...(params.env ?? {}) },
+      },
+    );
+    return { blocked: false, code: "connected" };
+  } catch (err: unknown) {
+    const killed = readExecErrorField(err, "killed") === true;
+    const signal = readExecErrorField(err, "signal");
+    if (killed || (typeof signal === "string" && signal.length > 0)) {
+      return { blocked: false, code: "timeout" };
+    }
+    const stderrRaw = readExecErrorField(err, "stderr");
+    const stderr = typeof stderrRaw === "string" ? stderrRaw : "";
+    if (/sudo:/iu.test(stderr)) {
+      return { blocked: false, code: "sudo_failed" };
+    }
+    if (FAST_REJECT_STDERR_RE.test(stderr)) {
+      return { blocked: true, code: "fast_rejected" };
+    }
+    return { blocked: false, code: "probe_unverified" };
+  }
 }
