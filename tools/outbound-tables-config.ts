@@ -170,3 +170,8 @@ export const GH_READ_SUBCOMMANDS: ReadonlyArray<readonly [string, string, 0 | 1]
   ["search", "prs", 0], ["search", "repos", 0],
   ["workflow", "list", 0], ["workflow", "view", 0],
 ];
+
+// Supplemental flags present in newer gh CLI releases (e.g. GitHub Actions runner)
+export const EXTRA_GH_READ_FLAGS: Readonly<Record<string, ExtraSubcmdFlagOverride>> = {
+  "auth:logout": { bl: ["--no-revoke"] },
+};

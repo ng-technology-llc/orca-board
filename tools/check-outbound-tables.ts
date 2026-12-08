@@ -7,6 +7,7 @@ import {
   DIFF_CAPABLE_CMDS,
   DISALLOWED_GIT_LONG_BY_CMD,
   DISALLOWED_GIT_SHORT_BY_CMD,
+  EXTRA_GH_READ_FLAGS,
   EXTRA_SUBCMD_FLAGS,
   GH_READ_SUBCOMMANDS,
   GLOBAL_DISALLOWED_GIT_LONG,
@@ -191,7 +192,7 @@ function parseGhFlagSpecLine(
   }
 }
 
-function parseGhHelpFlags(text: string): {
+function parseGhHelpFlags(key: string, text: string): {
   readonly boolLong: readonly string[];
   readonly valLong: readonly string[];
   readonly boolShort: string;
@@ -206,6 +207,13 @@ function parseGhHelpFlags(text: string): {
     if (trimmed === "FLAGS" || trimmed === "INHERITED FLAGS") { inFlags = true; continue; }
     if (inFlags && line.length > 0 && !line.startsWith(" ")) { inFlags = false; continue; }
     if (inFlags && trimmed.startsWith("-")) parseGhFlagSpecLine(trimmed, sets);
+  }
+  const extra = EXTRA_GH_READ_FLAGS[key];
+  if (extra !== undefined) {
+    addAll(sets.bl, extra.bl ?? []);
+    addAll(sets.vl, extra.vl ?? []);
+    addAll(sets.bs, extra.bs ?? []);
+    addAll(sets.vs, extra.vs ?? []);
   }
   if (sets.vs.has("h")) sets.bs.delete("h");
   return {
@@ -226,11 +234,12 @@ function generateGhReadRulesSource(): string {
     "export const GENERATED_GH_READ_RULES: Readonly<Record<string, CompactGhReadRuleTuple>> = {",
   ];
   for (const [group, action, repoPosMode] of GH_READ_SUBCOMMANDS) {
-    const parsed = parseGhHelpFlags(runHelpText("gh", [group, action, "--help"]));
+    const key = `${group}:${action}`;
+    const parsed = parseGhHelpFlags(key, runHelpText("gh", [group, action, "--help"]));
     const tuple = [
       parsed.boolLong.join(" "), parsed.valLong.join(" "), parsed.boolShort, parsed.valShort, repoPosMode,
     ] as const;
-    lines.push(`  ${JSON.stringify(`${group}:${action}`)}: ${JSON.stringify(tuple)},`);
+    lines.push(`  ${JSON.stringify(key)}: ${JSON.stringify(tuple)},`);
   }
   lines.push("};", "");
   return lines.join("\n");
