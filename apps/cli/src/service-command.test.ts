@@ -91,7 +91,7 @@ function createMemoryCliDeps(params: {
   return { deps, getStdout: () => stdout, getStderr: () => stderr };
 }
 
-it("validates service args, shows help, and blocks execution inside herdr-core terminals", async () => {
+it("validates service args, shows help, and rejects unsupported platforms", async () => {
   expect(parseServiceCommandArgs([]).ok).toBe(true);
   expect(parseServiceCommandArgs(["bogus"]).ok).toBe(false);
   expect(parseServiceCommandArgs(["install", "--timeout-ms", "50"]).ok).toBe(false);
@@ -109,14 +109,6 @@ it("validates service args, shows help, and blocks execution inside herdr-core t
   const svcHelp = createMemoryCliDeps({ env: { ORCA_LANG: "en" }, homeDir: "/home/alice", adapter: harness.adapter });
   expect(await runOrcaCli(["service", "--help"], svcHelp.deps)).toBe(CLI_EXIT_CODES.OK);
   expect(svcHelp.getStdout()).toContain("orca service <install|uninstall|status|restart>");
-
-  const blockedRun = createMemoryCliDeps({
-    env: { ORCA_LANG: "en", HC_TERMINAL_ID: "t1" },
-    homeDir: "/home/alice",
-    adapter: harness.adapter,
-  });
-  expect(await runOrcaCli(["service", "status"], blockedRun.deps)).toBe(CLI_EXIT_CODES.AUTH);
-  expect(blockedRun.getStderr()).toContain("FORBIDDEN");
 
   const winHarness = createFakeServiceHarness({
     platform: "win32",

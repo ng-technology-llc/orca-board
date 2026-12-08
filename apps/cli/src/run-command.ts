@@ -16,7 +16,6 @@ import {
   resolveSegment5Router,
   type CliFetchFn,
 } from "./client.ts";
-import { isInsideHerdrTerminal } from "./credentials.ts";
 import {
   CLI_DETAIL_I18N_KEYS,
   buildCliFailure,
@@ -185,29 +184,12 @@ export function parseRunCommandArgs(
   return { ok: false, failure: invalidOptionFailure("provider", "missing_provider", translator) };
 }
 
-export function checkRunTerminalGuard(
-  env: Readonly<Record<string, string | undefined>>,
-  translator?: CliTranslator,
-): CliFailure | null {
-  if (!isInsideHerdrTerminal(env)) return null;
-  return buildCliFailure({
-    code: "FORBIDDEN",
-    params: { identity: "standalone_agent", procedure: "run" },
-    retryable: false,
-    aiHint: "request_owner_action",
-    detailKey: CLI_DETAIL_I18N_KEYS.RUN_DISALLOWED_IN_TERMINAL,
-    ...(translator !== undefined ? { translator } : {}),
-  });
-}
-
 export async function executeRunCommand(
   options: ExecuteRunCommandOptions,
 ): Promise<
   | { readonly ok: true; readonly output: LaunchAgentOutput }
   | { readonly ok: false; readonly failure: CliFailure }
 > {
-  const blocked = checkRunTerminalGuard(options.env, options.translator);
-  if (blocked !== null) return { ok: false, failure: blocked };
   const effectiveCwd =
     options.cwd ??
     (options.machine === undefined || options.machine === "m1"

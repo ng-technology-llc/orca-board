@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { chmod, link, mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -86,7 +86,7 @@ async function setupTempOrcaHome(): Promise<{
   return { orcaHome, ownerCredPath };
 }
 
-it("runs real orca binary for --version, ls, and proves HC_TERMINAL_ID isolation across process boundary", async () => {
+it("runs real orca binary for --version, ls with owner credential inside/outside HC_TERMINAL_ID, and role ORCA_TOKEN override", async () => {
   const { orcaHome } = await setupTempOrcaHome();
   const backend = await startFakeContractBackend();
   cleanups.push(() => backend.close());
@@ -107,16 +107,15 @@ it("runs real orca binary for --version, ls, and proves HC_TERMINAL_ID isolation
     "workstation",
   );
 
-  const blockedInTerminal = await runBin(["ls"], {
+  const ownerInTerminal = await runBin(["ls"], {
     HOME: orcaHome,
     ORCA_HOME: orcaHome,
     ORCA_URL: backend.baseUrl,
     HC_TERMINAL_ID: "t7",
   });
-  expect(blockedInTerminal.exitCode).toBe(CLI_EXIT_CODES.AUTH);
-  expect(blockedInTerminal.stdout).toBe("");
-  expect(parseJson(blockedInTerminal.stderr, CliErrSchema).error.detailKey).toBe(
-    CLI_DETAIL_I18N_KEYS.RESTRICTED_TERMINAL_CREDENTIAL_REQUIRED,
+  expect(ownerInTerminal.exitCode).toBe(CLI_EXIT_CODES.OK);
+  expect(parseJson(ownerInTerminal.stdout, ListAgentsOutputSchema).projects[0]?.agents[0]?.machineLabel).toBe(
+    "workstation",
   );
 
   const roleInTerminal = await runBin(["agents", "list"], {
@@ -130,10 +129,8 @@ it("runs real orca binary for --version, ls, and proves HC_TERMINAL_ID isolation
   expect(parseJson(roleInTerminal.stdout, ListAgentsOutputSchema).projects[0]?.agents[0]?.machineLabel).toBeNull();
 });
 
-it("blocks hardlink/symlink/copied owner credential, orca open in terminal, and FS errors as structured JSON in bin.ts", async () => {
-  const { orcaHome, ownerCredPath } = await setupTempOrcaHome();
-  const hardlinkPath = join(orcaHome, "hard-cred.json");
-  await link(ownerCredPath, hardlinkPath);
+it("reports credential FS errors as structured JSON in bin.ts", async () => {
+  const { orcaHome } = await setupTempOrcaHome();
   const loopA = join(orcaHome, "loop-a");
   const loopB = join(orcaHome, "loop-b");
   await symlink(loopB, loopA);
@@ -142,15 +139,6 @@ it("blocks hardlink/symlink/copied owner credential, orca open in terminal, and 
   await writeFile(noRead, "{}\n", "utf8");
   await chmod(noRead, 0o000);
   cleanups.push(() => chmod(noRead, 0o600));
-
-  const hardRun = await runBin(["ls"], {
-    HOME: orcaHome,
-    ORCA_HOME: orcaHome,
-    HC_TERMINAL_ID: "t7",
-    ORCA_TOKEN_FILE: hardlinkPath,
-  });
-  expect(hardRun.exitCode).toBe(CLI_EXIT_CODES.AUTH);
-  expect(parseJson(hardRun.stderr, CliErrSchema).error.code).toBe("UNAUTHORIZED");
 
   for (const badFile of [loopA, orcaHome, noRead]) {
     const fsRun = await runBin(["ls"], {
@@ -164,20 +152,9 @@ it("blocks hardlink/symlink/copied owner credential, orca open in terminal, and 
       CLI_DETAIL_I18N_KEYS.CREDENTIAL_UNREADABLE,
     );
   }
-
-  const openInTerminal = await runBin(["open"], {
-    HOME: orcaHome,
-    ORCA_HOME: orcaHome,
-    HC_TERMINAL_ID: "t7",
-    ORCA_TOKEN: TEST_OWNER_TOKEN,
-  });
-  expect(openInTerminal.exitCode).toBe(CLI_EXIT_CODES.AUTH);
-  expect(parseJson(openInTerminal.stderr, CliErrSchema).error.detailKey).toBe(
-    CLI_DETAIL_I18N_KEYS.OPEN_DISALLOWED_IN_TERMINAL,
-  );
 });
 
-it("spawns configured server entrypoint via orca serve without --host and refuses inside HC_TERMINAL_ID", async () => {
+it("spawns configured server entrypoint via orca serve without --host both outside and inside HC_TERMINAL_ID", async () => {
   const { orcaHome } = await setupTempOrcaHome();
   const stubServerPath = join(orcaHome, "stub-server.mjs");
   await writeFile(
@@ -206,14 +183,17 @@ it("spawns configured server entrypoint via orca serve without --host and refuse
   });
   expect(hostRejected.exitCode).toBe(CLI_EXIT_CODES.USAGE);
 
-  const serveInTerminal = await runBin(["serve"], {
+  const serveInTerminal = await runBin(["serve", "--port", "49222"], {
     HOME: orcaHome,
     ORCA_HOME: orcaHome,
     ORCA_SERVER_ENTRY: stubServerPath,
     HC_TERMINAL_ID: "t7",
   });
-  expect(serveInTerminal.exitCode).toBe(CLI_EXIT_CODES.AUTH);
-  expect(parseJson(serveInTerminal.stderr, CliErrSchema).error.detailKey).toBe(
-    CLI_DETAIL_I18N_KEYS.SERVE_DISALLOWED_IN_TERMINAL,
-  );
+  expect(serveInTerminal.exitCode).toBe(CLI_EXIT_CODES.OK);
+  expect(
+    parseJson(
+      serveInTerminal.stdout,
+      z.strictObject({ port: z.string(), home: z.string() }),
+    ),
+  ).toEqual({ port: "49222", home: orcaHome });
 });

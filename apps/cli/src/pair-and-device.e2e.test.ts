@@ -197,21 +197,10 @@ function assertCleanPtyAltScreenOutput(output: string): void {
   expect(output.slice(exitIdx + exitSeq.length)).toBe("");
 }
 
-it("runs real orca binary for device ls, device revoke, and enforces terminal/TTY guards on orca pair", async () => {
+it("runs real orca binary for device ls, device revoke, and enforces TTY guard on orca pair", async () => {
   const orcaHome = await setupOrcaHome();
   const backend = await startFakeSegment2Backend();
   cleanups.push(() => backend.close());
-
-  const pairInTerminal = await spawnCaptured(process.execPath, [BIN_PATH, "pair"], {
-    HOME: orcaHome,
-    ORCA_HOME: orcaHome,
-    ORCA_URL: backend.baseUrl,
-    HC_TERMINAL_SOCKET: "/tmp/hc.sock",
-  });
-  expect(pairInTerminal.exitCode).toBe(CLI_EXIT_CODES.AUTH);
-  expect(parseJson(pairInTerminal.stderr, CliErrSchema).error.detailKey).toBe(
-    CLI_DETAIL_I18N_KEYS.PAIR_DISALLOWED_IN_TERMINAL,
-  );
 
   const pairNoTty = await spawnCaptured(process.execPath, [BIN_PATH, "pair"], {
     HOME: orcaHome,

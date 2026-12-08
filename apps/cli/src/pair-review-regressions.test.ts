@@ -5,7 +5,6 @@ import { encode } from "uqr";
 import { expect, it } from "vitest";
 import { z } from "zod";
 import { normalizeTransportError } from "./client.ts";
-import { isInsideHerdrTerminal } from "./credentials.ts";
 import { CLI_EXIT_CODES } from "./exit-codes.ts";
 import { CLI_DETAIL_I18N_KEYS, createI18nCliTranslator } from "./messages.ts";
 import { executeOpenCommand } from "./open-command.ts";
@@ -177,11 +176,7 @@ it("repro #3: orca open uses pairing.create when contract router has merged segm
   );
 });
 
-it("repro #4a/#4b: blocks HC_TERMINAL_SOCKET/HC_SCOPE bypass, checks TTY before reading owner credential, and returns strict boolean from isInteractiveTty", async () => {
-  expect(isInsideHerdrTerminal({ HC_TERMINAL_SOCKET: "/tmp/hc.sock" })).toBe(true);
-  expect(isInsideHerdrTerminal({ HC_SCOPE: "terminal" })).toBe(true);
-  expect(isInsideHerdrTerminal({})).toBe(false);
-
+it("repro #4b: checks TTY before reading owner credential and returns strict boolean from isInteractiveTty", async () => {
   const defaultSession = createDefaultPairingScreenSession();
   expect(typeof defaultSession.isInteractiveTty()).toBe("boolean");
 

@@ -1,11 +1,10 @@
-import { link, mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parseJson } from "@orca-board/contract";
 import { afterEach, expect, it } from "vitest";
 import { z } from "zod";
 import { CLI_EXIT_CODES } from "./exit-codes.ts";
-import { TEST_OWNER_TOKEN } from "./fake-backend.integration-helper.ts";
 import { createDefaultCliDeps, runOrcaCli } from "./runner.ts";
 
 const ErrSchema = z.object({
@@ -55,56 +54,6 @@ async function runCapturedStderr(
   );
   return { exitCode, stderr: err.join("") };
 }
-
-it("blocks config.toml symlink/hardlink to owner-credential.json under HC_TERMINAL_ID for ls and serve", async () => {
-  const realHome = await makeTempDir("orca-cfgsec-home-");
-  const evilSym = await makeTempDir("orca-cfgsec-sym-");
-  const evilHard = await makeTempDir("orca-cfgsec-hard-");
-  const evilXdg = await makeTempDir("orca-cfgsec-xdg-");
-
-  const realConfigDir = join(realHome, ".config", "orca-board");
-  await mkdir(realConfigDir, { recursive: true });
-  const realCred = join(realConfigDir, "owner-credential.json");
-  await writeFile(realCred, `${JSON.stringify({ token: TEST_OWNER_TOKEN })}\n`, "utf8");
-
-  await mkdir(join(evilSym, "config"), { recursive: true });
-  await symlink(realCred, join(evilSym, "config", "config.toml"));
-  await mkdir(join(evilHard, "config"), { recursive: true });
-  await link(realCred, join(evilHard, "config", "config.toml"));
-  await mkdir(join(evilXdg, "orca-board"), { recursive: true });
-  await symlink(realCred, join(evilXdg, "orca-board", "config.toml"));
-
-  for (const evilHome of [evilSym, evilHard]) {
-    const ls = await runCapturedStderr(
-      ["--orca-home", evilHome, "ls"],
-      { HC_TERMINAL_ID: "t1", HOME: evilHome },
-      evilHome,
-      realHome,
-    );
-    expect(ls.exitCode).toBe(CLI_EXIT_CODES.AUTH);
-    expect(ls.stderr).not.toContain(TEST_OWNER_TOKEN);
-    expect(parseJson(ls.stderr, ErrSchema).error.code).toBe("UNAUTHORIZED");
-
-    const serve = await runCapturedStderr(
-      ["--orca-home", evilHome, "serve"],
-      { HC_TERMINAL_ID: "t1", HOME: evilHome },
-      evilHome,
-      realHome,
-    );
-    expect(serve.exitCode).toBe(CLI_EXIT_CODES.AUTH);
-    expect(serve.stderr).not.toContain(TEST_OWNER_TOKEN);
-    expect(parseJson(serve.stderr, ErrSchema).error.code).toBe("FORBIDDEN");
-  }
-
-  const xdgRun = await runCapturedStderr(
-    ["ls"],
-    { HC_TERMINAL_ID: "t1", HOME: evilXdg, XDG_CONFIG_HOME: evilXdg },
-    evilXdg,
-    realHome,
-  );
-  expect(xdgRun.exitCode).toBe(CLI_EXIT_CODES.AUTH);
-  expect(xdgRun.stderr).not.toContain(TEST_OWNER_TOKEN);
-});
 
 it("never echoes raw TOML source lines on syntax errors and localizes all config reason/hint text", async () => {
   const dir = await makeTempDir("orca-cfgsec-i18n-");

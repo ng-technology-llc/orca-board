@@ -25,7 +25,6 @@ export {
   type HcMachineAddOptions,
 } from "./via-command.ts";
 export {
-  checkSetupTerminalGuard,
   executeSetupCommand,
   formatSetupHelp,
   parseSetupCommandArgs,

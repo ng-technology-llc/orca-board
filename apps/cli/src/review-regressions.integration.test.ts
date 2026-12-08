@@ -1,4 +1,4 @@
-import { chmod, link, mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { parseJson, sha256Hex } from "@orca-board/contract";
@@ -7,10 +7,6 @@ import { z } from "zod";
 import { DEFAULT_PORT, deriveIsolatedPort, resolveCliConfig, resolveCliPaths } from "./config.ts";
 import { resolveCliCredential } from "./credentials.ts";
 import { CLI_EXIT_CODES } from "./exit-codes.ts";
-import {
-  TEST_OWNER_TOKEN,
-  startFakeContractBackend,
-} from "./fake-backend.integration-helper.ts";
 import { createDefaultCliDeps, runOrcaCli } from "./runner.ts";
 
 const ErrSchema = z.object({
@@ -40,70 +36,6 @@ async function makeTempDir(prefix: string): Promise<string> {
   cleanups.push(() => rm(dir, { recursive: true, force: true }));
   return dir;
 }
-
-async function writeOwnerCredentialJson(configDir: string): Promise<string> {
-  await mkdir(configDir, { recursive: true });
-  const credPath = join(configDir, "owner-credential.json");
-  await writeFile(credPath, `${JSON.stringify({ token: TEST_OWNER_TOKEN })}\n`, "utf8");
-  return credPath;
-}
-
-it("blocks real symlink, hardlink, copied owner credential, env-shifted paths, and orca open under HC_TERMINAL_ID", async () => {
-  const realHome = await makeTempDir("orca-rev-home-");
-  const fakeHome = await makeTempDir("orca-rev-fake-");
-  const realCred = await writeOwnerCredentialJson(join(realHome, ".config", "orca-board"));
-  const symlinkPath = join(fakeHome, "sym.json");
-  const hardlinkPath = join(fakeHome, "hard.json");
-  const copiedPath = join(fakeHome, "copied.json");
-  await symlink(realCred, symlinkPath);
-  await link(realCred, hardlinkPath);
-  await writeFile(copiedPath, `${JSON.stringify({ token: TEST_OWNER_TOKEN })}\n`, "utf8");
-
-  const backend = await startFakeContractBackend();
-  cleanups.push(() => backend.close());
-
-  for (const tokenFile of [realCred, symlinkPath, hardlinkPath, copiedPath]) {
-    const stderr: string[] = [];
-    const code = await runOrcaCli(
-      ["ls"],
-      createDefaultCliDeps({
-        env: {
-          HC_TERMINAL_ID: "t1",
-          HOME: fakeHome,
-          XDG_CONFIG_HOME: "relative-xdg",
-          ORCA_HOME: fakeHome,
-          ORCA_URL: backend.baseUrl,
-          ORCA_TOKEN_FILE: tokenFile,
-        },
-        homeDir: realHome,
-        writeStdout: () => undefined,
-        writeStderr: (t) => { stderr.push(t); },
-      }),
-    );
-    expect(code).toBe(CLI_EXIT_CODES.AUTH);
-    expect(parseJson(stderr.join(""), ErrSchema).error.code).toBe("UNAUTHORIZED");
-  }
-
-  const openStderr: string[] = [];
-  const openCode = await runOrcaCli(
-    ["open"],
-    createDefaultCliDeps({
-      env: {
-        HC_TERMINAL_ID: "t1",
-        ORCA_HOME: fakeHome,
-        ORCA_URL: backend.baseUrl,
-        ORCA_TOKEN: TEST_OWNER_TOKEN,
-      },
-      homeDir: realHome,
-      writeStdout: () => undefined,
-      writeStderr: (t) => { openStderr.push(t); },
-      openBrowser: () => Promise.resolve({ opened: true }),
-    }),
-  );
-  expect(openCode).toBe(CLI_EXIT_CODES.AUTH);
-  expect(parseJson(openStderr.join(""), ErrSchema).error.code).toBe("FORBIDDEN");
-  expect(backend.requests).toHaveLength(0);
-});
 
 it("aligns default port, ORCA_HOME port formula, TOML config with line numbers, owner-credential.json, and removes --host", async () => {
   expect(DEFAULT_PORT).toBe(47821);

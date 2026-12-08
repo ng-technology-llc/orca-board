@@ -18,7 +18,6 @@ import {
   resolveSegment2Router,
   type CliFetchFn,
 } from "./client.ts";
-import { isInsideHerdrTerminal } from "./credentials.ts";
 import {
   CLI_DETAIL_I18N_KEYS,
   buildCliFailure,
@@ -101,23 +100,6 @@ export function formatPairHelp(
   );
 }
 
-export function checkPairTerminalGuard(
-  env: Readonly<Record<string, string | undefined>>,
-  translator?: CliTranslator,
-): CliFailure | null {
-  if (!isInsideHerdrTerminal(env)) {
-    return null;
-  }
-  return buildCliFailure({
-    code: "FORBIDDEN",
-    params: { identity: "standalone_agent", procedure: "orca.pair" },
-    retryable: false,
-    aiHint: "request_owner_action",
-    detailKey: CLI_DETAIL_I18N_KEYS.PAIR_DISALLOWED_IN_TERMINAL,
-    ...(translator !== undefined ? { translator } : {}),
-  });
-}
-
 export function formatPairingScreenContent(params: {
   readonly pairingUrl: string;
   readonly boardUrl: string;
@@ -186,16 +168,6 @@ export function checkPairTtyGuard(
   });
 }
 
-function checkPairPreconditions(
-  options: ExecutePairCommandOptions,
-): CliFailure | null {
-  if (options.env !== undefined) {
-    const blocked = checkPairTerminalGuard(options.env, options.translator);
-    if (blocked !== null) return blocked;
-  }
-  return checkPairTtyGuard(options.pairingScreen, options.translator);
-}
-
 function requestPairingSession(
   options: ExecutePairCommandOptions,
 ): Promise<
@@ -225,7 +197,10 @@ export async function executePairCommand(
   | { readonly ok: true; readonly outcome: PairCommandOutcome }
   | { readonly ok: false; readonly failure: CliFailure }
 > {
-  const preconditionError = checkPairPreconditions(options);
+  const preconditionError = checkPairTtyGuard(
+    options.pairingScreen,
+    options.translator,
+  );
   if (preconditionError !== null) {
     return { ok: false, failure: preconditionError };
   }

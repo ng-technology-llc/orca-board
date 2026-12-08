@@ -1,6 +1,5 @@
 import { formatBuiltinCommandHelp, invalidOptionFailure, parseStrictStringFlags } from "./arg-router.ts";
 import type { ResolvedCliConfig } from "./config.ts";
-import { isInsideHerdrTerminal } from "./credentials.ts";
 import { CLI_DETAIL_I18N_KEYS, buildCliFailure, defaultCliTranslator, type CliFailure, type CliTranslator } from "./messages.ts";
 import { readNonEmptyEnv } from "./paths.ts";
 import { resolveServerEntryPath } from "./serve-command.ts";
@@ -98,21 +97,6 @@ export function formatServiceHelp(
     contractVersion,
     translator,
   );
-}
-
-export function checkServiceTerminalGuard(
-  env: Readonly<Record<string, string | undefined>>,
-  translator?: CliTranslator,
-): CliFailure | null {
-  if (!isInsideHerdrTerminal(env)) return null;
-  return buildCliFailure({
-    code: "FORBIDDEN",
-    params: { identity: "standalone_agent", procedure: "orca.service" },
-    retryable: false,
-    aiHint: "request_owner_action",
-    detailKey: CLI_DETAIL_I18N_KEYS.SERVICE_DISALLOWED_IN_TERMINAL,
-    ...(translator !== undefined ? { translator } : {}),
-  });
 }
 
 function mapServiceOpErrorToFailure(
@@ -269,8 +253,6 @@ async function buildServiceSpecForOptions(
 export async function executeServiceCommand(
   options: ExecuteServiceCommandOptions,
 ): Promise<{ readonly ok: true; readonly data: ServiceStatusOutput | ServiceMutationOutput } | { readonly ok: false; readonly failure: CliFailure }> {
-  const blocked = checkServiceTerminalGuard(options.env, options.translator);
-  if (blocked !== null) return { ok: false, failure: blocked };
   const specRes = await buildServiceSpecForOptions(options);
   if (!specRes.ok) return specRes;
   const result = await dispatchPlatformServiceOp(options.action, {
