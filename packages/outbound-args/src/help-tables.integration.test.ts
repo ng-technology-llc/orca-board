@@ -73,28 +73,73 @@ const EXEC_LONG_NAME_RE =
 const EXEC_METAVAR_RE =
   /<(?:cmd|command|exec|pager|program|receive-pack|upload-pack|git-upload-pack|shell|tool)>/iu;
 
-function extractExecOptionsFromGitHelp(cmd: string, helpText: string): readonly DiscoveredExecOption[] {
-  const found: DiscoveredExecOption[] = [];
-  const seen = new Set<string>();
-  for (const line of helpText.split("\n")) {
-    const m = /^\s{1,8}(?:-([A-Za-z0-9]),\s*)?(--(?:\[no-\])?[a-z0-9][a-z0-9-]*)(.*)$/u.exec(line);
-    if (m === null) continue;
-    const rawLong = m[2];
-    const rest = m[3] ?? "";
-    if (rawLong === undefined) continue;
+function recordDiscoveredOption(
+  found: DiscoveredExecOption[],
+  seen: Set<string>,
+  opt: DiscoveredExecOption,
+): void {
+  const key = `${opt.cmd}:${opt.longFlag ?? ""}:${opt.shortChar ?? ""}`;
+  if (seen.has(key)) return;
+  seen.add(key);
+  found.push(opt);
+}
+
+function scanOptionLineForExec(
+  cmd: string,
+  line: string,
+  found: DiscoveredExecOption[],
+  seen: Set<string>,
+): void {
+  const longMatch = /^\s{1,8}(?:-([A-Za-z0-9]),\s*)?(--(?:\[no-\])?[a-z0-9][a-z0-9-]*)(.*)$/u.exec(line);
+  if (longMatch?.[2] !== undefined) {
+    const rawLong = longMatch[2];
+    const rest = longMatch[3] ?? "";
     const canonicalLong = rawLong.startsWith("--[no-]") ? `--${rawLong.slice(7)}` : rawLong;
     const isTemplateHookDir =
       canonicalLong === "--template" && (cmd === "clone" || cmd === "init" || cmd === "init-db");
     const isExecOpt = EXEC_LONG_NAME_RE.test(canonicalLong) || isTemplateHookDir || EXEC_METAVAR_RE.test(rest);
-    if (!isExecOpt || (cmd === "column" && canonicalLong === "--command")) continue;
-    const key = `${cmd}:${canonicalLong}:${m[1] ?? ""}`;
-    if (seen.has(key)) continue;
-    seen.add(key);
-    found.push({
+    if (!isExecOpt || (cmd === "column" && canonicalLong === "--command")) return;
+    recordDiscoveredOption(found, seen, {
       cmd,
       longFlag: canonicalLong,
-      ...(m[1] !== undefined ? { shortChar: m[1] } : {}),
+      ...(longMatch[1] !== undefined ? { shortChar: longMatch[1] } : {}),
     });
+    return;
+  }
+  // Short-only option line with NO --long alias (e.g. `    -K <command>   run hook command`)
+  const shortOnly = /^\s{1,8}-([A-Za-z0-9])(?:\s*\[?=?(<\S+?>)\]?)(.*)$/u.exec(line);
+  if (shortOnly?.[1] !== undefined && shortOnly[2] !== undefined && EXEC_METAVAR_RE.test(shortOnly[2])) {
+    recordDiscoveredOption(found, seen, { cmd, shortChar: shortOnly[1] });
+  }
+}
+
+function scanUsageLineForExec(
+  cmd: string,
+  line: string,
+  found: DiscoveredExecOption[],
+  seen: Set<string>,
+): void {
+  if (!/^\s*(?:usage:|or:|\s{10,}\[)/u.test(line)) return;
+  for (const sm of line.matchAll(/(?<![A-Za-z0-9-])-([A-Za-z0-9])(?:\s*\[?=?(<\S+?>)\]?)/gu)) {
+    if (sm[1] !== undefined && sm[2] !== undefined && EXEC_METAVAR_RE.test(sm[2])) {
+      recordDiscoveredOption(found, seen, { cmd, shortChar: sm[1] });
+    }
+  }
+  for (const lm of line.matchAll(/(--(?:\[no-\])?[a-z0-9][a-z0-9-]*)(?:\s*\[?=?(<\S+?>)\]?)/gu)) {
+    if (lm[1] === undefined || lm[2] === undefined) continue;
+    const canonicalLong = lm[1].startsWith("--[no-]") ? `--${lm[1].slice(7)}` : lm[1];
+    if ((EXEC_LONG_NAME_RE.test(canonicalLong) || EXEC_METAVAR_RE.test(lm[2])) && !(cmd === "column" && canonicalLong === "--command")) {
+      recordDiscoveredOption(found, seen, { cmd, longFlag: canonicalLong });
+    }
+  }
+}
+
+function extractExecOptionsFromGitHelp(cmd: string, helpText: string): readonly DiscoveredExecOption[] {
+  const found: DiscoveredExecOption[] = [];
+  const seen = new Set<string>();
+  for (const line of helpText.split("\n")) {
+    scanOptionLineForExec(cmd, line, found, seen);
+    scanUsageLineForExec(cmd, line, found, seen);
   }
   return found;
 }
@@ -143,6 +188,16 @@ it("机械对照本机 git help -a 与全部子命令 -h：所有取命令/程�
   for (const argv of deniedArgvs) {
     expect(resolveGitCommandSync(argv), `必须拒绝：git ${argv.join(" ")}`).toMatchObject({ kind: "deny" });
   }
+
+  // Regression: short-only exec option lines (no --long alias) and usage-line short options must be discovered
+  const syntheticHelp = [
+    "usage: git status [-J <cmd>] [<pathspec>...]",
+    "    -K <command>          run hook command",
+    "    -q, --quiet           quiet",
+  ].join("\n");
+  const syntheticFound = extractExecOptionsFromGitHelp("status", syntheticHelp);
+  expect(syntheticFound.some((d) => d.shortChar === "K")).toBe(true);
+  expect(syntheticFound.some((d) => d.shortChar === "J")).toBe(true);
 });
 
 function parseRealGhFlags(helpText: string): {
@@ -205,7 +260,7 @@ it("机械对照本机 gh 各读子命令 --help：选项表完整同步、未�
     ["repo", "view", "-b", bound, "other-org/private"],
     ["repo", "view", bound, "other-org/private"],
     ["repo", "clone", bound, "./dir", "extra-arg"],
-    ["issue", "list", "other-org/private"],
+    ["pr", "view", "https://github.com/other-org/private/pull/1"],
     ["api", "-X", "POST", `repos/${bound}/../../other/repo/issues/1/comments`, "-f", "body=x"],
     ["api", "-X", "POST", `repos/${bound}/%2e%2e/other/repo/issues/1/comments`, "-f", "body=x"],
     ["api", "-X", "POST", `repos/${bound}/./issues/1/comments`, "-f", "body=x"],
@@ -216,5 +271,18 @@ it("机械对照本机 gh 各读子命令 --help：选项表完整同步、未�
       analyzeGhCommand(args, { boundRepo: bound }),
       `绑定仓库下必须拒绝：gh ${args.join(" ")}`,
     ).toMatchObject({ kind: "deny", code: "repo_mismatch" });
+  }
+
+  for (const safeArgs of [
+    ["pr", "view", "feat/166-outbound-args"],
+    ["pr", "checks", "feat/166-outbound-args"],
+    ["pr", "diff", "feat/166-outbound-args"],
+    ["search", "code", "packages/outbound-args", "-R", bound],
+    ["release", "verify-asset", "v1.0.0", "dist/app.tar.gz", "-R", bound],
+  ]) {
+    expect(
+      analyzeGhCommand(safeArgs, { boundRepo: bound }),
+      `含斜杠分支名/路径/搜索词必须放行：gh ${safeArgs.join(" ")}`,
+    ).toMatchObject({ kind: "passthrough" });
   }
 });

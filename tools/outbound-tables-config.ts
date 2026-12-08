@@ -23,10 +23,10 @@ export const ALLOWED_GIT_SUBCOMMANDS: readonly string[] = [
 export const GLOBAL_DISALLOWED_GIT_LONG: ReadonlySet<string> = new Set([
   "--exec", "--no-exec",
   "--extcmd", "--no-extcmd",
-  "--ext-diff", "--no-ext-diff",
+  "--ext-diff",
   "--open-files-in-pager", "--no-open-files-in-pager",
   "--receive-pack", "--no-receive-pack",
-  "--textconv", "--no-textconv",
+  "--textconv",
   "--tool", "--no-tool",
   "--upload-pack", "--no-upload-pack",
 ]);
@@ -59,8 +59,8 @@ export const SHARED_REV_BOOL_LONG: readonly string[] = [
   "--early-output", "--extended-regexp", "--first-parent", "--fixed-strings",
   "--follow", "--full-diff", "--full-history", "--graph", "--ignore-missing",
   "--left-only", "--left-right", "--merges", "--min-parents", "--no-abbrev-commit",
-  "--no-decorate", "--no-merges", "--no-min-parents", "--no-max-parents",
-  "--no-notes", "--no-patch", "--no-renames", "--no-standard-notes", "--no-walk",
+  "--no-decorate", "--no-ext-diff", "--no-merges", "--no-min-parents", "--no-max-parents",
+  "--no-notes", "--no-patch", "--no-renames", "--no-standard-notes", "--no-textconv", "--no-walk",
   "--not", "--notes", "--objects", "--objects-edge", "--objects-edge-aggressive",
   "--oneline", "--parents", "--patch", "--perl-regexp", "--quiet", "--raw",
   "--regexp-ignore-case", "--remotes", "--remove-empty", "--reverse", "--right-only",
@@ -113,7 +113,7 @@ export const EXTRA_SUBCMD_FLAGS: Readonly<Record<string, ExtraSubcmdFlagOverride
     vs: [],
   },
   diff: {
-    bl: ["--cached", "--staged", "--merge-base", "--no-index", "--quiet", "--exit-code", "--check", "--stat", "--numstat", "--shortstat", "--summary", "--name-only", "--name-status", "--raw", "--patch", "--no-patch", "--binary", "--color", "--no-color", "--word-diff", "--compact-summary", "--ignore-all-space", "--ignore-space-change", "--ignore-space-at-eol", "--ignore-blank-lines", "--no-renames", "--find-renames", "--find-copies", "--histogram", "--minimal", "--patience", "--no-prefix", "--src-prefix", "--dst-prefix"],
+    bl: ["--cached", "--staged", "--merge-base", "--no-index", "--quiet", "--exit-code", "--check", "--stat", "--numstat", "--shortstat", "--summary", "--name-only", "--name-status", "--raw", "--patch", "--no-patch", "--binary", "--color", "--no-color", "--word-diff", "--compact-summary", "--ignore-all-space", "--ignore-space-change", "--ignore-space-at-eol", "--ignore-blank-lines", "--no-ext-diff", "--no-textconv", "--no-renames", "--find-renames", "--find-copies", "--histogram", "--minimal", "--patience", "--no-prefix", "--src-prefix", "--dst-prefix"],
     vl: ["--unified", "--color", "--color-moved", "--diff-filter", "--find-renames", "--find-copies", "--stat", "--word-diff", "--word-diff-regex", "--abbrev", "--inter-hunk-context", "--output", "--relative", "--src-prefix", "--dst-prefix", "--submodule", "--dirstat", "--ws-error-highlight", "--anchored", "--diff-algorithm", "--line-prefix", "--ignore-submodules"],
     bs: ["p", "u", "s", "z", "q", "w", "b", "R", "W", "M", "C", "B", "h"],
     vs: ["U", "S", "G", "L", "O", "X", "l"],

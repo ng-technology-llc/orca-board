@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { resolveNonShimGitBinary } from "./git-binary-resolve.ts";
 import { DEFAULT_GIT_COMMAND_TIMEOUT_MS, formatUnknownError } from "./types.ts";
 
 const ALLOWED_READONLY_GIT_SUBCOMMANDS: ReadonlySet<string> = new Set([
@@ -177,7 +178,8 @@ export function captureReadOnlyGitBuffer(
         resolvePromise(res);
       }
     };
-    const child = spawn(gitBin, finalArgs, {
+    const resolvedBin = resolveNonShimGitBinary(gitBin, env);
+    const child = spawn(resolvedBin, finalArgs, {
       cwd,
       env: childEnv,
       stdio: ["ignore", "pipe", "pipe"],

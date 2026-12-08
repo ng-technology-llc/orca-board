@@ -263,9 +263,9 @@ it("rev-parse 快速通道安全参数表与环境变量白名单在 outbound-ar
   expect(shimRevMatch).not.toBeNull();
   expect((shimRevMatch?.[1] ?? "").split("|").sort()).toEqual(expectedRevFlags);
 
-  const shimEnvMatch = /case "\$_orca_v" in\n\s+([^\n)]+)\)/mu.exec(shimSource);
-  expect(shimEnvMatch).not.toBeNull();
-  expect((shimEnvMatch?.[1] ?? "").split("|").sort()).toEqual(expectedEnvWl);
+  const shimEnvMatches = [...shimSource.matchAll(/case "\$_orca_v" in\n\s+([^\n)]+)\)/gmu)];
+  expect(shimEnvMatches.length).toBe(2);
+  expect((shimEnvMatches[1]?.[1] ?? "").split("|").sort()).toEqual(expectedEnvWl);
 
   const launcher = renderGitLauncherScript({
     version: "v1-deadbeef",
@@ -284,7 +284,7 @@ it("rev-parse 快速通道安全参数表与环境变量白名单在 outbound-ar
   expect(launcherRevMatch).not.toBeNull();
   expect((launcherRevMatch?.[1] ?? "").split("|").sort()).toEqual(expectedRevFlags);
 
-  const launcherEnvMatch = /case "\$_orca_v" in\n\s+([^\n)]+)\)/mu.exec(launcher);
-  expect(launcherEnvMatch).not.toBeNull();
-  expect((launcherEnvMatch?.[1] ?? "").split("|").sort()).toEqual(expectedEnvWl);
+  const launcherEnvMatches = [...launcher.matchAll(/case "\$_orca_v" in\n\s+([^\n)]+)\)/gmu)];
+  expect(launcherEnvMatches.length).toBe(2);
+  expect((launcherEnvMatches[1]?.[1] ?? "").split("|").sort()).toEqual(expectedEnvWl);
 });

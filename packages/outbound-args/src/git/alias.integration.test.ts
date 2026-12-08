@@ -103,7 +103,7 @@ it("真 git 集成测试：清洗后环境下仓库配置、$HOME/.gitconfig、i
   });
 });
 
-it("真 git 集成测试：单数 GIT_CONFIG 欺骗被白名单剥离，命令行 -c / --config-env 直接拒绝", async () => {
+it("真 git 集成测试：单数 GIT_CONFIG 欺骗被显式拒绝，命令行 -c / --config-env 直接拒绝", async () => {
   const { repoDir, baseEnv } = await setupAliasFixture();
   const benignCfg = join(tempDir, "benign.gitconfig");
   await writeFile(benignCfg, "[alias]\n  repopush = status\n  bangalias = status\n", "utf8");
@@ -111,11 +111,12 @@ it("真 git 集成测试：单数 GIT_CONFIG 欺骗被白名单剥离，命令�
   const spoofLookup = createCleanGitAliasLookup(repoDir, spoofEnv);
 
   expect(await resolveGitCommand(["repopush", "origin", "main"], { env: spoofEnv, lookupConfigAlias: spoofLookup })).toMatchObject({
-    kind: "push",
+    kind: "deny",
+    code: "disallowed_env_var",
   });
   expect(await resolveGitCommand(["bangalias"], { env: spoofEnv, lookupConfigAlias: spoofLookup })).toMatchObject({
     kind: "deny",
-    code: "shell_alias_denied",
+    code: "disallowed_env_var",
   });
 
   const lookup = createCleanGitAliasLookup(repoDir, baseEnv);

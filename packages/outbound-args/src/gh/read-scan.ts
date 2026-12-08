@@ -8,7 +8,7 @@ import {
   GENERATED_GH_READ_RULES,
   type CompactGhReadRuleTuple,
 } from "./generated-read-rules.ts";
-import { extractGhRepoFromResourceUrl, parseGhRepoRef } from "./repo.ts";
+import { extractGhRepoFromResourceUrl } from "./repo.ts";
 
 export interface DecodedGhReadRule {
   readonly boolLong: ReadonlySet<string>;
@@ -143,9 +143,6 @@ function collectPositionalRepos(
   }
   if (rule.repoPosMode === 1) {
     return checkRepoSlugPositionals(key, positionals, rawRepos);
-  }
-  for (const pos of positionals) {
-    if (parseGhRepoRef(pos) !== null) rawRepos.push(pos);
   }
   return { ok: true };
 }

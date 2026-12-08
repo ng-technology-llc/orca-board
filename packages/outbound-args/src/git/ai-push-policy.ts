@@ -50,6 +50,9 @@ function validateAiSingleRefspec(
 function checkAiPushPreconditions(
   plan: ParsedGitPushPlan,
 ): { readonly ok: false; readonly code: string; readonly detail: string } | null {
+  if (plan.hasConfigFlag) {
+    return { ok: false, code: "disallowed_global_flag", detail: "-c" };
+  }
   if (plan.disallowedEnvVars[0] !== undefined) {
     return { ok: false, code: "disallowed_env_var", detail: plan.disallowedEnvVars[0] };
   }

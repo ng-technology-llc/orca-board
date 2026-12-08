@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { resolveNonShimGitBinary } from "@orca-board/leak-scan";
 
 export interface GitRunResult {
   readonly code: number | null;
@@ -19,8 +20,9 @@ export function runGitCommand(params: {
   readonly stdinText?: string;
 }): Promise<GitRunResult> {
   return new Promise<GitRunResult>((resolvePromise, rejectPromise) => {
+    const resolvedGitBin = resolveNonShimGitBinary(params.gitBin, params.env);
     const child = spawn(
-      params.gitBin,
+      resolvedGitBin,
       ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-c", "protocol.file.allow=always", ...params.args],
       { cwd: params.cwd, env: params.env, stdio: [params.stdinText !== undefined ? "pipe" : "ignore", "pipe", "pipe"] },
     );

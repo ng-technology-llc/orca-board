@@ -5,9 +5,9 @@
 ## 工作方式与范围
 
 - **统一清洗环境与逐参数校验**：
-  - 调用真 `git` 前（含查别名、查 `remote.<name>.url`、`pre-push` 抽提交、`push` 执行与直通）统一按 `@orca-board/outbound-args` 的唯一环境变量白名单清洗，只传跑 `git` 必需的变量（`HOME`、`PATH`、终端与语言、`SSH_AUTH_SOCK` 等 SSH 代理、GPG/SSH 签名、校验过的交互编辑器、作者/提交者身份、代理/CA）；`GIT_CONFIG*`（含单数 `GIT_CONFIG`）、`GIT_DIR`、`GIT_COMMON_DIR`、`GIT_WORK_TREE`、`GIT_EXEC_PATH`、`GIT_SSH*`、`GIT_PAGER`、`GIT_EDITOR`、`PAGER` 等一律不传给真 `git`（AI 账号模式下带了直接拒绝）。
-  - 命令行上的 `-c`、`--config-env`、`--exec-path`、`--git-dir`、`--work-tree`、`--bare` 等全局改写项一律拒绝。
-  - 不再保留按子命令名整条原样放行的快速通道：bash 层仅对无子命令退出项（`--version`/`--help` 等）与逐 token 命中安全白名单的 `rev-parse` 免启 Node（执行前同样先按白名单清洗环境），其余全部子命令与参数一律进入 TypeScript 对照从 `git` 帮助机械生成的选项表做 fail-closed 校验。
+  - 调用真 `git` 前（含查别名、查 `remote.<name>.url`、`pre-push` 抽提交、`push` 执行与直通）统一按 `@orca-board/outbound-args` 的唯一环境变量白名单清洗，只传跑 `git` 必需的变量（`HOME`、`PATH`、终端与语言、`SSH_AUTH_SOCK` 等 SSH 代理、GPG/SSH 签名、安全校验后的 `EDITOR`/`VISUAL`/`GIT_EDITOR`/`GIT_SEQUENCE_EDITOR`、作者/提交者身份、代理/CA）；会改写行为的受禁变量（`GIT_CONFIG`、`GIT_CONFIG_COUNT`/`PARAMETERS`/`KEY_*`/`VALUE_*`、`GIT_DIR`、`GIT_COMMON_DIR`、`GIT_WORK_TREE`、`GIT_INDEX_FILE`、`GIT_SSH*`、`GIT_PAGER`、`GIT_EXTERNAL_DIFF`、`GIT_ASKPASS` 等）在 guard 与 AI 账号模式下均**明确拒绝并提示**（不悄悄丢弃）。
+  - 命令行上的 `--config-env`、`--exec-path`、`--git-dir`、`--work-tree`、`--bare` 一律拒绝；`-c` 仅放行窄 `(key, value)` 白名单（`gh` 调 `git` 所需的 `credential[.<url>].helper=` / `!"<gh路径>" auth git-credential` / `!gh auth git-credential`，以及关闭外部执行的精确对 `core.hooksPath=/dev/null`、`core.fsmonitor=false`、`core.pager=cat`、`core.sshCommand=false`、`core.quotepath=false`、`diff.noprefix=false`），其余 `-c` 一律拒绝；带白名单 `-c` 的 `push` 仍照常走防泄露扫描。
+  - 不再保留按子命令名整条原样放行的快速通道：bash 层仅对无子命令退出项（`--version`/`--help` 等）与逐 token 命中安全白名单的 `rev-parse` 免启 Node（执行前同样先核对无受禁环境变量并按白名单清洗环境），其余全部子命令与参数一律进入 TypeScript 对照从 `git` 帮助机械生成的选项表做 fail-closed 校验。
 - **不依赖运行时的 `HOME` 与 `PATH`**：
   - 安装脚本会在安装时从系统可信路径发现真 `git`、真 `gh`、`bash`、`node`、`gitleaks` 和本机私人词配置的绝对路径（不继承调用方的 `ORCA_BOARD_REAL_*` 环境变量，跳过相对路径段，核对属主为 root 或当前账号且无 other 或共享组写权限，并对 `git`、`gh`、`bash`、`node`、`gitleaks` 做版本/检出探针校验），全部写死进启动文件，启动文件与快照钩子的 shebang 也写死为真实 `bash` 绝对路径。
   - 别的项目跑测试时换掉 `HOME`（例如指向空临时目录）或把 `PATH` 收窄到只剩替身目录，非推送命令仍照常执行，推送仍按写死的路径正常检查。
