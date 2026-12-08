@@ -148,7 +148,6 @@ function useBoardRuntimeState(props: BoardRuntimeProps) {
     (listener) => props.session.boardStore.subscribe(listener),
     () => props.session.boardStore.getSnapshot(),
   );
-
   const handleUnauthorized = (): void => {
     props.session.tokenHolder.set(null);
     props.session.credentialStore.clear();
@@ -169,14 +168,10 @@ function useBoardRuntimeState(props: BoardRuntimeProps) {
   const triggerExchange = useExchangeCodeAction(actionParams);
   const { markRead, markingIds } = useMarkReadAction(actionParams);
   const isolation = useIsolationStatus({
-    token,
-    isolationClient: props.session.isolationClient,
-    eventStatus: snapshot.isolationStatusFromEvent,
-    eventSeq: snapshot.isolationEventSeq,
-    connectionState: snapshot.connectionState,
-    ...(props.isolationRetryDelayMs !== undefined
-      ? { retryDelayMs: props.isolationRetryDelayMs }
-      : {}),
+    token, isolationClient: props.session.isolationClient,
+    eventStatus: snapshot.isolationStatusFromEvent, eventSeq: snapshot.isolationEventSeq,
+    resetSeq: snapshot.isolationResetSeq, connectionState: snapshot.connectionState,
+    ...(props.isolationRetryDelayMs !== undefined ? { retryDelayMs: props.isolationRetryDelayMs } : {}),
   });
   const questionsController = useQuestionsController({
     token, questionsSyncTrigger: snapshot.questionsSyncTrigger,
@@ -184,12 +179,9 @@ function useBoardRuntimeState(props: BoardRuntimeProps) {
     onUnauthorized: handleUnauthorized, onVersionMismatch: handleVersionMismatch,
   });
   const frontGateController = useFrontGateController({
-    token,
-    frontGateSyncTrigger: snapshot.frontGateSyncTrigger,
-    apiBundle: props.session.apiBundle,
-    frontGateStore: props.session.frontGateStore,
-    onUnauthorized: handleUnauthorized,
-    onVersionMismatch: handleVersionMismatch,
+    token, frontGateSyncTrigger: snapshot.frontGateSyncTrigger,
+    apiBundle: props.session.apiBundle, frontGateStore: props.session.frontGateStore,
+    onUnauthorized: handleUnauthorized, onVersionMismatch: handleVersionMismatch,
   });
   useBoardEffectsBundle({
     props, token, pendingAttempt, setPendingAttempt, setNowMs,
@@ -197,9 +189,7 @@ function useBoardRuntimeState(props: BoardRuntimeProps) {
   });
   const nav = createSelectionHandlers({
     projects: snapshot.projects, markRead,
-    refreshQuestions: questionsController.refresh,
-    refreshBlocked: frontGateController.refreshBlocked,
-    setSelection,
+    refreshQuestions: questionsController.refresh, refreshBlocked: frontGateController.refreshBlocked, setSelection,
   });
   return {
     token, pendingAttempt, bannerError, setBannerError, versionMismatch,

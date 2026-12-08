@@ -2,13 +2,26 @@ const LINUX_USERNAME_RE = /^[a-z_][a-z0-9_-]{0,31}$/u;
 const MACHINE_NAME_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/u;
 const REMOTE_HOST_RE = /^[A-Za-z0-9._@-]{1,128}$/u;
 const IPV4_RE = /^(?:\d{1,3}\.){3}\d{1,3}$/u;
-const IPV6_RE = /^[0-9a-fA-F:]{2,45}$/u;
 const NOREPLY_EMAIL_RE = /^\d+\+[A-Za-z0-9-]+@users\.noreply\.github\.com$/u;
+
+function hasControlOrWhitespace(value: string): boolean {
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    if (code <= 0x20 || code === 0x7f) return true;
+  }
+  return /\s/u.test(value);
+}
 
 export interface HostFrontGateEndpoint {
   readonly ip: string;
   readonly port: number;
   readonly family: "ipv4" | "ipv6";
+}
+
+export interface ParsedOrcaUrl {
+  readonly origin: string;
+  readonly isLoopbackIpv4: boolean;
+  readonly port: number;
 }
 
 export function shellQuote(value: string): string {
@@ -43,10 +56,57 @@ function isValidIpv4Address(ip: string): boolean {
   });
 }
 
+function isValidIpv6Address(ip: string): boolean {
+  if (ip.length < 2 || ip.length > 45 || !ip.includes(":") || hasControlOrWhitespace(ip)) {
+    return false;
+  }
+  if (ip.includes("[") || ip.includes("]") || ip.includes("%")) return false;
+  try {
+    const parsed = new URL(`http://[${ip}]:80`);
+    return parsed.hostname.startsWith("[") && parsed.hostname.endsWith("]");
+  } catch (err: unknown) {
+    if (err instanceof TypeError) return false;
+    throw err;
+  }
+}
+
 function parsePortString(raw: string): number | null {
   if (!/^\d{1,5}$/u.test(raw)) return null;
   const port = Number.parseInt(raw, 10);
   return isValidBackendPort(port) ? port : null;
+}
+
+/**
+ * Validates an `orcaUrl` strictly before embedding it in generated scripts or
+ * config files, rejecting newlines, control characters, credentials, or
+ * non-HTTP(S) schemes that could cause heredoc or shell injection.
+ */
+export function parseValidOrcaUrl(raw: string): ParsedOrcaUrl | null {
+  if (raw.length === 0 || raw.length > 256 || hasControlOrWhitespace(raw)) {
+    return null;
+  }
+  if (raw.includes("'") || raw.includes('"') || raw.includes("\\")) return null;
+  try {
+    const parsed = new URL(raw);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return null;
+    if (parsed.username.length > 0 || parsed.password.length > 0) return null;
+    if (parsed.search.length > 0 || parsed.hash.length > 0) return null;
+    const port =
+      parsed.port.length > 0
+        ? parsePortString(parsed.port)
+        : parsed.protocol === "https:"
+          ? 443
+          : 80;
+    if (port === null) return null;
+    return {
+      origin: parsed.origin,
+      isLoopbackIpv4: parsed.hostname === "127.0.0.1" || parsed.hostname === "localhost",
+      port,
+    };
+  } catch (err: unknown) {
+    if (err instanceof TypeError) return null;
+    throw err;
+  }
 }
 
 /**
@@ -62,7 +122,7 @@ export function parseHostFrontGateEndpoint(
     if (closeIdx <= 1) return null;
     const ip = trimmed.slice(1, closeIdx);
     const port = parsePortString(trimmed.slice(closeIdx + 2));
-    if (port === null || !IPV6_RE.test(ip) || !ip.includes(":")) return null;
+    if (port === null || !isValidIpv6Address(ip)) return null;
     return { ip, port, family: "ipv6" };
   }
   const colonIdx = trimmed.lastIndexOf(":");

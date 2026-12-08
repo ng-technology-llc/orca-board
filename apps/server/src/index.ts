@@ -26,7 +26,7 @@ import { assembleFrontGateService, reloadFrontGateOwnerQuotes, type FrontGateOut
 import { assembleIsolationService, type IsolationService } from "./isolation-assembly.ts";
 import { assembleRoleRuntime, type AssembledRoleRuntime } from "./role-runtime-assembly.ts";
 import { attachPreStartupErrorHandlers, attachProcessLifecycleHandlers, closeHttpServerGracefully, isServiceModeEnv, listenHttpServer, recordStartupFailure, type EphemeralLoopbackProbeServer } from "./server-lifecycle.ts";
-import { createDefaultLoggerAndLock, resolveBoardStaticReader, resolveEffectiveHomeDir, resolveHerdrEnv } from "./server-startup-helpers.ts";
+import { createDefaultLoggerAndLock, resolveBoardStaticReader, resolveEffectiveHomeDir, resolveHerdrEnv } from "./server-bootstrap.ts";
 import { createAgentActionService, type AgentActionService } from "./service/agent-action-service.ts";
 import type { AgentLaunchService } from "./service/agent-launch-service.ts";
 import { createAuthService, type AuthService } from "./service/auth-service.ts";
@@ -110,7 +110,8 @@ function assembleRoleAndIsolationBundles(params: {
   const { config, options, boundPortRef } = params;
   const nowOpt = options?.now !== undefined ? { now: options.now } : {};
   const isolationService = assembleIsolationService({
-    config, boardService: params.boardService, herdrClient: params.herdrClient, isolationStore: params.store.isolation, logger: params.logger, homeDir: params.homeDir,
+    config, boardService: params.boardService, herdrClient: params.herdrClient, isolationStore: params.store.isolation,
+    listRegisteredMachines: () => params.store.listMachines(), logger: params.logger, homeDir: params.homeDir,
     getBackendPort: () => boundPortRef.port,
     ...(options?.configOptions?.env !== undefined ? { env: options.configOptions.env } : {}),
     ...(options?.openLoopbackProbeServer !== undefined ? { openLoopbackProbeServer: options.openLoopbackProbeServer } : {}), ...nowOpt,

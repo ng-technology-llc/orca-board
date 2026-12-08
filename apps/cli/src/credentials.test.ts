@@ -141,6 +141,37 @@ it("accepts explicit restricted ORCA_TOKEN or restricted role ORCA_TOKEN_FILE in
   expect(readPaths).toEqual([roleFile]);
 });
 
+it("accepts stageRoleAssets ORCA_TOKEN_FILE schema and propagates backendUrl inside a terminal", async () => {
+  const ownerPath = "/tmp/isolated-orca/config/owner-credential.json";
+  const stagedRoleFile = "/tmp/isolated-orca/staged-role-credential.json";
+  const stagedJson = JSON.stringify({
+    token: VALID_ROLE_TOKEN,
+    backendUrl: "http://127.0.0.1:49999/api",
+    contractVersion: "1.0.0",
+    isWorkerRole: true,
+  });
+  const fromStagedFile = await resolveCliCredential({
+    env: { HC_TERMINAL_ID: "t42", ORCA_TOKEN_FILE: stagedRoleFile },
+    ownerTokenPath: ownerPath,
+    realHomeDir: "/tmp/real-home",
+    readFileOutcome: () => Promise.resolve({ ok: true, text: stagedJson }),
+    resolveRealPathOutcome: (filePath) => Promise.resolve({ ok: true, path: filePath }),
+    statFileOutcome: (filePath) =>
+      Promise.resolve({
+        ok: true,
+        identity: { dev: 1, ino: filePath === stagedRoleFile ? 300 : 100 },
+        isFile: true,
+      }),
+  });
+  expect(fromStagedFile).toEqual({
+    ok: true,
+    token: VALID_ROLE_TOKEN,
+    source: "token_file",
+    inHerdrTerminal: true,
+    backendUrl: "http://127.0.0.1:49999/api",
+  });
+});
+
 it("reads owner-credential.json outside a terminal and returns structured errors on missing or unreadable files", async () => {
   const ownerPath = "/tmp/isolated-orca/config/owner-credential.json";
 

@@ -3,8 +3,10 @@ import {
   isValidLinuxUsername,
   isValidMachineName,
   isValidRemoteHost,
+  parseValidOrcaUrl,
   shellQuote,
-} from "./shell-utils.ts";
+  type ParsedOrcaUrl,
+} from "./shell-validation.ts";
 
 export interface HardenedViaOptions {
   readonly aiUser: string;
@@ -143,7 +145,10 @@ export function renderAiAccountGhShimScript(): string {
   ].join("\n");
 }
 
-function renderAiClaudeAndConfigLines(orcaUrl: string): readonly string[] {
+function renderAiClaudeAndConfigLines(parsedUrl: ParsedOrcaUrl): readonly string[] {
+  const tomlLines = parsedUrl.isLoopbackIpv4
+    ? ["[server]", 'host = "127.0.0.1"', `port = ${String(parsedUrl.port)}`]
+    : [`# Remote front-gate configured via front-gate.env (${parsedUrl.origin})`];
   return [
     "# 2. Configure Claude Code inside AI account: disable telemetry and bwrap sandbox (ADR 0018 / #95)",
     'cat <<\'ORCA_CLAUDE_SETTINGS_EOF\' > "$HOME/.claude/settings.json"',
@@ -164,11 +169,13 @@ function renderAiClaudeAndConfigLines(orcaUrl: string): readonly string[] {
     "ORCA_CLAUDE_SETTINGS_EOF",
     'chmod 0600 "$HOME/.claude/settings.json"',
     "",
-    "# 3. Configure default backend URL for front-gate CLI calls",
+    "# 3. Configure default backend URL and port for front-gate CLI calls",
     'cat <<\'ORCA_AI_CFG_EOF\' > "$HOME/.config/orca-board/config.toml"',
-    `# AI account CLI config pointing to front-gate (${orcaUrl})`,
+    ...tomlLines,
     "ORCA_AI_CFG_EOF",
     'chmod 0600 "$HOME/.config/orca-board/config.toml"',
+    `printf 'export ORCA_URL=%s\\n' ${shellQuote(parsedUrl.origin)} > "$HOME/.config/orca-board/front-gate.env"`,
+    'chmod 0600 "$HOME/.config/orca-board/front-gate.env"',
   ];
 }
 
@@ -203,6 +210,10 @@ export function renderAiAccountProvisionScript(
   if (opts.gitNoreplyEmail !== undefined && !isValidGithubNoreplyEmail(opts.gitNoreplyEmail)) {
     throw new Error("gitNoreplyEmail must match <id>+<login>@users.noreply.github.com");
   }
+  const parsedUrl = parseValidOrcaUrl(opts.orcaUrl);
+  if (parsedUrl === null) {
+    throw new Error("Invalid orcaUrl: must be a single-line http:// or https:// URL without quotes or control characters");
+  }
   const gitShim = renderAiAccountGitShimScript();
   const ghShim = renderAiAccountGhShimScript();
   const lines = [
@@ -225,7 +236,7 @@ export function renderAiAccountProvisionScript(
     "ORCA_GH_SHIM_EOF",
     'chmod 0755 "$HOME/.local/bin/gh"',
     "",
-    ...renderAiClaudeAndConfigLines(opts.orcaUrl),
+    ...renderAiClaudeAndConfigLines(parsedUrl),
   ];
 
   if (opts.gitUserName !== undefined && opts.gitNoreplyEmail !== undefined) {

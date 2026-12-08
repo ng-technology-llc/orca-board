@@ -1,5 +1,5 @@
 import {
-  LOCAL_MACHINE_CODE,
+  CapabilityNameSchema,
   parseJson,
   type IsolationCheckItem,
   type IsolationStatusOutput,
@@ -7,6 +7,7 @@ import {
   type MachineCode,
 } from "@orca-board/contract";
 import type { MachineRuntimeInfo } from "../board-machine-registry.ts";
+import { runFailClosedCheck } from "./fail-closed.ts";
 import type {
   CreateIsolationServiceOptions,
   IsolationCheckResult,
@@ -15,6 +16,10 @@ import type {
   ManualIsolationCheckResult,
   ResolveLaunchTargetResult,
 } from "./isolation-types.ts";
+import {
+  findConnectedAiAccountMachine,
+  resolveIsolatedLaunchTarget,
+} from "./launch-gate.ts";
 import {
   classifyMachineAccountKind,
   isLocalAiAccountMachine,
@@ -35,16 +40,6 @@ export type {
   CreateIsolationServiceOptions,
   IsolationService,
 };
-
-type CandidateMachinePick =
-  | {
-      readonly ok: true;
-      readonly machineCode: MachineCode;
-      readonly info: MachineRuntimeInfo | null;
-      readonly accountKind: MachineAccountKind;
-    }
-  | { readonly ok: false; readonly code: "MACHINE_NOT_FOUND"; readonly machine: string }
-  | { readonly ok: false; readonly code: "MACHINE_UNREACHABLE"; readonly machineCode: MachineCode };
 
 class IsolationServiceImpl implements IsolationService {
   private readonly options: CreateIsolationServiceOptions;
@@ -78,16 +73,11 @@ class IsolationServiceImpl implements IsolationService {
   }
 
   private findConnectedAiAccountMachine(): MachineRuntimeInfo | null {
-    for (const machine of this.options.boardService.listMachineStates()) {
-      if (machine.state !== "connected") continue;
-      const kind = this.classifyMachineAccountKind({
-        machineCode: machine.machineCode,
-        hcMachineName: machine.hcMachineName,
-        host: machine.host,
-      });
-      if (kind === "ai_account") return machine;
-    }
-    return null;
+    return findConnectedAiAccountMachine({
+      machines: this.options.boardService.listMachineStates(),
+      configuredAiMachine: this.options.configuredAiMachine,
+      classifyMachine: (desc) => this.classifyMachineAccountKind(desc),
+    });
   }
 
   private recordFailedProbe(
@@ -109,19 +99,17 @@ class IsolationServiceImpl implements IsolationService {
     machineCode: MachineCode,
     hcMachineName: string,
   ): Promise<IsolationStatusOutput> {
-    const tmpCheck = inspectPublicTmpHygiene(this.options.hostInspectorDeps);
-    const tmpItem: IsolationCheckItem = {
-      name: "public_tmp_hygiene",
-      status: tmpCheck.ok ? "pass" : "fail",
-      code: tmpCheck.code,
-    };
+    const tmpItem = await runFailClosedCheck("public_tmp_hygiene", () => {
+      const tmpCheck = inspectPublicTmpHygiene(this.options.hostInspectorDeps);
+      return { passed: tmpCheck.ok, code: tmpCheck.code };
+    });
     let probeServer: LoopbackProbeServerHandle | null = null;
     try {
       probeServer =
         this.options.openLoopbackProbeServer !== undefined
           ? await this.options.openLoopbackProbeServer()
           : null;
-      const spec = buildIsolationProbeSpec(this.options, probeServer?.port ?? null);
+      const spec = buildIsolationProbeSpec(this.options, probeServer);
       const execRes = await this.options.herdrClient.execOnMachine({
         machineName: hcMachineName,
         machineCode,
@@ -217,64 +205,28 @@ class IsolationServiceImpl implements IsolationService {
     readonly requestedMachine?: string;
     readonly allowUnisolatedFallback: boolean;
   }): Promise<ResolveLaunchTargetResult> {
-    const candidate = this.pickCandidateMachine(params.requestedMachine);
-    if (!candidate.ok) return candidate;
-    if (candidate.accountKind === "ai_account" && candidate.info !== null) {
-      const check = await this.checkAiAccountMachine({
-        machineCode: candidate.machineCode,
-        hcMachineName: candidate.info.hcMachineName,
-      });
-      if (!check.ok) {
-        return {
-          ok: false,
-          code: "ISOLATION_CHECK_FAILED",
-          machineCode: candidate.machineCode,
-          checkName: check.failedCheckName ?? "owner_loopback_port_blocked",
-        };
-      }
-      return {
-        ok: true,
-        machineCode: candidate.machineCode,
-        hcMachineName: candidate.info.hcMachineName,
-        accountKind: "ai_account",
-        isolationMode: "ai_account",
-        isLocalAiAccount: isLocalAiAccountMachine(candidate.info, this.options.localHostname),
-      };
-    }
-    if (!params.allowUnisolatedFallback) {
-      return { ok: false, code: "OWNER_ACCOUNT_DEGRADED_REQUIRED", machineCode: candidate.machineCode };
-    }
+    const result = await resolveIsolatedLaunchTarget({
+      requestedMachine: params.requestedMachine,
+      allowUnisolatedFallback: params.allowUnisolatedFallback,
+      machines: this.options.boardService.listMachineStates(),
+      registeredMachines: this.options.listRegisteredMachines?.() ?? [],
+      configuredAiMachine: this.options.configuredAiMachine,
+      classifyMachine: (desc) => this.classifyMachineAccountKind(desc),
+      checkAiAccountMachine: (target) => this.checkAiAccountMachine(target),
+      defaultFailedCheckName: CapabilityNameSchema.parse("owner_loopback_port_blocked"),
+    });
+    if (!result.ok) return result;
     return {
       ok: true,
-      machineCode: candidate.machineCode,
-      hcMachineName: candidate.info?.hcMachineName ?? null,
-      accountKind: "owner_account",
-      isolationMode: "owner_account_degraded",
-      isLocalAiAccount: false,
+      machineCode: result.target.machineCode,
+      hcMachineName: result.target.hcMachineName,
+      accountKind: result.target.accountKind,
+      isolationMode: result.target.isolationMode,
+      isLocalAiAccount:
+        result.target.accountKind === "ai_account" && result.target.info !== null
+          ? isLocalAiAccountMachine(result.target.info, this.options.localHostname)
+          : false,
     };
-  }
-
-  private pickCandidateMachine(requestedMachine: string | undefined): CandidateMachinePick {
-    if (requestedMachine === LOCAL_MACHINE_CODE) {
-      return { ok: true, machineCode: LOCAL_MACHINE_CODE, info: null, accountKind: "owner_account" };
-    }
-    if (requestedMachine !== undefined) {
-      const found = this.options.boardService
-        .listMachineStates()
-        .find((m) => m.machineCode === requestedMachine || m.hcMachineName === requestedMachine);
-      if (found === undefined) return { ok: false, code: "MACHINE_NOT_FOUND", machine: requestedMachine };
-      if (found.state !== "connected") return { ok: false, code: "MACHINE_UNREACHABLE", machineCode: found.machineCode };
-      const kind = this.classifyMachineAccountKind({
-        machineCode: found.machineCode,
-        hcMachineName: found.hcMachineName,
-        host: found.host,
-      });
-      return { ok: true, machineCode: found.machineCode, info: found, accountKind: kind };
-    }
-    const aiMachine = this.findConnectedAiAccountMachine();
-    return aiMachine !== null
-      ? { ok: true, machineCode: aiMachine.machineCode, info: aiMachine, accountKind: "ai_account" }
-      : { ok: true, machineCode: LOCAL_MACHINE_CODE, info: null, accountKind: "owner_account" };
   }
 }
 

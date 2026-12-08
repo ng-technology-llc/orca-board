@@ -182,6 +182,24 @@ describe("HubRoleRuntime isolation and fallback rules", () => {
     expect(denied).toEqual({
       ok: false, code: "ISOLATION_CHECK_FAILED", machineCode: "m2", checkName: "nftables_loopback",
     });
+    const explicitOwnerBypass = await failedCheckH.runtime.spawnRole({
+      projectId: PROJECT_ID, role: "liaison", workGroupId: null, issueNumber: null,
+      machineCode: MachineCodeSchema.parse("m1"), allowUnisolatedFallback: true,
+    });
+    expect(explicitOwnerBypass).toEqual({
+      ok: false, code: "ISOLATION_CHECK_FAILED", machineCode: "m2", checkName: "nftables_loopback",
+    });
+
+    const offlineAiH = buildTestHarness({
+      machines: [{ ...aiMachine, state: "unreachable" }],
+    });
+    const offlineExplicitOwner = await offlineAiH.runtime.spawnRole({
+      projectId: PROJECT_ID, role: "liaison", workGroupId: null, issueNumber: null,
+      machineCode: MachineCodeSchema.parse("m1"), allowUnisolatedFallback: true,
+    });
+    expect(offlineExplicitOwner).toEqual({
+      ok: false, code: "MACHINE_UNREACHABLE", machineCode: "m2",
+    });
   });
 });
 

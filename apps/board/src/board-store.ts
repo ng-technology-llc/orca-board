@@ -47,6 +47,7 @@ export interface BoardStoreSnapshot {
   readonly hintPendingBlockedCount: number | null;
   readonly isolationStatusFromEvent: IsolationStatusOutput | null;
   readonly isolationEventSeq: number;
+  readonly isolationResetSeq: number;
 }
 
 export interface BoardStore {
@@ -76,6 +77,7 @@ const EMPTY_SNAPSHOT: BoardStoreSnapshot = {
   hintPendingBlockedCount: null,
   isolationStatusFromEvent: null,
   isolationEventSeq: 0,
+  isolationResetSeq: 0,
 };
 
 type DurableBoardEvent = Exclude<
@@ -85,12 +87,8 @@ type DurableBoardEvent = Exclude<
       | "agent_activity"
       | "conversation_updated"
       | "questions_changed"
-<<<<<<< HEAD
-      | "front_gate_changed";
-=======
       | "front_gate_changed"
       | "isolation_changed";
->>>>>>> f7700a4 (fix(isolation,board,server): persist self-check in SQLite v8, push SSE, fail-closed banner, full i18n, and mobile scroll bounds (#97))
   }
 >;
 
@@ -216,6 +214,7 @@ class BoardStoreImpl extends ObservableState<BoardStoreSnapshot> implements Boar
     const affectsQuestions = durableEventAffectsQuestions(event, previousAgent);
     this.applyDurablePayload(event);
     const grouped = summarizeProjectGroups(this.projectsById, this.agentsById, this.terminalsById);
+    const isReconnectSnapshot = event.kind === "snapshot" && this.snapshot.hasSnapshot;
     this.setSnapshot({
       ...this.snapshot,
       ...grouped,
@@ -223,6 +222,13 @@ class BoardStoreImpl extends ObservableState<BoardStoreSnapshot> implements Boar
       lastAppliedDurableSeq: nextDurableSeq,
       serverTimeOffsetMs: computeServerOffset(event.serverTime, localNowMs, this.snapshot.serverTimeOffsetMs),
       questionsSyncTrigger: affectsQuestions ? this.snapshot.questionsSyncTrigger + 1 : this.snapshot.questionsSyncTrigger,
+      ...(isReconnectSnapshot
+        ? {
+            isolationStatusFromEvent: null,
+            isolationEventSeq: this.snapshot.isolationEventSeq + 1,
+            isolationResetSeq: this.snapshot.isolationResetSeq + 1,
+          }
+        : {}),
       errorCode: null,
     });
     return "applied";
@@ -261,8 +267,17 @@ class BoardStoreImpl extends ObservableState<BoardStoreSnapshot> implements Boar
   }
 
   resetCursorForResync(): void {
-    if (this.snapshot.lastAppliedDurableSeq === null) return;
-    this.setSnapshot({ ...this.snapshot, lastAppliedDurableSeq: null });
+    const needsReset =
+      this.snapshot.lastAppliedDurableSeq !== null ||
+      this.snapshot.isolationStatusFromEvent !== null;
+    if (!needsReset) return;
+    this.setSnapshot({
+      ...this.snapshot,
+      lastAppliedDurableSeq: null,
+      isolationStatusFromEvent: null,
+      isolationEventSeq: this.snapshot.isolationEventSeq + 1,
+      isolationResetSeq: this.snapshot.isolationResetSeq + 1,
+    });
   }
 
   setConnectionState(state: BoardConnectionState, localNowMs: number = Date.now()): void {

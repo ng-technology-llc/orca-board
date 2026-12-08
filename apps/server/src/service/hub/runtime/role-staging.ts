@@ -4,7 +4,7 @@ import {
   AGY_ROLE_DIR_PREFIX, CLAUDE_ROLE_DIR_PREFIX, renderRoleLaunchAssets,
   type RoleCharterBundle, type RoleEffortLevel, type SupportedRoleProvider,
 } from "@orca-board/charters";
-import { CONTRACT_VERSION, type RoleInstanceId, type RoleKind } from "@orca-board/contract";
+import { CONTRACT_VERSION, StagedCredentialFileSchema, type RoleInstanceId, type RoleKind } from "@orca-board/contract";
 import { expandLaunchCommandTemplate } from "../../../adapters/account-pool-quota.ts";
 import type { HerdrClientPort } from "../../../adapters/herdr-types.ts";
 import { CLAUDE_HOOK_TIMEOUT_SECONDS } from "../../../adapters/hook-assets.ts";
@@ -75,7 +75,17 @@ function buildSafeDirSlug(roleInstanceId: RoleInstanceId, provider: SupportedRol
 }
 
 function buildCredentialPayload(token: string, backendUrl: string, isWorkerRole: boolean): string {
-  return `${JSON.stringify({ token, backendUrl, contractVersion: CONTRACT_VERSION, isWorkerRole }, null, 2)}\n`;
+  const payload = StagedCredentialFileSchema.parse({
+    token,
+    backendUrl,
+    contractVersion: CONTRACT_VERSION,
+    isWorkerRole,
+  });
+  return `${JSON.stringify(payload, null, 2)}\n`;
+}
+
+function resolveRoleBackendOrigin(backendUrl: string): string {
+  return new URL(backendUrl).origin;
 }
 
 function prepareStagedSpec(
@@ -127,6 +137,7 @@ function prepareStagedSpec(
     ...SANITIZED_ROLE_ENV,
     ...rendered.providerEnv,
     ORCA_TOKEN_FILE: roleCredentialFilePath,
+    ORCA_URL: resolveRoleBackendOrigin(params.backendUrl),
     ...(hookCredentialFilePath !== null ? { ORCA_HOOK_CREDENTIAL_FILE: hookCredentialFilePath } : {}),
     ...(stopFailureFilePath !== null ? { ORCA_ROLE_STOP_FAILURE_FILE: stopFailureFilePath } : {}),
   };
