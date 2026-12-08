@@ -180,6 +180,7 @@ it("机械对照本机 gh 各读子命令 --help：选项表完整同步、未�
     };
   });
 
+  const missingFlags: string[] = [];
   for (const { key, group, action, text } of helpTexts) {
     const tuple = GENERATED_GH_READ_RULES[key];
     expect(tuple, `缺少生成表项：${key}`).toBeDefined();
@@ -188,16 +189,17 @@ it("机械对照本机 gh 各读子命令 --help：选项表完整同步、未�
     const real = parseRealGhFlags(text);
 
     for (const f of real.valLong) {
-      expect(valLongSet.has(f), `${key} 漏掉真实 gh --help 带值选项 ${f}`).toBe(true);
+      if (!valLongSet.has(f)) missingFlags.push(`${key} valLong ${f}`);
     }
     for (const f of real.boolLong) {
-      expect(boolLongSet.has(f), `${key} 漏掉真实 gh --help 布尔选项 ${f}`).toBe(true);
+      if (!boolLongSet.has(f)) missingFlags.push(`${key} boolLong ${f}`);
     }
     expect(
       analyzeGhCommand([group, action, "--nonexistent-future-flag-xyz"], { boundRepo: bound }),
       `${key} 未知选项必须 fail-closed`,
     ).toMatchObject({ kind: "deny", code: "unrecognized_flag" });
   }
+  expect(missingFlags, `漏掉真实 gh --help 选项：\n${missingFlags.join("\n")}`).toEqual([]);
 
   for (const args of [
     ["repo", "view", "-b", bound, "other-org/private"],

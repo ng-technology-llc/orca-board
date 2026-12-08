@@ -5,7 +5,7 @@ export type CompactGhReadRuleTuple = readonly [string, string, string, string, 0
 
 export const GENERATED_GH_READ_RULES: Readonly<Record<string, CompactGhReadRuleTuple>> = {
   "auth:login": ["--clipboard --expiring --help --insecure-storage --skip-ssh-key --web --with-token","--git-protocol --hostname --scopes","cw","hps",0],
-  "auth:logout": ["--help","--hostname --user","","hu",0],
+  "auth:logout": ["--help --no-revoke","--hostname --user","","hu",0],
   "auth:refresh": ["--clipboard --expiring --help --insecure-storage --reset-scopes","--hostname --remove-scopes --scopes","c","hrs",0],
   "auth:setup-git": ["--force --help","--hostname","f","h",0],
   "auth:status": ["--active --help --no-refresh --show-token","--hostname --jq --json --template","at","h",0],
