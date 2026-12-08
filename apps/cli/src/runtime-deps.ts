@@ -1,0 +1,83 @@
+import { contract, type AnyContractRouter } from "@orca-board/contract";
+import type { CliFetchFn } from "./client.ts";
+import {
+  defaultFileExists,
+  defaultReadFileOutcome,
+  defaultRealPathOutcome,
+  defaultStatFileOutcome,
+  resolveSystemHomeDir,
+  type ReadFileOutcome,
+  type RealPathOutcome,
+  type StatFileOutcome,
+} from "./fs-defaults.ts";
+import { DEFAULT_CLI_ALIASES } from "./generator.ts";
+import {
+  createI18nCliTranslator,
+  resolveCliLocale,
+  type CliTranslator,
+} from "./messages.ts";
+import { createDefaultBrowserOpener, type BrowserOpener } from "./open-command.ts";
+import { createDefaultPairingScreenSession, type PairingScreenSession } from "./qr.ts";
+import { createDefaultServerLauncher, type ServerLauncher } from "./serve-command.ts";
+import {
+  createDefaultServicePlatformAdapter,
+  type ServicePlatformAdapter,
+} from "./service-platform.ts";
+import { createDefaultTailscaleRunner, type TailscaleCommandRunner } from "./tailscale.ts";
+
+export interface CliRuntimeDeps {
+  readonly env: Readonly<Record<string, string | undefined>>;
+  readonly homeDir: string;
+  readonly realHomeDir: string;
+  readonly router: AnyContractRouter;
+  readonly aliases: Readonly<Record<string, readonly (readonly string[])[]>>;
+  readonly writeStdout: (text: string) => void;
+  readonly writeStderr: (text: string) => void;
+  readonly readFileOutcome: (filePath: string) => Promise<ReadFileOutcome>;
+  readonly resolveRealPathOutcome: (filePath: string) => Promise<RealPathOutcome>;
+  readonly statFileOutcome: (filePath: string) => Promise<StatFileOutcome>;
+  readonly fileExists: (filePath: string) => Promise<boolean>;
+  readonly fetchImpl?: CliFetchFn;
+  readonly openBrowser: BrowserOpener;
+  readonly launchServer: ServerLauncher;
+  readonly serviceAdapter: ServicePlatformAdapter;
+  readonly runTailscaleCommand: TailscaleCommandRunner;
+  readonly pairingScreen: PairingScreenSession;
+  readonly translator: CliTranslator;
+  readonly cwd?: string;
+  readonly readStdin?: () => Promise<string>;
+}
+
+export function createDefaultCliDeps(overrides?: Partial<CliRuntimeDeps>): CliRuntimeDeps {
+  const env = overrides?.env ?? process.env;
+  const realHome = overrides?.realHomeDir ?? overrides?.homeDir ?? resolveSystemHomeDir();
+  return {
+    env,
+    homeDir: overrides?.homeDir ?? env["HOME"] ?? realHome,
+    realHomeDir: realHome,
+    router: overrides?.router ?? contract,
+    aliases: overrides?.aliases ?? DEFAULT_CLI_ALIASES,
+    writeStdout: overrides?.writeStdout ?? ((t: string) => { process.stdout.write(t); }),
+    writeStderr: overrides?.writeStderr ?? ((t: string) => { process.stderr.write(t); }),
+    readFileOutcome: overrides?.readFileOutcome ?? defaultReadFileOutcome,
+    resolveRealPathOutcome: overrides?.resolveRealPathOutcome ?? defaultRealPathOutcome,
+    statFileOutcome: overrides?.statFileOutcome ?? defaultStatFileOutcome,
+    fileExists: overrides?.fileExists ?? defaultFileExists,
+    ...(overrides?.fetchImpl !== undefined ? { fetchImpl: overrides.fetchImpl } : {}),
+    openBrowser: overrides?.openBrowser ?? createDefaultBrowserOpener(),
+    launchServer: overrides?.launchServer ?? createDefaultServerLauncher(),
+    serviceAdapter:
+      overrides?.serviceAdapter ??
+      createDefaultServicePlatformAdapter({
+        fileExists: overrides?.fileExists ?? defaultFileExists,
+        ...(overrides?.fetchImpl !== undefined ? { fetchImpl: overrides.fetchImpl } : {}),
+      }),
+    runTailscaleCommand:
+      overrides?.runTailscaleCommand ?? createDefaultTailscaleRunner(),
+    pairingScreen:
+      overrides?.pairingScreen ?? createDefaultPairingScreenSession(),
+    translator: overrides?.translator ?? createI18nCliTranslator(resolveCliLocale(env)),
+    ...(overrides?.cwd !== undefined ? { cwd: overrides.cwd } : {}),
+    ...(overrides?.readStdin !== undefined ? { readStdin: overrides.readStdin } : {}),
+  };
+}

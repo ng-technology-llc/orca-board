@@ -21,7 +21,7 @@ export type MatchedCommand =
   | { readonly kind: "version" }
   | {
       readonly kind: "builtin";
-      readonly name: "open" | "serve" | "service" | "pair" | "device" | "tailscale" | "run";
+      readonly name: "open" | "serve" | "service" | "pair" | "device" | "tailscale" | "run" | "setup" | "push" | "gh";
       readonly args: readonly string[];
       readonly globals: GlobalCliFlags;
     }
@@ -221,7 +221,10 @@ export function routeCliArgv(
     first === "pair" ||
     first === "device" ||
     first === "tailscale" ||
-    first === "run"
+    first === "run" ||
+    first === "setup" ||
+    first === "push" ||
+    first === "gh"
   ) {
     return {
       ok: true,
