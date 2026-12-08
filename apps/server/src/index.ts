@@ -110,7 +110,7 @@ function assembleRoleAndIsolationBundles(params: {
   const { config, options, boundPortRef } = params;
   const nowOpt = options?.now !== undefined ? { now: options.now } : {};
   const isolationService = assembleIsolationService({
-    config, boardService: params.boardService, herdrClient: params.herdrClient, logger: params.logger, homeDir: params.homeDir,
+    config, boardService: params.boardService, herdrClient: params.herdrClient, isolationStore: params.store.isolation, logger: params.logger, homeDir: params.homeDir,
     getBackendPort: () => boundPortRef.port,
     ...(options?.configOptions?.env !== undefined ? { env: options.configOptions.env } : {}),
     ...(options?.openLoopbackProbeServer !== undefined ? { openLoopbackProbeServer: options.openLoopbackProbeServer } : {}), ...nowOpt,

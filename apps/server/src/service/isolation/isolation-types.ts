@@ -7,6 +7,7 @@ import type {
 } from "@orca-board/contract";
 import type { HerdrClientPort } from "../../adapters/herdr-types.ts";
 import type { ServerLogger } from "../../adapters/logger.ts";
+import type { IsolationStoragePort } from "../../adapters/sqlite-isolation.ts";
 import type { BoardService } from "../board-service.ts";
 import type { MachineKindDescriptor } from "./machine-classifier.ts";
 import type { OwnerHostInspectorDeps } from "./owner-host-inspector.ts";
@@ -87,6 +88,8 @@ export interface CreateIsolationServiceOptions {
   readonly remoteExecTimeoutSeconds: number;
   readonly openLoopbackProbeServer?: () => Promise<LoopbackProbeServerHandle>;
   readonly hostInspectorDeps?: OwnerHostInspectorDeps;
+  readonly isolationStore?: IsolationStoragePort;
+  readonly onStatusChanged?: (status: IsolationStatusOutput) => void;
   readonly backendPid?: number;
   readonly now?: () => Date;
 }

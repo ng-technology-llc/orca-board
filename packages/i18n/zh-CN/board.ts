@@ -68,12 +68,38 @@ export const zhCnBoard = {
   "board.marking_read": "标记中...",
   "board.unreported_hint": "启动时错过上报，重开这个 AI 即可恢复报状态",
   "board.error_banner_dismiss": "知道了",
-  "board.isolation_check_failed_banner":
-    "AI 账号隔离自检未通过（失败项：{check}），已阻止起角色。请修复后重新自检。",
+  "board.isolation_unconfirmed_banner":
+    "隔离状态无法确认，已按未隔离处理，正在自动重试检查。",
+  "board.isolation_check_failed_title": {
+    other: "AI 账号隔离自检未通过，已阻止起角色（{count} 项失败）：",
+  },
+  "board.isolation_check_failed_no_items":
+    "AI 账号隔离自检未通过，已阻止起角色。请修复后重新自检。",
   "board.isolation_not_configured_banner":
     "尚未配置独立 AI 账号，当前未隔离。运行 orca setup 完成配置。",
   "board.isolation_recheck_button": "重新自检",
   "board.isolation_rechecking_button": "自检中...",
+  "board.isolation_check_owner_home_inaccessible": "交办人家目录隔离",
+  "board.isolation_check_owner_github_credentials_inaccessible":
+    "交办人 GitHub 凭证隔离",
+  "board.isolation_check_owner_private_words_inaccessible": "私人词配置隔离",
+  "board.isolation_check_owner_herdr_socket_inaccessible":
+    "交办人 herdr-core 套接字隔离",
+  "board.isolation_check_owner_ssh_agent_inaccessible":
+    "SSH 代理与环境变量隔离",
+  "board.isolation_check_backend_proc_env_inaccessible":
+    "后台进程环境变量隔离",
+  "board.isolation_check_sudo_denied": "禁止 AI 账号提权",
+  "board.isolation_check_owner_loopback_port_blocked": "本机回环端口隔离",
+  "board.isolation_check_lan_and_private_network_blocked":
+    "内网与私网出口阻断",
+  "board.isolation_check_abstract_unix_sockets_safe": "抽象 Unix 套接字隔离",
+  "board.isolation_check_public_tmp_hygiene": "公共临时目录权限卫生",
+  "board.isolation_check_ai_account_no_write_credentials": "AI 账号零外写凭证",
+  "board.isolation_check_linger_active": "系统后台驻留（linger）状态",
+  "board.isolation_check_network_isolation": "网络出口隔离",
+  "board.isolation_check_credential_isolation": "凭证隔离",
+  "board.isolation_check_generic": "隔离检查项",
   "board.duration_under_minute": "不到 1 分钟",
   "board.duration_minutes": { other: "{count} 分钟" },
   "board.duration_hours": { other: "{count} 小时" },

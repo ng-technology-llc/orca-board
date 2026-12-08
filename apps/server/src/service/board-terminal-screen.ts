@@ -1,7 +1,7 @@
 import {
   AgentIdSchema, LOCAL_MACHINE_CODE, groupAndSortProjectItems,
   type AgentId, type AgentSummary, type FrontGateBlockId, type FrontGateChangedEvent,
-  type Identity, type ListAgentsOutput, type MachineCode, type MarkAgentReadOutput,
+  type Identity, type IsolationStatusOutput, type ListAgentsOutput, type MachineCode, type MarkAgentReadOutput,
   type PlainTerminalSummary, type ProjectGroup, type ProjectSummary, type QuestionId,
   type QuestionsChangedEvent, type ReadTerminalScreenOutput,
   type Segment6BoardEvent, type TerminalId, type TerminalScreenIncompleteReason,
@@ -51,6 +51,7 @@ export interface BoardService {
   notifyQuestionsChanged?(changeKind: QuestionsChangedEvent["changeKind"], questionId: QuestionId | null, pendingCount: number): void;
   notifyFrontGateChanged?(changeKind: FrontGateChangedEvent["changeKind"], blockId: FrontGateBlockId | null, pendingCount: number): void;
   refreshAgentIsolation?(agentId: AgentId): void;
+  notifyIsolationChanged?(status: IsolationStatusOutput): void;
   onAgentLifecycleChange(listener: AgentLifecycleListener): () => void;
   readTerminalScreen(terminalId: TerminalId, lines?: number): Promise<ReadTerminalScreenResult>;
 }

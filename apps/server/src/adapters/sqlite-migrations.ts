@@ -7,6 +7,7 @@ import {
   MIGRATION_V4_HUB_SQL,
   MIGRATION_V5_HUB_INBOX_DROP_AUDIT_SQL,
 } from "./sqlite-hub-schema.ts";
+import { MIGRATION_V8_ISOLATION_STATUS_SQL } from "./sqlite-isolation.ts";
 
 const MIGRATION_V7_ROLE_RUNTIME_SQL = `
   CREATE TABLE hub_role_instances (
@@ -200,6 +201,13 @@ export const SQLITE_MIGRATIONS: readonly SqliteMigration[] = [
     name: "segment_7_role_instances_and_blacklist",
     up(db: DatabaseSync): void {
       db.exec(MIGRATION_V7_ROLE_RUNTIME_SQL);
+    },
+  },
+  {
+    version: 8,
+    name: "segment_6_isolation_status",
+    up(db: DatabaseSync): void {
+      db.exec(MIGRATION_V8_ISOLATION_STATUS_SQL);
     },
   },
 ];

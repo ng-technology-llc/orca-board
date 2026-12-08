@@ -13,6 +13,7 @@ import {
   defineProcedure,
   segment3Contract,
   segment5Contract,
+  segment6Contract,
   type ErrorCode,
   type ErrorMessageI18nKey,
   type Segment3ErrorCode,

@@ -228,3 +228,60 @@ it("requires explicit allowUnisolatedFallback when no AI account is configured",
   expect(allowed.status).toBe(200);
   expect(parseJson(await allowed.text(), LaunchAgentOutputSchema).isolationMode).toBe("owner_account_degraded");
 });
+
+it("persists failed isolation check items across real stop() and startServer() restart and defaults fail-closed on empty DB", async () => {
+  const root = makeTempDir("orca-iso-restart-");
+  const fakeOwnerHome = join(root, "owner-home");
+  const orcaHome = join(root, "orca-home");
+  mkdirSync(fakeOwnerHome, { recursive: true, mode: 0o700 });
+  chmodSync(fakeOwnerHome, 0o700);
+
+  // 1. Empty DB starts fail-closed with bannerRed=true
+  const mockEmpty = createMockHerdr({ machines: [], onExec: () => ({ code: 0, stdout: "" }) });
+  const srvEmpty = await startServer({
+    configOptions: { homeDir: fakeOwnerHome, env: { ORCA_HOME: orcaHome, ORCA_PORT: "0", HOME: fakeOwnerHome } },
+    herdrClient: mockEmpty.client,
+    herdrDispatch: mockEmpty.dispatch,
+  });
+  const emptyStatus = parseJson(
+    await (await fetch(`${srvEmpty.baseUrl}/api/isolation/status`, { headers: createAuthHeaders(srvEmpty.ownerToken) })).text(),
+    IsolationStatusOutputSchema,
+  );
+  expect(emptyStatus.state).toBe("unisolated_not_configured");
+  expect(emptyStatus.bannerRed).toBe(true);
+  await srvEmpty.stop();
+
+  // 2. Run self-check that fails multiple checks and persists to SQLite, then stop server
+  const mockFail = createMockHerdr({
+    machines: [buildAiMachineView()],
+    onExec: () => ({ code: 0, stdout: buildProbeReportJson({ loopbackReachable: true }) }),
+  });
+  const srvFail = await startServer({
+    configOptions: { homeDir: fakeOwnerHome, env: { ORCA_HOME: orcaHome, ORCA_PORT: "0", HOME: fakeOwnerHome } },
+    herdrClient: mockFail.client,
+    herdrDispatch: mockFail.dispatch,
+  });
+  const preRestart = parseJson(
+    await (await fetch(`${srvFail.baseUrl}/api/isolation/status`, { headers: createAuthHeaders(srvFail.ownerToken) })).text(),
+    IsolationStatusOutputSchema,
+  );
+  expect(preRestart.state).toBe("unisolated_check_failed");
+  expect(preRestart.checks.some((c) => c.name === "owner_loopback_port_blocked" && c.status === "fail")).toBe(true);
+  await srvFail.stop();
+
+  // 3. Restart server on same ORCA_HOME with AI machine offline -> persisted failure & failed items survive restart
+  const mockOffline = createMockHerdr({ machines: [], onExec: () => ({ code: 0, stdout: "" }) });
+  const srvRestarted = await startServer({
+    configOptions: { homeDir: fakeOwnerHome, env: { ORCA_HOME: orcaHome, ORCA_PORT: "0", HOME: fakeOwnerHome } },
+    herdrClient: mockOffline.client,
+    herdrDispatch: mockOffline.dispatch,
+  });
+  runningServers.push(srvRestarted);
+  const afterRestart = parseJson(
+    await (await fetch(`${srvRestarted.baseUrl}/api/isolation/status`, { headers: createAuthHeaders(srvRestarted.ownerToken) })).text(),
+    IsolationStatusOutputSchema,
+  );
+  expect(afterRestart.state).toBe("unisolated_check_failed");
+  expect(afterRestart.bannerRed).toBe(true);
+  expect(afterRestart.checks.some((c) => c.name === "owner_loopback_port_blocked" && c.status === "fail")).toBe(true);
+});

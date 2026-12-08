@@ -25,6 +25,7 @@ import {
 } from "@orca-board/contract";
 import { z } from "zod";
 import type { HubStoragePort } from "./sqlite-hub-types.ts";
+import type { IsolationStoragePort } from "./sqlite-isolation.ts";
 import type { MigrationRunResult } from "./sqlite-migrations.ts";
 import type { RoleRuntimeStoragePort } from "./sqlite-role-runtime.ts";
 
@@ -145,6 +146,7 @@ export interface EventRetentionBounds {
 export interface StoragePort {
   readonly hub: HubStoragePort;
   readonly roleRuntime: RoleRuntimeStoragePort;
+  readonly isolation: IsolationStoragePort;
   getMigrationResult(): MigrationRunResult;
   listMachines(): readonly StoredMachine[];
   ensureMachineCode(params: {
