@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import type { GitAliasLookupFn } from "@orca-board/outbound-args";
+import { sanitizeGitEnv, type GitAliasLookupFn } from "@orca-board/outbound-args";
 import { REINSTALL_SHIMS_HINT } from "./shim-config.ts";
 import type { LinesScanResult } from "./types.ts";
 
@@ -8,8 +8,9 @@ export function createGitAliasConfigLookup(
   cwd: string,
   env: Readonly<Record<string, string | undefined>>,
 ): GitAliasLookupFn {
+  const cleanEnv = sanitizeGitEnv(env, "guard");
   return async ({ lookupArgs }) => {
-    const res = await captureStdout(realGit, lookupArgs, cwd, env);
+    const res = await captureStdout(realGit, lookupArgs, cwd, cleanEnv);
     if (res.exitCode === 0) {
       return { kind: "found", value: res.stdout.replace(/\r?\n$/u, "") };
     }

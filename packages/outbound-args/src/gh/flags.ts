@@ -1,3 +1,5 @@
+import { GENERATED_GH_READ_RULES } from "./generated-read-rules.ts";
+
 export const GH_API_READ_METHODS: ReadonlySet<string> = new Set([
   "GET",
   "HEAD",
@@ -22,59 +24,13 @@ export const GH_AI_ACCOUNT_ALLOWLIST: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * Safe read-only and local-auth subcommands allowed in `guard` mode (remote
- * write commands like `issue develop/pin/lock`, `pr ready/lock/update-branch`,
- * and `repo sync` are intentionally excluded). Note: `strict-allowlist` mode
- * enforces `GH_AI_ACCOUNT_ALLOWLIST` separately and rejects `auth:*`.
+ * Safe read-only and local-auth subcommands allowed in `guard` mode (derived
+ * from the mechanically generated table `GENERATED_GH_READ_RULES`; remote write
+ * commands are excluded, and `strict-allowlist` enforces `GH_AI_ACCOUNT_ALLOWLIST`).
  */
-export const GH_SAFE_READ_SUBCOMMANDS: ReadonlySet<string> = new Set([
-  "issue:list",
-  "issue:view",
-  "issue:status",
-  "pr:list",
-  "pr:view",
-  "pr:status",
-  "pr:checks",
-  "pr:diff",
-  "pr:checkout",
-  "repo:view",
-  "repo:list",
-  "repo:clone",
-  "release:view",
-  "release:list",
-  "release:download",
-  "release:verify",
-  "release:verify-asset",
-  "gist:list",
-  "gist:view",
-  "gist:clone",
-  "run:list",
-  "run:view",
-  "run:watch",
-  "run:download",
-  "workflow:list",
-  "workflow:view",
-  "label:list",
-  "search:code",
-  "search:commits",
-  "search:issues",
-  "search:prs",
-  "search:repos",
-  "auth:status",
-  "auth:token",
-  "auth:login",
-  "auth:logout",
-  "auth:refresh",
-  "auth:setup-git",
-  "auth:switch",
-  "config:get",
-  "config:list",
-  "project:list",
-  "project:view",
-  "ruleset:list",
-  "ruleset:view",
-  "cache:list",
-]);
+export const GH_SAFE_READ_SUBCOMMANDS: ReadonlySet<string> = new Set(
+  Object.keys(GENERATED_GH_READ_RULES),
+);
 
 export const GH_SAFE_ROOT_SUBCOMMANDS: ReadonlySet<string> = new Set([
   "help",
@@ -210,39 +166,4 @@ export function scanLeadingGhFlags(
     return { ok: true, index: i, sawHelp };
   }
   return { ok: true, index: args.length, sawHelp };
-}
-
-export function scanRepoTargetsInReadRest(
-  args: readonly string[],
-  acceptFirstPositionalSlug: boolean,
-): readonly string[] {
-  const found: string[] = [];
-  const positionals: string[] = [];
-  scanArgsWithDoubleDash(
-    args,
-    (pos) => { positionals.push(pos); },
-    (index, arg) => {
-      const repoMatch = matchValueFlag(args, index, ["--repo"], ["R"], true);
-      if (repoMatch !== null) {
-        found.push(repoMatch.value);
-        return repoMatch.nextIndex;
-      }
-      if (arg.startsWith("-") && !arg.startsWith("--") && arg.length > 2) {
-        const rIdx = arg.indexOf("R", 1);
-        if (rIdx !== -1 && /^[A-Za-z]+$/u.test(arg.slice(1, rIdx))) {
-          const tail = extractShortClusterTail(args, index, arg, rIdx);
-          found.push(tail.value);
-          return tail.nextIdx;
-        }
-      }
-      if (!arg.startsWith("-")) positionals.push(arg);
-      return index + 1;
-    },
-  );
-  if (acceptFirstPositionalSlug && positionals[0] !== undefined) {
-    found.push(positionals[0]);
-  } else {
-    collectPositionalUrlRepos(positionals, found);
-  }
-  return found;
 }

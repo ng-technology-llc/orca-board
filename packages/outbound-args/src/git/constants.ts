@@ -1,41 +1,36 @@
+import { GENERATED_GIT_SUBCOMMAND_OPTIONS } from "./generated-options.ts";
+
 /**
- * Git global options that consume a separate value token (single source of truth
- * shared with bash shims and TypeScript parsers).
+ * Allowed Git global options that consume a separate value token.
+ * Note: `-c`, `--config-env`, `--git-dir`, and `--work-tree` are intentionally
+ * excluded and rejected fail-closed as `disallowed_global_flag`.
  */
 export const GIT_GLOBAL_VALUE_FLAGS: ReadonlySet<string> = new Set([
   "-C",
-  "-c",
-  "--git-dir",
-  "--work-tree",
   "--namespace",
   "--super-prefix",
-  "--config-env",
   "--attr-source",
 ]);
 
 /**
- * Safe Git global options accepted in `--flag=<value>` form.
- * Note: `--exec-path=<dir>` is intentionally excluded so it is rejected fail-closed.
+ * Allowed Git global options accepted in `--flag=<value>` form.
  */
 export const GIT_GLOBAL_EQUALS_FLAGS: ReadonlySet<string> = new Set([
-  "--git-dir",
-  "--work-tree",
   "--namespace",
   "--super-prefix",
-  "--config-env",
   "--attr-source",
   "--list-cmds",
 ]);
 
 /**
- * Known boolean Git global options taking no argument.
+ * Allowed boolean Git global options taking no argument.
+ * Note: `--bare` is intentionally excluded and rejected fail-closed.
  */
 export const GIT_GLOBAL_BOOLEAN_FLAGS: ReadonlySet<string> = new Set([
   "-p",
   "--paginate",
   "-P",
   "--no-pager",
-  "--bare",
   "--no-replace-objects",
   "--no-lazy-fetch",
   "--literal-pathspecs",
@@ -47,8 +42,8 @@ export const GIT_GLOBAL_BOOLEAN_FLAGS: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * Git global options that print metadata/help and exit immediately without
- * running any subcommand.
+ * Allowed Git global options that print metadata/help and exit immediately
+ * without running any subcommand. Note: `--exec-path` is intentionally excluded.
  */
 export const GIT_GLOBAL_EXIT_FLAGS: ReadonlySet<string> = new Set([
   "-v",
@@ -58,194 +53,135 @@ export const GIT_GLOBAL_EXIT_FLAGS: ReadonlySet<string> = new Set([
   "--html-path",
   "--man-path",
   "--info-path",
-  "--exec-path",
 ]);
 
 /**
- * Low-level remote-writing, transport-helper, or indirect-exec Git subcommands
- * that must never be passed straight through to real git.
+ * Explicitly disallowed Git global flags that override configuration, repository
+ * location, bare mode, or executable search path.
+ */
+export const GIT_DISALLOWED_GLOBAL_FLAGS: ReadonlySet<string> = new Set([
+  "-c",
+  "--config-env",
+  "--exec-path",
+  "--git-dir",
+  "--work-tree",
+  "--bare",
+]);
+
+/**
+ * Safe read-only flags accepted on the pure-bash `rev-parse` fast path (no
+ * subcommand is ever fast-pathed by name alone; every token is verified).
+ */
+export const GIT_FAST_PATH_REV_PARSE_FLAGS: ReadonlySet<string> = new Set([
+  "--is-inside-work-tree",
+  "--is-inside-git-dir",
+  "--is-bare-repository",
+  "--is-shallow-repository",
+  "--show-toplevel",
+  "--show-prefix",
+  "--show-cdup",
+  "--git-dir",
+  "--git-common-dir",
+  "--absolute-git-dir",
+  "--abbrev-ref",
+  "--symbolic-full-name",
+  "--verify",
+  "--short",
+  "--quiet",
+  "-q",
+]);
+
+/**
+ * Low-level remote-writing, transport-helper, or external-command-executing Git
+ * subcommands denied outright.
  */
 export const GIT_REMOTE_WRITE_SUBCOMMANDS: ReadonlySet<string> = new Set([
   "send-pack",
   "http-push",
+  "fetch-pack",
+  "upload-pack",
+  "upload-archive",
+  "receive-pack",
   "remote-http",
   "remote-https",
   "remote-ftp",
   "remote-ftps",
   "remote-ext",
   "remote-fd",
+  "remote-curl",
+  "for-each-repo",
+  "difftool",
+  "difftool--helper",
+  "mergetool",
+  "filter-branch",
+  "instaweb",
   "send-email",
-  "imap-send",
   "request-pull",
+  "http-backend",
+  "http-fetch",
+  "daemon",
+  "shell",
+  "cvsimport",
+  "cvsexportcommit",
+  "cvsserver",
+  "p4",
+  "svn",
+  "archimport",
+  "quiltimport",
+  "citool",
+  "gitk",
+  "web--browse",
+  "credential",
+  "credential-cache",
+  "credential-cache--daemon",
+  "credential-store",
+  "submodule--helper",
   "lfs",
   "subtree",
-  "for-each-repo",
-  "svn",
-  "p4",
-  "cvsexportcommit",
-  "receive-pack",
-  "daemon",
-  "http-backend",
-  "shell",
-  "instaweb",
-  "web--browse",
 ]);
 
 /**
- * Audited allowlist of built-in local/read/fetch Git commands eligible for the
- * fast passthrough path. Git never expands aliases for built-in commands, and
- * none of these directly invoke remote push transport. Subcommands with built-in
- * shell-exec flags (`rebase`, `bisect`, `submodule`) are excluded here and
- * inspected in TypeScript. Arbitrary local command execution via repo config
- * (e.g. `core.pager` / `core.sshCommand`) is outside pure CLI argument parsing
- * and is enforced by AI-account OS/network isolation (ADR 0018).
+ * Allowed built-in Git subcommands whose arguments are validated fail-closed
+ * against the mechanically generated option table (`GENERATED_GIT_SUBCOMMAND_OPTIONS`).
+ *
+ * Boundary note (kept aligned with `docs/push-guard.md`):
+ * - CLI global config/repo overrides (`-c`, `--config-env`, `--exec-path`,
+ *   `--git-dir`, `--work-tree`, `--bare`) are denied outright.
+ * - Non-whitelisted environment variables (`GIT_CONFIG*`, `GIT_DIR`,
+ *   `GIT_COMMON_DIR`, `GIT_WORK_TREE`, `GIT_EXEC_PATH`, `GIT_SSH*`, `GIT_PAGER`,
+ *   `GIT_EDITOR`, etc.) are stripped before invoking real `git` in guard mode
+ *   and rejected outright in AI-account mode.
+ * - On the owner's local account, invoking `/usr/bin/git` directly by absolute
+ *   path or pre-existing malicious entries inside `.git/config` remain outside
+ *   the PATH shim's boundary; AI-account isolation provides the stronger OS
+ *   boundary when running under an isolated AI account.
  */
-export const GIT_SAFE_PASSTHROUGH_SUBCOMMANDS: ReadonlySet<string> = new Set([
-  "add",
-  "am",
-  "annotate",
-  "apply",
-  "archive",
-  "blame",
-  "branch",
-  "bugreport",
-  "bundle",
-  "cat-file",
-  "check-attr",
-  "check-ignore",
-  "check-mailmap",
-  "check-ref-format",
-  "checkout",
-  "checkout-index",
-  "cherry",
-  "cherry-pick",
-  "clean",
-  "clone",
-  "column",
-  "commit",
-  "commit-graph",
-  "commit-tree",
-  "config",
-  "count-objects",
-  "describe",
-  "diagnose",
-  "diff",
-  "diff-files",
-  "diff-index",
-  "diff-tree",
-  "fast-export",
-  "fast-import",
-  "fetch",
-  "fetch-pack",
-  "fmt-merge-msg",
-  "for-each-ref",
-  "format-patch",
-  "fsck",
-  "fsck-objects",
-  "gc",
-  "grep",
-  "hash-object",
-  "help",
-  "index-pack",
-  "init",
-  "init-db",
-  "interpret-trailers",
-  "log",
-  "ls-files",
-  "ls-remote",
-  "ls-tree",
-  "mailinfo",
-  "mailsplit",
-  "maintenance",
-  "merge",
-  "merge-base",
-  "merge-file",
-  "merge-index",
-  "merge-tree",
-  "mktag",
-  "mktree",
-  "multi-pack-index",
-  "mv",
-  "name-rev",
-  "notes",
-  "pack-objects",
-  "pack-redundant",
-  "pack-refs",
-  "patch-id",
-  "prune",
-  "prune-packed",
-  "pull",
-  "range-diff",
-  "read-tree",
-  "reflog",
-  "remote",
-  "repack",
-  "replace",
-  "rerere",
-  "reset",
-  "restore",
-  "rev-list",
-  "rev-parse",
-  "revert",
-  "rm",
-  "shortlog",
-  "show",
-  "show-branch",
-  "show-index",
-  "show-ref",
-  "sparse-checkout",
-  "stage",
-  "stash",
-  "status",
-  "stripspace",
-  "switch",
-  "symbolic-ref",
-  "tag",
-  "unpack-file",
-  "unpack-objects",
-  "update-index",
-  "update-ref",
-  "update-server-info",
-  "var",
-  "verify-commit",
-  "verify-pack",
-  "verify-tag",
-  "version",
-  "whatchanged",
-  "worktree",
-  "write-tree",
-]);
+export const GIT_ALLOWED_SUBCOMMANDS: ReadonlySet<string> = new Set(
+  Object.keys(GENERATED_GIT_SUBCOMMAND_OPTIONS),
+);
 
-/**
- * Safe local `git submodule` sub-actions (explicitly excluding `foreach`, which
- * runs arbitrary commands with GIT_EXEC_PATH prepended to PATH).
- */
 export const GIT_SAFE_SUBMODULE_ACTIONS: ReadonlySet<string> = new Set([
   "status",
+  "summary",
   "init",
   "deinit",
-  "update",
   "sync",
-  "summary",
-  "set-branch",
-  "set-url",
   "absorbgitdirs",
 ]);
 
-/**
- * `git push` options that consume the following token as a value.
- */
 export const GIT_PUSH_VALUE_FLAGS: ReadonlySet<string> = new Set([
-  "-o",
-  "--push-option",
   "--repo",
+  "--push-option",
   "--recurse-submodules",
 ]);
 
-/**
- * Complete exact allowlist of real `git push` boolean long options (no unique-prefix
- * abbreviations accepted; unknown/abbreviated flags fail closed).
- */
+export const GIT_PUSH_DISALLOWED_LONG_FLAGS: ReadonlySet<string> = new Set([
+  "--receive-pack",
+  "--no-receive-pack",
+  "--exec",
+  "--no-exec",
+]);
+
 export const GIT_PUSH_BOOLEAN_LONG_FLAGS: ReadonlySet<string> = new Set([
   "--verbose",
   "--no-verbose",
@@ -271,8 +207,6 @@ export const GIT_PUSH_BOOLEAN_LONG_FLAGS: ReadonlySet<string> = new Set([
   "--no-force-with-lease",
   "--force-if-includes",
   "--no-force-if-includes",
-  "--thin",
-  "--no-thin",
   "--set-upstream",
   "--no-set-upstream",
   "--progress",
@@ -287,44 +221,53 @@ export const GIT_PUSH_BOOLEAN_LONG_FLAGS: ReadonlySet<string> = new Set([
   "--no-signed",
   "--atomic",
   "--no-atomic",
+  "--thin",
+  "--no-thin",
   "--ipv4",
+  "--no-ipv4",
   "--ipv6",
+  "--no-ipv6",
   "--no-recurse-submodules",
   "--no-push-option",
   "--no-repo",
 ]);
 
-export const GIT_PUSH_DISALLOWED_LONG_FLAGS: ReadonlySet<string> = new Set([
+export const DISALLOWED_AI_PUSH_LONG_FLAGS: ReadonlySet<string> = new Set([
+  "--force",
+  "--delete",
+  "--tags",
+  "--all",
+  "--branches",
+  "--mirror",
+  "--prune",
+  "--no-verify",
+  "--follow-tags",
+  "--signed",
   "--receive-pack",
-  "--no-receive-pack",
   "--exec",
-  "--no-exec",
+  "--push-option",
+  "--recurse-submodules",
+  "--dry-run",
 ]);
 
 export const SAFE_AI_PUSH_FLAGS: ReadonlySet<string> = new Set([
   "-u",
   "--set-upstream",
-  "--porcelain",
+  "--force-with-lease",
+  "--force-if-includes",
   "-q",
   "--quiet",
   "-v",
   "--verbose",
   "--progress",
   "--no-progress",
-  "--force-with-lease",
-  "--force-if-includes",
-]);
-
-export const DISALLOWED_AI_PUSH_LONG_FLAGS: ReadonlySet<string> = new Set([
-  "--tags",
-  "--all",
-  "--branches",
-  "--mirror",
-  "--delete",
-  "--prune",
-  "--force",
-  "--signed",
-  "--follow-tags",
-  "--dry-run",
-  "--no-verify",
+  "--porcelain",
+  "--atomic",
+  "--no-atomic",
+  "--thin",
+  "--no-thin",
+  "-4",
+  "--ipv4",
+  "-6",
+  "--ipv6",
 ]);

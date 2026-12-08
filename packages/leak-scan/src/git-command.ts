@@ -38,6 +38,9 @@ const HARDENED_GIT_CONFIG_ARGS: readonly string[] = [
 ];
 
 const STRIPPED_GIT_ENV_VARS: readonly string[] = [
+  "GIT_CONFIG",
+  "GIT_CONFIG_COUNT",
+  "GIT_CONFIG_PARAMETERS",
   "GIT_EXTERNAL_DIFF",
   "GIT_SSH",
   "GIT_SSH_COMMAND",
@@ -133,6 +136,11 @@ function sanitizeGitEnv(
   const cleaned: Record<string, string | undefined> = { ...env };
   for (const key of STRIPPED_GIT_ENV_VARS) {
     Reflect.deleteProperty(cleaned, key);
+  }
+  for (const key of Object.keys(cleaned)) {
+    if (key.startsWith("GIT_CONFIG_KEY_") || key.startsWith("GIT_CONFIG_VALUE_")) {
+      Reflect.deleteProperty(cleaned, key);
+    }
   }
   return cleaned;
 }

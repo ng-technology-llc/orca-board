@@ -2,15 +2,14 @@ import { ArgvSchema, type EnvRecord } from "../git/argv.ts";
 import { inspectGhApiArgs } from "./api.ts";
 import {
   GH_AI_ACCOUNT_ALLOWLIST,
-  GH_POSITIONAL_REPO_SLUG_SUBCOMMANDS,
   GH_SAFE_READ_SUBCOMMANDS,
   GH_SAFE_ROOT_SUBCOMMANDS,
   isRootHelpOrVersion,
   scanLeadingGhFlags,
-  scanRepoTargetsInReadRest,
 } from "./flags.ts";
 import { inspectGhGistArgs } from "./gist.ts";
-import { verifyGhApiBoundRepo, verifyGhTargetRepo, type ParsedGhRepoRef } from "./repo.ts";
+import { scanGhReadSubcommandRest } from "./read-scan.ts";
+import { parseGhRepoRef, verifyGhApiBoundRepo, verifyGhTargetRepo, type ParsedGhRepoRef } from "./repo.ts";
 import {
   STANDARD_GH_RULES,
   type GhFileRefItem,
@@ -213,6 +212,33 @@ function evaluateStandardRule(params: {
   };
 }
 
+function evaluateReadSubcommand(params: {
+  readonly key: string;
+  readonly group: string;
+  readonly action: string;
+  readonly rest: readonly string[];
+  readonly leadingRepos: readonly string[];
+  readonly options: AnalyzeGhOptions | undefined;
+}): GhCommandDecision {
+  const { key, group, action, rest, leadingRepos, options } = params;
+  const summary = `gh ${group} ${action}`;
+  const readScan = scanGhReadSubcommandRest(key, rest);
+  if (!readScan.ok) {
+    return { kind: "deny", code: readScan.code, detail: readScan.detail, summary };
+  }
+  if (options?.boundRepo !== undefined && readScan.hostnames.length > 0) {
+    const bound = parseGhRepoRef(options.boundRepo);
+    const badHost = readScan.hostnames.find((h) => h.trim().toLowerCase() !== bound?.host);
+    if (badHost !== undefined) {
+      return { kind: "deny", code: "repo_mismatch", detail: `${badHost} !== ${bound?.host ?? ""}`, summary };
+    }
+  }
+  const repoCheck = checkRepoOrDeny({ rawRepos: [...leadingRepos, ...readScan.rawRepos], options, summary });
+  return repoCheck.ok
+    ? { kind: "passthrough", group, action, restArgs: rest, ...repoFields(repoCheck) }
+    : repoCheck.decision;
+}
+
 function evaluateGroupAction(params: {
   readonly group: string;
   readonly action: string;
@@ -234,11 +260,7 @@ function evaluateGroupAction(params: {
     return evaluateStandardRule({ group, action, rest, rule, leadingRepos, options });
   }
   if (GH_SAFE_READ_SUBCOMMANDS.has(key)) {
-    const restRepos = scanRepoTargetsInReadRest(rest, GH_POSITIONAL_REPO_SLUG_SUBCOMMANDS.has(key));
-    const repoCheck = checkRepoOrDeny({ rawRepos: [...leadingRepos, ...restRepos], options, summary: `gh ${group} ${action}` });
-    return repoCheck.ok
-      ? { kind: "passthrough", group, action, restArgs: rest, ...repoFields(repoCheck) }
-      : repoCheck.decision;
+    return evaluateReadSubcommand({ key, group, action, rest, leadingRepos, options });
   }
   return { kind: "deny", code: "unrecognized_subcommand", detail: `${group} ${action}` };
 }

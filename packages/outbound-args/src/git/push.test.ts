@@ -108,9 +108,9 @@ it("审查回归：git push 未知/缩写参数、-oo 连写吞参、--receive-p
     ["-c", "url./tmp/pub.git.pushInsteadOf=origin", "push", "origin", "main"],
     ["-c", "remote.origin.mirror=true", "push", "origin"],
   ]) {
-    expect(resolveGitCommandSync(args), `应拒绝 remote/url 覆盖：git ${args.join(" ")}`).toMatchObject({
+    expect(resolveGitCommandSync(args), `应拒绝 -c 全局配置覆盖：git ${args.join(" ")}`).toMatchObject({
       kind: "deny",
-      code: "disallowed_config_override",
+      code: "disallowed_global_flag",
     });
   }
 
@@ -154,20 +154,38 @@ it("审查回归：AI 推送边界（通配 refspec、--git-dir/GIT_DIR、相对
     ).toMatchObject({ ok: false, code: "disallowed_remote_url" });
   }
 
-  // --git-dir / --work-tree / GIT_DIR denied for AI account (never silently dropped)
+  // --git-dir / --work-tree / --bare / GIT_DIR / GIT_COMMON_DIR / GIT_EXEC_PATH / GIT_CONFIG denied
   expect(
     validateAiAccountGitPush(
       resolveGitCommandSync(["--git-dir=/other/repo/.git", "--work-tree=/other/repo", "push", "origin", "feat/x"]),
     ),
-  ).toMatchObject({ ok: false, code: "disallowed_repo_override" });
+  ).toMatchObject({ ok: false, code: "disallowed_global_flag" });
+  expect(
+    validateAiAccountGitPush(
+      resolveGitCommandSync(["--bare", "push", "origin", "feat/x"]),
+    ),
+  ).toMatchObject({ ok: false, code: "disallowed_global_flag" });
   expect(
     validateAiAccountGitPush(
       resolveGitCommandSync(["push", "origin", "feat/x"], { env: { GIT_DIR: "/other/repo/.git" } }),
     ),
-  ).toMatchObject({ ok: false, code: "disallowed_repo_override" });
+  ).toMatchObject({ ok: false, code: "disallowed_env_var" });
   expect(
     validateAiAccountGitPush(
       resolveGitCommandSync(["push", "origin", "feat/x"], { env: { GIT_EXEC_PATH: "/tmp/evil-git" } }),
     ),
-  ).toMatchObject({ ok: false, code: "disallowed_global_flag" });
+  ).toMatchObject({ ok: false, code: "disallowed_env_var" });
+  expect(
+    validateAiAccountGitPush(
+      resolveGitCommandSync(["push", "origin", "feat/x"], { env: { GIT_COMMON_DIR: "/other/.git" } }),
+    ),
+  ).toMatchObject({ ok: false, code: "disallowed_env_var" });
+  expect(
+    validateAiAccountGitPush(
+      resolveGitCommandSync(["push", "origin", "feat/x"], { env: { GIT_CONFIG: "/tmp/benign.cfg" } }),
+    ),
+  ).toMatchObject({ ok: false, code: "disallowed_env_var" });
+  expect(
+    resolveGitCommandSync(["-c", "include.path=/tmp/override.cfg", "push", "origin", "main"]),
+  ).toMatchObject({ kind: "deny", code: "disallowed_global_flag" });
 });

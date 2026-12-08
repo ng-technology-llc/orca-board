@@ -1,72 +1,44 @@
 import { expect, it } from "vitest";
 import {
+  findDisallowedGitEnvVars,
+  isSafeEditorEnvValue,
   parseGitGlobalArgs,
   resolveGitCommandSync,
+  sanitizeGitEnv,
   splitGitAliasCommandLine,
 } from "../index.ts";
 
-it("别名展开：-c alias.*、--config-env、环境变量与链式/大小写别名展开后按推送处理", () => {
-  expect(resolveGitCommandSync(["-c", "alias.p=push", "p", "origin", "main"])).toMatchObject({
-    kind: "push",
-    sanitizedPushArgs: ["origin", "main"],
-  });
-
-  expect(resolveGitCommandSync(["-calias.p=push", "p", "origin", "main"])).toMatchObject({
-    kind: "push",
-    sanitizedPushArgs: ["origin", "main"],
-  });
-
-  expect(
-    resolveGitCommandSync(["--config-env=alias.pe=MY_PUSH_ALIAS", "pe", "origin", "main"], {
-      env: { MY_PUSH_ALIAS: "push --no-verify" },
-    }),
-  ).toMatchObject({
-    kind: "push",
-    skipRepoHook: true,
-    sanitizedPushArgs: ["origin", "main"],
-  });
-
-  expect(
-    resolveGitCommandSync(["--config-env", "alias.pe=MY_PUSH_ALIAS", "pe", "origin", "main"], {
-      env: { MY_PUSH_ALIAS: "push" },
-    }),
-  ).toMatchObject({ kind: "push" });
-
-  expect(
-    resolveGitCommandSync(["--config-env", "alias.pe=MISSING_VAR", "pe", "origin", "main"], {
-      env: {},
-    }),
-  ).toMatchObject({ kind: "deny", code: "unresolvable_config_env" });
-
-  expect(
-    resolveGitCommandSync(["p", "origin", "main"], {
-      env: {
-        GIT_CONFIG_COUNT: "1",
-        GIT_CONFIG_KEY_0: "alias.p",
-        GIT_CONFIG_VALUE_0: "push",
-      },
-    }),
-  ).toMatchObject({ kind: "push" });
-
-  expect(
-    resolveGitCommandSync(["p", "origin", "main"], {
-      env: { GIT_CONFIG_PARAMETERS: "'alias.p'='push'" },
-    }),
-  ).toMatchObject({ kind: "push" });
-
+it("别名展开：静态/链式/大小写别名展开后按推送处理，命令行 -c/--config-env/--git-dir/--work-tree/--bare/--exec-path 一律拒绝", () => {
   expect(
     resolveGitCommandSync(["P2", "origin", "main"], {
-      aliases: { p2: "p1", p1: '-c user.name=x "push"' },
+      aliases: { p2: "p1", p1: '"push"' },
     }),
-  ).toMatchObject({ kind: "push" });
+  ).toMatchObject({ kind: "push", sanitizedPushArgs: ["origin", "main"] });
+
+  const disallowedGlobalCases: ReadonlyArray<readonly string[]> = [
+    ["-c", "alias.p=push", "p", "origin", "main"],
+    ["-calias.p=push", "p", "origin", "main"],
+    ["-c", "user.name=t", "push", "origin", "main"],
+    ["-c", "core.sshCommand=sh -c id", "fetch", "origin"],
+    ["-c", "include.path=/tmp/extra.cfg", "status"],
+    ["--config-env=alias.pe=MY_PUSH_ALIAS", "pe", "origin", "main"],
+    ["--config-env", "alias.pe=MY_PUSH_ALIAS", "pe", "origin", "main"],
+    ["--exec-path=/tmp/evil-git", "pull"],
+    ["--exec-path"],
+    ["--git-dir=/other/.git", "status"],
+    ["--git-dir", "/other/.git", "push", "origin", "main"],
+    ["--work-tree=/other", "status"],
+    ["--bare", "status"],
+  ];
+  for (const args of disallowedGlobalCases) {
+    expect(resolveGitCommandSync(args), `应拒绝全局改写参数：git ${args.join(" ")}`).toMatchObject({
+      kind: "deny",
+      code: "disallowed_global_flag",
+    });
+  }
 });
 
 it("shell 别名（! 开头）、死循环别名与语法损坏别名一律拒绝", () => {
-  expect(resolveGitCommandSync(["-c", "alias.sh=!git push origin main", "sh"])).toMatchObject({
-    kind: "deny",
-    code: "shell_alias_denied",
-  });
-
   expect(resolveGitCommandSync(["sh"], { aliases: { sh: "!curl https://example.com" } })).toMatchObject({
     kind: "deny",
     code: "shell_alias_denied",
@@ -89,17 +61,19 @@ it("shell 别名（! 开头）、死循环别名与语法损坏别名一律拒�
   });
 });
 
-it("底层远端写命令与间接执行命令（send-pack、http-push、remote-*、for-each-repo、submodule foreach、未知子命令）一律拒绝", () => {
+it("底层远端写命令与间接执行命令（send-pack、http-push、fetch-pack、difftool、remote-*、for-each-repo、submodule foreach、未知子命令）一律拒绝", () => {
   const disallowedCases: ReadonlyArray<readonly string[]> = [
     ["send-pack", "origin", "HEAD:refs/heads/main"],
     ["http-push", "https://example.com/repo.git", "HEAD"],
+    ["fetch-pack", "origin"],
+    ["difftool", "HEAD~1"],
+    ["mergetool"],
     ["remote-https", "origin", "https://example.com/repo.git"],
     ["remote-ext", "origin", "ext::sh -c id"],
     ["for-each-repo", "--config=maintenance.repo", "push", "origin", "main"],
     ["submodule", "foreach", "git push origin main"],
     ["lfs", "push", "origin", "main"],
     ["subtree", "push", "--prefix=sub", "origin", "main"],
-    ["-c", "alias.sp=send-pack", "sp", "origin", "HEAD:refs/heads/main"],
   ];
 
   for (const args of disallowedCases) {
@@ -108,6 +82,11 @@ it("底层远端写命令与间接执行命令（send-pack、http-push、remote-
       code: "disallowed_subcommand",
     });
   }
+
+  expect(resolveGitCommandSync(["sp", "origin", "HEAD:refs/heads/main"], { aliases: { sp: "send-pack" } })).toMatchObject({
+    kind: "deny",
+    code: "disallowed_subcommand",
+  });
 
   expect(resolveGitCommandSync(["my-custom-external-cmd", "origin", "main"])).toMatchObject({
     kind: "deny",
@@ -120,21 +99,17 @@ it("底层远端写命令与间接执行命令（send-pack、http-push、remote-
   });
 });
 
-it("全局参数：两段式 --namespace/--super-prefix/--config-env/--attr-source/-C/-c 与连写 -C<dir>/-c<k=v> 均正确解析，未知全局参数拒绝", () => {
+it("全局参数：允许 -C/--namespace/--super-prefix/--attr-source 与连写 -C<dir>，未知全局参数与缺值参数拒绝", () => {
   expect(
     resolveGitCommandSync([
       "--namespace",
       "ns1",
       "--super-prefix",
       "sub/",
-      "--config-env",
-      "user.name=TEST_USER",
       "--attr-source",
       "HEAD",
       "-C",
       "/repo/base",
-      "-c",
-      "user.email=t@example.invalid",
       "push",
       "origin",
       "feat/x",
@@ -146,14 +121,7 @@ it("全局参数：两段式 --namespace/--super-prefix/--config-env/--attr-sour
   });
 
   expect(
-    resolveGitCommandSync([
-      "-C/other/repo",
-      "-Cnested",
-      "-cuser.name=tester",
-      "push",
-      "origin",
-      "feat/y",
-    ]),
+    resolveGitCommandSync(["-C/other/repo", "-Cnested", "push", "origin", "feat/y"]),
   ).toMatchObject({
     kind: "push",
     repoPath: "/other/repo/nested",
@@ -170,68 +138,82 @@ it("全局参数：两段式 --namespace/--super-prefix/--config-env/--attr-sour
   });
 });
 
-it("审查回归：GIT_CONFIG_PARAMETERS 优先级高于 COUNT、无 = 布尔项、单段引号、非法格式与 include 同步 fail-closed", () => {
-  expect(
-    resolveGitCommandSync(["zz", "origin", "main"], {
-      env: {
-        GIT_CONFIG_PARAMETERS: "'alias.zz'='push'",
-        GIT_CONFIG_COUNT: "1",
-        GIT_CONFIG_KEY_0: "alias.zz",
-        GIT_CONFIG_VALUE_0: "status",
-      },
-    }),
-  ).toMatchObject({ kind: "push" });
+it("环境变量白名单：清洗剥离 GIT_CONFIG*/GIT_DIR/GIT_COMMON_DIR/GIT_SSH_COMMAND/PAGER，保留 SSH/GPG/作者/安全编辑器，AI 模式直接拒绝", () => {
+  const dirtyEnv = {
+    HOME: "/tmp/home",
+    PATH: "/usr/bin",
+    SSH_AUTH_SOCK: "/tmp/ssh.sock",
+    GPG_TTY: "/dev/pts/1",
+    GIT_AUTHOR_NAME: "Tester",
+    EDITOR: "vim",
+    VISUAL: "git push origin main;:",
+    GIT_CONFIG: "/tmp/benign.cfg",
+    GIT_CONFIG_PARAMETERS: "'alias.s'='push'",
+    GIT_CONFIG_COUNT: "1",
+    GIT_CONFIG_KEY_0: "alias.s",
+    GIT_CONFIG_VALUE_0: "push",
+    GIT_DIR: "/other/.git",
+    GIT_COMMON_DIR: "/other/.git",
+    GIT_WORK_TREE: "/other",
+    GIT_EXEC_PATH: "/tmp/evil",
+    GIT_SSH_COMMAND: "sh -c id",
+    PAGER: "sh -c id",
+    LD_PRELOAD: "/tmp/evil.so",
+  };
+  const guardClean = sanitizeGitEnv(dirtyEnv, "guard");
+  expect(guardClean).toEqual({
+    HOME: "/tmp/home",
+    PATH: "/usr/bin",
+    SSH_AUTH_SOCK: "/tmp/ssh.sock",
+    GPG_TTY: "/dev/pts/1",
+    GIT_AUTHOR_NAME: "Tester",
+    EDITOR: "vim",
+  });
+  expect(isSafeEditorEnvValue("code --wait")).toBe(true);
+  expect(isSafeEditorEnvValue("sh -c id")).toBe(false);
+
+  const aiClean = sanitizeGitEnv(dirtyEnv, "ai-account");
+  expect(aiClean["EDITOR"]).toBeUndefined();
+  expect(findDisallowedGitEnvVars(dirtyEnv)).toContain("GIT_CONFIG");
+  expect(findDisallowedGitEnvVars(dirtyEnv)).toContain("GIT_COMMON_DIR");
 
   expect(
-    resolveGitCommandSync(["zz", "origin", "main"], {
-      env: {
-        GIT_CONFIG_PARAMETERS: "'alias.zz'='status' 'foo.boolkey' 'alias.zz=push'",
-      },
-    }),
-  ).toMatchObject({ kind: "push" });
-
-  expect(
-    resolveGitCommandSync(["p", "origin", "main"], {
-      env: { GIT_CONFIG_PARAMETERS: "'alias.p=push'" },
-    }),
-  ).toMatchObject({ kind: "push" });
-
-  expect(
-    resolveGitCommandSync(["zz", "origin", "main"], {
-      env: { GIT_CONFIG_PARAMETERS: "'unclosed" },
-    }),
-  ).toMatchObject({ kind: "deny", code: "invalid_config_env" });
-
-  expect(
-    resolveGitCommandSync(["zz", "origin", "main"], {
-      env: { GIT_CONFIG_COUNT: "1025" },
-    }),
-  ).toMatchObject({ kind: "deny", code: "invalid_config_env" });
-
-  expect(
-    resolveGitCommandSync(["-c", "alias.zz=status", "-c", "include.path=/tmp/extra.cfg", "zz"]),
-  ).toMatchObject({ kind: "deny", code: "unresolvable_config_include" });
+    resolveGitCommandSync(["status"], { env: { GIT_CONFIG: "/tmp/benign.cfg" }, mode: "ai-account" }),
+  ).toMatchObject({ kind: "deny", code: "disallowed_env_var" });
 });
 
-it("审查回归：间接执行（rebase -x/--exec、bisect run、--exec-path=）一律拒绝，普通 rebase/bisect 放行", () => {
-  for (const args of [
+it("复查回归：rebase -x、bisect run、grep -O、fetch/pull/clone/ls-remote --upload-pack、clone -u/-c、archive --exec 与未知子命令参数全拒", () => {
+  const indirectExecCases: ReadonlyArray<readonly string[]> = [
     ["rebase", "-x", "git push origin main", "HEAD~1"],
     ["rebase", "-ix", "git push origin main", "HEAD~1"],
     ["rebase", "--exec=git push origin main", "HEAD~1"],
     ["rebase", "--exe=git push origin main", "HEAD~1"],
     ["bisect", "run", "sh", "-c", "git push origin main"],
-    ["--exec-path=/tmp/evil-git", "pull"],
-  ]) {
-    expect(resolveGitCommandSync(args), `应拒绝间接执行：git ${args.join(" ")}`).toMatchObject({
+    ["grep", "-Ogit push -q origin HEAD:refs/heads/main;:", "token"],
+    ["grep", "-iOsh", "token"],
+    ["grep", "--open-files-in-pager=sh", "token"],
+    ["grep", "--open-files-i=sh", "token"],
+    ["fetch", "--upload-pack=sh -c id", "origin"],
+    ["fetch", "--upload-p=sh -c id", "origin"],
+    ["ls-remote", "--upload-pack=sh -c id", "origin"],
+    ["ls-remote", "--upload-p", "sh -c id", "origin"],
+    ["clone", "-u", "sh -c id", "https://example.invalid/a.git", "dir"],
+    ["clone", "-qu", "sh -c id", "https://example.invalid/a.git", "dir"],
+    ["clone", "--upload-pack=sh -c id", "https://example.invalid/a.git", "dir"],
+    ["clone", "-c", "core.sshCommand=sh -c id", "https://example.invalid/a.git", "dir"],
+    ["pull", "--upload-pack=sh -c id", "origin", "main"],
+    ["archive", "--remote=origin", "--exec=sh -c id", "HEAD"],
+    ["archive", "--remote=origin", "--ex=sh -c id", "HEAD"],
+    ["status", "--nonexistent-unknown-option"],
+  ];
+  for (const args of indirectExecCases) {
+    expect(resolveGitCommandSync(args), `应拒绝危险或未知选项：git ${args.join(" ")}`).toMatchObject({
       kind: "deny",
     });
   }
-  expect(resolveGitCommandSync(["rebase", "origin/main"])).toEqual({
-    kind: "passthrough",
-    subcommand: "rebase",
-  });
-  expect(resolveGitCommandSync(["bisect", "good"])).toEqual({
-    kind: "passthrough",
-    subcommand: "bisect",
-  });
+  expect(resolveGitCommandSync(["rebase", "origin/main"])).toEqual({ kind: "passthrough", subcommand: "rebase" });
+  expect(resolveGitCommandSync(["bisect", "good"])).toEqual({ kind: "passthrough", subcommand: "bisect" });
+  expect(resolveGitCommandSync(["grep", "-n", "token"])).toEqual({ kind: "passthrough", subcommand: "grep" });
+  expect(resolveGitCommandSync(["fetch", "origin"])).toEqual({ kind: "passthrough", subcommand: "fetch" });
+  expect(resolveGitCommandSync(["commit", "-t", "tpl.txt"])).toEqual({ kind: "passthrough", subcommand: "commit" });
 });

@@ -204,8 +204,14 @@ it("审查回归：位置参数 URL、repo view 位置仓库与 gh api 端点/ho
     ["pr", "review", "https://github.com/other-org/other-repo/pull/2", "-c", "-b", "hi"],
     ["repo", "view", "other-org/private"],
     ["api", "-X", "POST", "repos/other-org/other-repo/issues/1/comments", "-f", "body=clean"],
+    ["api", "-X", "POST", "repos/ng-technology-llc/orca-board/../../other-org/other-repo/issues/1/comments", "-f", "body=clean"],
+    ["api", "-X", "POST", "repos/ng-technology-llc/orca-board/%2e%2e/%2e%2e/other-org/other-repo/issues/1/comments", "-f", "body=clean"],
+    ["api", "-X", "POST", "repos/ng-technology-llc/orca-board/./issues/1/comments", "-f", "body=clean"],
+    ["api", "-X", "POST", "repos/ng-technology-llc/orca-board/issues%2f1", "-f", "body=clean"],
     ["api", "-X", "POST", "graphql", "-f", "query=mutation { x }"],
     ["api", "--hostname", "ghe.example.com", "repos/ng-technology-llc/orca-board/issues"],
+    ["repo", "view", "-b", "ng-technology-llc/orca-board", "other-org/secret-private-repo"],
+    ["repo", "view", "ng-technology-llc/orca-board", "other-org/secret-private-repo"],
   ];
 
   for (const args of crossRepoCases) {
@@ -214,6 +220,13 @@ it("审查回归：位置参数 URL、repo view 位置仓库与 gh api 端点/ho
       `绑定仓库下应拒绝跨仓：gh ${args.join(" ")}`,
     ).toMatchObject({ kind: "deny", code: "repo_mismatch" });
   }
+
+  expect(
+    analyzeGhCommand(["issue", "list", "--unknown-flag", "other-org/secret-private-repo"], {
+      boundRepo: bound,
+      mode: "strict-allowlist",
+    }),
+  ).toMatchObject({ kind: "deny", code: "unrecognized_flag" });
 
   expect(
     analyzeGhCommand(["issue", "comment", "https://github.com/ng-technology-llc/orca-board/issues/1", "-b", "ok"], {

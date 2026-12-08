@@ -1,11 +1,18 @@
 export {
   ArgvSchema,
-  parseGitEnvConfigOverrides,
-  type EnvConfigEntry,
   type EnvRecord,
-  type ParseGitEnvConfigResult,
 } from "./git/argv.ts";
 export {
+  GIT_AI_ENV_WHITELIST,
+  GIT_GUARD_ENV_WHITELIST,
+  findDisallowedGitEnvVars,
+  isSafeEditorEnvValue,
+  sanitizeGitEnv,
+} from "./git/env-policy.ts";
+export {
+  GIT_ALLOWED_SUBCOMMANDS,
+  GIT_DISALLOWED_GLOBAL_FLAGS,
+  GIT_FAST_PATH_REV_PARSE_FLAGS,
   GIT_GLOBAL_BOOLEAN_FLAGS,
   GIT_GLOBAL_EQUALS_FLAGS,
   GIT_GLOBAL_EXIT_FLAGS,
@@ -14,14 +21,22 @@ export {
   GIT_PUSH_DISALLOWED_LONG_FLAGS,
   GIT_PUSH_VALUE_FLAGS,
   GIT_REMOTE_WRITE_SUBCOMMANDS,
-  GIT_SAFE_PASSTHROUGH_SUBCOMMANDS,
   GIT_SAFE_SUBMODULE_ACTIONS,
 } from "./git/constants.ts";
+export {
+  GENERATED_GIT_SUBCOMMAND_OPTIONS,
+  type CompactGitOptionTuple,
+} from "./git/generated-options.ts";
+export {
+  getGitSubcommandOptionSpec,
+  validateGitSubcommandArgs,
+  type GitSubcommandOptionSpec,
+  type SubcommandArgsCheckResult,
+} from "./git/subcommand-args.ts";
 export {
   parseGitGlobalArgs,
   stripInjectedHooksPathParam,
   type GitGlobalParseResult,
-  type InlineAliasOverride,
 } from "./git/global.ts";
 export {
   MAX_GIT_ALIAS_DEPTH,
@@ -65,6 +80,16 @@ export {
   type GhRepoCheckResult,
   type ParsedGhRepoRef,
 } from "./gh/repo.ts";
+export {
+  GENERATED_GH_READ_RULES,
+  type CompactGhReadRuleTuple,
+} from "./gh/generated-read-rules.ts";
+export {
+  getGhReadSubcommandRule,
+  scanGhReadSubcommandRest,
+  type DecodedGhReadRule,
+  type GhReadRestScanResult,
+} from "./gh/read-scan.ts";
 export {
   GH_AI_ACCOUNT_ALLOWLIST,
   GH_API_READ_METHODS,
