@@ -18,7 +18,7 @@ import {
   type CliTranslator,
 } from "../messages.ts";
 import type { ServicePlatformAdapter } from "../service-platform.ts";
-import { parseGhCliToProxyPlan } from "./gh-proxy-parser.ts";
+import { parseGhCliToProxyPlan, type ParsedGhOperationPlan } from "./gh-proxy-parser.ts";
 import { buildFrontGateClientOptions, resolveGitMetadata } from "./push-command.ts";
 
 export type GhCommandArgsResult =
@@ -132,7 +132,8 @@ async function loadBodyFileText(
 
 async function resolveProjectAndOperation(
   params: ExecuteGhCommandOptions,
-  plan: { readonly operation: GithubProxyOperation; readonly bodyFile?: string; readonly needsHeadBranch?: boolean },
+  plan: ParsedGhOperationPlan,
+  gitMeta: { readonly repoPath: string | null; readonly branch: string | null; readonly remoteUrl: string | null },
 ): Promise<
   | { readonly ok: true; readonly projectId: ProjectId; readonly operation: GithubProxyOperation }
   | { readonly ok: false; readonly failure: CliFailure }
@@ -143,14 +144,6 @@ async function resolveProjectAndOperation(
     if (!bodyRes.ok) return bodyRes;
     op = applyResolvedBody(op, bodyRes.text);
   }
-  const needsGit = params.projectId === undefined || plan.needsHeadBranch === true;
-  const gitMeta = needsGit
-    ? await resolveGitMetadata({
-        adapter: params.adapter,
-        cwd: params.cwd,
-        ...(params.gitBin !== undefined ? { gitBin: params.gitBin } : {}),
-      })
-    : { repoPath: null, branch: null, remoteUrl: null };
   if (plan.needsHeadBranch === true && op.action === "pr_create") {
     const headParsed = GitBranchNameSchema.safeParse(gitMeta.branch ?? "");
     if (!headParsed.success) {
@@ -164,6 +157,12 @@ async function resolveProjectAndOperation(
   if (!parsedProject.success) {
     return { ok: false, failure: invalidOptionFailure("project", "cannot_resolve_project_id", params.translator) };
   }
+  if (plan.targetRepo !== undefined) {
+    const targetProject = deriveRemoteProjectId(`https://${plan.targetRepo.canonical}.git`);
+    if (targetProject !== parsedProject.data) {
+      return { ok: false, failure: invalidOptionFailure("repo", "repo_mismatch", params.translator) };
+    }
+  }
   return { ok: true, projectId: parsedProject.data, operation: op };
 }
 
@@ -173,9 +172,18 @@ export async function executeGhCommand(
   | { readonly ok: true; readonly blocked: boolean; readonly output: GithubProxyOutput }
   | { readonly ok: false; readonly failure: CliFailure }
 > {
-  const parsed = parseGhCliToProxyPlan(params.ghArgs, params.translator);
+  const gitMeta = await resolveGitMetadata({
+    adapter: params.adapter,
+    cwd: params.cwd,
+    env: params.env,
+    ...(params.gitBin !== undefined ? { gitBin: params.gitBin } : {}),
+  });
+  const parsed = parseGhCliToProxyPlan(params.ghArgs, params.translator, {
+    env: params.env,
+    ...(gitMeta.remoteUrl !== null ? { boundRepo: gitMeta.remoteUrl } : {}),
+  });
   if (!parsed.ok) return parsed;
-  const resolved = await resolveProjectAndOperation(params, parsed.plan);
+  const resolved = await resolveProjectAndOperation(params, parsed.plan, gitMeta);
   if (!resolved.ok) return resolved;
   const rpc = await callParsedContractProcedure(
     buildFrontGateClientOptions(params),

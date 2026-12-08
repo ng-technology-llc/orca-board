@@ -165,14 +165,14 @@ async function handleRunBuiltin(
 }
 
 function dispatchBuiltinCommand(
-  name: "open" | "serve" | "service" | "pair" | "device" | "tailscale" | "run" | "setup" | "push" | "gh",
+  name: "open" | "serve" | "service" | "pair" | "device" | "tailscale" | "run" | "setup" | "push" | "gh" | "git",
   args: readonly string[],
   globals: GlobalCliFlags,
   contractVersion: string,
   deps: CliRuntimeDeps,
 ): Promise<CliExitCode> {
   const ctx = buildBuiltinContext(deps);
-  if (name === "setup" || name === "push" || name === "gh") {
+  if (name === "setup" || name === "push" || name === "gh" || name === "git") {
     return dispatchAiAccountBuiltin(name, args, globals, contractVersion, ctx, {
       cwd: deps.cwd ?? process.cwd(),
       writeStderr: deps.writeStderr,

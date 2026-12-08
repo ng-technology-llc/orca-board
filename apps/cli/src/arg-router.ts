@@ -21,7 +21,7 @@ export type MatchedCommand =
   | { readonly kind: "version" }
   | {
       readonly kind: "builtin";
-      readonly name: "open" | "serve" | "service" | "pair" | "device" | "tailscale" | "run" | "setup" | "push" | "gh";
+      readonly name: "open" | "serve" | "service" | "pair" | "device" | "tailscale" | "run" | "setup" | "push" | "gh" | "git";
       readonly args: readonly string[];
       readonly globals: GlobalCliFlags;
     }
@@ -215,21 +215,11 @@ export function routeCliArgv(
     return { ok: true, match: { kind: "root_help" } };
   }
   if (
-    first === "open" ||
-    first === "serve" ||
-    first === "service" ||
-    first === "pair" ||
-    first === "device" ||
-    first === "tailscale" ||
-    first === "run" ||
-    first === "setup" ||
-    first === "push" ||
-    first === "gh"
+    first === "open" || first === "serve" || first === "service" ||
+    first === "pair" || first === "device" || first === "tailscale" ||
+    first === "run" || first === "setup" || first === "push" || first === "gh" || first === "git"
   ) {
-    return {
-      ok: true,
-      match: { kind: "builtin", name: first, args: rest.slice(1), globals },
-    };
+    return { ok: true, match: { kind: "builtin", name: first, args: rest.slice(1), globals } };
   }
   const matched = findGeneratedCommandMatch(rest, commands);
   if (matched !== null) {

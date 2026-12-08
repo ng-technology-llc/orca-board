@@ -15,6 +15,12 @@ export interface CommandExecResult {
   readonly spawnErrorCode: string | null;
 }
 
+interface CommandExecOptions {
+  readonly cwd?: string;
+  readonly env?: Readonly<Record<string, string | undefined>>;
+  readonly inheritStdio?: boolean;
+}
+
 export interface ServicePlatformAdapter {
   readonly platform: NodeJS.Platform;
   readonly execPath: string;
@@ -23,6 +29,7 @@ export interface ServicePlatformAdapter {
     bin: string,
     args: readonly string[],
     timeoutMs: number,
+    options?: CommandExecOptions,
   ): Promise<CommandExecResult>;
   writeFileAtomic(filePath: string, content: string, mode: number): Promise<void>;
   readFileIfExists(filePath: string): Promise<string | null>;
@@ -69,25 +76,30 @@ function defaultRunCommand(
   bin: string,
   args: readonly string[],
   timeoutMs: number,
+  options?: CommandExecOptions,
 ): Promise<CommandExecResult> {
   return new Promise((resolvePromise) => {
-    const child = spawn(bin, [...args], { stdio: ["ignore", "pipe", "pipe"] });
+    const child = spawn(bin, [...args], {
+      stdio: options?.inheritStdio === true ? "inherit" : ["ignore", "pipe", "pipe"],
+      ...(options?.cwd !== undefined ? { cwd: options.cwd } : {}),
+      ...(options?.env !== undefined ? { env: options.env } : {}),
+    });
     let stdout = "";
     let stderr = "";
     let timedOut = false;
     let settled = false;
+    const timer =
+      timeoutMs > 0
+        ? setTimeout(() => { timedOut = true; child.kill("SIGKILL"); }, timeoutMs)
+        : null;
     const finish = (res: CommandExecResult): void => {
       if (settled) return;
       settled = true;
-      clearTimeout(timer);
+      if (timer !== null) clearTimeout(timer);
       resolvePromise(res);
     };
-    const timer = setTimeout(() => {
-      timedOut = true;
-      child.kill("SIGKILL");
-    }, timeoutMs);
-    child.stdout.on("data", (chunk: Buffer) => { stdout += chunk.toString("utf8"); });
-    child.stderr.on("data", (chunk: Buffer) => { stderr += chunk.toString("utf8"); });
+    child.stdout?.on("data", (chunk: Buffer) => { stdout += chunk.toString("utf8"); });
+    child.stderr?.on("data", (chunk: Buffer) => { stderr += chunk.toString("utf8"); });
     child.once("error", (err: NodeJS.ErrnoException) => {
       finish({
         exitCode: null,
@@ -178,46 +190,35 @@ export async function probeServerHealth(
   baseUrl: string,
   fetchImpl: CliFetchFn,
 ): Promise<HealthProbeResult> {
-  let res: Response;
   try {
-    const req = new Request(`${baseUrl}/health`, {
-      method: "GET",
-      signal: AbortSignal.timeout(1500),
-    });
-    res = await fetchImpl(req);
+    const res = await fetchImpl(
+      new Request(`${baseUrl}/health`, { method: "GET", signal: AbortSignal.timeout(1500) }),
+    );
+    try {
+      const parsed = parseJson(await res.text(), HealthPayloadSchema);
+      const ok = res.status === 200 && parsed.ok;
+      return {
+        reachable: true,
+        ok,
+        shuttingDown: parsed.shuttingDown ?? false,
+        pid: parsed.pid ?? null,
+        startedAt: parsed.startedAt ?? null,
+        contractVersion: parsed.contractVersion ?? null,
+        error: ok ? null : `HTTP ${String(res.status)}`,
+      };
+    } catch (err: unknown) {
+      const parseErr = err instanceof Error ? err.message : String(err);
+      return {
+        reachable: true, ok: false, shuttingDown: false, pid: null,
+        startedAt: null, contractVersion: null,
+        error: `HTTP ${String(res.status)} invalid health JSON: ${parseErr}`,
+      };
+    }
   } catch (err: unknown) {
     return {
-      reachable: false,
-      ok: false,
-      shuttingDown: false,
-      pid: null,
-      startedAt: null,
-      contractVersion: null,
+      reachable: false, ok: false, shuttingDown: false, pid: null,
+      startedAt: null, contractVersion: null,
       error: err instanceof Error ? err.message : String(err),
-    };
-  }
-  try {
-    const parsed = parseJson(await res.text(), HealthPayloadSchema);
-    const ok = res.status === 200 && parsed.ok;
-    return {
-      reachable: true,
-      ok,
-      shuttingDown: parsed.shuttingDown ?? false,
-      pid: parsed.pid ?? null,
-      startedAt: parsed.startedAt ?? null,
-      contractVersion: parsed.contractVersion ?? null,
-      error: ok ? null : `HTTP ${String(res.status)}`,
-    };
-  } catch (err: unknown) {
-    const parseErr = err instanceof Error ? err.message : String(err);
-    return {
-      reachable: true,
-      ok: false,
-      shuttingDown: false,
-      pid: null,
-      startedAt: null,
-      contractVersion: null,
-      error: `HTTP ${String(res.status)} invalid health JSON: ${parseErr}`,
     };
   }
 }

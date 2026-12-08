@@ -6,6 +6,14 @@ import {
   type MachineCode,
   type ProjectId,
 } from "@orca-board/contract";
+import {
+  GIT_PUSH_DISALLOWED_LONG_FLAGS,
+  resolveGitCommandSync,
+  validateAiAccountGitPush,
+  type AiAccountPushPlan,
+  type EnvRecord,
+  type GitCommandDecision,
+} from "@orca-board/outbound-args";
 import { formatBuiltinCommandHelp, invalidOptionFailure } from "../arg-router.ts";
 import {
   CLI_DETAIL_I18N_KEYS,
@@ -18,6 +26,9 @@ import {
 export interface ParsedPushOptions {
   readonly projectId?: ProjectId;
   readonly branch?: GitBranchName;
+  readonly remote?: string;
+  readonly sourceRef?: string;
+  readonly hasExplicitSource?: boolean;
   readonly repoPath?: string;
   readonly baseRef?: string;
   readonly machineCode?: MachineCode;
@@ -30,16 +41,6 @@ export type PushCommandArgsResult =
   | { readonly ok: true; readonly help: true }
   | { readonly ok: true; readonly help: false; readonly options: ParsedPushOptions }
   | { readonly ok: false; readonly failure: CliFailure };
-
-const DISALLOWED_GIT_PUSH_FLAGS = new Set([
-  "--tags", "--all", "--mirror", "--delete", "-d", "--prune", "-f", "--force", "--signed",
-]);
-
-const IGNORED_SAFE_GIT_PUSH_FLAGS = new Set([
-  "-u", "--set-upstream", "--porcelain", "-q", "--quiet", "-v", "--verbose",
-]);
-
-const GIT_PRE_TWO_TOKEN_FLAGS = new Set(["-c", "--git-dir", "--work-tree"]);
 
 const PUSH_VALUE_FLAGS = new Set([
   "--project", "--branch", "--repo", "--base", "--machine", "--url", "--orca-home",
@@ -56,7 +57,7 @@ interface MutablePushState {
   orcaHomeOverride?: string;
 }
 
-function disallowedPushFailure(detail: string, translator?: CliTranslator): CliFailure {
+export function disallowedPushFailure(detail: string, translator?: CliTranslator): CliFailure {
   return buildCliFailure({
     code: "FORBIDDEN",
     params: { identity: "role", procedure: `orca.push:${detail.slice(0, 60)}` },
@@ -67,96 +68,58 @@ function disallowedPushFailure(detail: string, translator?: CliTranslator): CliF
   });
 }
 
-function normalizeRefspecBranch(raw: string): string | null {
-  if (raw.startsWith(":") || raw.includes("refs/tags/") || raw.includes("refs/notes/")) {
-    return null;
-  }
-  const dest = raw.includes(":") ? raw.slice(raw.indexOf(":") + 1) : raw;
-  const cleaned = dest.startsWith("+") ? dest.slice(1) : dest;
-  if (cleaned === "HEAD") return "HEAD";
-  if (cleaned.startsWith("refs/heads/")) return cleaned.slice("refs/heads/".length);
-  if (cleaned.startsWith("refs/")) return null;
-  return cleaned;
-}
-
-function isRemoteUrlLike(token: string): boolean {
-  return /^(?:https?:\/\/|ssh:\/\/|git@|file:\/\/|\/)/iu.test(token);
-}
-
-function skipGitLeadingFlags(args: readonly string[]): { readonly startIndex: number; readonly repoPath?: string } {
-  let repoPath: string | undefined;
-  let i = 0;
-  while (i < args.length) {
-    const tok = args[i] ?? "";
-    if (tok === "-C") { repoPath = args[i + 1]; i += 2; continue; }
-    if (GIT_PRE_TWO_TOKEN_FLAGS.has(tok)) { i += 2; continue; }
-    if (tok === "push") { i += 1; break; }
-    i += 1;
-  }
-  return { startIndex: i, ...(repoPath !== undefined ? { repoPath } : {}) };
-}
-
-function collectGitPushFlags(
-  args: readonly string[],
-  startIndex: number,
-  translator?: CliTranslator,
-):
-  | { readonly ok: true; readonly help: true }
-  | { readonly ok: true; readonly help: false; readonly forceWithLease: boolean; readonly positionals: readonly string[] }
-  | { readonly ok: false; readonly failure: CliFailure } {
-  let forceWithLease = false;
-  const positionals: string[] = [];
-  for (let i = startIndex; i < args.length; i += 1) {
-    const tok = args[i] ?? "";
-    if (tok === "-h" || tok === "--help") return { ok: true, help: true };
-    if (tok === "--force-with-lease" || tok.startsWith("--force-with-lease=")) { forceWithLease = true; continue; }
-    if (IGNORED_SAFE_GIT_PUSH_FLAGS.has(tok)) continue;
-    if (DISALLOWED_GIT_PUSH_FLAGS.has(tok) || tok.startsWith("--push-option") || tok === "-o") {
-      return { ok: false, failure: disallowedPushFailure(tok, translator) };
-    }
-    if (tok.startsWith("-")) {
-      return { ok: false, failure: invalidOptionFailure(tok, "unsupported_git_push_flag", translator) };
-    }
-    positionals.push(tok);
-  }
-  return { ok: true, help: false, forceWithLease, positionals };
-}
-
-function parseFromGitPushArgs(
-  rawArgs: readonly string[],
+function buildOptionsFromAiPushPlan(
+  plan: AiAccountPushPlan,
   translator?: CliTranslator,
 ): PushCommandArgsResult {
-  const args = rawArgs[0] === "--" ? rawArgs.slice(1) : rawArgs;
-  const leading = skipGitLeadingFlags(args);
-  const collected = collectGitPushFlags(args, leading.startIndex, translator);
-  if (!collected.ok || collected.help) return collected;
-  const remote = collected.positionals[0];
-  if (remote !== undefined && isRemoteUrlLike(remote)) {
-    return { ok: false, failure: disallowedPushFailure(remote, translator) };
-  }
-  if (collected.positionals.length > 2) {
-    return { ok: false, failure: disallowedPushFailure("multiple_refspecs", translator) };
-  }
-  const rawRef = collected.positionals[1];
   let branch: GitBranchName | undefined;
-  if (rawRef !== undefined) {
-    const normalized = normalizeRefspecBranch(rawRef);
-    if (normalized === null) return { ok: false, failure: disallowedPushFailure(rawRef, translator) };
-    if (normalized !== "HEAD") {
-      const parsed = GitBranchNameSchema.safeParse(normalized);
-      if (!parsed.success) return { ok: false, failure: invalidOptionFailure("branch", "invalid_branch", translator) };
-      branch = parsed.data;
+  if (plan.destinationBranch !== undefined && plan.destinationBranch !== "HEAD") {
+    const parsed = GitBranchNameSchema.safeParse(plan.destinationBranch);
+    if (!parsed.success) {
+      return { ok: false, failure: invalidOptionFailure("branch", "invalid_branch", translator) };
     }
+    branch = parsed.data;
   }
   return {
     ok: true,
     help: false,
     options: {
-      forceWithLease: collected.forceWithLease,
-      ...(leading.repoPath !== undefined ? { repoPath: leading.repoPath } : {}),
+      forceWithLease: plan.forceWithLease,
+      ...(plan.repoPath !== undefined ? { repoPath: plan.repoPath } : {}),
+      ...(plan.remote !== undefined ? { remote: plan.remote } : {}),
+      ...(plan.sourceRef !== undefined ? { sourceRef: plan.sourceRef } : {}),
+      ...(plan.hasExplicitSource ? { hasExplicitSource: true } : {}),
       ...(branch !== undefined ? { branch } : {}),
     },
   };
+}
+
+export function validateAiPushDecisionToOptions(
+  decision: GitCommandDecision,
+  translator?: CliTranslator,
+): PushCommandArgsResult {
+  const validated = validateAiAccountGitPush(decision);
+  if (!validated.ok) {
+    return {
+      ok: false,
+      failure: disallowedPushFailure(`${validated.code}:${validated.detail}`, translator),
+    };
+  }
+  if (validated.kind === "help") return { ok: true, help: true };
+  return buildOptionsFromAiPushPlan(validated.plan, translator);
+}
+
+function parseFromGitPushArgs(
+  rawArgs: readonly string[],
+  translator?: CliTranslator,
+  env?: EnvRecord,
+): PushCommandArgsResult {
+  const args = rawArgs[0] === "--" ? rawArgs.slice(1) : rawArgs;
+  const decision = resolveGitCommandSync(args, {
+    mode: "ai-account",
+    ...(env !== undefined ? { env } : {}),
+  });
+  return validateAiPushDecisionToOptions(decision, translator);
 }
 
 function applyPushValueFlag(
@@ -201,8 +164,13 @@ function consumeDirectPushToken(
   | { readonly ok: false; readonly failure: CliFailure } {
   const token = args[idx] ?? "";
   if (token === "-h" || token === "--help" || token === "help") return { ok: true, help: true };
-  if (token === "--force-with-lease") { state.forceWithLease = true; return { ok: true, help: false, nextIdx: idx + 1 }; }
-  if (DISALLOWED_GIT_PUSH_FLAGS.has(token)) return { ok: false, failure: disallowedPushFailure(token, translator) };
+  if (token === "--force-with-lease") {
+    state.forceWithLease = true;
+    return { ok: true, help: false, nextIdx: idx + 1 };
+  }
+  if (token === "-f" || token === "-d" || GIT_PUSH_DISALLOWED_LONG_FLAGS.has(token)) {
+    return { ok: false, failure: disallowedPushFailure(token, translator) };
+  }
   if (PUSH_VALUE_FLAGS.has(token)) {
     const val = args[idx + 1];
     if (val === undefined || val.length === 0 || val.startsWith("-")) {
@@ -211,7 +179,9 @@ function consumeDirectPushToken(
     const err = applyPushValueFlag(token, val, state, translator);
     return err !== null ? { ok: false, failure: err } : { ok: true, help: false, nextIdx: idx + 2 };
   }
-  if (token.startsWith("-")) return { ok: false, failure: invalidOptionFailure(token, "unknown_option", translator) };
+  if (token.startsWith("-")) {
+    return { ok: false, failure: invalidOptionFailure(token, "unknown_option", translator) };
+  }
   const b = GitBranchNameSchema.safeParse(token);
   if (!b.success) return { ok: false, failure: invalidOptionFailure("branch", "invalid_branch", translator) };
   state.branch = b.data;
@@ -221,9 +191,10 @@ function consumeDirectPushToken(
 export function parsePushCommandArgs(
   args: readonly string[],
   translator?: CliTranslator,
+  env?: EnvRecord,
 ): PushCommandArgsResult {
   if (args[0] === "--from-git") {
-    return parseFromGitPushArgs(args.slice(1), translator);
+    return parseFromGitPushArgs(args.slice(1), translator, env);
   }
   const state: MutablePushState = { forceWithLease: false };
   let idx = 0;

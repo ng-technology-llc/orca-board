@@ -69,10 +69,9 @@ it("passes bash -n and sh -n syntax checks for all generated Linux setup, undo, 
   }
 });
 
-it("routes git push and git -C push through orca push shim while passing non-push git commands to real git", () => {
+it("routes all git invocations through orca git shim and gh invocations through orca gh shim", () => {
   const dir = makeTempDir("orca-shim-exec-");
   const orcaLog = join(dir, "orca.log");
-  const realGitLog = join(dir, "real-git.log");
 
   const fakeOrca = join(dir, "orca");
   writeFileSync(
@@ -83,13 +82,6 @@ it("routes git push and git -C push through orca push shim while passing non-pus
   chmodSync(fakeOrca, 0o755);
 
   const fakeRealGit = join(dir, "real-git");
-  writeFileSync(
-    fakeRealGit,
-    `#!/bin/sh\nprintf '%s\\n' "$*" >> ${JSON.stringify(realGitLog)}\n`,
-    { encoding: "utf8", mode: 0o755 },
-  );
-  chmodSync(fakeRealGit, 0o755);
-
   const gitShim = join(dir, "git");
   writeFileSync(gitShim, renderAiAccountGitShimScript(fakeRealGit), { encoding: "utf8", mode: 0o755 });
   chmodSync(gitShim, 0o755);
@@ -106,12 +98,11 @@ it("routes git push and git -C push through orca push shim while passing non-pus
 
   const orcaCalls = readFileSync(orcaLog, "utf8").trim().split("\n");
   expect(orcaCalls).toEqual([
-    "push --from-git -- push origin feat/97",
-    "push --from-git -- -C /srv/ai-repo push --force-with-lease origin feat/97",
+    `git --real-git ${fakeRealGit} -- push origin feat/97`,
+    `git --real-git ${fakeRealGit} -- -C /srv/ai-repo push --force-with-lease origin feat/97`,
+    `git --real-git ${fakeRealGit} -- status -sb`,
     "gh -- pr view 153 --comments",
   ]);
-  const realGitCalls = readFileSync(realGitLog, "utf8").trim().split("\n");
-  expect(realGitCalls).toEqual(["status -sb"]);
 });
 
 function setupMockNftablesFixtures(dir: string): {

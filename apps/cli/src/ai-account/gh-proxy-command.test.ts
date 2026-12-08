@@ -62,6 +62,9 @@ it("resolves --body-file from stdin and head branch from git before forwarding t
       if (args.includes("--abbrev-ref")) {
         return Promise.resolve({ exitCode: 0, stdout: "feat/97-ai-account\n", stderr: "", timedOut: false, spawnErrorCode: null });
       }
+      if (args.includes("get-url")) {
+        return Promise.resolve({ exitCode: 0, stdout: "https://github.com/org/repo.git\n", stderr: "", timedOut: false, spawnErrorCode: null });
+      }
       return Promise.resolve({ exitCode: 0, stdout: "/home/orca-ai/repo\n", stderr: "", timedOut: false, spawnErrorCode: null });
     },
   });
