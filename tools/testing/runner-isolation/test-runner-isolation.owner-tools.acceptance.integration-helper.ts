@@ -110,11 +110,9 @@ function escapeRegExp(text: string): string {
 export function staticViolations(pathValue: string): string[] {
   const found: string[] = [];
   const scope = [...OWNER_ROOTS, OWNER_UNIT_FILE].map(escapeRegExp).join("|");
-  // 按目录边界匹配，避免把 orca-board-shims 等兄弟目录误算进 orca-board 目录。
-  const referenced = new RegExp(
-    `(?:${scope})(?:/[^\\s'"\`;|&<>()$]*|(?=$|[\\s'"\`;|&<>()$:]))`,
-    "gu",
-  );
+  // 按目录边界匹配：后跟 `/` 进入目录内部，或紧跟的不是路径名字符（POSIX 可移植文件名字符），
+  // 避免把 orca-board-shims 等兄弟目录误算进 orca-board，同时拦住 `${VAR:-...}` 等各类结尾边界。
+  const referenced = new RegExp(`(?:${scope})(?:/[^\\s'"\`;|&<>()$]*|(?![A-Za-z0-9._-]))`, "gu");
   for (const tool of TOOLS) {
     const file = findOnPath(tool, pathValue);
     if (file === null) continue;
