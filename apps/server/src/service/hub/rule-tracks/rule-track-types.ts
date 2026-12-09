@@ -17,8 +17,6 @@ import type {
   HubSubTaskDesiredAction,
 } from "../../../adapters/sqlite-hub-types.ts";
 
-export type { HubRoleSpawnReason };
-
 export type HubCounterScope = "work_group" | "sub_task" | "role_slot" | "project";
 
 export type HubEntityState = WorkGroupState | SubTaskState | HubLiaisonState;
