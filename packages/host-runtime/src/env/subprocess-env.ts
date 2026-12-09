@@ -1,3 +1,9 @@
+import {
+  XDG_CONFIG_HOME_ENV,
+  XDG_DATA_HOME_ENV,
+  XDG_STATE_HOME_ENV,
+} from "../paths/data-locations.ts";
+
 /**
  * Minimal non-secret environment variables safe to pass to managed subprocesses
  * (`hc connect`, `orca serve`), excluding key sockets, cloud/git/orca tokens,
@@ -18,9 +24,9 @@ export const BASE_SUBPROCESS_ENV_KEYS: readonly string[] = [
   "TMPDIR",
   "TMP",
   "TEMP",
-  "XDG_CONFIG_HOME",
-  "XDG_DATA_HOME",
-  "XDG_STATE_HOME",
+  XDG_CONFIG_HOME_ENV,
+  XDG_DATA_HOME_ENV,
+  XDG_STATE_HOME_ENV,
   "XDG_RUNTIME_DIR",
   "XDG_CACHE_HOME",
   "HC_SESSION",

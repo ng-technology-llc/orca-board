@@ -196,7 +196,9 @@ function buildUrlConfig(
         line: null,
         field: "url",
         reason: translate(CLI_DETAIL_I18N_KEYS.CONFIG_REASON_INVALID_URL),
-        hint: translate(CLI_DETAIL_I18N_KEYS.CONFIG_HINT_INVALID_URL),
+        hint: translate(CLI_DETAIL_I18N_KEYS.CONFIG_HINT_INVALID_URL, {
+          port: DEFAULT_PORT,
+        }),
         ...(translator !== undefined ? { translator } : {}),
       }),
     };

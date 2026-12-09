@@ -97,7 +97,7 @@ export const zhCnCli = {
   "cli.config.hint.toml_utf8": "请确认配置文件是合法的 UTF-8 TOML 文本。",
   "cli.config.hint.server_host": "请将 server.host 设为 \"127.0.0.1\"（仅允许本机回环地址）。",
   "cli.config.hint.server_port": "请将 server.port 或 ORCA_PORT 设为 1 到 65535 之间的整数。",
-  "cli.config.hint.invalid_url": "请将 ORCA_URL 或 --url 设为如 http://127.0.0.1:47821 的地址。",
+  "cli.config.hint.invalid_url": "请将 ORCA_URL 或 --url 设为如 http://127.0.0.1:{port} 的地址。",
   "cli.config.hint.unrecognized_keys": "请删除未识别的字段（{keys}），或对照 defaults.toml 检查拼写。",
   "cli.config.hint.check_defaults": "请对照 defaults.toml 检查配置字段的类型与允许范围。",
   "cli.pair.screen_title": "orca-board 设备配对（备用屏幕，退出即清）",

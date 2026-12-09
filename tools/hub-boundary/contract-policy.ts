@@ -6,6 +6,7 @@ import {
   type AnyContractRouter,
   type ContractProcedureEntry,
 } from "@orca-board/contract";
+import { CHECK_ADJUSTMENT_LABEL } from "@orca-board/leak-scan";
 import { compareCodeUnitOrder } from "../check-shared.ts";
 
 export interface NamedContractRouter {
@@ -114,7 +115,7 @@ function discoverContractRouters(
     if (!discoveredSet.has(coreName)) {
       violations.push({
         path: `@orca-board/contract:${coreName}`,
-        message: `缺少核心接口清单 "${coreName}"；如属有意合并下线，请走 check-adjustment 同步更新 REQUIRED_CORE_CONTRACT_NAMES（ADR 0022）。`,
+        message: `缺少核心接口清单 "${coreName}"；如属有意合并下线，请走 ${CHECK_ADJUSTMENT_LABEL} 同步更新 REQUIRED_CORE_CONTRACT_NAMES（ADR 0022）。`,
       });
     }
   }
@@ -160,7 +161,7 @@ function validateBearerProcedure(params: {
     if (!params.allowSet.has(params.keyPath)) {
       params.violations.push({
         path: params.loc,
-        message: `未登记的 AI 可调接口 "${params.keyPath}"（allowedIdentities=${JSON.stringify(params.allowedIdentities)}，exposeToAiCli=${String(params.exposeToAiCli)}）。如需对 AI 开放，请先评审并经 check-adjustment 单登记进 REGISTERED_AI_CALLABLE_PROCEDURES（ADR 0022）。`,
+        message: `未登记的 AI 可调接口 "${params.keyPath}"（allowedIdentities=${JSON.stringify(params.allowedIdentities)}，exposeToAiCli=${String(params.exposeToAiCli)}）。如需对 AI 开放，请先评审并经 ${CHECK_ADJUSTMENT_LABEL} 单登记进 REGISTERED_AI_CALLABLE_PROCEDURES（ADR 0022）。`,
       });
     }
     if (!allowsAiIdentity || !params.exposeToAiCli) {

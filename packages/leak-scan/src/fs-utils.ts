@@ -1,6 +1,7 @@
 import { constants as fsConstants } from "node:fs";
 import { access, readFile, stat } from "node:fs/promises";
 import { delimiter, join } from "node:path";
+import { resolvePrivateGitleaksConfigFile } from "@orca-board/host-runtime";
 import { formatUnknownError, getErrorCode, isIgnorableFsProbeError } from "./types.ts";
 
 export type PrivateConfigCheckResult =
@@ -61,5 +62,5 @@ export function resolvePrivateConfigPath(
   const fromEnv = env["ORCA_BOARD_PRIVATE_GITLEAKS"]?.trim();
   return fromEnv !== undefined && fromEnv.length > 0
     ? fromEnv
-    : join(homeDir, ".config", "orca-board", "gitleaks-private.toml");
+    : resolvePrivateGitleaksConfigFile({ env, homeDir });
 }

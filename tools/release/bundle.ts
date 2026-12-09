@@ -27,7 +27,10 @@ import {
   type ReleaseManifest,
   type ReleaseTarget,
 } from "@orca-board/contract";
-import { computeFileSha256AndSize } from "@orca-board/host-runtime";
+import {
+  ORCA_HOME_ENV,
+  computeFileSha256AndSize,
+} from "@orca-board/host-runtime";
 import { z } from "zod";
 import {
   resolveOfficialNodeBinaries,
@@ -71,7 +74,7 @@ async function smokeTestPackedArchive(archivePath: string): Promise<void> {
       env: {
         PATH: "/usr/bin:/bin",
         HOME: smokeDir,
-        ORCA_HOME: join(smokeDir, "orca-home"),
+        [ORCA_HOME_ENV]: join(smokeDir, "orca-home"),
       },
       timeout: 10_000,
     });

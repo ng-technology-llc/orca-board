@@ -54,7 +54,7 @@ interface PrPolicyViolation {
   readonly path?: string;
 }
 
-type PrGuardMode = "normal" | "check-adjustment";
+type PrGuardMode = "normal" | typeof CHECK_ADJUSTMENT_LABEL;
 
 export interface PrPolicyEvaluation {
   readonly ok: boolean;
@@ -243,7 +243,7 @@ export function evaluatePrPolicy(params: {
         message: `检测到带 "${CHECK_ADJUSTMENT_LABEL}"（「检查调整」）标签的工单与其它工单混在同一个 PR 中（当前关联：${linkedIssueNumbers.map((n) => `#${String(n)}`).join("、")}）。按 ADR 0012，检查调整必须单独开单、单独提 PR，不准与其它改动混提。`,
       });
     } else if (validated.violations.length === 0) {
-      mode = "check-adjustment";
+      mode = CHECK_ADJUSTMENT_LABEL;
     }
   }
 

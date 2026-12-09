@@ -16,7 +16,7 @@
 
 1. 在 `orca-board` 仓库内执行一次 `pnpm install`（确保依赖就绪，Node 版本与 `.node-version` 一致）。
 2. 安装固定版本 `gitleaks`（`tools/install-gitleaks.sh`），确保 `gitleaks` 在 `PATH` 里（或安装时用 `--gitleaks-bin` 指定）。
-3. 按 [privacy-words.md](privacy-words.md) 在本机准备好 `~/.config/orca-board/gitleaks-private.toml`（或通过 `ORCA_BOARD_PRIVATE_GITLEAKS` / `--private-config` 指定）。
+3. 按 [privacy-words.md](privacy-words.md) 在本机账号配置目录下准备好 `gitleaks-private.toml`（设了绝对路径的 `XDG_CONFIG_HOME` 时在 `$XDG_CONFIG_HOME/orca-board/`，否则在 `~/.config/orca-board/`；也可通过 `ORCA_BOARD_PRIVATE_GITLEAKS` / `--private-config` 指定）。
 4. 确认本机 `PATH` 中 `~/.local/bin` 排在真 `gh` 所在目录（如 `/usr/bin`）前面。
 
 ## 安装与升级替身

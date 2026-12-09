@@ -8,6 +8,7 @@
   },
   "dependencies": {
     "@orca-board/contract": "workspace:*",
+    "@orca-board/host-runtime": "workspace:*",
     "zod": "catalog:"
   }
 }

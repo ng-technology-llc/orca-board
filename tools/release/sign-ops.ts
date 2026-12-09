@@ -1,5 +1,4 @@
 import { chmod, lstat, mkdir, readFile, writeFile } from "node:fs/promises";
-import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import {
   RELEASE_CHECKSUMS_FILENAME,
@@ -14,7 +13,10 @@ import {
   type ReleaseManifest,
   type ReleaseSignatureFile,
 } from "@orca-board/contract";
-import { computeFileSha256AndSize } from "@orca-board/host-runtime";
+import {
+  computeFileSha256AndSize,
+  resolveAccountConfigDir,
+} from "@orca-board/host-runtime";
 import {
   assertEncryptedPrivateKeyPem,
   assertPrivateKeyFileModeSafe,
@@ -29,14 +31,12 @@ import { verifyArtifactsMatchCleanCommitBuild } from "./verify-tree.ts";
 
 function resolveDefaultPrivateKeyPath(
   env: Readonly<Record<string, string | undefined>> = process.env,
-  home: string = homedir(),
 ): string {
-  const xdgConfig = env["XDG_CONFIG_HOME"]?.trim();
-  const base =
-    xdgConfig !== undefined && xdgConfig.length > 0
-      ? xdgConfig
-      : join(home, ".config");
-  return join(base, "orca-board", "release-keys", "release-signing.key.pem");
+  return join(
+    resolveAccountConfigDir({ env }),
+    "release-keys",
+    "release-signing.key.pem",
+  );
 }
 
 async function pathLstatOrNull(filePath: string) {

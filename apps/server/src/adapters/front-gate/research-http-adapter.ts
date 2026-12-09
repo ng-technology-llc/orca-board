@@ -10,11 +10,12 @@ export interface CreateResearchHttpAdapterOptions {
 }
 
 const DEFAULT_TIMEOUT_MS = 15_000;
+const MEMOS_RESOURCE_PATH = "api/memos";
 const UnknownJsonSchema = z.unknown();
 
 function normalizeMemoPath(memoId: string): string {
   const stripped = memoId.startsWith("memos/") ? memoId.slice("memos/".length) : memoId;
-  return `api/memos/${encodeURIComponent(stripped)}`;
+  return `${MEMOS_RESOURCE_PATH}/${encodeURIComponent(stripped)}`;
 }
 
 function buildResearchRequest(
@@ -28,13 +29,13 @@ function buildResearchRequest(
       const escapedQuery = input.query.replaceAll("\\", "\\\\").replaceAll('"', '\\"');
       qs.set("filter", `content.contains("${escapedQuery}")`);
       qs.set("pageSize", String(input.pageSize ?? 10));
-      return { url: `${root}/api/memos?${qs.toString()}`, method: "GET" };
+      return { url: `${root}/${MEMOS_RESOURCE_PATH}?${qs.toString()}`, method: "GET" };
     }
     case "get":
       return { url: `${root}/${normalizeMemoPath(input.memoId)}`, method: "GET" };
     case "create":
       return {
-        url: `${root}/api/memos`,
+        url: `${root}/${MEMOS_RESOURCE_PATH}`,
         method: "POST",
         body: JSON.stringify({
           content: input.content,

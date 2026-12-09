@@ -16,9 +16,14 @@ import {
   serializeReleaseSignatureFile,
   type ReleaseSignatureFile,
 } from "@orca-board/contract";
+import { formatRemoteDefaultPath } from "@orca-board/host-runtime";
 
 const MIN_PASSPHRASE_LENGTH = 12;
 const ENCRYPTED_PKCS8_LABEL = "ENCRYPTED PRIVATE KEY";
+const EXAMPLE_PRIVATE_KEY_PATH = formatRemoteDefaultPath("config", {
+  homePrefix: "~",
+  subpaths: ["release-keys", "release-signing.key.pem"],
+});
 
 export interface ParsedEd25519PublicKey {
   readonly pem: string;
@@ -111,7 +116,7 @@ export async function assertPrivateKeyOutsideRepo(
   const directRel = relative(resolvedRepo, resolvedKey);
   if (!directRel.startsWith("..") && !isAbsolute(directRel)) {
     throw new Error(
-      `禁止把发版私钥放到仓库目录内（${privateKeyPath}）。请放到交办人账号的独立配置目录（例如 ~/.config/orca-board/release-keys/release-signing.key.pem）。`,
+      `禁止把发版私钥放到仓库目录内（${privateKeyPath}）。请放到交办人账号的独立配置目录（例如 ${EXAMPLE_PRIVATE_KEY_PATH}）。`,
     );
   }
   const keyLstat = await tryLstat(resolvedKey);

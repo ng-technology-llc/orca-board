@@ -1,3 +1,4 @@
+import { CONFIG_FILE_NAME, formatRemoteDefaultPath } from "@orca-board/host-runtime";
 import {
   isValidGithubNoreplyEmail,
   isValidLinuxUsername,
@@ -128,6 +129,14 @@ export function renderAiAccountGhShimScript(): string {
   ].join("\n");
 }
 
+const REMOTE_AI_CONFIG_DIR = formatRemoteDefaultPath("config");
+const REMOTE_AI_CONFIG_FILE = formatRemoteDefaultPath("config", {
+  subpaths: [CONFIG_FILE_NAME],
+});
+const REMOTE_AI_FRONT_GATE_ENV_FILE = formatRemoteDefaultPath("config", {
+  subpaths: ["front-gate.env"],
+});
+
 function renderAiClaudeAndConfigLines(parsedUrl: ParsedOrcaUrl): readonly string[] {
   const tomlLines = parsedUrl.isLoopbackIpv4
     ? ["[server]", 'host = "127.0.0.1"', `port = ${String(parsedUrl.port)}`]
@@ -153,12 +162,12 @@ function renderAiClaudeAndConfigLines(parsedUrl: ParsedOrcaUrl): readonly string
     'chmod 0600 "$HOME/.claude/settings.json"',
     "",
     "# 3. Configure default backend URL and port for front-gate CLI calls",
-    'cat <<\'ORCA_AI_CFG_EOF\' > "$HOME/.config/orca-board/config.toml"',
+    `cat <<'ORCA_AI_CFG_EOF' > "${REMOTE_AI_CONFIG_FILE}"`,
     ...tomlLines,
     "ORCA_AI_CFG_EOF",
-    'chmod 0600 "$HOME/.config/orca-board/config.toml"',
-    `printf 'export ORCA_URL=%s\\n' ${shellQuote(parsedUrl.origin)} > "$HOME/.config/orca-board/front-gate.env"`,
-    'chmod 0600 "$HOME/.config/orca-board/front-gate.env"',
+    `chmod 0600 "${REMOTE_AI_CONFIG_FILE}"`,
+    `printf 'export ORCA_URL=%s\\n' ${shellQuote(parsedUrl.origin)} > "${REMOTE_AI_FRONT_GATE_ENV_FILE}"`,
+    `chmod 0600 "${REMOTE_AI_FRONT_GATE_ENV_FILE}"`,
   ];
 }
 
@@ -216,7 +225,7 @@ export function renderAiAccountProvisionScript(
     "",
     ...renderAiToolchainPreflightLines(),
     "",
-    'mkdir -p -m 0700 "$HOME/.local/bin" "$HOME/.claude" "$HOME/.config/orca-board"',
+    `mkdir -p -m 0700 "$HOME/.local/bin" "$HOME/.claude" "${REMOTE_AI_CONFIG_DIR}"`,
     "",
     "# 1. Install AI-account git push shim and gh front-gate shim",
     'cat <<\'ORCA_GIT_SHIM_EOF\' > "$HOME/.local/bin/git"',

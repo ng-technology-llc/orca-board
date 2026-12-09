@@ -12,6 +12,26 @@ const RESTRICTED_NETWORK_GLOBALS = ["fetch", "WebSocket"] as const;
 const GLOBAL_NETWORK_CONTAINERS = ["globalThis", "global", "window", "self"] as const;
 const RESTRICTED_NETWORK_GLOBAL_MESSAGE =
   "能力边界违规（ADR 0018 / 0022）：禁止直接调用全局 fetch / WebSocket 发外网请求，请走受控前台适配层。";
+const SINGLE_SOURCE_TEST_AND_FIXTURE_IGNORES = [
+  "**/*.test.{ts,tsx}",
+  "**/*-test-fixture.{ts,tsx}",
+  "**/test-fixture.{ts,tsx}",
+  "**/*-fixture.{ts,tsx}",
+  "**/fixture.{ts,tsx}",
+  "**/*.fixture.{ts,tsx}",
+  "**/*-test-helper.{ts,tsx}",
+  "**/*-test-helpers.{ts,tsx}",
+  "**/test-helper.{ts,tsx}",
+  "**/test-helpers.{ts,tsx}",
+  "**/*-test-utils.{ts,tsx}",
+  "**/test-utils.{ts,tsx}",
+  "**/*.integration-helper.{ts,tsx}",
+  "**/*.e2e-helper.{ts,tsx}",
+  "tools/eslint-rules/rule-tester.ts",
+  "**/testing/**",
+  "**/acceptance/**",
+  "**/hub/sim/**",
+] as const;
 
 export default defineConfig(
   {
@@ -112,6 +132,17 @@ export default defineConfig(
     ignores: ["**/*.test.{ts,tsx}"],
     rules: {
       "orca/no-hardcoded-jsx-text": "error",
+    },
+  },
+  {
+    files: ["apps/**/*.{ts,tsx}", "packages/**/*.{ts,tsx}", "tools/**/*.{ts,tsx}"],
+    ignores: [
+      // ADR 0012「程序内部」单独登记：防泄露替身 tools/guard/ 是单独安装的快照，不走本检查。
+      "tools/guard/**",
+      ...SINGLE_SOURCE_TEST_AND_FIXTURE_IGNORES,
+    ],
+    rules: {
+      "orca/no-duplicated-conventions": "error",
     },
   },
   {

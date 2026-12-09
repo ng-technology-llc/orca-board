@@ -3,11 +3,18 @@ import { resolve } from "node:path";
 import { expect, it } from "vitest";
 import {
   DEFAULT_SERVER_PORT,
+  PRIVATE_GITLEAKS_CONFIG_FILE_NAME,
   deriveIsolatedPort,
+  formatRemoteDefaultPath,
+  getDefaultAppDirSegments,
   normalizeOrcaHome,
   resolveAccountConfigDir,
   resolveEffectiveHomeDir,
+  resolvePrivateGitleaksConfigFile,
   resolveRuntimePaths,
+  resolveXdgConfigHome,
+  resolveXdgDataHome,
+  resolveXdgStateHome,
 } from "./data-locations.ts";
 
 it("ignores relative XDG variables and uses absolute XDG variables", () => {
@@ -86,4 +93,38 @@ it("handles blank --orca-home override, trims spaces, and resolves relative path
   expect(relDirs.stateDir).toBe(resolve("rel-state"));
   expect(relDirs.logDir).toBe(resolve("rel-log"));
   expect(relDirs.defaultPort).toBe(DEFAULT_SERVER_PORT);
+});
+
+it("resolves XDG base dirs, private gitleaks config path, and remote default paths", () => {
+  expect(resolveXdgConfigHome({ env: { HOME: "/v/h" } })).toBe("/v/h/.config");
+  expect(resolveXdgConfigHome({ env: { HOME: "/v/h", XDG_CONFIG_HOME: "/v/xc" } })).toBe("/v/xc");
+  expect(resolveXdgConfigHome({ env: { HOME: "/v/h", XDG_CONFIG_HOME: "rel" } })).toBe("/v/h/.config");
+  expect(resolveXdgDataHome({ env: { HOME: "/v/h" } })).toBe("/v/h/.local/share");
+  expect(resolveXdgDataHome({ env: { HOME: "/v/h", XDG_DATA_HOME: "/v/xd" } })).toBe("/v/xd");
+  expect(resolveXdgDataHome({ env: { HOME: "/v/h", XDG_DATA_HOME: "rel" } })).toBe("/v/h/.local/share");
+  expect(resolveXdgStateHome({ env: { HOME: "/v/h" } })).toBe("/v/h/.local/state");
+  expect(resolveXdgStateHome({ env: { HOME: "/v/h", XDG_STATE_HOME: "/v/xs" } })).toBe("/v/xs");
+  expect(resolveXdgStateHome({ env: { HOME: "/v/h", XDG_STATE_HOME: "rel" } })).toBe("/v/h/.local/state");
+
+  expect(resolvePrivateGitleaksConfigFile({ env: { HOME: "/v/h", ORCA_HOME: "/iso" } })).toBe(
+    `/v/h/.config/orca-board/${PRIVATE_GITLEAKS_CONFIG_FILE_NAME}`,
+  );
+  expect(
+    resolvePrivateGitleaksConfigFile({ env: { HOME: "/v/h", XDG_CONFIG_HOME: "/v/xc" } }),
+  ).toBe(`/v/xc/orca-board/${PRIVATE_GITLEAKS_CONFIG_FILE_NAME}`);
+  expect(
+    resolveRuntimePaths({ env: { HOME: "/v/h", ORCA_HOME: "/iso" } }).privateGitleaksConfigFile,
+  ).toBe(`/v/h/.config/orca-board/${PRIVATE_GITLEAKS_CONFIG_FILE_NAME}`);
+
+  expect(getDefaultAppDirSegments("config")).toEqual([".config", "orca-board"]);
+  expect(getDefaultAppDirSegments("data")).toEqual([".local", "share", "orca-board"]);
+  expect(getDefaultAppDirSegments("state")).toEqual([".local", "state", "orca-board"]);
+  expect(formatRemoteDefaultPath("config")).toBe("$HOME/.config/orca-board");
+  expect(formatRemoteDefaultPath("config", { subpaths: ["config.toml"] })).toBe(
+    "$HOME/.config/orca-board/config.toml",
+  );
+  expect(formatRemoteDefaultPath("data")).toBe("$HOME/.local/share/orca-board");
+  expect(formatRemoteDefaultPath("state", { homePrefix: "~", subpaths: ["roles"] })).toBe(
+    "~/.local/state/orca-board/roles",
+  );
 });

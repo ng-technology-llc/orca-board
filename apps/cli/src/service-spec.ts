@@ -1,14 +1,9 @@
 import { dirname, join, resolve } from "node:path";
 import { sha256Hex } from "@orca-board/contract";
 import {
-  ORCA_DATA_DIR_ENV,
-  ORCA_LOG_DIR_ENV,
-  ORCA_PORT_ENV,
-  ORCA_STATE_DIR_ENV,
-  normalizeOrcaHome,
-  readAbsoluteEnvPath,
-  readNonEmptyEnv,
-  resolveEffectiveHomeDir,
+  ORCA_DATA_DIR_ENV, ORCA_HOME_ENV, ORCA_LOG_DIR_ENV, ORCA_PORT_ENV, ORCA_STATE_DIR_ENV,
+  XDG_CONFIG_HOME_ENV, XDG_DATA_HOME_ENV, XDG_STATE_HOME_ENV,
+  normalizeOrcaHome, readAbsoluteEnvPath, readNonEmptyEnv, resolveEffectiveHomeDir, resolveXdgConfigHome,
 } from "@orca-board/host-runtime";
 
 export type ServicePlatform = "linux" | "darwin";
@@ -19,7 +14,7 @@ export const DEFAULT_DARWIN_LABEL = "io.orca-board.server";
 const SERVICE_NAME_PATTERN = /^[a-z0-9][a-z0-9._-]{0,62}$/u;
 
 const ABSOLUTE_PATH_ENV_KEYS: readonly string[] = [ORCA_DATA_DIR_ENV, ORCA_STATE_DIR_ENV, ORCA_LOG_DIR_ENV];
-const ABSOLUTE_ONLY_XDG_ENV_KEYS: readonly string[] = ["XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_RUNTIME_DIR"];
+const ABSOLUTE_ONLY_XDG_ENV_KEYS: readonly string[] = [XDG_CONFIG_HOME_ENV, XDG_DATA_HOME_ENV, XDG_STATE_HOME_ENV, "XDG_RUNTIME_DIR"];
 const RAW_PASSTHROUGH_ENV_KEYS: readonly string[] = ["ORCA_HC_BIN", "HC_SESSION"];
 
 export interface ServiceIdentity {
@@ -110,8 +105,7 @@ export function resolveServiceFiles(params: {
 }): ServicePaths {
   const effectiveHome = resolveEffectiveHomeDir(params.env, params.homeDir);
   if (params.platform === "linux") {
-    const xdgConfig = readAbsoluteEnvPath(params.env, "XDG_CONFIG_HOME");
-    const unitDir = join(xdgConfig ?? join(effectiveHome, ".config"), "systemd", "user");
+    const unitDir = join(resolveXdgConfigHome({ env: params.env, homeDir: params.homeDir }), "systemd", "user");
     return {
       unitDir,
       serviceFile: join(unitDir, params.identity.systemdUnit),
@@ -176,7 +170,7 @@ export function buildServiceEnvironment(params: {
   };
   const orcaHome = normalizeOrcaHome(params.orcaHome, params.env);
   if (orcaHome !== undefined) {
-    out["ORCA_HOME"] = orcaHome;
+    out[ORCA_HOME_ENV] = orcaHome;
   }
   if (params.portOverride !== undefined) {
     out[ORCA_PORT_ENV] = String(params.portOverride);

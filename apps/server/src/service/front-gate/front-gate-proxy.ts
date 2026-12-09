@@ -10,6 +10,7 @@ import {
   type ProjectId,
   type ResearchProxyInput,
 } from "@orca-board/contract";
+import { CHECK_ADJUSTMENT_LABEL } from "@orca-board/leak-scan";
 import type { AuthenticatedCredential } from "../auth-service.ts";
 import {
   computeCanonicalFingerprint,
@@ -32,7 +33,7 @@ const ALLOWED_GH_SET: ReadonlySet<string> = new Set(GITHUB_ALLOWED_ACTIONS);
 
 // Protected triage / ADR 0012 labels that workers are forbidden to add or remove.
 const WORKER_PROTECTED_LABELS: ReadonlySet<string> = new Set([
-  "check-adjustment",
+  CHECK_ADJUSTMENT_LABEL,
   "bug",
   "ready-for-human",
   "wontfix",

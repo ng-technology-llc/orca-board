@@ -8,6 +8,11 @@ import {
   type IsolationStatusOutput,
   type MachineCode,
 } from "@orca-board/contract";
+import {
+  OWNER_CREDENTIAL_FILE_NAME,
+  resolveAccountConfigDir,
+  resolveRuntimePaths,
+} from "@orca-board/host-runtime";
 import type { OwnerSideTcpProbeFn } from "../../adapters/process-tree.ts";
 import type { CreateIsolationServiceOptions, LoopbackProbeServerHandle } from "./isolation-types.ts";
 import {
@@ -69,7 +74,11 @@ export function buildIsolationProbeSpec(
   const sshSock = env["SSH_AUTH_SOCK"]?.trim();
   const ownerTokenPath =
     options.ownerCredentialPath ??
-    join(options.homeDir, ".config", "orca-board", "owner-credential.json");
+    resolveRuntimePaths({ env, homeDir: options.homeDir }).credentialsFile;
+  const accountOwnerCredentialPath = join(
+    resolveAccountConfigDir({ env, homeDir: options.homeDir }),
+    OWNER_CREDENTIAL_FILE_NAME,
+  );
   const abstractScan = discoverOwnerAndX11AbstractSockets(options.hostInspectorDeps);
   const ipv6Available = probeServer?.ipv6Available ?? true;
   const privateProbeTargets =
@@ -86,7 +95,7 @@ export function buildIsolationProbeSpec(
     ownerTokenPath,
     ownerTokenMustDeny: existsSync(ownerTokenPath),
     ownerGithubCredPaths: [
-      join(options.homeDir, ".config", "orca-board", "owner-token"),
+      accountOwnerCredentialPath,
       join(options.homeDir, ".config", "gh", "hosts.yml"),
       join(options.homeDir, ".ssh", "id_ed25519"),
       join(options.homeDir, ".ssh", "id_rsa"),

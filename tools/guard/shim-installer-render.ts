@@ -62,7 +62,7 @@ export const INSTALL_SHIMS_USAGE = [
   "  --real-gh <path>        真 gh 绝对路径（默认从系统可信路径跳过替身发现）",
   "  --node-bin <path>       node 绝对路径（默认当前运行的 node）",
   "  --gitleaks-bin <path>   gitleaks 绝对路径（默认从可信路径发现）",
-  "  --private-config <path> 本机私人词配置绝对路径（默认 ORCA_BOARD_PRIVATE_GITLEAKS 或 ~/.config/orca-board/gitleaks-private.toml）",
+  "  --private-config <path> 本机私人词配置绝对路径（默认 ORCA_BOARD_PRIVATE_GITLEAKS，否则账号配置目录下的 gitleaks-private.toml：绝对路径的 XDG_CONFIG_HOME 或 ~/.config 下的 orca-board/）",
   "  --bash-bin <path>       bash 绝对路径（默认从系统可信路径发现）",
   "  -h, --help              显示此帮助",
   "",
