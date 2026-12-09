@@ -118,6 +118,33 @@ it("plans default and custom-port verification runs with isolated env", () => {
     }),
   );
   expect(customPortPlan.port).toBe(51234);
+
+  const cliPortPlan = unwrapPlan(
+    planRealVerifyRun(["serve", "--port", "52345"], {
+      ...SAFE_ENV,
+      [ORCA_PORT_ENV]: "51234",
+    }),
+  );
+  expect(cliPortPlan.port).toBe(52345);
+
+  const inlineCliPortPlan = unwrapPlan(
+    planRealVerifyRun(["service", "install", "--port=53456"], {
+      ...SAFE_ENV,
+      [ORCA_URL_ENV]: "   ",
+    }),
+  );
+  expect(inlineCliPortPlan.port).toBe(53456);
+
+  const passthroughAfterSeparator = unwrapPlan(
+    planRealVerifyRun(["run", "claude", "--", "--name", "worker-1"], SAFE_ENV),
+  );
+  expect(passthroughAfterSeparator.orcaArgs).toEqual([
+    "run",
+    "claude",
+    "--",
+    "--name",
+    "worker-1",
+  ]);
 });
 
 it("records non-empty external HC_SESSION as ignored and strips redirecting socket vars", () => {
@@ -181,5 +208,35 @@ it("refuses owner-copy collisions via env vars and CLI flags including inline --
   for (const item of cases) {
     const reason = unwrapRefusal(planRealVerifyRun(item.argv, item.env), JSON.stringify(item));
     expect(reason).toContain(item.needle);
+  }
+});
+
+it("refuses non-colliding --orca-home, --name, --url, and ORCA_URL and points to --instance", () => {
+  const cases: readonly {
+    readonly argv: readonly string[];
+    readonly env: Readonly<Record<string, string>>;
+    readonly source: string;
+  }[] = [
+    { argv: ["service", "install", "--orca-home", "/virtual/elsewhere"], env: SAFE_ENV, source: "--orca-home" },
+    { argv: ["service", "install", "--orca-home=/virtual/elsewhere"], env: SAFE_ENV, source: "--orca-home" },
+    { argv: ["--orca-home", "/virtual/elsewhere", "serve"], env: SAFE_ENV, source: "--orca-home" },
+    { argv: ["serve", "--orca-home="], env: SAFE_ENV, source: "--orca-home" },
+    { argv: ["serve", "--orca-home"], env: SAFE_ENV, source: "--orca-home" },
+    { argv: ["service", "install", "--name", "verify-elsewhere"], env: SAFE_ENV, source: "--name" },
+    { argv: ["service", "install", "--name=verify-elsewhere"], env: SAFE_ENV, source: "--name" },
+    { argv: ["service", "install", "--name"], env: SAFE_ENV, source: "--name" },
+    { argv: ["--url", "http://127.0.0.1:51234", "serve"], env: SAFE_ENV, source: "--url" },
+    { argv: ["--url=http://127.0.0.1:51234", "serve"], env: SAFE_ENV, source: "--url" },
+    { argv: ["serve", "--url", "https://example.test"], env: SAFE_ENV, source: "--url" },
+    { argv: ["serve", "--url"], env: SAFE_ENV, source: "--url" },
+    { argv: ["serve"], env: { ...SAFE_ENV, [ORCA_URL_ENV]: "http://127.0.0.1:51234" }, source: ORCA_URL_ENV },
+    { argv: ["service", "install"], env: { ...SAFE_ENV, [ORCA_URL_ENV]: "https://example.test" }, source: ORCA_URL_ENV },
+    { argv: ["--clean"], env: { ...SAFE_ENV, [ORCA_URL_ENV]: "http://127.0.0.1:51234" }, source: ORCA_URL_ENV },
+  ];
+
+  for (const item of cases) {
+    const reason = unwrapRefusal(planRealVerifyRun(item.argv, item.env), JSON.stringify(item));
+    expect(reason).toContain(item.source);
+    expect(reason).toContain("--instance");
   }
 });
