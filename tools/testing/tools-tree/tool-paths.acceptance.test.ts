@@ -7,7 +7,7 @@ import { parseJson } from "@orca-board/contract";
 import { expect, it } from "vitest";
 import { z } from "zod";
 
-const REPO_ROOT = resolve(import.meta.dirname, "../..");
+const REPO_ROOT = resolve(import.meta.dirname, "../../..");
 const PackageScriptsSchema = z.object({ scripts: z.record(z.string(), z.string()) });
 
 // tools/ 后面至少跟一个字符、以字母数字或通配收尾（句末的「。」「，」、引号、括号不算进路径）；前面可以是 ../ 或 "$(dirname "$0")/../"。

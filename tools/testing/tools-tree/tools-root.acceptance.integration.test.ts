@@ -4,7 +4,7 @@ import { spawn } from "node:child_process";
 import { resolve } from "node:path";
 import { expect, it } from "vitest";
 
-const REPO_ROOT = resolve(import.meta.dirname, "../..");
+const REPO_ROOT = resolve(import.meta.dirname, "../../..");
 
 // 单子「做什么」第 1 条：被 pull_request_target 安全检查钉住的 2 个、本机 git 替身 5 个文件、两个安装脚本。
 const ROOT_ENTRY_FILES = [
