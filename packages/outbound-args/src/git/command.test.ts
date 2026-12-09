@@ -138,7 +138,7 @@ it("全局参数：允许 -C/--namespace/--super-prefix/--attr-source 与连写 
   });
 });
 
-it("环境变量白名单：清洗剥离 GIT_CONFIG*/GIT_DIR/GIT_COMMON_DIR/GIT_SSH_COMMAND/PAGER，保留 SSH/GPG/作者/安全编辑器，AI 模式直接拒绝", () => {
+it("环境变量白名单：清洗剥离 GIT_CONFIG*/GIT_DIR/GIT_COMMON_DIR/GIT_SSH_COMMAND/PAGER，保留 SSH/GPG/作者/安全编辑器，默认按 guard 模式判拒", () => {
   const dirtyEnv = {
     HOME: "/tmp/home",
     PATH: "/usr/bin",
@@ -172,14 +172,11 @@ it("环境变量白名单：清洗剥离 GIT_CONFIG*/GIT_DIR/GIT_COMMON_DIR/GIT_
   expect(isSafeEditorEnvValue("code --wait")).toBe(true);
   expect(isSafeEditorEnvValue("sh -c id")).toBe(false);
 
-  const aiClean = sanitizeGitEnv(dirtyEnv, "ai-account");
-  expect(aiClean["EDITOR"]).toBeUndefined();
-  expect(findDisallowedGitEnvVars(dirtyEnv)).toContain("GIT_CONFIG");
-  expect(findDisallowedGitEnvVars(dirtyEnv)).toContain("GIT_COMMON_DIR");
-
-  expect(
-    resolveGitCommandSync(["status"], { env: { GIT_CONFIG: "/tmp/benign.cfg" }, mode: "ai-account" }),
-  ).toMatchObject({ kind: "deny", code: "disallowed_env_var" });
+  const disallowed = findDisallowedGitEnvVars(dirtyEnv);
+  expect(disallowed).toContain("GIT_CONFIG");
+  expect(disallowed).toContain("GIT_COMMON_DIR");
+  expect(disallowed).not.toContain("GIT_EXEC_PATH");
+  expect(disallowed).not.toContain("PAGER");
 });
 
 it("复查回归：rebase -x、bisect run、grep -O、fetch/pull/clone/ls-remote --upload-pack、clone -u/-c、archive --exec 与未知子命令参数全拒", () => {

@@ -1,7 +1,6 @@
 import { ArgvSchema, type EnvRecord } from "../git/argv.ts";
 import { inspectGhApiArgs } from "./api.ts";
 import {
-  GH_AI_ACCOUNT_ALLOWLIST,
   GH_SAFE_READ_SUBCOMMANDS,
   GH_SAFE_ROOT_SUBCOMMANDS,
   isRootHelpOrVersion,
@@ -63,7 +62,7 @@ export interface AnalyzeGhOptions {
   readonly stdinIsTTY?: boolean;
   readonly env?: EnvRecord;
   readonly boundRepo?: string;
-  readonly mode?: "guard" | "strict-allowlist";
+  readonly mode?: "guard";
 }
 
 interface VerifiedTargetRepo {
@@ -248,10 +247,6 @@ function evaluateGroupAction(params: {
 }): GhCommandDecision {
   const { group, action, rest, leadingRepos, options } = params;
   const key = `${group}:${action}`;
-  const mode = options?.mode ?? "guard";
-  if (mode === "strict-allowlist" && !GH_AI_ACCOUNT_ALLOWLIST.has(key)) {
-    return { kind: "deny", code: "action_not_allowed", detail: `${group} ${action}` };
-  }
   if (group === "gist" && (action === "create" || action === "new" || action === "edit")) {
     return evaluateGistCommand(action, rest, leadingRepos, options);
   }
@@ -271,8 +266,6 @@ function resolveMissingAction(params: {
   readonly leadingRepos: readonly string[];
   readonly options: AnalyzeGhOptions | undefined;
 }): GhCommandDecision {
-  const mode = params.options?.mode ?? "guard";
-  if (mode === "strict-allowlist") return { kind: "deny", code: "action_not_allowed", detail: params.group };
   if (params.sawHelp || GH_SAFE_ROOT_SUBCOMMANDS.has(params.group)) {
     const repoCheck = checkRepoOrDeny({ rawRepos: params.leadingRepos, options: params.options });
     return repoCheck.ok ? { kind: "passthrough", group: params.group } : repoCheck.decision;
@@ -290,23 +283,18 @@ export function analyzeGhCommand(
   options?: AnalyzeGhOptions,
 ): GhCommandDecision {
   const args = ArgvSchema.parse(rawArgs);
-  const mode = options?.mode ?? "guard";
   if (args.length === 0 || isRootHelpOrVersion(args)) {
-    return mode === "strict-allowlist"
-      ? { kind: "deny", code: "action_not_allowed", detail: args[0] ?? "empty" }
-      : { kind: "passthrough" };
+    return { kind: "passthrough" };
   }
   const leadingRepos: string[] = [];
   const groupScan = scanLeadingGhFlags(args, 0, leadingRepos);
   if (!groupScan.ok) return { kind: "deny", code: "unrecognized_global_flag", detail: groupScan.badFlag };
   const group = args[groupScan.index];
   if (group === undefined) {
-    return mode === "strict-allowlist" ? { kind: "deny", code: "action_not_allowed", detail: "empty" } : { kind: "passthrough" };
+    return { kind: "passthrough" };
   }
   if (group === "api") {
-    return mode === "strict-allowlist"
-      ? { kind: "deny", code: "action_not_allowed", detail: "api" }
-      : evaluateApiCommand(args.slice(groupScan.index + 1), leadingRepos, options);
+    return evaluateApiCommand(args.slice(groupScan.index + 1), leadingRepos, options);
   }
   const actionScan = scanLeadingGhFlags(args, groupScan.index + 1, leadingRepos);
   if (!actionScan.ok) return { kind: "deny", code: "unrecognized_global_flag", detail: actionScan.badFlag };

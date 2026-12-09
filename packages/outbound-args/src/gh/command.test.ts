@@ -88,7 +88,7 @@ it("gh -R/--repo（前置、中间、后置、连写、短参数簇）与 GH_REP
   });
 });
 
-it("未知前置参数与未知 gh 子命令（别名/扩展）在 guard 与 strict-allowlist 模式下均 fail-closed 拒绝", () => {
+it("未知前置参数与未知 gh 子命令（别名/扩展）在 guard 模式下均 fail-closed 拒绝", () => {
   expect(
     analyzeGhCommand(["--unknown-global", "issue", "comment", "1", "-b", "hi"]),
   ).toMatchObject({ kind: "deny", code: "unrecognized_global_flag" });
@@ -96,25 +96,6 @@ it("未知前置参数与未知 gh 子命令（别名/扩展）在 guard 与 str
   expect(analyzeGhCommand(["my-custom-alias", "1", "-b", "hi"])).toMatchObject({
     kind: "deny",
     code: "unrecognized_subcommand",
-  });
-
-  expect(
-    analyzeGhCommand(["gist", "create", "secret.txt"], { mode: "strict-allowlist" }),
-  ).toMatchObject({ kind: "deny", code: "action_not_allowed" });
-
-  expect(
-    analyzeGhCommand(["pr", "merge", "10"], { mode: "strict-allowlist" }),
-  ).toMatchObject({ kind: "deny", code: "action_not_allowed" });
-
-  expect(
-    analyzeGhCommand(["-R", "org/repo", "issue", "view", "5"], {
-      mode: "strict-allowlist",
-      boundRepo: "org/repo",
-    }),
-  ).toMatchObject({
-    kind: "passthrough",
-    group: "issue",
-    action: "view",
   });
 });
 
@@ -167,7 +148,7 @@ it("审查回归：gh api/gist 短参数簇、pr review 布尔短参与 --attach
   });
 });
 
-it("审查回归：未知子命令参数 fail-closed、写子命令移出只读与 auth 按模式放行", () => {
+it("审查回归：未知子命令参数 fail-closed、写子命令移出只读与 auth 在 guard 模式下放行", () => {
   expect(
     analyzeGhCommand(["issue", "comment", "12", "--future-secret-flag", "val", "-b", "hi"]),
   ).toMatchObject({ kind: "deny", code: "unrecognized_flag" });
@@ -189,10 +170,6 @@ it("审查回归：未知子命令参数 fail-closed、写子命令移出只读�
 
   expect(analyzeGhCommand(["auth", "token"])).toMatchObject({ kind: "passthrough", group: "auth", action: "token" });
   expect(analyzeGhCommand(["auth", "login"])).toMatchObject({ kind: "passthrough", group: "auth", action: "login" });
-  expect(analyzeGhCommand(["auth", "token"], { mode: "strict-allowlist" })).toMatchObject({
-    kind: "deny",
-    code: "action_not_allowed",
-  });
 });
 
 it("审查回归：位置参数 URL、repo view 位置仓库与 gh api 端点/hostname/graphql 在绑定项目下跨仓必拒", () => {
@@ -224,21 +201,18 @@ it("审查回归：位置参数 URL、repo view 位置仓库与 gh api 端点/ho
   expect(
     analyzeGhCommand(["issue", "list", "--unknown-flag", "other-org/secret-private-repo"], {
       boundRepo: bound,
-      mode: "strict-allowlist",
     }),
   ).toMatchObject({ kind: "deny", code: "unrecognized_flag" });
 
   expect(
     analyzeGhCommand(["issue", "comment", "https://github.com/ng-technology-llc/orca-board/issues/1", "-b", "ok"], {
       boundRepo: bound,
-      mode: "strict-allowlist",
     }),
   ).toMatchObject({ kind: "outbound" });
 
   expect(
     analyzeGhCommand(["repo", "view", "ng-technology-llc/orca-board"], {
       boundRepo: bound,
-      mode: "strict-allowlist",
     }),
   ).toMatchObject({ kind: "passthrough" });
 
@@ -267,13 +241,11 @@ it("第二次复查回归：gh 读子命令不把含斜杠的分支名、文件�
   expect(
     analyzeGhCommand(["pr", "view", " https://x@github.com/other-org/private/pull/1"], {
       boundRepo: bound,
-      mode: "strict-allowlist",
     }),
   ).toMatchObject({ kind: "deny", code: "invalid_target_repo" });
   expect(
     analyzeGhCommand(["repo", "view", "https://x@github.com/ng-technology-llc/orca-board"], {
       boundRepo: bound,
-      mode: "strict-allowlist",
     }),
   ).toMatchObject({ kind: "deny", code: "invalid_target_repo" });
   expect(

@@ -65,13 +65,6 @@ export {
   type ParsedGitPushPlan,
 } from "./git/push.ts";
 export {
-  validateAiAccountGitPush,
-  verifyAiPushSourceRefMatchesBranch,
-  type AiAccountPushPlan,
-  type AiAccountPushValidationResult,
-  type AiPushSourceRefCheckResult,
-} from "./git/ai-push-policy.ts";
-export {
   resolveGitCommand,
   resolveGitCommandSync,
   type ResolveGitCommandOptions,
@@ -95,7 +88,6 @@ export {
   type GhReadRestScanResult,
 } from "./gh/read-scan.ts";
 export {
-  GH_AI_ACCOUNT_ALLOWLIST,
   GH_API_READ_METHODS,
   GH_POSITIONAL_REPO_SLUG_SUBCOMMANDS,
   GH_SAFE_READ_SUBCOMMANDS,

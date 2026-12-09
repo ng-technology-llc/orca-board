@@ -1,5 +1,4 @@
 import { CONTRACT_VERSION, computeContractVersion, contract, segment5Contract, segment6Contract, type AnyContractRouter, type BearerToken } from "@orca-board/contract";
-import { dispatchAiAccountBuiltin } from "./ai-account/proxy/handlers.ts";
 import { parseGeneratedCommandArgs } from "./api-definition/arg-input.ts";
 import { invalidOptionFailure, routeCliArgv, type GlobalCliFlags } from "./api-definition/arg-router.ts";
 import {
@@ -179,21 +178,13 @@ async function handleRunBuiltin(
 }
 
 function dispatchBuiltinCommand(
-  name: "open" | "serve" | "service" | "pair" | "device" | "tailscale" | "run" | "setup" | "push" | "gh" | "git",
+  name: "open" | "serve" | "service" | "pair" | "device" | "tailscale" | "run",
   args: readonly string[],
   globals: GlobalCliFlags,
   contractVersion: string,
   deps: CliRuntimeDeps,
 ): Promise<CliExitCode> {
   const ctx = buildBuiltinContext(deps);
-  if (name === "setup" || name === "push" || name === "gh" || name === "git") {
-    return dispatchAiAccountBuiltin(name, args, globals, contractVersion, ctx, {
-      cwd: deps.cwd ?? process.cwd(),
-      writeStderr: deps.writeStderr,
-      readFileOutcome: deps.readFileOutcome,
-      ...(deps.readStdin !== undefined ? { readStdin: deps.readStdin } : {}),
-    });
-  }
   switch (name) {
     case "open": return handleOpenCommand(args, globals, contractVersion, ctx);
     case "serve": return handleServeCommand(args, globals, contractVersion, ctx);

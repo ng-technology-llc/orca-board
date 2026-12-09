@@ -28,8 +28,6 @@ export type GitGlobalParseResult =
       readonly subcommandArgs: readonly string[];
       readonly chdirPaths: readonly string[];
       readonly repoPath?: string;
-      readonly hasConfigFlag: boolean;
-      readonly disallowedEnvVars: readonly string[];
     };
 
 /**
@@ -150,31 +148,27 @@ function stepSingleGlobalFlag(arg: string, chdirPaths: string[]): "matched" | "u
 }
 
 type GlobalTokenOutcome =
-  | { readonly kind: "advance"; readonly nextIndex: number; readonly sawConfigFlag?: boolean }
+  | { readonly kind: "advance"; readonly nextIndex: number }
   | { readonly kind: "done"; readonly result: GitGlobalParseResult };
 
 function stepConfigFlagToken(
   args: readonly string[],
   index: number,
   arg: string,
-  mode: "guard" | "ai-account",
   trustedGhPaths?: readonly string[],
 ): GlobalTokenOutcome {
-  if (mode === "ai-account") {
-    return { kind: "done", result: { kind: "deny", code: "disallowed_global_flag", detail: arg } };
-  }
   if (arg === "-c") {
     const val = args[index + 1];
     if (val === undefined) {
       return { kind: "done", result: { kind: "deny", code: "missing_global_flag_value", detail: arg } };
     }
     return isAllowedGitConfigOverride(val, trustedGhPaths)
-      ? { kind: "advance", nextIndex: index + 2, sawConfigFlag: true }
+      ? { kind: "advance", nextIndex: index + 2 }
       : { kind: "done", result: { kind: "deny", code: "disallowed_global_flag", detail: `-c ${val}` } };
   }
   const attachedVal = arg.slice(2);
   return isAllowedGitConfigOverride(attachedVal, trustedGhPaths)
-    ? { kind: "advance", nextIndex: index + 1, sawConfigFlag: true }
+    ? { kind: "advance", nextIndex: index + 1 }
     : { kind: "done", result: { kind: "deny", code: "disallowed_global_flag", detail: arg } };
 }
 
@@ -183,14 +177,11 @@ function stepLeadingGlobalToken(params: {
   readonly index: number;
   readonly arg: string;
   readonly chdirPaths: string[];
-  readonly hasConfigFlag: boolean;
-  readonly disallowedEnvVars: readonly string[];
-  readonly mode: "guard" | "ai-account";
   readonly trustedGhPaths?: readonly string[];
 }): GlobalTokenOutcome {
-  const { args, index, arg, chdirPaths, hasConfigFlag, disallowedEnvVars, mode, trustedGhPaths } = params;
+  const { args, index, arg, chdirPaths, trustedGhPaths } = params;
   if (arg === "-c" || (arg.startsWith("-c") && arg.length > 2)) {
-    return stepConfigFlagToken(args, index, arg, mode, trustedGhPaths);
+    return stepConfigFlagToken(args, index, arg, trustedGhPaths);
   }
   if (isDisallowedGlobalFlag(arg)) {
     return { kind: "done", result: { kind: "deny", code: "disallowed_global_flag", detail: arg } };
@@ -223,31 +214,26 @@ function stepLeadingGlobalToken(params: {
       subcommandArgs: args.slice(index + 1),
       chdirPaths,
       ...(repoPath !== undefined ? { repoPath } : {}),
-      hasConfigFlag,
-      disallowedEnvVars,
     },
   };
 }
 
 /**
  * Parses leading Git global options strictly:
- * - Rejects behavior-changing/dangerous env vars explicitly in both modes
- * - Allows only narrow whitelisted `-c (key, value)` pairs in `guard` mode (denied in `ai-account`)
+ * - Rejects behavior-changing/dangerous env vars explicitly in `guard` mode
+ * - Allows only narrow whitelisted `-c (key, value)` pairs in `guard` mode
  * - Rejects `--config-env`, `--exec-path`, `--git-dir`, `--work-tree`, `--bare` and any unknown leading flag
  */
 export function parseGitGlobalArgs(
   args: readonly string[],
   env?: EnvRecord,
-  mode: "guard" | "ai-account" = "guard",
   trustedGhPaths?: readonly string[],
 ): GitGlobalParseResult {
-  const modeDeniedEnv = findDisallowedGitEnvVars(env, mode);
-  if (modeDeniedEnv[0] !== undefined) {
-    return { kind: "deny", code: "disallowed_env_var", detail: modeDeniedEnv[0] };
+  const deniedEnv = findDisallowedGitEnvVars(env, "guard");
+  if (deniedEnv[0] !== undefined) {
+    return { kind: "deny", code: "disallowed_env_var", detail: deniedEnv[0] };
   }
-  const aiDeniedEnv = mode === "ai-account" ? modeDeniedEnv : findDisallowedGitEnvVars(env, "ai-account");
   const chdirPaths: string[] = [];
-  let hasConfigFlag = false;
   for (let i = 0; i < args.length; ) {
     const arg = args[i];
     if (arg === undefined) break;
@@ -256,13 +242,9 @@ export function parseGitGlobalArgs(
       index: i,
       arg,
       chdirPaths,
-      hasConfigFlag,
-      disallowedEnvVars: aiDeniedEnv,
-      mode,
       ...(trustedGhPaths !== undefined ? { trustedGhPaths } : {}),
     });
     if (outcome.kind === "done") return outcome.result;
-    if (outcome.sawConfigFlag === true) hasConfigFlag = true;
     i = outcome.nextIndex;
   }
   return { kind: "no_subcommand", globalArgs: args };

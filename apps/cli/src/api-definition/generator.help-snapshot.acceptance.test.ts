@@ -53,9 +53,6 @@ it("#258 C③ 现有命令帮助不变：orca --help", async () => {
       device     查看或撤销已配对的设备（ls、revoke）
       tailscale  检查 Tailscale 配置（check）
       run        在 herdr-core 中启动带单次钩子的 claude 或 agy
-      setup      生成 Linux AI 账号明文安装/撤销脚本，并接入 herdr-core 与自检
-      push       经后台前台检查五类防泄露规则后推送当前分支
-      gh         AI 账号内替身命令：按白名单经后台前台代办 GitHub 操作
 
     全局选项:
       --url <url>          覆盖后台地址（环境变量：ORCA_URL）

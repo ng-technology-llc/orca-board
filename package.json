@@ -40,12 +40,12 @@
     "@orca-board/contract": "workspace:*",
     "@orca-board/host-runtime": "workspace:*",
     "@orca-board/leak-scan": "workspace:*",
-    "@orca-board/outbound-args": "workspace:*",
     "zod": "catalog:"
   },
   "devDependencies": {
     "@eslint-react/eslint-plugin": "catalog:",
     "@eslint/js": "catalog:",
+    "@orca-board/outbound-args": "workspace:*",
     "@orpc/openapi": "catalog:",
     "@orpc/zod": "catalog:",
     "@types/node": "catalog:",

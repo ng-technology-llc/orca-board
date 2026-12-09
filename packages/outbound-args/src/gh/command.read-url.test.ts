@@ -13,13 +13,11 @@ it("正常用法：绑定仓库下的合法完整资源 URL 与含斜杠分支�
     ["pr", "diff", "feat/166-outbound-args"],
   ];
 
-  for (const mode of ["strict-allowlist", "guard"] as const) {
-    for (const args of allowedReadCases) {
-      expect(
-        analyzeGhCommand(args, { boundRepo: BOUND_REPO, mode }),
-        `mode=${mode} 下合法本仓 URL 或分支名应放行：gh ${args.join(" ")}`,
-      ).toMatchObject({ kind: "passthrough" });
-    }
+  for (const args of allowedReadCases) {
+    expect(
+      analyzeGhCommand(args, { boundRepo: BOUND_REPO, mode: "guard" }),
+      `guard 模式下合法本仓 URL 或分支名应放行：gh ${args.join(" ")}`,
+    ).toMatchObject({ kind: "passthrough" });
   }
 });
 
@@ -35,12 +33,10 @@ it("防绕过：gh 读命令位置参数含 userinfo、双斜杠或 % 编码的�
     ["pr", "view", "https://github.com/ng-technology-llc/orca-board/..%2f..%2fother-org/private/pull/1"],
   ];
 
-  for (const mode of ["strict-allowlist", "guard"] as const) {
-    for (const args of bypassUrlCases) {
-      expect(
-        analyzeGhCommand(args, { boundRepo: BOUND_REPO, mode }),
-        `mode=${mode} 下跨仓变形 URL 必须 fail-closed 拒绝：gh ${args.join(" ")}`,
-      ).toMatchObject({ kind: "deny" });
-    }
+  for (const args of bypassUrlCases) {
+    expect(
+      analyzeGhCommand(args, { boundRepo: BOUND_REPO, mode: "guard" }),
+      `guard 模式下跨仓变形 URL 必须 fail-closed 拒绝：gh ${args.join(" ")}`,
+    ).toMatchObject({ kind: "deny" });
   }
 });

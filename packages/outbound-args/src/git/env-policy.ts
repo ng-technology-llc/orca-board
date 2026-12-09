@@ -86,8 +86,8 @@ export const GIT_GUARD_ENV_WHITELIST: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * Stricter environment whitelist for AI-account mode: drops interactive editor,
- * shell, and desktop keyring socket variables.
+ * Stricter environment whitelist used by the pure-bash fast-path shim launcher:
+ * drops interactive editor, shell, and desktop keyring socket variables.
  */
 export const GIT_AI_ENV_WHITELIST: ReadonlySet<string> = new Set(
   [...GIT_GUARD_ENV_WHITELIST].filter(
@@ -107,7 +107,7 @@ export const GIT_AI_ENV_WHITELIST: ReadonlySet<string> = new Set(
 
 /**
  * Behavior-changing / config-injecting / repo-switching environment variables
- * explicitly DENIED (never silently dropped) in both `guard` and `ai-account` modes.
+ * explicitly DENIED (never silently dropped) in `guard` mode.
  */
 export const GIT_GUARD_DENIED_ENV_KEYS: ReadonlySet<string> = new Set([
   "GIT_CONFIG",
@@ -141,8 +141,7 @@ export const GIT_GUARD_DENIED_ENV_KEYS: ReadonlySet<string> = new Set([
 /**
  * Benign hook/test-isolation vars stripped in `guard` mode (e.g. real `git`
  * automatically sets `GIT_EXEC_PATH` and `GIT_PREFIX` inside repo hooks, and
- * test harnesses set `GIT_CONFIG_GLOBAL=/dev/null` + `GIT_CONFIG_NOSYSTEM=1`),
- * while still explicitly rejected in `ai-account` mode.
+ * test harnesses set `GIT_CONFIG_GLOBAL=/dev/null` + `GIT_CONFIG_NOSYSTEM=1`).
  */
 const GUARD_STRIPPED_BENIGN_GIT_VARS: ReadonlySet<string> = new Set([
   "GIT_EXEC_PATH",
@@ -199,10 +198,9 @@ const ALLOWED_EDITOR_BIN_TO_NAME: ReadonlyMap<string, string> = new Map(
 
 const ALLOWED_TERMINAL_PROMPT_VALUES: ReadonlySet<string> = new Set(["0", "1"]);
 
-const EXTRA_AI_ONLY_DENIED_ENV_KEYS: ReadonlySet<string> = new Set([
-  "PAGER",
-  "LD_LIBRARY_PATH",
-]);
+const GIT_ENV_ALLOWLIST_BY_MODE: Readonly<Record<"guard", ReadonlySet<string>>> = {
+  guard: GIT_GUARD_ENV_WHITELIST,
+};
 
 function hasOnlyPrintableAsciiSpaces(raw: string): boolean {
   for (let i = 0; i < raw.length; i += 1) {
@@ -246,11 +244,11 @@ function isAllowedWhitelistedEnvValue(key: string, val: string): boolean {
  */
 export function sanitizeGitEnv(
   env: EnvRecord | undefined,
-  mode: "guard" | "ai-account" = "guard",
+  mode: "guard" = "guard",
 ): Record<string, string> {
   const out: Record<string, string> = {};
   if (env === undefined) return out;
-  const allowSet = mode === "ai-account" ? GIT_AI_ENV_WHITELIST : GIT_GUARD_ENV_WHITELIST;
+  const allowSet = GIT_ENV_ALLOWLIST_BY_MODE[mode];
   for (const [key, val] of Object.entries(env)) {
     if (val === undefined || !allowSet.has(key)) continue;
     if (!isAllowedWhitelistedEnvValue(key, val)) continue;
@@ -259,10 +257,10 @@ export function sanitizeGitEnv(
   return out;
 }
 
-function isDisallowedGitEnvKeyInMode(
+function isDisallowedGitEnvKey(
   key: string,
   val: string,
-  mode: "guard" | "ai-account",
+  allowSet: ReadonlySet<string>,
 ): boolean {
   if (
     GIT_GUARD_DENIED_ENV_KEYS.has(key) ||
@@ -275,34 +273,29 @@ function isDisallowedGitEnvKeyInMode(
   if (EDITOR_ENV_KEYS.has(key) && !isSafeEditorEnvValue(val)) {
     return true;
   }
-  if (mode === "guard") {
-    if (key === "GIT_TERMINAL_PROMPT" && !ALLOWED_TERMINAL_PROMPT_VALUES.has(val)) {
-      return true;
-    }
-    if (key.startsWith("GIT_") && !GIT_GUARD_ENV_WHITELIST.has(key) && !GUARD_STRIPPED_BENIGN_GIT_VARS.has(key)) {
-      return true;
-    }
-    return false;
+  if (key === "GIT_TERMINAL_PROMPT" && !ALLOWED_TERMINAL_PROMPT_VALUES.has(val)) {
+    return true;
   }
-  return (
-    (key.startsWith("GIT_") && !GIT_AI_ENV_WHITELIST.has(key)) ||
-    EXTRA_AI_ONLY_DENIED_ENV_KEYS.has(key)
-  );
+  if (key.startsWith("GIT_") && !allowSet.has(key) && !GUARD_STRIPPED_BENIGN_GIT_VARS.has(key)) {
+    return true;
+  }
+  return false;
 }
 
 /**
  * Lists disallowed environment variables that must be rejected explicitly
- * (never silently dropped) for the given mode.
+ * (never silently dropped) in `guard` mode.
  */
 export function findDisallowedGitEnvVars(
   env: EnvRecord | undefined,
-  mode: "guard" | "ai-account" = "ai-account",
+  mode: "guard" = "guard",
 ): readonly string[] {
   if (env === undefined) return [];
+  const allowSet = GIT_ENV_ALLOWLIST_BY_MODE[mode];
   const bad: string[] = [];
   for (const [key, val] of Object.entries(env)) {
     if (val === undefined || val.length === 0) continue;
-    if (isDisallowedGitEnvKeyInMode(key, val, mode)) bad.push(key);
+    if (isDisallowedGitEnvKey(key, val, allowSet)) bad.push(key);
   }
   return bad.sort();
 }
