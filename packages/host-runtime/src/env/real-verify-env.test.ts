@@ -6,9 +6,18 @@ import {
   ORCA_PORT_ENV,
   ORCA_STATE_DIR_ENV,
   XDG_CONFIG_HOME_ENV,
+  XDG_STATE_HOME_ENV,
 } from "../paths/data-locations.ts";
 import { ORCA_ISOLATED_RUN_ENV } from "../paths/owner-copy.ts";
-import { buildRealVerifyEnv } from "./real-verify-env.ts";
+import { deriveRealVerifyHcSession } from "../paths/service-identity.ts";
+import {
+  HC_SESSION_ENV,
+  HC_SOCKET_ENV,
+  HC_TERMINAL_SOCKET_ENV,
+  REAL_VERIFY_HC_STATE_SUBDIR,
+  buildRealVerifyEnv,
+} from "./real-verify-env.ts";
+import { XDG_RUNTIME_DIR_ENV } from "./test-isolation-env.ts";
 
 it("builds isolated real-verify env without reading marker from process.env", () => {
   const savedMarker = process.env[ORCA_ISOLATED_RUN_ENV];
@@ -18,18 +27,34 @@ it("builds isolated real-verify env without reading marker from process.env", ()
       PATH: "/usr/bin:/bin",
       HOME: "/virtual/home",
       [XDG_CONFIG_HOME_ENV]: "/virtual/config",
+      [XDG_STATE_HOME_ENV]: "/virtual/outer-xdg-state",
+      [XDG_RUNTIME_DIR_ENV]: "/virtual/run",
       [ORCA_HOME_ENV]: "/virtual/outer-home",
       [ORCA_DATA_DIR_ENV]: "/virtual/outer-data",
       [ORCA_STATE_DIR_ENV]: "/virtual/outer-state",
       [ORCA_LOG_DIR_ENV]: "/virtual/outer-logs",
       [ORCA_PORT_ENV]: "51234",
+      [HC_SOCKET_ENV]: "/virtual/run/herdr-core/default.sock",
+      [HC_TERMINAL_SOCKET_ENV]: "/virtual/run/herdr-core/default.sock",
+      HC_TERMINAL_ID: "t14h",
+      HC_SCOPE: "local",
     };
-    const result = buildRealVerifyEnv("/virtual/cache/orca-board-verify/default", outer);
+    const instanceDir = "/virtual/cache/orca-board-verify/default";
+    const result = buildRealVerifyEnv(instanceDir, outer);
     expect(result[ORCA_ISOLATED_RUN_ENV]).toBe("1");
-    expect(result[ORCA_HOME_ENV]).toBe("/virtual/cache/orca-board-verify/default");
+    expect(result[ORCA_HOME_ENV]).toBe(instanceDir);
     expect(result[ORCA_DATA_DIR_ENV]).toBeUndefined();
     expect(result[ORCA_STATE_DIR_ENV]).toBeUndefined();
     expect(result[ORCA_LOG_DIR_ENV]).toBeUndefined();
+    expect(result[HC_SESSION_ENV]).toBe(deriveRealVerifyHcSession(instanceDir));
+    expect(result[HC_SOCKET_ENV]).toBeUndefined();
+    expect(result[HC_TERMINAL_SOCKET_ENV]).toBeUndefined();
+    expect(result[XDG_STATE_HOME_ENV]).toBe(
+      `${instanceDir}/${REAL_VERIFY_HC_STATE_SUBDIR}`,
+    );
+    expect(result[XDG_RUNTIME_DIR_ENV]).toBe("/virtual/run");
+    expect(result["HC_TERMINAL_ID"]).toBe("t14h");
+    expect(result["HC_SCOPE"]).toBe("local");
     expect(result["HOME"]).toBe("/virtual/home");
     expect(result[XDG_CONFIG_HOME_ENV]).toBe("/virtual/config");
     expect(result[ORCA_PORT_ENV]).toBe("51234");
@@ -38,6 +63,17 @@ it("builds isolated real-verify env without reading marker from process.env", ()
     if (savedMarker !== undefined) {
       process.env[ORCA_ISOLATED_RUN_ENV] = savedMarker;
     }
+  }
+});
+
+it("overrides external HC_SESSION whether unset, empty, whitespace, default, or custom", () => {
+  const instanceDir = "/virtual/cache/orca-board-verify/qa-1";
+  const expected = deriveRealVerifyHcSession(instanceDir);
+  for (const outerSession of [undefined, "", "   ", "default", "someone-else"]) {
+    const result = buildRealVerifyEnv(instanceDir, {
+      ...(outerSession !== undefined ? { [HC_SESSION_ENV]: outerSession } : {}),
+    });
+    expect(result[HC_SESSION_ENV]).toBe(expected);
   }
 });
 

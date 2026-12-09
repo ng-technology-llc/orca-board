@@ -1,5 +1,6 @@
 import { dirname, resolve, sep } from "node:path";
 import {
+  HC_SESSION_ENV,
   ORCA_DATA_DIR_ENV,
   ORCA_HOME_ENV,
   ORCA_LOG_DIR_ENV,
@@ -9,6 +10,7 @@ import {
   buildRealVerifyEnv,
   deriveIsolatedPort,
   deriveIsolatedServiceIdentity,
+  deriveRealVerifyHcSession,
   extractPortFromUrl,
   findOwnerCopyCollisions,
   parsePortValue,
@@ -45,6 +47,8 @@ export interface RealVerifyPlan {
   readonly instanceDir: string;
   readonly port: number;
   readonly serviceName: string;
+  readonly hcSession: string;
+  readonly ignoredOuterHcSession: string | null;
   readonly clean: boolean;
   readonly orcaArgs: readonly string[];
   readonly verifyEnv: Readonly<Record<string, string | undefined>>;
@@ -247,6 +251,8 @@ function assembleResolvedPlan(params: {
     };
   }
   const verifyEnv = buildRealVerifyEnv(instanceDir, params.env);
+  const hcSession = deriveRealVerifyHcSession(instanceDir);
+  const ignoredOuterHcSession = readNonEmptyEnv(params.env, HC_SESSION_ENV) ?? null;
   const isolatedPort = deriveIsolatedPort(instanceDir);
   const portRes = resolveRuntimePort({
     purpose: "listen",
@@ -275,6 +281,8 @@ function assembleResolvedPlan(params: {
       instanceDir,
       port,
       serviceName,
+      hcSession,
+      ignoredOuterHcSession,
       clean: params.clean,
       orcaArgs: params.orcaArgs,
       verifyEnv,
