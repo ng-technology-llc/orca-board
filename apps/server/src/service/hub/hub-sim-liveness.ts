@@ -22,7 +22,12 @@ function isSendableTerminal(term: FakeTerminalState | undefined): boolean {
 function isEntityHaltedOrDisbanded(repo: HubStoragePort, role: StoredHubRole): boolean {
   if (role.workGroupId !== null) {
     const wg = repo.getWorkGroup(role.workGroupId);
-    return wg?.state === "halted" || wg?.state === "disbanded";
+    return (
+      wg?.state === "halted" ||
+      wg?.state === "disbanded" ||
+      wg?.state === "escalated" ||
+      wg?.state === "stopped_for_owner"
+    );
   }
   return repo.getLiaison(role.projectId)?.state === "halted";
 }

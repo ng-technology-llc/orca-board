@@ -204,7 +204,7 @@ function applySingleMatchedRuleInTx(
 
   writeEntityStateInTx(ctx, params, rule.toState);
   if (params.layer === "sub_task") {
-    applyAlsoTransitionWorkGroupInTx(ctx, params.workGroupId, rule.alsoTransitionWorkGroupTo);
+    applyAlsoTransitionWorkGroupInTx(ctx, params, rule.alsoTransitionWorkGroupTo);
   }
   applyRuleEffectsInTx(ctx, params, rule.effects);
   const entityStateEpoch = readCurrentEntityStateEpoch(ctx.hubStore, params);

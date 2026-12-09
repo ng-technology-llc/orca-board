@@ -37,6 +37,15 @@ export const HUB_TRIGGER_EVENTS = [
   "model_mismatch_retry",
   "diagnosis_completed",
   "liaison_rotation_due",
+  "merge_gate_passed_awaiting_owner",
+  "merge_gate_auto_approved",
+  "merge_gate_blocked",
+  "merge_gate_conflict_rework",
+  "owner_merge_approved",
+  "owner_merge_rejected",
+  "merge_failed",
+  "external_unverified_merge",
+  "token_budget_exceeded",
 ] as const;
 export const HubTriggerEventSchema = z.enum(HUB_TRIGGER_EVENTS);
 export type HubTriggerEvent = z.infer<typeof HubTriggerEventSchema>;

@@ -90,7 +90,13 @@ function checkWorkGroupDropAtVersion(
 ): { readonly ok: boolean; readonly reason: string } | null {
   if (workGroupId === null) return null;
   const wg = snap.workGroups.get(workGroupId);
-  if (wg === undefined || wg.state === "disbanded" || wg.state === "completed") {
+  if (
+    wg === undefined ||
+    wg.state === "disbanded" ||
+    wg.state === "completed" ||
+    wg.state === "escalated" ||
+    wg.state === "stopped_for_owner"
+  ) {
     return { ok: true, reason: `work_group ${workGroupId} was ${String(wg?.state)} at shadow v${String(version)}` };
   }
   if (wg.state === "halted") {
@@ -218,7 +224,17 @@ export function checkHubMatchesShadowState(params: {
   }
 }
 
+function isWorkGroupNonBreakerTerminalWithAlert(
+  repo: HubStoragePort,
+  workGroupId: WorkGroupId,
+): boolean {
+  const wg = repo.getWorkGroup(workGroupId);
+  if (wg === null || (wg.state !== "stopped_for_owner" && wg.state !== "escalated")) return false;
+  return repo.listHubAlerts({ workGroupId }).length > 0;
+}
+
 function isFiredAlarmHandled(params: {
+  readonly repo: HubStoragePort;
   readonly rules: readonly HubTransitionRule[];
   readonly alarm: StoredHubAlarm;
   readonly wakeAudit: readonly SimWakeAudit[];
@@ -226,7 +242,7 @@ function isFiredAlarmHandled(params: {
   readonly droppedByLockKey: ReadonlyMap<string, HubInboxMessage>;
   readonly shadow: ShadowVerificationView;
 }): { readonly handled: boolean; readonly detail?: string } {
-  const { rules, alarm, wakeAudit, queuedLocks, droppedByLockKey, shadow } = params;
+  const { repo, rules, alarm, wakeAudit, queuedLocks, droppedByLockKey, shadow } = params;
   const suffix = `|${alarm.alarmKey}:${alarm.dueAt}`;
   for (const [lockKey, msg] of droppedByLockKey) {
     if (!lockKey.endsWith(suffix)) continue;
@@ -237,6 +253,9 @@ function isFiredAlarmHandled(params: {
   if ([...queuedLocks].some((k) => k.endsWith(suffix))) return { handled: true };
   if (shadow.isRoleTrippedInShadow(alarm.roleSlotKey, alarm.workGroupId, alarm.projectId)) return { handled: true };
   if (alarm.workGroupId !== null && shadow.isWorkGroupBlockedInShadow(alarm.workGroupId)) return { handled: true };
+  if (alarm.workGroupId !== null && isWorkGroupNonBreakerTerminalWithAlert(repo, alarm.workGroupId)) {
+    return { handled: true };
+  }
   return { handled: false };
 }
 
@@ -256,7 +275,7 @@ export function checkFiredAlarmsConsistency(params: {
   const droppedByLockKey = new Map<string, HubInboxMessage>(repo.listInboxByStatus("dropped").map((m) => [m.lockKey, m]));
   for (const alarm of repo.listAllAlarms()) {
     if (alarm.state !== "fired") continue;
-    const res = isFiredAlarmHandled({ rules, alarm, wakeAudit, queuedLocks, droppedByLockKey, shadow });
+    const res = isFiredAlarmHandled({ repo, rules, alarm, wakeAudit, queuedLocks, droppedByLockKey, shadow });
     if (!res.handled) {
       const extra = res.detail !== undefined ? ` (${res.detail})` : "";
       violations.push({

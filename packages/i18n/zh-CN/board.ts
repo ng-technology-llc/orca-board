@@ -106,4 +106,10 @@ export const zhCnBoard = {
   "board.duration_hours_minutes": "{hours} 小时 {minutes} 分钟",
   "board.duration_days": { other: "{count} 天" },
   "board.duration_days_hours": "{days} 天 {hours} 小时",
+  "board.work_group_state.escalated": "已升级为完整工作组",
+  "board.work_group_state.stopped_for_owner": "已停下等交办人处理",
+  "board.sub_task_state.awaiting_owner_merge_approval": "待交办人同意合入",
+  "board.sub_task_state.merging": "正在合入",
+  "board.sub_task_state.escalated_to_full_track": "已升级为完整工作组",
+  "board.sub_task_state.stopped_for_owner": "已停下等交办人处理",
 } as const;

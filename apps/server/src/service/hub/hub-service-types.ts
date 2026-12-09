@@ -2,6 +2,7 @@ import type { AgentId, HubAlert, HubAlertId, ProjectId, WorkGroupId } from "@orc
 import type {
   HubInboxMessage,
   ListHubAlertsFilter,
+  RequestScopeLockRecordResult,
   StoredHubAlarm,
   StoredHubEvent,
   StoredHubRole,
@@ -9,6 +10,7 @@ import type {
   StoredSubTask,
   StoredWorkGroup,
 } from "../../adapters/sqlite-hub-types.ts";
+import type { HubScopeLockRequestInput } from "./fast-lane-states/scope-lock-service.ts";
 import type {
   HubArmAlarmInput,
   HubEventInput,
@@ -84,4 +86,7 @@ export interface HubService {
   // Alerts
   listAlerts(filter?: ListHubAlertsFilter): readonly HubAlert[];
   resolveAlert(alertId: HubAlertId): boolean;
+
+  // Scope locks
+  requestScopeLock(input: HubScopeLockRequestInput): Promise<RequestScopeLockRecordResult>;
 }

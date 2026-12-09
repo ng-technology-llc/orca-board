@@ -240,6 +240,11 @@ export type {
   InsertRetiringRoleInstanceInput,
   StoredRetiringRoleInstance,
 } from "./sqlite/sqlite-role-slot-retiring.ts";
+export type {
+  RequestScopeLockRecordInput,
+  RequestScopeLockRecordResult,
+  StoredHubScopeLock,
+} from "./sqlite/sqlite-hub-scope-locks-repo.ts";
 
 export interface UpsertHubAlarmInput {
   readonly alarmKey: string;

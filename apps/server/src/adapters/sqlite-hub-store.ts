@@ -9,6 +9,7 @@ import {
   mapHubRoleRow,
 } from "./sqlite-hub-mappers.ts";
 import { SqliteHubCountersRepo } from "./sqlite/sqlite-hub-counters-repo.ts";
+import { SqliteHubScopeLocksRepo } from "./sqlite/sqlite-hub-scope-locks-repo.ts";
 import {
   SqliteHubStateReadCreateRepo,
   SqliteHubStateWriter,
@@ -25,9 +26,12 @@ import type {
   HubStoragePort,
   InsertRetiringRoleInstanceInput,
   ListHubAlertsFilter,
+  RequestScopeLockRecordInput,
+  RequestScopeLockRecordResult,
   StoredHubAlarm,
   StoredHubEvent,
   StoredHubRole,
+  StoredHubScopeLock,
   StoredKnownFact,
   StoredLiaison,
   StoredReconcileMeta,
@@ -75,6 +79,7 @@ export class SqliteHubRepo implements HubStoragePort {
   private readonly inbox: SqliteHubInboxRepo;
   private readonly alarms: SqliteHubAlarmsRepo;
   private readonly retiring: SqliteHubRetiringRepo;
+  private readonly scopeLocks: SqliteHubScopeLocksRepo;
 
   constructor(db: DatabaseSync, sharedTx?: SqliteHubTxRunner) {
     this.db = db;
@@ -85,6 +90,7 @@ export class SqliteHubRepo implements HubStoragePort {
     this.inbox = new SqliteHubInboxRepo(db, this.tx);
     this.alarms = new SqliteHubAlarmsRepo(db);
     this.retiring = new SqliteHubRetiringRepo(db);
+    this.scopeLocks = new SqliteHubScopeLocksRepo(db);
   }
 
   runSyncTx<T>(work: () => T): T { return this.tx.runSyncTx(work); }
@@ -264,6 +270,10 @@ export class SqliteHubRepo implements HubStoragePort {
       .run(resolvedAtIso, alertId);
     return Number(res.changes) === 1;
   }
+
+  requestScopeLock(input: RequestScopeLockRecordInput): RequestScopeLockRecordResult { return this.scopeLocks.requestScopeLock(input); }
+  releaseAndPromoteScopeLocks(params: { readonly projectId: ProjectId; readonly workGroupId: WorkGroupId; readonly nowIso: string }): readonly StoredHubScopeLock[] { return this.scopeLocks.releaseAndPromoteScopeLocks(params); }
+  listScopeLocks(projectId?: ProjectId): readonly StoredHubScopeLock[] { return this.scopeLocks.listScopeLocks(projectId); }
 }
 
 export function createSqliteHubBundle(db: DatabaseSync): {

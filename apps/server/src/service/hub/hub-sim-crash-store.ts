@@ -230,6 +230,9 @@ function buildRoleAlarmDelegates(inner: HubStoragePort, batch: () => MutableTxBa
     },
     listHubAlerts: (f?: Parameters<HubStoragePort["listHubAlerts"]>[0]) => inner.listHubAlerts(f),
     resolveHubAlert: (id: Parameters<HubStoragePort["resolveHubAlert"]>[0], iso: string) => { const ok = inner.resolveHubAlert(id, iso); if (ok) maybeCommit("resolveHubAlert"); return ok; },
+    requestScopeLock: (i: Parameters<HubStoragePort["requestScopeLock"]>[0]) => { const r = inner.requestScopeLock(i); maybeCommit("requestScopeLock"); return r; },
+    releaseAndPromoteScopeLocks: (p: Parameters<HubStoragePort["releaseAndPromoteScopeLocks"]>[0]) => { const r = inner.releaseAndPromoteScopeLocks(p); maybeCommit("releaseAndPromoteScopeLocks"); return r; },
+    listScopeLocks: (p?: Parameters<HubStoragePort["listScopeLocks"]>[0]) => inner.listScopeLocks(p),
   };
 }
 

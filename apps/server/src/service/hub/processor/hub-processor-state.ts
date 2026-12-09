@@ -37,6 +37,10 @@ import type {
   HubRuleEffectHandlers,
   HubTransitionRule,
 } from "../hub-types.ts";
+import {
+  closeWorkGroupForNonBreakerTerminalInTx,
+  isNonBreakerTerminalWorkGroupState,
+} from "./hub-terminal-closure.ts";
 
 export interface SyncStepContext {
   readonly hubStore: HubStoragePort;
@@ -152,17 +156,31 @@ function writeLiaisonStateInTx(ctx: SyncStepContext, projectId: ProjectId, nextS
   });
 }
 
+export function transitionWorkGroupStateInTx(
+  ctx: SyncStepContext,
+  params: Pick<BusinessTriggerParams, "workGroupId" | "issueNumber" | "triggerEvent">,
+  nextState: string,
+): void {
+  if (params.workGroupId === null) return;
+  const wg = ctx.hubStore.getWorkGroup(params.workGroupId);
+  const parsed = WorkGroupStateSchema.safeParse(nextState);
+  if (wg === null || !parsed.success || wg.state === parsed.data) return;
+  ctx.stateWriter.updateWorkGroup({ ...wg, state: parsed.data, stateEpoch: wg.stateEpoch + 1, updatedAt: ctx.nowIso });
+  if (isNonBreakerTerminalWorkGroupState(parsed.data)) {
+    closeWorkGroupForNonBreakerTerminalInTx(ctx, {
+      projectId: wg.projectId, workGroupId: wg.workGroupId, issueNumber: params.issueNumber,
+      targetState: parsed.data, triggerEvent: params.triggerEvent,
+    });
+  }
+}
+
 export function writeEntityStateInTx(
   ctx: SyncStepContext,
   params: BusinessTriggerParams,
   nextState: HubEntityState,
 ): void {
-  if (params.layer === "work_group" && params.workGroupId !== null) {
-    const wg = ctx.hubStore.getWorkGroup(params.workGroupId);
-    const parsed = WorkGroupStateSchema.safeParse(nextState);
-    if (wg !== null && parsed.success && wg.state !== parsed.data) {
-      ctx.stateWriter.updateWorkGroup({ ...wg, state: parsed.data, stateEpoch: wg.stateEpoch + 1, updatedAt: ctx.nowIso });
-    }
+  if (params.layer === "work_group") {
+    transitionWorkGroupStateInTx(ctx, params, nextState);
     return;
   }
   if (params.layer === "sub_task" && params.workGroupId !== null && params.issueNumber !== null) {
@@ -194,7 +212,13 @@ function haltWorkGroupEntitiesInTx(
 ): void {
   if (issueNumber !== null) {
     const st = ctx.hubStore.getSubTask(workGroupId, issueNumber);
-    if (st !== null && st.state !== "halted" && st.state !== "merged") {
+    if (
+      st !== null &&
+      st.state !== "halted" &&
+      st.state !== "merged" &&
+      st.state !== "escalated_to_full_track" &&
+      st.state !== "stopped_for_owner"
+    ) {
       ctx.stateWriter.updateSubTask({
         ...st, state: "halted", preHaltState: st.preHaltState ?? st.state,
         haltedReason: reason, updatedAt: ctx.nowIso,
@@ -202,7 +226,14 @@ function haltWorkGroupEntitiesInTx(
     }
   }
   const wg = ctx.hubStore.getWorkGroup(workGroupId);
-  if (wg !== null && wg.state !== "halted" && wg.state !== "disbanded" && wg.state !== "completed") {
+  if (
+    wg !== null &&
+    wg.state !== "halted" &&
+    wg.state !== "disbanded" &&
+    wg.state !== "completed" &&
+    wg.state !== "escalated" &&
+    wg.state !== "stopped_for_owner"
+  ) {
     ctx.stateWriter.updateWorkGroup({
       ...wg, state: "halted", preHaltState: wg.preHaltState ?? wg.state,
       haltedReason: reason, updatedAt: ctx.nowIso,

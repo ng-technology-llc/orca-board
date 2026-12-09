@@ -1,7 +1,7 @@
 import type { AgentId, HubAlert, HubAlertId, ProjectId, WorkGroupId } from "@orca-board/contract";
 import type { ServerLogger } from "../../adapters/logger.ts";
 import type {
-  HubInboxMessage, HubStoragePort, ListHubAlertsFilter, StoredHubAlarm,
+  HubInboxMessage, HubStoragePort, ListHubAlertsFilter, RequestScopeLockRecordResult, StoredHubAlarm,
   StoredHubEvent, StoredHubRole, StoredLiaison, StoredSubTask, StoredWorkGroup,
 } from "../../adapters/sqlite-hub-types.ts";
 import type { HubExecutorActionProvider } from "./executor/action-providers.ts";
@@ -13,7 +13,8 @@ import {
 } from "./hub-reconciler.ts";
 import {
   appendDisbandWorkGroupEvent, appendIncomingHubEvent, appendResetRoleBreakerEvent,
-  applyHerdrSignalToWatermark, upsertArmedTaskAlarm, upsertRegisteredRole,
+  applyHerdrSignalToWatermark, buildHubEffectHandlers, requestScopeLockAtomicInTx,
+  upsertArmedTaskAlarm, upsertRegisteredRole, type HubScopeLockRequestInput,
 } from "./hub-service-helpers.ts";
 import type { HubLiveUnsubscribe, HubService, HubTestSabotage } from "./hub-service-types.ts";
 import {
@@ -26,7 +27,8 @@ import {
 } from "./hub-types.ts";
 import { DEFAULT_HUB_RULES, assertValidHubRules, type HubRuleSccGraph } from "./hub-wake-rules.ts";
 import {
-  commitReconcileBaselineInTx, runHubProcessingLoopSync, tripRoleSlotInTx, type HubStateWritePort,
+  commitReconcileBaselineInTx, runHubProcessingLoopSync, stopWorkGroupForPermanentRespawnFailureInTx,
+  tripRoleSlotInTx, type HubStateWritePort,
 } from "./processor/index.ts";
 
 export interface CreateHubServiceOptions {
@@ -57,6 +59,7 @@ class HubServiceImpl implements HubService {
   readonly ruleGraph: HubRuleSccGraph;
   private readonly options: CreateHubServiceOptions;
   private readonly rules: readonly HubTransitionRule[];
+  private readonly effectHandlers: HubRuleEffectHandlers;
   private readonly now: () => Date;
   private readonly executor: HubExecutor;
   private desiredRound: number;
@@ -69,10 +72,8 @@ class HubServiceImpl implements HubService {
     this.options = options;
     this.now = options.now ?? (() => new Date());
     this.rules = options.rules ?? DEFAULT_HUB_RULES;
-    this.ruleGraph = assertValidHubRules(
-      this.rules,
-      options.effectHandlers !== undefined ? { effectHandlers: options.effectHandlers } : undefined,
-    );
+    this.effectHandlers = buildHubEffectHandlers(options.hubStore, options.effectHandlers);
+    this.ruleGraph = assertValidHubRules(this.rules, { effectHandlers: this.effectHandlers });
 
     const meta = options.hubStore.getReconcileMeta();
     this.desiredRound = meta.desiredRound;
@@ -85,19 +86,20 @@ class HubServiceImpl implements HubService {
       ...(options.actionProviders !== undefined ? { actionProviders: options.actionProviders } : {}),
       ...(options.boardPush !== undefined ? { boardPush: options.boardPush } : {}),
       ...(options.testSabotage !== undefined ? { testSabotage: options.testSabotage } : {}),
-      isGateOpen: () => this.isGateOpen(),
-      getDesiredReconcileRound: () => this.desiredRound,
-      tripRoleSlotInTx: (params) => {
-        tripRoleSlotInTx(
-          {
-            hubStore: options.hubStore, stateWriter: options.stateWriter,
-            rules: this.rules, limits: options.limits, nowIso: params.nowIso, emittedAlerts: params.emittedAlerts,
-          },
-          params,
-        );
-      },
+      isGateOpen: () => this.isGateOpen(), getDesiredReconcileRound: () => this.desiredRound,
+      tripRoleSlotInTx: (p) => { tripRoleSlotInTx({ hubStore: options.hubStore, stateWriter: options.stateWriter, rules: this.rules, limits: options.limits, nowIso: p.nowIso, emittedAlerts: p.emittedAlerts }, p); },
+      onPermanentRespawnFailureInTx: (p) => { this.handlePermanentRespawnFailure(p); },
       onEventsAppended: async () => { await this.runProcessingAndPush(); },
     });
+  }
+
+  private handlePermanentRespawnFailure(params: { readonly roleSlotKey: string; readonly maxRetries: number; readonly nowIso: string }): void {
+    const res = stopWorkGroupForPermanentRespawnFailureInTx({
+      hubStore: this.options.hubStore, stateWriter: this.options.stateWriter,
+      effectHandlers: this.effectHandlers, ...params,
+    });
+    if (res.droppedInboxEntries.length > 0) emitDroppedInboxAuditLogs(this.options.logger, res.droppedInboxEntries, params.nowIso);
+    if (res.emittedAlerts.length > 0) this.executor.pushBoardUpdates(res.emittedAlerts);
   }
 
   private isGateOpen(): boolean {
@@ -131,9 +133,8 @@ class HubServiceImpl implements HubService {
     const nowIso = this.now().toISOString();
     const res = runHubProcessingLoopSync({
       hubStore: this.options.hubStore, stateWriter: this.options.stateWriter, rules: this.rules,
-      limits: this.options.limits, nowIso,
+      limits: this.options.limits, nowIso, effectHandlers: this.effectHandlers,
       ...(this.options.onRuleAppliedInTx !== undefined ? { onRuleAppliedInTx: this.options.onRuleAppliedInTx } : {}),
-      ...(this.options.effectHandlers !== undefined ? { effectHandlers: this.options.effectHandlers } : {}),
       ...(this.options.testSabotage !== undefined ? { testSabotage: this.options.testSabotage } : {}),
     });
     if (res.droppedInboxEntries.length > 0) {
@@ -246,89 +247,53 @@ class HubServiceImpl implements HubService {
   }
 
   initWorkGroup(input: HubWorkGroupInitInput): StoredWorkGroup {
-    return this.options.hubStore.createWorkGroup({
-      workGroupId: input.workGroupId, projectId: input.projectId, issueNumber: input.issueNumber,
-      track: input.track, state: input.initialState ?? "awaiting_plan", preHaltState: null,
-      queueHalted: false, haltedReason: null, archivedAt: null, updatedAt: this.now().toISOString(),
-    });
+    return this.options.hubStore.createWorkGroup({ workGroupId: input.workGroupId, projectId: input.projectId, issueNumber: input.issueNumber, track: input.track, state: input.initialState ?? "awaiting_plan", preHaltState: null, queueHalted: false, haltedReason: null, archivedAt: null, updatedAt: this.now().toISOString() });
   }
-
   getWorkGroup(workGroupId: WorkGroupId): StoredWorkGroup | null { return this.options.hubStore.getWorkGroup(workGroupId); }
-
   initSubTask(input: HubSubTaskInitInput): StoredSubTask {
-    return this.options.hubStore.createSubTask({
-      workGroupId: input.workGroupId, issueNumber: input.issueNumber, projectId: input.projectId,
-      state: input.initialState ?? "queued", preHaltState: null, prNumber: null, headSha: input.initialHeadSha ?? null,
-      desiredAction: null, haltedReason: null, updatedAt: this.now().toISOString(),
-    });
+    return this.options.hubStore.createSubTask({ workGroupId: input.workGroupId, issueNumber: input.issueNumber, projectId: input.projectId, state: input.initialState ?? "queued", preHaltState: null, prNumber: null, headSha: input.initialHeadSha ?? null, desiredAction: null, haltedReason: null, updatedAt: this.now().toISOString() });
   }
-
   getSubTask(workGroupId: WorkGroupId, issueNumber: number): StoredSubTask | null { return this.options.hubStore.getSubTask(workGroupId, issueNumber); }
-
   initLiaison(projectId: ProjectId): StoredLiaison {
-    return this.options.hubStore.ensureLiaison({
-      projectId, state: "active", preHaltState: null, queueHalted: false, haltedReason: null, updatedAt: this.now().toISOString(),
-    });
+    return this.options.hubStore.ensureLiaison({ projectId, state: "active", preHaltState: null, queueHalted: false, haltedReason: null, updatedAt: this.now().toISOString() });
   }
-
   getLiaison(projectId: ProjectId): StoredLiaison | null { return this.options.hubStore.getLiaison(projectId); }
-
   async disbandWorkGroup(workGroupId: WorkGroupId): Promise<void> {
-    const appended = appendDisbandWorkGroupEvent(this.options.hubStore, workGroupId, this.now().toISOString());
-    if (appended && this.isGateOpen()) await this.drain();
+    if (appendDisbandWorkGroupEvent(this.options.hubStore, workGroupId, this.now().toISOString()) && this.isGateOpen()) await this.drain();
   }
-
-  registerRole(input: HubRoleRegistrationInput): StoredHubRole {
-    return upsertRegisteredRole({ hubStore: this.options.hubStore, limits: this.options.limits, input, nowDate: this.now() });
-  }
-
+  registerRole(input: HubRoleRegistrationInput): StoredHubRole { return upsertRegisteredRole({ hubStore: this.options.hubStore, limits: this.options.limits, input, nowDate: this.now() }); }
   getRole(roleSlotKey: string): StoredHubRole | null { return this.options.hubStore.getRole(roleSlotKey); }
   getRoleByAgentId(agentId: AgentId): StoredHubRole | null { return this.options.hubStore.getRoleByAgentId(agentId); }
-
-  async resetRoleBreaker(params: {
-    readonly roleSlotKey: string;
-    readonly extendTimeoutMs?: number;
-    readonly resetRuleScopeKeys?: readonly string[];
-  }): Promise<void> {
-    const appended = appendResetRoleBreakerEvent({
-      hubStore: this.options.hubStore, nowIso: this.now().toISOString(), ...params,
-    });
-    if (appended && this.isGateOpen()) await this.drain();
+  async resetRoleBreaker(params: { readonly roleSlotKey: string; readonly extendTimeoutMs?: number; readonly resetRuleScopeKeys?: readonly string[] }): Promise<void> {
+    if (appendResetRoleBreakerEvent({ hubStore: this.options.hubStore, nowIso: this.now().toISOString(), ...params }) && this.isGateOpen()) await this.drain();
   }
-
   resetRuleCounters(scopeKey: string): void { this.options.hubStore.resetRuleTriggerCounts(scopeKey); }
-
   async handleEvent(event: HubEventInput): Promise<StoredHubEvent | null> {
     const appended = appendIncomingHubEvent(this.options.hubStore, event, this.now().toISOString());
+    if (appended === null) { this.options.logger.warn("hub_event_payload_rejected", { eventId: event.eventId, triggerEvent: event.triggerEvent }); return null; }
     if (this.isGateOpen()) await this.drain();
     return appended;
   }
-
   async handleHerdrSignal(signal: HubHerdrLiveSignal): Promise<void> {
     applyHerdrSignalToWatermark(this.options.hubStore, signal, this.now().toISOString());
     if (this.isGateOpen()) await this.drain();
   }
-
   listPendingInboxForSlot(roleSlotKey: string): readonly HubInboxMessage[] { return this.options.hubStore.listPendingInboxForSlot(roleSlotKey); }
   discardInboxForSlot(params: { readonly roleSlotKey: string; readonly releaseWakeLocks: boolean }): number { return this.options.hubStore.discardInboxForSlot({ ...params, droppedAtIso: this.now().toISOString() }); }
-
   armTaskAlarm(input: HubArmAlarmInput): StoredHubAlarm {
-    const saved = upsertArmedTaskAlarm({
-      hubStore: this.options.hubStore, limits: this.options.limits, input, nowDate: this.now(),
-    });
+    const saved = upsertArmedTaskAlarm({ hubStore: this.options.hubStore, limits: this.options.limits, input, nowDate: this.now() });
     this.executor.syncSingleTimer();
     return saved;
   }
-
-  cancelTaskAlarm(alarmKey: string): boolean {
-    const ok = this.options.hubStore.cancelAlarm(alarmKey, this.now().toISOString());
-    this.executor.syncSingleTimer();
-    return ok;
-  }
-
+  cancelTaskAlarm(alarmKey: string): boolean { const ok = this.options.hubStore.cancelAlarm(alarmKey, this.now().toISOString()); this.executor.syncSingleTimer(); return ok; }
   listArmedAlarms(): readonly StoredHubAlarm[] { return this.options.hubStore.listArmedAlarms(); }
   listAlerts(filter?: ListHubAlertsFilter): readonly HubAlert[] { return this.options.hubStore.listHubAlerts(filter); }
   resolveAlert(alertId: HubAlertId): boolean { return this.options.hubStore.resolveHubAlert(alertId, this.now().toISOString()); }
+  async requestScopeLock(input: HubScopeLockRequestInput): Promise<RequestScopeLockRecordResult> {
+    const res = requestScopeLockAtomicInTx(this.options.hubStore, input, this.now().toISOString());
+    if (res.newlyAcquired && this.isGateOpen()) await this.drain();
+    return res;
+  }
 }
 
 export function createHubService(options: CreateHubServiceOptions): HubService {
