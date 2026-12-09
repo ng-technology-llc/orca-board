@@ -3,8 +3,10 @@ import {
   parseLaunchctlPrintOutput,
   type ParsedLaunchctlPrint,
 } from "./service-parsers.ts";
+import { assertServiceOpAllowed, withIsolatedRunServiceEnv } from "./owner-copy-guard.ts";
 import {
   probeServerHealth,
+  usesRealServicePlatformIo,
   waitForServiceReady,
   type ManagerRuntimeSnapshot,
 } from "./service-platform.ts";
@@ -125,6 +127,7 @@ async function bootoutIfLoaded(
 export async function installDarwinService(
   ctx: ServiceOpContext,
 ): Promise<ServiceOpResult<ServiceMutationOutput>> {
+  assertServiceOpAllowed(ctx, usesRealServicePlatformIo(ctx.adapter), { checkPort: true });
   const domainRes = await resolveLaunchdDomain(ctx);
   if (!domainRes.ok) return domainRes;
   const { domain, fallbackToUserDomain } = domainRes.resolved;
@@ -133,7 +136,14 @@ export async function installDarwinService(
   const unloaded = await bootoutIfLoaded(ctx, target);
   if (!unloaded.ok) return unloaded;
 
-  await ctx.adapter.writeFileAtomic(ctx.spec.paths.serviceFile, renderLaunchdPlist(ctx.spec), 0o600);
+  await ctx.adapter.writeFileAtomic(
+    ctx.spec.paths.serviceFile,
+    renderLaunchdPlist({
+      ...ctx.spec,
+      environment: withIsolatedRunServiceEnv(ctx.spec.environment),
+    }),
+    0o600,
+  );
   const bootstrap = await ctx.adapter.runCommand(
     "launchctl",
     ["bootstrap", domain, ctx.spec.paths.serviceFile],
@@ -179,6 +189,7 @@ export async function installDarwinService(
 export async function uninstallDarwinService(
   ctx: ServiceOpContext,
 ): Promise<ServiceOpResult<ServiceMutationOutput>> {
+  assertServiceOpAllowed(ctx, usesRealServicePlatformIo(ctx.adapter));
   const domainRes = await resolveLaunchdDomain(ctx);
   if (!domainRes.ok) return domainRes;
   const { domain, fallbackToUserDomain } = domainRes.resolved;
@@ -201,6 +212,7 @@ export async function uninstallDarwinService(
 export async function statusDarwinService(
   ctx: ServiceOpContext,
 ): Promise<ServiceOpResult<ServiceStatusOutput>> {
+  assertServiceOpAllowed(ctx, usesRealServicePlatformIo(ctx.adapter));
   const domainRes = await resolveLaunchdDomain(ctx);
   if (!domainRes.ok) return domainRes;
   const { domain, fallbackToUserDomain } = domainRes.resolved;
@@ -240,6 +252,7 @@ export async function statusDarwinService(
 export async function restartDarwinService(
   ctx: ServiceOpContext,
 ): Promise<ServiceOpResult<ServiceMutationOutput>> {
+  assertServiceOpAllowed(ctx, usesRealServicePlatformIo(ctx.adapter));
   const runtime = await inspectInstalledServiceRuntime(ctx);
   if (!runtime.installed) {
     return { ok: false, errorKind: "not_installed", command: "orca service restart", detail: `service plist not found at ${ctx.spec.paths.serviceFile}`, exitCode: null };

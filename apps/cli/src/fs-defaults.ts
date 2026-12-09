@@ -1,5 +1,6 @@
 import { access, readFile, realpath, stat } from "node:fs/promises";
 import { resolveSystemHomeDir } from "@orca-board/host-runtime";
+import { assertOwnerCopyAllowed } from "./owner-copy-guard.ts";
 
 export { resolveSystemHomeDir };
 
@@ -46,6 +47,7 @@ function classifyFsFailure(err: unknown): {
 export async function defaultReadFileOutcome(
   filePath: string,
 ): Promise<ReadFileOutcome> {
+  assertOwnerCopyAllowed({ files: [filePath] });
   try {
     return { ok: true, text: await readFile(filePath, "utf8") };
   } catch (err: unknown) {

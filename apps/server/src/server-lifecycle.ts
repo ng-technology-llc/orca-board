@@ -1,17 +1,11 @@
 import { Server as HttpServer } from "node:http";
 import { createServer as createTcpServer } from "node:net";
 import { serve, type ServerType } from "@hono/node-server";
-import {
-  createDefaultSanitizerContext,
-  sanitizeLogString,
-  type SanitizerContext,
-} from "./adapters/log-sanitizer.ts";
+import { createDefaultSanitizerContext, sanitizeLogString, type SanitizerContext } from "./adapters/log-sanitizer.ts";
 import { createFileLogger, type ServerLogger } from "./adapters/logger.ts";
 import { resolveServerPaths } from "./adapters/paths.ts";
-import {
-  collectPrivateNonLoopbackIpv4Addresses,
-  type HostProbeTarget,
-} from "./service/isolation/owner-host-inspector.ts";
+import { acquireNonOwnerEphemeralHandle, assertServerPortNotOwnerCopy, isOwnerCopyLogDirInIsolatedRun } from "./server-owner-copy-guard.ts";
+import { collectPrivateNonLoopbackIpv4Addresses, type HostProbeTarget } from "./service/isolation/owner-host-inspector.ts";
 
 export interface CloseHttpOutcome {
   readonly forced: boolean;
@@ -30,7 +24,7 @@ export interface EphemeralLoopbackProbeServer {
 
 interface EphemeralTcpHandle { readonly port: number; readonly close: () => Promise<void> }
 
-function listenEphemeralTcp(host: string, onConn: () => void): Promise<EphemeralTcpHandle> {
+function listenEphemeralTcpOnce(host: string, onConn: () => void): Promise<EphemeralTcpHandle> {
   return new Promise((resolveProbe, rejectProbe) => {
     const server = createTcpServer((socket) => { onConn(); socket.destroy(); });
     const onError = (err: Error): void => { rejectProbe(err); };
@@ -48,6 +42,10 @@ function listenEphemeralTcp(host: string, onConn: () => void): Promise<Ephemeral
       });
     });
   });
+}
+
+function listenEphemeralTcp(host: string, onConn: () => void): Promise<EphemeralTcpHandle> {
+  return acquireNonOwnerEphemeralHandle(() => listenEphemeralTcpOnce(host, onConn), (h) => h.close());
 }
 
 function isBindUnavailableError(err: unknown): boolean {
@@ -142,35 +140,44 @@ export function buildServerSanitizerContext(params: {
   });
 }
 
-export function listenHttpServer(
+function listenHttpServerOnce(
+  fetchHandler: (req: Request) => Response | Promise<Response>,
+  host: string,
+  port: number,
+  isShuttingDown?: () => boolean,
+): Promise<{ readonly server: ServerType; readonly boundPort: number; readonly port: number }> {
+  return new Promise((resolveListen, rejectListen) => {
+    const server = serve({ fetch: fetchHandler, hostname: host, port });
+    if (isShuttingDown !== undefined && server instanceof HttpServer) {
+      server.on("request", (...args) => {
+        args[1].once("finish", () => { if (isShuttingDown()) tryCloseIdleConnections(server); });
+      });
+    }
+    const onError = (err: Error): void => { rejectListen(err); };
+    server.once("error", onError);
+    server.once("listening", () => {
+      server.removeListener("error", onError);
+      const addr = server.address();
+      const boundPort = typeof addr === "object" && addr !== null ? addr.port : port;
+      resolveListen({ server, boundPort, port: boundPort });
+    });
+  });
+}
+
+export async function listenHttpServer(
   fetchHandler: (req: Request) => Response | Promise<Response>,
   host: string,
   port: number,
   isShuttingDown?: () => boolean,
 ): Promise<{ readonly server: ServerType; readonly boundPort: number }> {
-  return new Promise((resolveListen, rejectListen) => {
-    const server = serve({ fetch: fetchHandler, hostname: host, port });
-    if (isShuttingDown !== undefined && server instanceof HttpServer) {
-      server.on("request", (...args) => {
-        args[1].once("finish", () => {
-          if (isShuttingDown()) {
-            tryCloseIdleConnections(server);
-          }
-        });
-      });
-    }
-    const onError = (err: Error): void => {
-      rejectListen(err);
-    };
-    server.once("error", onError);
-    server.once("listening", () => {
-      server.removeListener("error", onError);
-      const addr = server.address();
-      const boundPort =
-        typeof addr === "object" && addr !== null ? addr.port : port;
-      resolveListen({ server, boundPort });
-    });
-  });
+  if (port !== 0) {
+    assertServerPortNotOwnerCopy(port);
+    return listenHttpServerOnce(fetchHandler, host, port, isShuttingDown);
+  }
+  return acquireNonOwnerEphemeralHandle(
+    () => listenHttpServerOnce(fetchHandler, host, 0, isShuttingDown),
+    async (res) => { await closeHttpServerGracefully(res.server, 1_000); },
+  );
 }
 
 function tryCloseIdleConnections(server: ServerType): void {
@@ -226,6 +233,7 @@ export function recordStartupFailure(
 ): string {
   const sanitized = sanitizeCliErrorMessage(err, env);
   const paths = resolveServerPaths({ env });
+  if (isOwnerCopyLogDirInIsolatedRun(paths.logDir)) return sanitized;
   const logger = createFileLogger({
     logDir: paths.logDir, maxDiagnosticFileBytes: 2_097_152, maxDiagnosticFiles: 5,
     maxOperationFileBytes: 5_242_880, maxOperationFiles: 10, maxUsageFileBytes: 5_242_880, maxUsageFiles: 10,

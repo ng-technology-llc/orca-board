@@ -20,6 +20,11 @@ import {
   type CliFailure,
   type CliTranslator,
 } from "./messages.ts";
+import {
+  OwnerCopyCollisionError,
+  buildOwnerCopyGuardFailure,
+  defaultCliFetch,
+} from "./owner-copy-guard.ts";
 
 export type CliFetchFn = (
   request: Request,
@@ -136,6 +141,9 @@ export function normalizeTransportError(
   endpoint: string,
   translator?: CliTranslator,
 ): CliFailure {
+  if (err instanceof OwnerCopyCollisionError) {
+    return buildOwnerCopyGuardFailure(err.collisions, translator);
+  }
   if (isDefinedError(err) || err instanceof ORPCError) {
     const parsedCode = AllErrorCodeSchema.safeParse(err.code);
     const parsedData = ContractErrorDataSchema.safeParse(err.data);
@@ -188,18 +196,14 @@ export function createOrcaOpenApiLink(
   options: OrcaClientOptions,
 ): OpenAPILink<Record<string, never>> {
   const version = options.contractVersion ?? CONTRACT_VERSION;
-  const customFetch = options.fetchImpl;
+  const fetchFn = options.fetchImpl ?? defaultCliFetch;
   return new OpenAPILink(options.router, {
     url: options.apiBaseUrl,
     headers: () => ({
       [AUTHORIZATION_HEADER]: `Bearer ${options.token}`,
       [CONTRACT_VERSION_HEADER]: version,
     }),
-    ...(customFetch !== undefined
-      ? {
-          fetch: (request, init) => customFetch(request, init),
-        }
-      : {}),
+    fetch: (request, init) => fetchFn(request, init),
   });
 }
 

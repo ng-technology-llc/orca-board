@@ -5,10 +5,7 @@ import {
   resolveRuntimePort,
   type PortPurpose,
 } from "@orca-board/host-runtime";
-import {
-  defaultReadFileOutcome,
-  type ReadFileOutcome,
-} from "./fs-defaults.ts";
+import { defaultReadFileOutcome, type ReadFileOutcome } from "./fs-defaults.ts";
 import {
   CLI_DETAIL_I18N_KEYS,
   buildCliFailure,
@@ -16,6 +13,7 @@ import {
   type CliFailure,
   type CliTranslator,
 } from "./messages.ts";
+import { readFileOutcomeWithGuard } from "./owner-copy-guard.ts";
 import {
   CONFIG_FILE_NAME,
   DEFAULT_API_PREFIX,
@@ -113,7 +111,9 @@ async function loadOverrideTomlLayer(
   paths: CliPaths,
   readFileOutcome: (filePath: string) => Promise<ReadFileOutcome>,
 ): Promise<TomlOverrideResult> {
-  const overrideRead = await readFileOutcome(paths.configFilePath);
+  const guarded = await readFileOutcomeWithGuard(paths.configFilePath, readFileOutcome, options.translator);
+  if (!guarded.ok) return guarded;
+  const overrideRead = guarded.outcome;
   if (!overrideRead.ok) {
     return overrideRead.kind === "fs_error"
       ? { ok: false, failure: unreadableConfigFailure(overrideRead.code, "fix_input", options.translator) }
