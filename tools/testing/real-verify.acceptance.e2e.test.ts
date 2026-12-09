@@ -3,6 +3,8 @@
 // 安全：HOME、XDG_CONFIG_HOME、XDG_DATA_HOME、XDG_STATE_HOME、XDG_CACHE_HOME、XDG_RUNTIME_DIR 都在 mkdtemp 建的临时目录，
 // DBUS_SESSION_BUS_ADDRESS 指到不存在的地址，PATH 最前面是假的 systemctl/launchctl/loginctl/hc，herdr-core 用单独会话名；
 // 每个 node 子进程预装「安全带」，对 47821 的听和连、对交办人那份目录和本机真 ~/.cache/orca-board-verify 的读写都会被拦下并记下来。
+// 这里「标记已设」看的是入口起的进程；测试运行器给测试起的子进程一律补上标记以后，这一项就分不出是不是入口设的，
+// 「标记是入口自己设的」由 real-verify.acceptance.test.ts 里直接测 host-runtime 帮手的那条兜住。
 import { join } from "node:path";
 import { deriveIsolatedPort } from "@orca-board/host-runtime";
 import { afterEach, expect, it } from "vitest";

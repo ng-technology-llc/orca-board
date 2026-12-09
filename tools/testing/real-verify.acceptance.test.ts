@@ -1,14 +1,74 @@
-// #215 验收测试（单元，不起子进程）：verify:real 登记在 NON_WRAPPED_SCRIPTS 里、不包 CI 变量的包装器（4）；
-// AGENTS.md 里有那一句（6）。跑起来时环境里没有 CI、GITHUB_ACTIONS 的那一条在 real-verify.acceptance.e2e.test.ts。
+// #215 验收测试（单元，不起子进程）：host-runtime 的帮手拼出的真机验证环境里标记是它自己设的（1）；
+// verify:real 登记在 NON_WRAPPED_SCRIPTS 里、不包 CI 变量的包装器（4）；AGENTS.md 里有那一句（6）。
+// 跑起来时环境里没有 CI、GITHUB_ACTIONS 的那一条在 real-verify.acceptance.e2e.test.ts。
 import { readFile } from "node:fs/promises";
-import { join, resolve } from "node:path";
+import { tmpdir } from "node:os";
+import { join, resolve, sep } from "node:path";
 import { parseJson } from "@orca-board/contract";
+import * as hostRuntime from "@orca-board/host-runtime";
 import { expect, it } from "vitest";
 import { z } from "zod";
 import { CI_ENV_WRAPPER_PREFIX, findCiEnvConfigViolations } from "../ci-env.ts";
 
 const REPO_ROOT = resolve(import.meta.dirname, "..", "..");
 const ENTRY_FILE = "tools/testing/real-verify.ts";
+
+/** Assumed export of @orca-board/host-runtime (named in the commit message): (directory, outside env) => env for the run. */
+const HELPER_NAME = "buildRealVerifyEnv";
+type EnvRecord = Readonly<Record<string, string | undefined>>;
+type BuildRealVerifyEnv = (orcaHome: string, env: EnvRecord) => EnvRecord;
+
+function isHelper(value: unknown): value is BuildRealVerifyEnv {
+  return typeof value === "function";
+}
+
+/** Calls the helper with this process's own marker removed, so a marker in the result can only come from the helper. */
+function callWithoutOwnMarker(helper: BuildRealVerifyEnv, orcaHome: string, env: EnvRecord): EnvRecord {
+  const marker = hostRuntime.ORCA_ISOLATED_RUN_ENV;
+  const saved = process.env[marker];
+  Reflect.deleteProperty(process.env, marker);
+  try {
+    return helper(orcaHome, env);
+  } finally {
+    if (saved !== undefined) process.env[marker] = saved;
+  }
+}
+
+it("#215 1 host-runtime 的帮手拼出的真机验证环境：标记是它自己设上的，ORCA_HOME 是这份目录，外面带进来的 ORCA_DATA_DIR/STATE/LOG 不再指到别处，HOME 和 XDG_CONFIG_HOME 保留", () => {
+  const helper: unknown = Reflect.get(hostRuntime, HELPER_NAME);
+  expect(typeof helper, `@orca-board/host-runtime 没有导出 ${HELPER_NAME}(这份目录, 外面的环境)`).toBe("function");
+  if (!isHelper(helper)) return;
+  const base = join(tmpdir(), "orca-verify-215-unit");
+  const dir = join(base, "cache", "orca-board-verify", "default");
+  const outer: EnvRecord = {
+    PATH: "/usr/bin:/bin",
+    HOME: join(base, "home"),
+    XDG_CONFIG_HOME: join(base, "config"),
+    ORCA_HOME: join(base, "outer-home"),
+    ORCA_DATA_DIR: join(base, "outer-data"),
+    ORCA_STATE_DIR: join(base, "outer-state"),
+    ORCA_LOG_DIR: join(base, "outer-logs"),
+  };
+  const result = callWithoutOwnMarker(helper, dir, outer);
+  const insideOrUnset = (value: string | undefined): boolean => value === undefined || value === dir || value.startsWith(`${dir}${sep}`);
+  expect({
+    markerSet: /\S/u.test(result[hostRuntime.ORCA_ISOLATED_RUN_ENV] ?? ""),
+    orcaHome: result["ORCA_HOME"],
+    dataDir: insideOrUnset(result["ORCA_DATA_DIR"]),
+    stateDir: insideOrUnset(result["ORCA_STATE_DIR"]),
+    logDir: insideOrUnset(result["ORCA_LOG_DIR"]),
+    home: result["HOME"],
+    xdgConfigHome: result["XDG_CONFIG_HOME"],
+  }, JSON.stringify(result)).toEqual({
+    markerSet: true,
+    orcaHome: dir,
+    dataDir: true,
+    stateDir: true,
+    logDir: true,
+    home: outer["HOME"],
+    xdgConfigHome: outer["XDG_CONFIG_HOME"],
+  });
+});
 
 async function repoScripts(): Promise<Record<string, string>> {
   const text = await readFile(join(REPO_ROOT, "package.json"), "utf8");
