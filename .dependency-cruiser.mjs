@@ -235,7 +235,7 @@ export default {
         pathNot: "\\.(?:integration|e2e)\\.test\\.tsx?$",
       },
       to: {
-        path: "(?:^tools/(?:eslint-test-helpers|check-deps-fixture|guard-test-helpers)\\.ts$|^tools/guard/[^/]+-test-fixture\\.ts$|\\.(?:integration|e2e)-helper\\.tsx?$)",
+        path: "(?:^tools/testing/(?:eslint-runner|check-deps-fixture|guard-runner)\\.ts$|^tools/guard/.+-test-fixture\\.ts$|\\.(?:integration|e2e)-helper\\.tsx?$)",
       },
     },
     ...HUB_BOUNDARY_DEPCRUISE_RULES,

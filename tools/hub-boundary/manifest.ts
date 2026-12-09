@@ -4,7 +4,7 @@
  *
  * Consumed by:
  * - `tools/hub-boundary/depcruise-rules.ts` (imported by `.dependency-cruiser.mjs`)
- * - `tools/check-hub-boundary.ts` (existence check, export check, anchor check)
+ * - `tools/hub-boundary/check-hub-boundary.ts` (existence check, export check, anchor check)
  */
 
 export const HUB_BOUNDARY_FILES = {

@@ -124,12 +124,45 @@ export const LAYER_ENTRY_FILES: Readonly<Record<string, readonly LayerEntryRegis
   ],
   "apps/cli/src": [
     { file: "index.ts", usedBy: 'apps/cli/package.json exports["."]' },
-    { file: "bin.ts", usedBy: "apps/cli/package.json bin 与 tools/release/staging.ts" },
+    { file: "bin.ts", usedBy: "apps/cli/package.json bin 与 tools/release/packaging/staging.ts" },
   ],
   "apps/server/src": [
     { file: "index.ts", usedBy: 'apps/server/package.json exports["."]' },
   ],
+  tools: [
+    { file: "check-pr-guard.ts", usedBy: ".github/workflows/ci.yml 与 .github/workflows/pr-policy-guard.yml（受 pull_request_target 安全检查钉住）" },
+    { file: "run-with-ci-env.ts", usedBy: "package.json 脚本与 .github/workflows/*.yml（受 pull_request_target 安全检查钉住）" },
+    { file: "check-git-push.ts", usedBy: "本机 git 替身快照与 tools/git-push-shim.sh" },
+    { file: "git-push-shim.sh", usedBy: "本机 git 替身入口（与 check-git-push.ts 同目录互认）" },
+    { file: "guard-shared.ts", usedBy: ".githooks/pre-commit、.githooks/pre-push 与 .github/workflows/secrets.yml" },
+    { file: "check-outbound-github.ts", usedBy: "本机 gh 替身快照" },
+    { file: "install-shims.ts", usedBy: "本机防泄露替身安装入口（docs/push-guard.md 与 docs/outbound-guard.md）" },
+    { file: "install-gitleaks.sh", usedBy: "CI、AGENTS.md 与本机安装说明" },
+    { file: "install-actionlint.sh", usedBy: "CI、README 与工人开工初始化" },
+  ],
+  "tools/eslint-rules": [
+    { file: "index.ts", usedBy: "eslint.config.ts（拼装本地 ESLint 插件）" },
+  ],
+  "tools/release": [
+    { file: "release-package.ts", usedBy: "package.json release:package 与 .github/workflows/release.yml" },
+    { file: "release-preflight.ts", usedBy: "package.json release:preflight 与 .github/workflows/release.yml" },
+    { file: "release-sign.ts", usedBy: "package.json release:keygen / release:sign / release:fingerprint" },
+  ],
 };
+
+/**
+ * tools/ 根上除检查主题外的受控入口目录（逐个注明直接调用方）。
+ */
+const TOOLS_ROOT_ENTRY_DIRS: readonly LayerEntryRegistration[] = [
+  {
+    file: "git-push-hooks",
+    usedBy: "本机 git 替身 pre-push 钩子与 tools/guard/install-shims/shim-installer.ts",
+  },
+];
+
+export const TOOLS_ROOT_ENTRY_DIR_SET: ReadonlySet<string> = new Set(
+  TOOLS_ROOT_ENTRY_DIRS.map((entry) => entry.file),
+);
 
 /**
  * ADR 0022 点名的受控入口 index.ts（从 hub-boundary 单一清单读取，不在此另写一份）。

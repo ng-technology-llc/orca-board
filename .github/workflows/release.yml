@@ -95,7 +95,7 @@ jobs:
               args+=(--seq "$INPUT_SEQ")
             fi
           fi
-          node tools/release-preflight.ts "${args[@]}"
+          node tools/release/release-preflight.ts "${args[@]}"
 
   package:
     needs: preflight
@@ -121,7 +121,7 @@ jobs:
           RELEASE_SEQ: ${{ needs.preflight.outputs.release_seq }}
           NODE_VERSION: ${{ needs.preflight.outputs.node_version }}
         run: |
-          node tools/release-package.ts \
+          node tools/release/release-package.ts \
             --tag "$RELEASE_TAG" \
             --commit "$RELEASE_COMMIT" \
             --seq "$RELEASE_SEQ" \

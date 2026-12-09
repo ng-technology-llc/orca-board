@@ -100,7 +100,7 @@ export function suggestDestinationForRootFile(fileName: string): string {
   if (/\.sh$/iu.test(fileName)) {
     return "根目录不放 shell 脚本；仓库自用检查或维护脚本请移到 tools/。";
   }
-  return "根目录只允许放置已登记的目录和配置文件；请移到 apps/、packages/、tools/ 或 docs/，确属仓库必需的根配置时请在 tools/check-layout.ts 登记（见 docs/adr/0012-code-standards-layout-docs.md）。";
+  return "根目录只允许放置已登记的目录和配置文件；请移到 apps/、packages/、tools/ 或 docs/，确属仓库必需的根配置时请在 tools/layout/check-layout.ts 登记（见 docs/adr/0012-code-standards-layout-docs.md）。";
 }
 
 export function suggestDestinationForRootDir(

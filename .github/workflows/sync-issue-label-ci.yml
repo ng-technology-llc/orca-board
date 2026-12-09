@@ -32,6 +32,6 @@ jobs:
           ISSUE_NUMBER: ${{ github.event.issue.number }}
           LABEL_NAME: ${{ github.event.label.name }}
         run: |
-          node tools/run-with-ci-env.ts node tools/check-issue-label-sync.ts \
+          node tools/run-with-ci-env.ts node tools/ci-guards/github/check-issue-label-sync.ts \
             --issue "$ISSUE_NUMBER" \
             --label "$LABEL_NAME"

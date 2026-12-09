@@ -173,7 +173,7 @@ export function checkPullRequestTargetRules(
     violations.push({
       path: filePath,
       rule: "pull-request-target-registration",
-      message: `工作流 "${filePath}" 使用了 pull_request_target，但未在受保护白名单中登记。公开仓库默认拦截 pull_request_target（会直接 startup_failure）；如确需使用，请先在仓库 Settings -> Actions -> Policies 为该文件显式放行，再在 tools/workflows/pull-request-target-policy.ts 登记并用 node tools/check-workflows.ts --verify-github-policy 核验。`,
+      message: `工作流 "${filePath}" 使用了 pull_request_target，但未在受保护白名单中登记。公开仓库默认拦截 pull_request_target（会直接 startup_failure）；如确需使用，请先在仓库 Settings -> Actions -> Policies 为该文件显式放行，再在 tools/workflows/pull-request-target-policy.ts 登记并用 node tools/workflows/check-workflows.ts --verify-github-policy 核验。`,
     });
   }
   checkDefaultsShell(filePath, root["defaults"], "defaults", violations);
