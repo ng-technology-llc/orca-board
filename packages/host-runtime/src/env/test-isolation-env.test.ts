@@ -93,23 +93,31 @@ describe("patchSubprocessIsolationEnv", () => {
   const fallbackRuntimeDir = "/tmp/orca-test-file-123/run";
   const dbusAddress = `unix:path=${join(fallbackRuntimeDir, "no-such-bus")}`;
 
-  it("always enforces marker and fake dbus, and fills missing XDG_RUNTIME_DIR without mutating input", () => {
-    const input: Record<string, string | undefined> = {
+  it("replaces DBUS_SESSION_BUS_ADDRESS when present, leaves it absent when omitted, and always fills marker and XDG_RUNTIME_DIR", () => {
+    const inputWithDbus: Record<string, string | undefined> = {
       PATH: "/usr/bin",
       [ORCA_ISOLATED_RUN_ENV]: "",
       [DBUS_SESSION_BUS_ADDRESS_ENV]: "unix:path=/run/user/1000/bus",
     };
-    const patched = patchSubprocessIsolationEnv(input, {
+    const patchedWithDbus = patchSubprocessIsolationEnv(inputWithDbus, {
       markerValue: "1",
       fallbackRuntimeDir,
       dbusSessionBusAddress: dbusAddress,
     });
 
-    expect(patched["PATH"]).toBe("/usr/bin");
-    expect(patched[ORCA_ISOLATED_RUN_ENV]).toBe("1");
-    expect(patched[DBUS_SESSION_BUS_ADDRESS_ENV]).toBe(dbusAddress);
-    expect(patched[XDG_RUNTIME_DIR_ENV]).toBe(fallbackRuntimeDir);
-    expect(input[ORCA_ISOLATED_RUN_ENV]).toBe("");
+    expect(patchedWithDbus["PATH"]).toBe("/usr/bin");
+    expect(patchedWithDbus[ORCA_ISOLATED_RUN_ENV]).toBe("1");
+    expect(patchedWithDbus[DBUS_SESSION_BUS_ADDRESS_ENV]).toBe(dbusAddress);
+    expect(patchedWithDbus[XDG_RUNTIME_DIR_ENV]).toBe(fallbackRuntimeDir);
+    expect(inputWithDbus[ORCA_ISOLATED_RUN_ENV]).toBe("");
+
+    const patchedWithoutDbus = patchSubprocessIsolationEnv(
+      { PATH: "/usr/bin" },
+      { markerValue: "1", fallbackRuntimeDir, dbusSessionBusAddress: dbusAddress },
+    );
+    expect(patchedWithoutDbus[ORCA_ISOLATED_RUN_ENV]).toBe("1");
+    expect(patchedWithoutDbus[DBUS_SESSION_BUS_ADDRESS_ENV]).toBeUndefined();
+    expect(patchedWithoutDbus[XDG_RUNTIME_DIR_ENV]).toBe(fallbackRuntimeDir);
   });
 
   it("replaces real user runtime dir and system home runtime dir, while preserving custom temporary runtime dir", () => {
