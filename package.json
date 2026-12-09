@@ -26,7 +26,7 @@
     "check:glossary": "node tools/run-with-ci-env.ts node tools/docs/glossary/check-glossary.ts",
     "check:i18n": "node tools/run-with-ci-env.ts node tools/i18n/check-i18n.ts",
     "check:docs": "node tools/run-with-ci-env.ts node tools/docs/guides/check-docs.ts",
-    "check:decisions": "node tools/run-with-ci-env.ts node tools/docs/check-decisions.ts",
+    "check:decisions": "node tools/run-with-ci-env.ts node tools/docs/decisions/check-decisions.ts",
     "check:workflows": "node tools/run-with-ci-env.ts node tools/workflows/check-workflows.ts",
     "check": "pnpm run typecheck && pnpm run lint && pnpm run check:decisions && pnpm run test && pnpm run check:openapi && pnpm run check:layout && pnpm run check:deps && pnpm run check:hub-boundary && pnpm run check:dup && pnpm run check:unused && pnpm run check:stopgap && pnpm run check:adr && pnpm run check:glossary && pnpm run check:i18n && pnpm run check:docs && pnpm run check:workflows",
     "verify:real": "node tools/testing/real-verify.ts",

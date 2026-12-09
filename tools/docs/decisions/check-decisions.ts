@@ -5,12 +5,12 @@ import {
   isEnoentError,
   runCliIfMain,
   runCommandBuffer,
-} from "../check-shared.ts";
+} from "../../quality/check-shared.ts";
 import { checkDecisions, type DecisionViolation } from "./decisions-format.ts";
 
 const DECISIONS_REL_PATH = "docs/decisions.md";
 const ZERO_SHA_RE = /^0{40,}$/u;
-const USAGE_HINT = "用法：node tools/docs/check-decisions.ts [--base <git 提交>]";
+const USAGE_HINT = "用法：node tools/docs/decisions/check-decisions.ts [--base <git 提交>]";
 
 interface ParsedCliOptions {
   readonly base?: string;
@@ -88,7 +88,7 @@ async function resolveDefaultBase(cwd: string): Promise<string> {
     return sha;
   } catch (err: unknown) {
     throw new Error(
-      `无法通过 git merge-base HEAD origin/main 确定比较基准（${formatUnknownError(err)}）。请先拉取 origin/main，或显式传入 --base <git 提交>（例如：node tools/docs/check-decisions.ts --base HEAD）。`,
+      `无法通过 git merge-base HEAD origin/main 确定比较基准（${formatUnknownError(err)}）。请先拉取 origin/main，或显式传入 --base <git 提交>（例如：node tools/docs/decisions/check-decisions.ts --base HEAD）。`,
       { cause: err },
     );
   }

@@ -7,12 +7,12 @@ import { copyFile, cp, mkdir, mkdtemp, readdir, rm, symlink, writeFile } from "n
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve, sep } from "node:path";
 import { afterAll, afterEach, beforeAll, expect, it } from "vitest";
-import { checkFileName, parseFileKind } from "../layout/naming-rules.ts";
+import { checkFileName, parseFileKind } from "../../layout/naming-rules.ts";
 import { checkDecisions } from "./decisions-format.ts";
 
-const REPO_ROOT = resolve(import.meta.dirname, "../..");
+const REPO_ROOT = resolve(import.meta.dirname, "../../..");
 const WORK_PREFIX = join(tmpdir(), "orca-acceptance-218-");
-const SCRIPT = "tools/docs/check-decisions.ts";
+const SCRIPT = "tools/docs/decisions/check-decisions.ts";
 const DECISIONS = "docs/decisions.md";
 const REAL = readFileSync(join(REPO_ROOT, DECISIONS), "utf8");
 const ENTRY_RE = /^(\d+)\. /u;
@@ -317,7 +317,7 @@ it("第 8 条：基准上没有这个文件时规则 4 不报", async () => {
 it("第 11 条：新文件都在 tools/docs/，名字小写连字符、不带禁用词，测试紧挨被测文件", async () => {
   const listed = await readdir(join(REPO_ROOT, "tools"), { recursive: true });
   const related = listed.map((rel) => `tools/${rel.split(sep).join("/")}`).filter((path) => basename(path).includes("decisions"));
-  expect(related).toEqual(expect.arrayContaining(["tools/docs/decisions-format.ts", "tools/docs/check-decisions.ts"]));
+  expect(related).toEqual(expect.arrayContaining(["tools/docs/decisions/decisions-format.ts", "tools/docs/decisions/check-decisions.ts"]));
   expect(related.filter((path) => !path.startsWith("tools/docs/"))).toEqual([]);
   expect(related.flatMap((path) => checkFileName(path, "tools").violations)).toEqual([]);
   const orphanTests = related.filter((path) => {
