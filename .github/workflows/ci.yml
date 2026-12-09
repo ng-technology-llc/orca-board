@@ -65,6 +65,20 @@ jobs:
         run: pnpm run typecheck
       - name: Lint
         run: pnpm run lint
+      - name: Check decisions list format
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          GIT_REF: ${{ github.ref }}
+          PR_MERGE_BASE_SHA: ${{ steps.pr_guard.outputs.merge_base_sha }}
+          PUSH_BEFORE_SHA: ${{ github.event.before }}
+        run: |
+          if [ "$EVENT_NAME" = "pull_request" ]; then
+            pnpm run check:decisions --base "$PR_MERGE_BASE_SHA"
+          elif [ "$EVENT_NAME" = "push" ] && [ "$GIT_REF" = "refs/heads/main" ]; then
+            pnpm run check:decisions --base "$PUSH_BEFORE_SHA"
+          else
+            pnpm run check:decisions
+          fi
       - name: Cache Playwright chromium-headless-shell
         id: playwright_cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
