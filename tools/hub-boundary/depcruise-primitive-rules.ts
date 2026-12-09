@@ -33,7 +33,7 @@ const FRONT_GATE_HTTP_ADAPTER_PATTERN =
   "apps/server/src/adapters/front-gate/research-http-adapter\\.ts$";
 const LOCAL_QUOTA_ADAPTER_PATTERN = "apps/server/src/adapters/account-pool-quota\\.ts$";
 const SQLITE_ADAPTER_PATTERN =
-  "apps/server/src/adapters/(?:front-gate/)?sqlite-[^/]+\\.ts$";
+  "apps/server/src/adapters/(?:front-gate/|sqlite/)?sqlite-[^/]+\\.ts$";
 const INTEGRATION_OR_E2E_TEST_FILES =
   "(?:apps|packages)/.+\\.(?:integration|e2e)(?:\\.test|-helper)\\.tsx?$";
 export const ALL_TEST_AND_FIXTURE_FILES =
@@ -95,7 +95,7 @@ export const PRIMITIVE_AND_EXIT_RULES: readonly IForbiddenRuleType[] = [
     name: "hub-boundary-sqlite-allowlist",
     severity: "error",
     comment:
-      "能力边界违规（ADR 0022）：node:sqlite 只许白名单内的存储适配文件（apps/server/src/adapters/(front-gate/)?sqlite-*.ts）与中枢模拟环境引用，且所有非写入口存储文件均受 SQL 规则约束、禁止触碰三张中枢状态表。",
+      "能力边界违规（ADR 0022）：node:sqlite 只许白名单内的存储适配文件（apps/server/src/adapters/(front-gate/|sqlite/)?sqlite-*.ts）与中枢模拟环境引用，且所有非写入口存储文件均受 SQL 规则约束、禁止触碰三张中枢状态表。",
     from: {
       path: APP_OR_PKG,
       pathNot: anchoredAllowlist(

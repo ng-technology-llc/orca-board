@@ -8,6 +8,10 @@ import {
   MIGRATION_V5_HUB_INBOX_DROP_AUDIT_SQL,
 } from "./sqlite-hub-schema.ts";
 import { MIGRATION_V8_ISOLATION_STATUS_SQL } from "./sqlite-isolation.ts";
+import {
+  SQLITE_FOLDER_MIGRATIONS,
+  type SqliteMigration,
+} from "./sqlite/sqlite-migration-list.ts";
 
 const MIGRATION_V7_ROLE_RUNTIME_SQL = `
   CREATE TABLE hub_role_instances (
@@ -63,11 +67,7 @@ const MIGRATION_V7_ROLE_RUNTIME_SQL = `
   CREATE INDEX idx_hub_acct_blacklist_provider ON hub_account_fallback_blacklist(provider, scope_key);
 `;
 
-export interface SqliteMigration {
-  readonly version: number;
-  readonly name: string;
-  readonly up: (db: DatabaseSync) => void;
-}
+export type { SqliteMigration };
 
 export const SQLITE_MIGRATIONS: readonly SqliteMigration[] = [
   {
@@ -210,6 +210,7 @@ export const SQLITE_MIGRATIONS: readonly SqliteMigration[] = [
       db.exec(MIGRATION_V8_ISOLATION_STATUS_SQL);
     },
   },
+  ...SQLITE_FOLDER_MIGRATIONS,
 ];
 
 const UserVersionRowSchema = z.object({

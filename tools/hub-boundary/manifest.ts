@@ -37,6 +37,7 @@ export const HUB_BOUNDARY_FILES = {
   sqliteHubStateWriter: "apps/server/src/adapters/sqlite-hub-state-writer.ts",
   sqliteHubStore: "apps/server/src/adapters/sqlite-hub-store.ts",
   sqliteHubTx: "apps/server/src/adapters/sqlite-hub-tx.ts",
+  sqliteMigrationList: "apps/server/src/adapters/sqlite/sqlite-migration-list.ts",
   sqliteMigrations: "apps/server/src/adapters/sqlite-migrations.ts",
   sqliteStorageCore: "apps/server/src/adapters/sqlite-storage-core.ts",
   sqliteHubSchema: "apps/server/src/adapters/sqlite-hub-schema.ts",
@@ -91,6 +92,7 @@ export const HUB_BOUNDARY_FILES = {
 } as const;
 
 export const HUB_BOUNDARY_DIRECTORIES = [
+  "apps/server/src/adapters/sqlite",
   "apps/server/src/service/hub",
   "apps/server/src/service/hub/processor",
   "apps/server/src/service/hub/runtime",
@@ -149,6 +151,10 @@ export const HUB_BOUNDARY_REQUIRED_EXPORTS: readonly RequiredFileExports[] = [
   {
     file: HUB_BOUNDARY_FILES.sqliteHubSchema,
     exports: ["MIGRATION_V4_HUB_SQL"],
+  },
+  {
+    file: HUB_BOUNDARY_FILES.sqliteMigrationList,
+    exports: ["SQLITE_FOLDER_MIGRATIONS"],
   },
   {
     file: HUB_BOUNDARY_FILES.sqliteHubTypes,
