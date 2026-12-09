@@ -37,6 +37,7 @@ export {
   buildScrubbedSubprocessEnv,
   filterAllowedEnv,
 } from "./env/subprocess-env.ts";
+export { buildRealVerifyEnv } from "./env/real-verify-env.ts";
 export {
   BACKUPS_DIR_NAME,
   CONFIG_FILE_NAME,
@@ -49,8 +50,10 @@ export {
   ORCA_LOG_DIR_ENV,
   ORCA_PORT_ENV,
   ORCA_STATE_DIR_ENV,
+  ORCA_URL_ENV,
   OWNER_CREDENTIAL_FILE_NAME,
   PRIVATE_GITLEAKS_CONFIG_FILE_NAME,
+  XDG_CACHE_HOME_ENV,
   XDG_CONFIG_HOME_ENV,
   XDG_DATA_HOME_ENV,
   XDG_STATE_HOME_ENV,
@@ -65,6 +68,7 @@ export {
   resolvePrivateGitleaksConfigFile,
   resolveRuntimePaths,
   resolveSystemHomeDir,
+  resolveXdgCacheHome,
   resolveXdgConfigHome,
   resolveXdgDataHome,
   resolveXdgStateHome,
@@ -88,6 +92,10 @@ export {
   type OwnerCopyCollision,
   type OwnerCopyCollisionCode,
 } from "./paths/owner-copy.ts";
+export {
+  deriveIsolatedServiceIdentity,
+  type IsolatedServiceIdentity,
+} from "./paths/service-identity.ts";
 export {
   computeFileSha256AndSize,
   type FileSha256AndSize,

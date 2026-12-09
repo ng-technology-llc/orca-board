@@ -1,0 +1,314 @@
+import { dirname, resolve, sep } from "node:path";
+import {
+  ORCA_DATA_DIR_ENV,
+  ORCA_HOME_ENV,
+  ORCA_LOG_DIR_ENV,
+  ORCA_PORT_ENV,
+  ORCA_STATE_DIR_ENV,
+  ORCA_URL_ENV,
+  buildRealVerifyEnv,
+  deriveIsolatedPort,
+  deriveIsolatedServiceIdentity,
+  extractPortFromUrl,
+  findOwnerCopyCollisions,
+  parsePortValue,
+  readNonEmptyEnv,
+  resolveRuntimePort,
+  resolveXdgCacheHome,
+} from "@orca-board/host-runtime";
+
+const DEFAULT_INSTANCE_NAME = "default";
+export const VERIFY_CACHE_SUBDIR = "orca-board-verify";
+const INSTANCE_NAME_RE = /^[a-z0-9][a-z0-9-]*$/u;
+const USAGE =
+  "Usage: pnpm run verify:real -- [--instance <name>] [--clean] <orca args...>";
+
+const DIR_ENV_KEYS: readonly string[] = [
+  ORCA_HOME_ENV,
+  ORCA_DATA_DIR_ENV,
+  ORCA_STATE_DIR_ENV,
+  ORCA_LOG_DIR_ENV,
+];
+
+export type ParsedVerifyArgv =
+  | {
+      readonly ok: true;
+      readonly instanceName: string;
+      readonly clean: boolean;
+      readonly orcaArgs: readonly string[];
+    }
+  | { readonly ok: false; readonly reason: string };
+
+export interface RealVerifyPlan {
+  readonly instanceName: string;
+  readonly verifyRoot: string;
+  readonly instanceDir: string;
+  readonly port: number;
+  readonly serviceName: string;
+  readonly clean: boolean;
+  readonly orcaArgs: readonly string[];
+  readonly verifyEnv: Readonly<Record<string, string | undefined>>;
+}
+
+export type PlanRealVerifyResult =
+  | { readonly ok: true; readonly plan: RealVerifyPlan }
+  | { readonly ok: false; readonly reason: string };
+
+interface ArgInspectionResult {
+  readonly refusal: string | null;
+  readonly cliPort: string | undefined;
+}
+
+type InstanceTokenResult =
+  | { readonly matched: false }
+  | { readonly matched: true; readonly ok: false; readonly reason: string }
+  | { readonly matched: true; readonly ok: true; readonly value: string; readonly step: number };
+
+function isValidInstanceName(name: string): boolean {
+  return INSTANCE_NAME_RE.test(name);
+}
+
+function readInlineFlagValue(token: string, prefix: string): string | null {
+  return token.startsWith(prefix) ? token.slice(prefix.length) : null;
+}
+
+function consumeInstanceToken(
+  args: readonly string[],
+  idx: number,
+  alreadySet: boolean,
+): InstanceTokenResult {
+  const token = args[idx];
+  if (token === undefined) return { matched: false };
+  const inline = readInlineFlagValue(token, "--instance=");
+  if (inline === null && token !== "--instance") return { matched: false };
+  if (alreadySet) {
+    return { matched: true, ok: false, reason: "Refused: --instance may only be specified once." };
+  }
+  const value = inline ?? args[idx + 1];
+  if (value === undefined) {
+    return { matched: true, ok: false, reason: "Refused: --instance requires a value." };
+  }
+  return { matched: true, ok: true, value, step: inline !== null ? 1 : 2 };
+}
+
+export function parseVerifyArgv(rawArgv: readonly string[]): ParsedVerifyArgv {
+  const args = rawArgv[0] === "--" ? rawArgv.slice(1) : rawArgv;
+  let instanceName: string | undefined;
+  let clean = false;
+  let idx = 0;
+
+  while (idx < args.length) {
+    if (args[idx] === "--clean") {
+      clean = true;
+      idx += 1;
+      continue;
+    }
+    const inst = consumeInstanceToken(args, idx, instanceName !== undefined);
+    if (!inst.matched) break;
+    if (!inst.ok) return { ok: false, reason: inst.reason };
+    instanceName = inst.value;
+    idx += inst.step;
+  }
+
+  const finalName = instanceName ?? DEFAULT_INSTANCE_NAME;
+  if (!isValidInstanceName(finalName)) {
+    return {
+      ok: false,
+      reason: `Refused: invalid --instance name "${finalName}". Only lowercase letters, digits, and hyphens are allowed.`,
+    };
+  }
+  return { ok: true, instanceName: finalName, clean, orcaArgs: args.slice(idx) };
+}
+
+function firstCollisionRefusal(
+  label: string,
+  input: Parameters<typeof findOwnerCopyCollisions>[0],
+): string | null {
+  const first = findOwnerCopyCollisions(input)[0];
+  return first !== undefined
+    ? `Refused: ${label} collides with the owner's copy (${first.message}).`
+    : null;
+}
+
+function checkPortRefusal(label: string, rawPort: string): string | null {
+  const parsed = parsePortValue(rawPort, "listen");
+  return parsed !== null ? firstCollisionRefusal(`${label}=${rawPort}`, { ports: [parsed] }) : null;
+}
+
+function checkUrlRefusal(label: string, rawUrl: string): string | null {
+  const port = extractPortFromUrl(rawUrl);
+  return port !== null ? firstCollisionRefusal(`${label} (${rawUrl})`, { ports: [port] }) : null;
+}
+
+function checkExternalEnvRefusals(
+  env: Readonly<Record<string, string | undefined>>,
+): string | null {
+  const rawOrcaHome = env[ORCA_HOME_ENV];
+  if (rawOrcaHome !== undefined && rawOrcaHome.trim().length === 0) {
+    return `Refused: ${ORCA_HOME_ENV} is set to an empty or whitespace-only value.`;
+  }
+  for (const key of DIR_ENV_KEYS) {
+    const val = readNonEmptyEnv(env, key);
+    if (val !== undefined) {
+      const refusal = firstCollisionRefusal(key, { dirs: [val] });
+      if (refusal !== null) return refusal;
+    }
+  }
+  const rawPort = readNonEmptyEnv(env, ORCA_PORT_ENV);
+  if (rawPort !== undefined) {
+    const portRefusal = checkPortRefusal(ORCA_PORT_ENV, rawPort);
+    if (portRefusal !== null) return portRefusal;
+  }
+  const rawUrl = readNonEmptyEnv(env, ORCA_URL_ENV);
+  return rawUrl !== undefined ? checkUrlRefusal(ORCA_URL_ENV, rawUrl) : null;
+}
+
+type InspectedFlag = "--orca-home" | "--port" | "--url" | "--name";
+const INSPECTED_FLAGS: readonly InspectedFlag[] = [
+  "--orca-home",
+  "--port",
+  "--url",
+  "--name",
+];
+
+function matchInspectedFlag(
+  args: readonly string[],
+  idx: number,
+): { readonly flag: InspectedFlag; readonly value: string; readonly step: number } | null {
+  const token = args[idx];
+  if (token === undefined) return null;
+  for (const flag of INSPECTED_FLAGS) {
+    if (token === flag) {
+      const value = args[idx + 1];
+      return value !== undefined ? { flag, value, step: 2 } : null;
+    }
+    const inline = readInlineFlagValue(token, `${flag}=`);
+    if (inline !== null) {
+      return { flag, value: inline, step: 1 };
+    }
+  }
+  return null;
+}
+
+function checkSingleFlagValue(flag: InspectedFlag, value: string): string | null {
+  switch (flag) {
+    case "--orca-home":
+      return value.trim().length === 0
+        ? "Refused: --orca-home must not be empty or whitespace-only."
+        : firstCollisionRefusal("--orca-home", { dirs: [value] });
+    case "--port":
+      return checkPortRefusal("--port", value);
+    case "--url":
+      return checkUrlRefusal("--url", value);
+    case "--name":
+      return firstCollisionRefusal(`--name "${value}"`, { serviceNames: [value] });
+  }
+}
+
+function inspectOrcaArgs(orcaArgs: readonly string[]): ArgInspectionResult {
+  let cliPort: string | undefined;
+  let idx = 0;
+  while (idx < orcaArgs.length) {
+    const token = orcaArgs[idx];
+    if (token === undefined || token === "--") break;
+    const matched = matchInspectedFlag(orcaArgs, idx);
+    if (matched === null) {
+      idx += 1;
+      continue;
+    }
+    if (matched.flag === "--port") {
+      cliPort = matched.value;
+    }
+    const refusal = checkSingleFlagValue(matched.flag, matched.value);
+    if (refusal !== null) {
+      return { refusal, cliPort };
+    }
+    idx += matched.step;
+  }
+  return { refusal: null, cliPort };
+}
+
+function assembleResolvedPlan(params: {
+  readonly instanceName: string;
+  readonly clean: boolean;
+  readonly orcaArgs: readonly string[];
+  readonly cliPort: string | undefined;
+  readonly env: Readonly<Record<string, string | undefined>>;
+}): PlanRealVerifyResult {
+  const verifyRoot = resolve(resolveXdgCacheHome({ env: params.env }), VERIFY_CACHE_SUBDIR);
+  const instanceDir = resolve(verifyRoot, params.instanceName);
+  if (
+    dirname(instanceDir) !== verifyRoot ||
+    !instanceDir.startsWith(`${verifyRoot}${sep}`)
+  ) {
+    return {
+      ok: false,
+      reason: `Refused: --instance "${params.instanceName}" resolves outside ${VERIFY_CACHE_SUBDIR}.`,
+    };
+  }
+  const verifyEnv = buildRealVerifyEnv(instanceDir, params.env);
+  const isolatedPort = deriveIsolatedPort(instanceDir);
+  const portRes = resolveRuntimePort({
+    purpose: "listen",
+    env: verifyEnv,
+    paths: { isolated: true, defaultPort: isolatedPort },
+    ...(params.cliPort !== undefined ? { portOverride: params.cliPort } : {}),
+  });
+  const port = portRes.ok ? portRes.port : isolatedPort;
+  const serviceName = deriveIsolatedServiceIdentity(instanceDir).serviceName;
+  const firstCollision = findOwnerCopyCollisions({
+    dirs: [instanceDir],
+    ports: [port],
+    serviceNames: [serviceName],
+  })[0];
+  if (firstCollision !== undefined) {
+    return {
+      ok: false,
+      reason: `Refused: resolved target collides with the owner's copy (${firstCollision.message}).`,
+    };
+  }
+  return {
+    ok: true,
+    plan: {
+      instanceName: params.instanceName,
+      verifyRoot,
+      instanceDir,
+      port,
+      serviceName,
+      clean: params.clean,
+      orcaArgs: params.orcaArgs,
+      verifyEnv,
+    },
+  };
+}
+
+export function planRealVerifyRun(
+  rawArgv: readonly string[],
+  env: Readonly<Record<string, string | undefined>>,
+): PlanRealVerifyResult {
+  const parsed = parseVerifyArgv(rawArgv);
+  if (!parsed.ok) return parsed;
+
+  const envRefusal = checkExternalEnvRefusals(env);
+  if (envRefusal !== null) return { ok: false, reason: envRefusal };
+
+  const inspected = inspectOrcaArgs(parsed.orcaArgs);
+  if (inspected.refusal !== null) return { ok: false, reason: inspected.refusal };
+
+  if (parsed.clean && parsed.orcaArgs.length > 0) {
+    return {
+      ok: false,
+      reason: `Refused: --clean cannot be combined with orca arguments (${parsed.orcaArgs.join(" ")}). ${USAGE}`,
+    };
+  }
+  if (!parsed.clean && parsed.orcaArgs.length === 0) {
+    return { ok: false, reason: `Missing orca command arguments. ${USAGE}` };
+  }
+  return assembleResolvedPlan({
+    instanceName: parsed.instanceName,
+    clean: parsed.clean,
+    orcaArgs: parsed.orcaArgs,
+    cliPort: inspected.cliPort,
+    env,
+  });
+}

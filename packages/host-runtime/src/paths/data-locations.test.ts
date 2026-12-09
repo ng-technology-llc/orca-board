@@ -12,6 +12,7 @@ import {
   resolveEffectiveHomeDir,
   resolvePrivateGitleaksConfigFile,
   resolveRuntimePaths,
+  resolveXdgCacheHome,
   resolveXdgConfigHome,
   resolveXdgDataHome,
   resolveXdgStateHome,
@@ -105,6 +106,9 @@ it("resolves XDG base dirs, private gitleaks config path, and remote default pat
   expect(resolveXdgStateHome({ env: { HOME: "/v/h" } })).toBe("/v/h/.local/state");
   expect(resolveXdgStateHome({ env: { HOME: "/v/h", XDG_STATE_HOME: "/v/xs" } })).toBe("/v/xs");
   expect(resolveXdgStateHome({ env: { HOME: "/v/h", XDG_STATE_HOME: "rel" } })).toBe("/v/h/.local/state");
+  expect(resolveXdgCacheHome({ env: { HOME: "/v/h" } })).toBe("/v/h/.cache");
+  expect(resolveXdgCacheHome({ env: { HOME: "/v/h", XDG_CACHE_HOME: "/v/xca" } })).toBe("/v/xca");
+  expect(resolveXdgCacheHome({ env: { HOME: "/v/h", XDG_CACHE_HOME: "rel" } })).toBe("/v/h/.cache");
 
   expect(resolvePrivateGitleaksConfigFile({ env: { HOME: "/v/h", ORCA_HOME: "/iso" } })).toBe(
     `/v/h/.config/orca-board/${PRIVATE_GITLEAKS_CONFIG_FILE_NAME}`,

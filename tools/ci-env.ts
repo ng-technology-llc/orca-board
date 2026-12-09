@@ -8,6 +8,7 @@ export const CI_ENV_WRAPPER_PREFIX = "node tools/run-with-ci-env.ts ";
 const NON_WRAPPED_SCRIPTS: ReadonlySet<string> = new Set([
   "prepare",
   "check",
+  "verify:real",
   "release:keygen",
   "release:sign",
   "release:fingerprint",

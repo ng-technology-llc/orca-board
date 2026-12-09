@@ -14,6 +14,7 @@
 - 做新功能前先查别人做过没有：上网找类似的开源项目和文章，借鉴做法、逻辑和踩过的坑，出处记在工单下。要直接用别人的代码，先核对许可证。
 - 每页 ADR 都要写「考虑过的做法」。
 - 仓库是公开的。提交前和推送前的钩子必须开着：`git config core.hooksPath .githooks`。没装 gitleaks 就先跑 `tools/install-gitleaks.sh`；本机私人词配置怎么放，见 `docs/privacy-words.md`。
+- 真机验证只走 `pnpm run verify:real`，不在工作目录里直接 `orca service install`、`orca serve`；用完跑 `--clean`。
 
 ## Agent skills
 
