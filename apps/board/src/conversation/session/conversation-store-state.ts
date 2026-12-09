@@ -1,0 +1,231 @@
+import type {
+  ConversationBlock,
+  ConversationBlockId,
+  ConversationCursor,
+  ConversationDeliveryUpdatedEvent,
+  ConversationFallbackReason,
+  ConversationSessionId,
+  MessageDeliveryState,
+  OutboundMessageId,
+  OwnerMessageBlock,
+  TerminalId,
+} from "@orca-board/contract";
+import type { BoardApiErrorCode } from "../../shared/api-client.ts";
+
+export interface TrackedOutboundMessage {
+  readonly messageId: OutboundMessageId;
+  readonly text: string;
+  readonly imageCount: number;
+  readonly sentAt: string;
+  readonly deliveryState: MessageDeliveryState;
+  readonly matchedBlockId: ConversationBlockId | null;
+  readonly baselineOwnerBlockIds: readonly string[];
+}
+
+export interface RecordedDeliveryEvent {
+  readonly deliveryState: MessageDeliveryState;
+  readonly matchedBlockId: ConversationBlockId | null;
+}
+
+export type ConversationViewMode =
+  | "loading"
+  | "empty"
+  | "conversation"
+  | "terminal_fallback";
+
+export interface ConversationStoreSnapshot {
+  readonly mode: ConversationViewMode;
+  readonly sessionId: ConversationSessionId | null;
+  readonly isCurrentSession: boolean;
+  readonly hasPreviousSessions: boolean;
+  readonly conversationSeq: number | null;
+  readonly blocks: readonly ConversationBlock[];
+  readonly olderCursor: ConversationCursor | null;
+  readonly hasMoreOlder: boolean;
+  readonly fallbackReason: ConversationFallbackReason | null;
+  readonly fallbackTerminalId: TerminalId | null;
+  readonly trackedMessages: readonly TrackedOutboundMessage[];
+  readonly deliveryByBlockId: Readonly<Record<string, MessageDeliveryState>>;
+  readonly loadingOlder: boolean;
+  readonly errorCode: BoardApiErrorCode | null;
+  readonly liveAppendVersion: number;
+  readonly prependVersion: number;
+}
+
+const CLOCK_SKEW_TOLERANCE_MS = 1000;
+
+function normalizeCompareText(raw: string): string {
+  return raw.replace(/\r\n/gu, "\n").replace(/\s+/gu, " ").trim();
+}
+
+function matchesOwnerBlockContent(
+  item: TrackedOutboundMessage,
+  block: OwnerMessageBlock,
+): boolean {
+  const itemText = normalizeCompareText(item.text);
+  const blockText = normalizeCompareText(block.text);
+  if (itemText.length === 0) {
+    return item.imageCount > 0 && (block.imageCount >= item.imageCount || blockText.length > 0);
+  }
+  if (item.imageCount === 0) {
+    return blockText === itemText;
+  }
+  const textMatches = blockText === itemText || blockText.includes(itemText);
+  const imageMatches = block.imageCount >= item.imageCount || blockText.length > itemText.length;
+  return textMatches && imageMatches;
+}
+
+export function collectBaselineOwnerBlockIds(
+  blocks: readonly ConversationBlock[],
+  messageId: OutboundMessageId,
+  sentAt: string,
+  matchedBlockId: ConversationBlockId | null,
+): readonly string[] {
+  const sentAtMs = Date.parse(sentAt);
+  const ids: string[] = [];
+  for (const block of blocks) {
+    if (block.kind !== "owner_message") continue;
+    if (block.outboundMessageId === messageId || block.id === matchedBlockId) continue;
+    if (block.timestamp !== null && !Number.isNaN(sentAtMs)) {
+      const blockMs = Date.parse(block.timestamp);
+      if (!Number.isNaN(blockMs) && blockMs >= sentAtMs - CLOCK_SKEW_TOLERANCE_MS) {
+        continue;
+      }
+    }
+    ids.push(block.id);
+  }
+  return ids;
+}
+
+export function mergePrependedBlocks(
+  older: readonly ConversationBlock[],
+  existing: readonly ConversationBlock[],
+): readonly ConversationBlock[] {
+  const existingIds = new Set(existing.map((b) => b.id));
+  const uniqueOlder = older.filter((b) => !existingIds.has(b.id));
+  return [...uniqueOlder, ...existing];
+}
+
+export function mergeAppendedBlocks(
+  existing: readonly ConversationBlock[],
+  appended: readonly ConversationBlock[],
+): readonly ConversationBlock[] {
+  const indexById = new Map<string, number>();
+  for (let i = 0; i < existing.length; i += 1) {
+    const item = existing[i];
+    if (item !== undefined) indexById.set(item.id, i);
+  }
+  const next = [...existing];
+  for (const block of appended) {
+    const idx = indexById.get(block.id);
+    if (idx !== undefined) {
+      next[idx] = block;
+    } else {
+      indexById.set(block.id, next.length);
+      next.push(block);
+    }
+  }
+  return next;
+}
+
+function findFallbackMatchedBlockId(
+  item: TrackedOutboundMessage,
+  blocks: readonly ConversationBlock[],
+  claimedBlockIds: ReadonlySet<string>,
+  eligibleBlockIds: ReadonlySet<string>,
+): ConversationBlockId | null {
+  const excluded = new Set(item.baselineOwnerBlockIds);
+  for (const block of blocks) {
+    if (block.kind !== "owner_message") continue;
+    if (block.outboundMessageId !== undefined) continue;
+    if (!eligibleBlockIds.has(block.id)) continue;
+    if (excluded.has(block.id) || claimedBlockIds.has(block.id)) continue;
+    if (matchesOwnerBlockContent(item, block)) return block.id;
+  }
+  return null;
+}
+
+export function reconcileTrackedWithBlocks(
+  tracked: readonly TrackedOutboundMessage[],
+  blocks: readonly ConversationBlock[],
+  deliveryByBlockId: Readonly<Record<string, MessageDeliveryState>>,
+  fallbackEligibleBlockIds?: ReadonlySet<string>,
+): {
+  readonly tracked: readonly TrackedOutboundMessage[];
+  readonly deliveryByBlockId: Readonly<Record<string, MessageDeliveryState>>;
+} {
+  const blockIds = new Set<string>(blocks.map((b) => b.id));
+  const matchedByOutbound = new Map<string, ConversationBlockId>();
+  for (const block of blocks) {
+    if (block.kind === "owner_message" && block.outboundMessageId !== undefined) {
+      matchedByOutbound.set(block.outboundMessageId, block.id);
+    }
+  }
+  let nextDelivery = deliveryByBlockId;
+  const claimedBlockIds = new Set<string>(Object.keys(deliveryByBlockId));
+  const afterExact: TrackedOutboundMessage[] = [];
+  for (const item of tracked) {
+    const matchedId = item.matchedBlockId ?? matchedByOutbound.get(item.messageId) ?? null;
+    if (matchedId !== null && blockIds.has(matchedId)) {
+      nextDelivery = { ...nextDelivery, [matchedId]: "read" };
+      claimedBlockIds.add(matchedId);
+      continue;
+    }
+    afterExact.push(matchedId !== null ? { ...item, matchedBlockId: matchedId } : item);
+  }
+  if (
+    fallbackEligibleBlockIds === undefined ||
+    fallbackEligibleBlockIds.size === 0 ||
+    afterExact.length === 0
+  ) {
+    return { tracked: afterExact, deliveryByBlockId: nextDelivery };
+  }
+  const remaining: TrackedOutboundMessage[] = [];
+  for (const item of afterExact) {
+    const fallbackId = findFallbackMatchedBlockId(
+      item,
+      blocks,
+      claimedBlockIds,
+      fallbackEligibleBlockIds,
+    );
+    if (fallbackId !== null) {
+      nextDelivery = { ...nextDelivery, [fallbackId]: "read" };
+      claimedBlockIds.add(fallbackId);
+      continue;
+    }
+    remaining.push(item);
+  }
+  return { tracked: remaining, deliveryByBlockId: nextDelivery };
+}
+
+export function applyDeliveryUpdatedEvent(
+  snapshot: ConversationStoreSnapshot,
+  event: ConversationDeliveryUpdatedEvent,
+  nextSeq: number | null,
+): ConversationStoreSnapshot {
+  const nextDelivery =
+    event.matchedBlockId !== null
+      ? { ...snapshot.deliveryByBlockId, [event.matchedBlockId]: event.deliveryState }
+      : snapshot.deliveryByBlockId;
+  const blockAlreadyPresent =
+    event.matchedBlockId !== null &&
+    snapshot.blocks.some((b) => b.id === event.matchedBlockId);
+  const nextTracked = snapshot.trackedMessages.flatMap((item) => {
+    if (item.messageId !== event.messageId) return [item];
+    if (event.deliveryState === "read" && blockAlreadyPresent) return [];
+    return [
+      {
+        ...item,
+        deliveryState: event.deliveryState,
+        matchedBlockId: event.matchedBlockId,
+      },
+    ];
+  });
+  return {
+    ...snapshot,
+    conversationSeq: nextSeq,
+    trackedMessages: nextTracked,
+    deliveryByBlockId: nextDelivery,
+    errorCode: null,
+  };
+}

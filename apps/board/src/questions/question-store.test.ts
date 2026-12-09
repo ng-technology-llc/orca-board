@@ -1,0 +1,154 @@
+import {
+  ListQuestionsOutputSchema,
+  QuestionIdSchema,
+  Segment5BoardEventSchema,
+  type AskUserQuestionItem,
+  type ListQuestionsOutput,
+} from "@orca-board/contract";
+import { expect, it } from "vitest";
+import {
+  EMPTY_ASK_DRAFT,
+  buildAskUserSubmitPayload,
+  countUnansweredAskItems,
+  toggleAskOptionInDraft,
+  updateAskFreeTextInDraft,
+} from "./ask-user-draft.ts";
+import { createBoardStore } from "../agents/board-store.ts";
+import { createQuestionStore } from "./question-store.ts";
+
+function makeSampleList(): ListQuestionsOutput {
+  const q1 = {
+    id: "q:aaa111222333", questionNumber: 1, source: "hook", answerableOnBoard: true,
+    kind: "approval", agentId: "m1:t1", agentName: "claude-a", provider: "claude_code",
+    machineCode: "m1", machineLabel: null, projectId: "repo:1111111111111111",
+    projectName: "alpha", isWorkerRole: false, askedAt: "2026-12-07T10:00:00.000Z",
+    approval: { toolName: "Bash", summary: "Run tests", command: "pnpm test", inputPreview: null, suggestions: [] },
+  };
+  const q2 = {
+    id: "q:bbb444555666", questionNumber: 2, source: "cli", answerableOnBoard: true,
+    kind: "ask_user", agentId: "m1:t2", agentName: "planner-b", provider: "claude_code",
+    machineCode: "m1", machineLabel: null, projectId: "repo:2222222222222222",
+    projectName: "beta", isWorkerRole: false, askedAt: "2026-12-07T10:05:00.000Z",
+    askUser: {
+      items: [{ question: "Deploy now?", multiSelect: false, allowFreeText: true, options: [{ label: "Yes" }, { label: "Later" }] }],
+    },
+  };
+  return ListQuestionsOutputSchema.parse({
+    serverTime: "2026-12-07T10:10:00.000Z",
+    totalCount: 2,
+    questions: [q1, q2],
+    groups: [
+      { projectId: "repo:1111111111111111", projectName: "alpha", oldestAskedAt: q1.askedAt, questions: [q1] },
+      { projectId: "repo:2222222222222222", projectName: "beta", oldestAskedAt: q2.askedAt, questions: [q2] },
+    ],
+  });
+}
+
+it("tracks in-memory questions, enforces per-question submit mutex, prunes empty groups, and wipes on clearAll", () => {
+  const store = createQuestionStore();
+  const q1 = QuestionIdSchema.parse("q:aaa111222333");
+  const q2 = QuestionIdSchema.parse("q:bbb444555666");
+
+  store.replaceFromList(makeSampleList());
+  expect(store.getSnapshot().totalCount).toBe(2);
+  expect(store.getSnapshot().groups).toHaveLength(2);
+
+  expect(store.beginSubmitting(q1)).toBe(true);
+  expect(store.beginSubmitting(q1)).toBe(false);
+  expect(store.beginSubmitting(q2)).toBe(true);
+  expect(store.getSnapshot().submittingIds.has(q1)).toBe(true);
+
+  store.finishSubmitting(q1);
+  expect(store.getSnapshot().submittingIds.has(q1)).toBe(false);
+  expect(store.beginSubmitting(q1)).toBe(true);
+
+  store.removeQuestion(q1);
+  expect(store.getSnapshot().totalCount).toBe(1);
+  expect(store.getSnapshot().groups).toHaveLength(1);
+  expect(store.getSnapshot().groups[0]?.projectName).toBe("beta");
+
+  store.clearAll();
+  expect(store.getSnapshot().totalCount).toBe(0);
+  expect(store.getSnapshot().hasLoaded).toBe(false);
+  expect(store.getSnapshot().submittingIds.size).toBe(0);
+});
+
+it("validates multi-question ask_user drafts for single-select, multi-select, and free text", () => {
+  const items: readonly AskUserQuestionItem[] = [
+    {
+      question: "Pick database",
+      multiSelect: false,
+      allowFreeText: true,
+      options: [{ label: "SQLite" }, { label: "Postgres" }],
+    },
+    {
+      question: "Pick targets",
+      multiSelect: true,
+      allowFreeText: true,
+      options: [{ label: "Linux" }, { label: "macOS" }],
+    },
+  ];
+
+  expect(countUnansweredAskItems(items, {})).toBe(2);
+  expect(buildAskUserSubmitPayload(items, {})).toBeNull();
+
+  let d0 = toggleAskOptionInDraft(EMPTY_ASK_DRAFT, "SQLite", false);
+  expect(d0.selectedLabels).toEqual(["SQLite"]);
+  d0 = updateAskFreeTextInDraft(d0, "DuckDB", false);
+  expect(d0.selectedLabels).toEqual([]);
+  expect(d0.freeText).toBe("DuckDB");
+
+  let d1 = toggleAskOptionInDraft(EMPTY_ASK_DRAFT, "Linux", true);
+  d1 = toggleAskOptionInDraft(d1, "macOS", true);
+  d1 = updateAskFreeTextInDraft(d1, "BSD", true);
+
+  const drafts = { 0: d0, 1: d1 };
+  expect(countUnansweredAskItems(items, drafts)).toBe(0);
+  expect(buildAskUserSubmitPayload(items, drafts)).toEqual({
+    kind: "ask_user",
+    answers: [
+      { question: "Pick database", selectedLabels: [], freeText: "DuckDB" },
+      {
+        question: "Pick targets",
+        selectedLabels: ["Linux", "macOS"],
+        freeText: "BSD",
+      },
+    ],
+  });
+});
+
+it("bumps questionsSyncTrigger on questions_changed and SSE reconnect to connected", () => {
+  const board = createBoardStore();
+  board.setConnectionState("connecting");
+  expect(board.getSnapshot().questionsSyncTrigger).toBe(0);
+
+  board.setConnectionState("connected");
+  expect(board.getSnapshot().questionsSyncTrigger).toBe(1);
+
+  const snap = Segment5BoardEventSchema.parse({
+    kind: "snapshot",
+    seq: 3,
+    serverTime: "2026-12-07T10:10:00.000Z",
+    reason: "initial",
+    projects: [],
+  });
+  expect(board.applyEvent(snap)).toBe("applied");
+  expect(board.getSnapshot().questionsSyncTrigger).toBe(2);
+
+  const changed = Segment5BoardEventSchema.parse({
+    kind: "questions_changed",
+    seq: 3,
+    serverTime: "2026-12-07T10:10:01.000Z",
+    pendingCount: 4,
+    changeKind: "registered",
+    questionId: "q:aaa111222333",
+  });
+  expect(board.applyEvent(changed)).toBe("applied");
+  expect(board.getSnapshot().lastAppliedDurableSeq).toBe(3);
+  expect(board.getSnapshot().hintPendingQuestionCount).toBe(4);
+  expect(board.getSnapshot().questionsSyncTrigger).toBe(3);
+
+  board.setConnectionState("reconnecting");
+  board.setConnectionState("connected");
+  expect(board.getSnapshot().questionsSyncTrigger).toBe(4);
+});

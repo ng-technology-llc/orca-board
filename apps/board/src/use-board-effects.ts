@@ -2,8 +2,8 @@ import { useEffect, useRef } from "react";
 import {
   consumeOneTimeCodeFromLocation,
   type LocationHistoryLike,
-} from "./auth.ts";
-import { startBoardEventStream } from "./event-stream.ts";
+} from "./pairing/auth.ts";
+import { startBoardEventStream } from "./agents/event-stream.ts";
 import type {
   BoardSessionSetup,
   PendingCodeAttempt,

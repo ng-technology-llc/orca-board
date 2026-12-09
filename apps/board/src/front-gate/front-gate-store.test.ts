@@ -1,0 +1,132 @@
+import {
+  FRONT_GATE_FINDING_CATEGORIES,
+  FrontGateBlockedItemSchema,
+  ListFrontGateBlockedOutputSchema,
+  Segment6BoardEventSchema,
+  type AgentSummary,
+} from "@orca-board/contract";
+import { expect, it } from "vitest";
+import { createBoardStore } from "../agents/board-store.ts";
+import {
+  formatFindingCategoryLabel,
+  isAgentUnisolated,
+  isBlockedItemApprovable,
+} from "./front-gate-labels.ts";
+import { createFrontGateStore } from "./front-gate-store.ts";
+
+const FP_A = "a".repeat(64);
+const FP_B = "b".repeat(64);
+
+function makeBlockedItem(overrides: {
+  readonly id: string;
+  readonly allowable: boolean;
+  readonly category: "secret" | "private_word" | "git_protected_branch";
+  readonly status?: "pending" | "approved" | "consumed";
+}) {
+  const status = overrides.status ?? "pending";
+  return FrontGateBlockedItemSchema.parse({
+    id: overrides.id,
+    createdAt: "2026-12-07T10:00:00.000Z",
+    status,
+    channel: "github_write",
+    action: "issue_comment",
+    projectId: "repo:1111111111111111",
+    actorKind: "role",
+    actorLabel: "worker-1",
+    targetSummary: "acme/alpha#98",
+    contentFingerprint: overrides.allowable ? FP_A : FP_B,
+    allowable: overrides.allowable,
+    findings: [
+      { category: overrides.category, location: "body:line 3", allowable: overrides.allowable },
+    ],
+    approvedAt: status === "pending" ? null : "2026-12-07T10:01:00.000Z",
+    approvedBy: status === "pending" ? null : "owner",
+    consumedAt: status === "consumed" ? "2026-12-07T10:02:00.000Z" : null,
+  });
+}
+
+it("tracks blocked items, double-approval guard, and filter updates in FrontGateStore", () => {
+  const store = createFrontGateStore();
+  const allowableItem = makeBlockedItem({ id: "fgb:allowable01", allowable: true, category: "private_word" });
+  const secretItem = makeBlockedItem({ id: "fgb:secret00001", allowable: false, category: "secret" });
+  const approvedCopy = makeBlockedItem({ id: "fgb:allowable01", allowable: true, category: "private_word", status: "approved" });
+
+  store.replaceBlockedList(ListFrontGateBlockedOutputSchema.parse({
+    serverTime: "2026-12-07T10:05:00.000Z", pendingCount: 2, items: [allowableItem, secretItem],
+  }));
+  expect(store.getSnapshot().pendingCount).toBe(2);
+  expect(store.beginApproving(allowableItem.id)).toBe(true);
+  expect(store.beginApproving(allowableItem.id)).toBe(false);
+  store.finishApproving(allowableItem.id);
+
+  store.applyApprovedItem(approvedCopy);
+  expect(store.getSnapshot().pendingCount).toBe(1);
+  expect(store.getSnapshot().items.map((item) => item.id)).toEqual(["fgb:secret00001"]);
+
+  store.setFilterStatus("all");
+  store.replaceBlockedList(ListFrontGateBlockedOutputSchema.parse({
+    serverTime: "2026-12-07T10:06:00.000Z", pendingCount: 1, items: [allowableItem, secretItem],
+  }));
+  store.applyApprovedItem(approvedCopy);
+  expect(store.getSnapshot().items.find((i) => i.id === "fgb:allowable01")?.status).toBe("approved");
+
+  store.clearAll();
+  expect(store.getSnapshot().items).toEqual([]);
+});
+
+it("applies front_gate_changed SSE events in BoardStore without advancing durable seq", () => {
+  const boardStore = createBoardStore();
+  boardStore.applyEvent(
+    Segment6BoardEventSchema.parse({
+      kind: "snapshot",
+      seq: 3,
+      serverTime: "2026-12-07T10:00:00.000Z",
+      reason: "initial",
+      projects: [],
+    }),
+  );
+  const fgRes = boardStore.applyEvent(
+    Segment6BoardEventSchema.parse({
+      kind: "front_gate_changed",
+      seq: 3,
+      serverTime: "2026-12-07T10:00:01.000Z",
+      pendingCount: 4,
+      changeKind: "blocked",
+      blockId: "fgb:block000001",
+    }),
+  );
+  expect(fgRes).toBe("applied");
+  expect(boardStore.getSnapshot().lastAppliedDurableSeq).toBe(3);
+  expect(boardStore.getSnapshot().hintPendingBlockedCount).toBe(4);
+  expect(boardStore.getSnapshot().frontGateSyncTrigger).toBe(1);
+});
+
+it("formats all finding categories bilingually, classifies approvability, and enforces fail-closed agent isolation", () => {
+  for (const category of FRONT_GATE_FINDING_CATEGORIES) {
+    expect(formatFindingCategoryLabel("zh-CN", category).length).toBeGreaterThan(0);
+    expect(formatFindingCategoryLabel("en", category).length).toBeGreaterThan(0);
+  }
+  expect(isBlockedItemApprovable(makeBlockedItem({ id: "fgb:sec12345", allowable: false, category: "secret" }))).toBe(false);
+  expect(isBlockedItemApprovable(makeBlockedItem({ id: "fgb:pol12345", allowable: false, category: "git_protected_branch" }))).toBe(false);
+  expect(isBlockedItemApprovable(makeBlockedItem({ id: "fgb:ok123456", allowable: true, category: "private_word" }))).toBe(true);
+  expect(isBlockedItemApprovable(makeBlockedItem({ id: "fgb:done1234", allowable: true, category: "private_word", status: "approved" }))).toBe(false);
+
+  const baseAgent: AgentSummary = {
+    id: "m3:t4",
+    terminalId: "m3:t4",
+    machineCode: "m3",
+    machineLabel: "worker-box",
+    projectId: "repo:1111111111111111",
+    name: "manual-remote",
+    provider: "claude_code",
+    status: "working",
+    waitingKind: null,
+    statusSince: "2026-12-07T10:00:00.000Z",
+    activity: null,
+    turnSeq: 1,
+  };
+  expect(isAgentUnisolated({ ...baseAgent, machineCode: "m2", id: "m2:t3", terminalId: "m2:t3", isolationMode: "ai_account" })).toBe(false);
+  expect(isAgentUnisolated(baseAgent)).toBe(true);
+  expect(isAgentUnisolated({ ...baseAgent, isolationMode: "owner_account_manual" })).toBe(true);
+  expect(isAgentUnisolated({ ...baseAgent, isolationMode: "owner_account_degraded" })).toBe(true);
+});
