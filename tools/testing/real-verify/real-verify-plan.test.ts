@@ -187,27 +187,29 @@ it("refuses owner-copy collisions via env vars and CLI flags including inline --
   const cases: readonly {
     readonly argv: readonly string[];
     readonly env: Readonly<Record<string, string>>;
-    readonly needle: string;
+    readonly needles: readonly string[];
   }[] = [
-    { argv: ["serve"], env: { ...SAFE_ENV, [ORCA_HOME_ENV]: "" }, needle: ORCA_HOME_ENV },
-    { argv: ["serve"], env: { ...SAFE_ENV, [ORCA_HOME_ENV]: "   " }, needle: ORCA_HOME_ENV },
-    { argv: ["serve"], env: { ...SAFE_ENV, [ORCA_HOME_ENV]: ownerData }, needle: ORCA_HOME_ENV },
-    { argv: ["serve"], env: { ...SAFE_ENV, [ORCA_DATA_DIR_ENV]: ownerData }, needle: ORCA_DATA_DIR_ENV },
-    { argv: ["serve"], env: { ...SAFE_ENV, [ORCA_STATE_DIR_ENV]: ownerState }, needle: ORCA_STATE_DIR_ENV },
-    { argv: ["serve"], env: { ...SAFE_ENV, [ORCA_LOG_DIR_ENV]: ownerLog }, needle: ORCA_LOG_DIR_ENV },
-    { argv: ["serve"], env: { ...SAFE_ENV, [ORCA_PORT_ENV]: ownerPort }, needle: ownerPort },
-    { argv: ["serve"], env: { ...SAFE_ENV, [ORCA_URL_ENV]: `http://127.0.0.1:${ownerPort}` }, needle: ownerPort },
-    { argv: ["serve", `--orca-home=${ownerConfig}`], env: SAFE_ENV, needle: "--orca-home" },
-    { argv: ["serve", `--port=${ownerPort}`], env: SAFE_ENV, needle: ownerPort },
-    { argv: [`--url=http://localhost:${ownerPort}`, "serve"], env: SAFE_ENV, needle: ownerPort },
-    { argv: ["service", "install", `--name=${DEFAULT_SERVICE_NAME}`], env: SAFE_ENV, needle: "--name" },
-    { argv: ["--clean", "serve"], env: SAFE_ENV, needle: "--clean" },
-    { argv: [], env: SAFE_ENV, needle: "verify:real" },
+    { argv: ["serve"], env: { ...SAFE_ENV, [ORCA_HOME_ENV]: "" }, needles: [ORCA_HOME_ENV] },
+    { argv: ["serve"], env: { ...SAFE_ENV, [ORCA_HOME_ENV]: "   " }, needles: [ORCA_HOME_ENV] },
+    { argv: ["serve"], env: { ...SAFE_ENV, [ORCA_HOME_ENV]: ownerData }, needles: [ORCA_HOME_ENV] },
+    { argv: ["serve"], env: { ...SAFE_ENV, [ORCA_DATA_DIR_ENV]: ownerData }, needles: [ORCA_DATA_DIR_ENV] },
+    { argv: ["serve"], env: { ...SAFE_ENV, [ORCA_STATE_DIR_ENV]: ownerState }, needles: [ORCA_STATE_DIR_ENV] },
+    { argv: ["serve"], env: { ...SAFE_ENV, [ORCA_LOG_DIR_ENV]: ownerLog }, needles: [ORCA_LOG_DIR_ENV] },
+    { argv: ["serve"], env: { ...SAFE_ENV, [ORCA_PORT_ENV]: ownerPort }, needles: [ownerPort] },
+    { argv: ["serve"], env: { ...SAFE_ENV, [ORCA_URL_ENV]: `http://127.0.0.1:${ownerPort}` }, needles: [ownerPort, "--instance"] },
+    { argv: ["serve", `--orca-home=${ownerConfig}`], env: SAFE_ENV, needles: ["--orca-home", "--instance"] },
+    { argv: ["serve", `--port=${ownerPort}`], env: SAFE_ENV, needles: [ownerPort] },
+    { argv: [`--url=http://localhost:${ownerPort}`, "serve"], env: SAFE_ENV, needles: [ownerPort, "--instance"] },
+    { argv: ["service", "install", `--name=${DEFAULT_SERVICE_NAME}`], env: SAFE_ENV, needles: ["--name", "--instance"] },
+    { argv: ["--clean", "serve"], env: SAFE_ENV, needles: ["--clean"] },
+    { argv: [], env: SAFE_ENV, needles: ["verify:real"] },
   ];
 
   for (const item of cases) {
     const reason = unwrapRefusal(planRealVerifyRun(item.argv, item.env), JSON.stringify(item));
-    expect(reason).toContain(item.needle);
+    for (const needle of item.needles) {
+      expect(reason).toContain(needle);
+    }
   }
 });
 
