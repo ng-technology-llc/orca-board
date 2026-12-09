@@ -28,6 +28,8 @@ export const HUB_ALERT_KINDS = [
   "bypass_turns_detected",
   "audit_deviation",
   "concurrency_wait_prolonged",
+  "work_group_stopped_for_owner",
+  "work_group_escalated",
 ] as const;
 export const HubAlertKindSchema = z.enum(HUB_ALERT_KINDS);
 export type HubAlertKind = z.infer<typeof HubAlertKindSchema>;
@@ -153,6 +155,49 @@ const ConcurrencyWaitProlongedAlertSchema = z.strictObject({
   }),
 });
 
+export const WORK_GROUP_STOPPED_FOR_OWNER_REASONS = [
+  "alarm_stuck",
+  "permanent_config_error",
+  "token_budget_exceeded",
+  "merge_failed",
+  "external_unverified_merge",
+  "owner_attention_required",
+] as const;
+export const WorkGroupStoppedForOwnerReasonSchema = z.enum(
+  WORK_GROUP_STOPPED_FOR_OWNER_REASONS,
+);
+export type WorkGroupStoppedForOwnerReason = z.infer<
+  typeof WorkGroupStoppedForOwnerReasonSchema
+>;
+
+export const WORK_GROUP_ESCALATED_REASONS = [
+  "rework_limit",
+  "scope_violation",
+  "fast_track_escalated",
+] as const;
+export const WorkGroupEscalatedReasonSchema = z.enum(
+  WORK_GROUP_ESCALATED_REASONS,
+);
+export type WorkGroupEscalatedReason = z.infer<
+  typeof WorkGroupEscalatedReasonSchema
+>;
+
+const WorkGroupStoppedForOwnerAlertSchema = z.strictObject({
+  ...AlertBaseFields,
+  kind: z.literal("work_group_stopped_for_owner"),
+  params: z.strictObject({
+    reason: WorkGroupStoppedForOwnerReasonSchema,
+  }),
+});
+
+const WorkGroupEscalatedAlertSchema = z.strictObject({
+  ...AlertBaseFields,
+  kind: z.literal("work_group_escalated"),
+  params: z.strictObject({
+    reason: WorkGroupEscalatedReasonSchema,
+  }),
+});
+
 /**
  * Strongly typed hub alert discriminated union (ADR 0012 & ADR 0018):
  * every `params` payload is restricted to controlled enums, IDs, model names,
@@ -169,5 +214,7 @@ export const HubAlertSchema = z.discriminatedUnion("kind", [
   BypassTurnsDetectedAlertSchema,
   AuditDeviationAlertSchema,
   ConcurrencyWaitProlongedAlertSchema,
+  WorkGroupStoppedForOwnerAlertSchema,
+  WorkGroupEscalatedAlertSchema,
 ]);
 export type HubAlert = z.infer<typeof HubAlertSchema>;

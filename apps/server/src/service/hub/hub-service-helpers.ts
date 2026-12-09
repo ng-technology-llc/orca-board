@@ -6,14 +6,34 @@ import type {
   StoredHubEvent,
   StoredHubRole,
 } from "../../adapters/sqlite-hub-types.ts";
+import {
+  releaseScopeLockAndPromoteAtomicInTx,
+  requestScopeLockAtomicInTx,
+  type HubScopeLockRequestInput,
+} from "./fast-lane-states/scope-lock-service.ts";
 import type {
   HubArmAlarmInput,
   HubEventInput,
   HubHerdrLiveSignal,
   HubLimitsConfig,
   HubRoleRegistrationInput,
+  HubRuleEffectHandlers,
 } from "./hub-types.ts";
 import { buildRoleSlotKey, isRegisteredHubTriggerEvent } from "./hub-wake-rules.ts";
+
+export { requestScopeLockAtomicInTx, type HubScopeLockRequestInput };
+
+export function buildHubEffectHandlers(
+  hubStore: HubStoragePort,
+  overrides: HubRuleEffectHandlers | undefined,
+): HubRuleEffectHandlers {
+  return {
+    ...overrides,
+    releaseScopeLockAndPromoteInTx:
+      overrides?.releaseScopeLockAndPromoteInTx ??
+      ((input) => { releaseScopeLockAndPromoteAtomicInTx(hubStore, input); }),
+  };
+}
 
 export function upsertRegisteredRole(params: {
   readonly hubStore: HubStoragePort;
@@ -30,7 +50,9 @@ export function upsertRegisteredRole(params: {
   const existing = hubStore.getRole(roleSlotKey);
   const timeoutMs = input.roleTimeoutMs ?? limits.roleTimeoutMs;
   const wg = input.workGroupId !== null ? hubStore.getWorkGroup(input.workGroupId) : null;
-  const wgStopped = wg !== null && (wg.state === "disbanded" || wg.state === "halted");
+  const wgStopped =
+    wg !== null &&
+    (wg.state === "disbanded" || wg.state === "halted" || wg.state === "escalated" || wg.state === "stopped_for_owner");
   const keepStopped = (existing !== null && existing.trippedReason !== null) || wgStopped;
   return hubStore.upsertRole({
     roleSlotKey, projectId: input.projectId, workGroupId: input.workGroupId,

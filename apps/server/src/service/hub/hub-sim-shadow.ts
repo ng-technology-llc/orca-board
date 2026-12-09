@@ -170,7 +170,7 @@ export class SimShadowModel implements ShadowVerificationView, SimShadowHooks {
   recordFetchedHerdrSnapshot(terminals: readonly HubHerdrTerminalSnapshot[]): void { this.lastHerdrTerminals = terminals; }
 
   recordFetchedGitHubSnapshot(items: readonly HubGitHubWorkItemSnapshot[]): void {
-    for (const ev of buildGitHubSnapshotEventInputs(items, this.subTasks)) this.githubByEventId.set(ev.eventId, ev);
+    for (const ev of buildGitHubSnapshotEventInputs(items, this.subTasks, this.workGroups)) this.githubByEventId.set(ev.eventId, ev);
   }
 
   registerInputEvent(input: HubEventInput): void { this.inputByEventId.set(input.eventId, input); }
@@ -213,7 +213,13 @@ export class SimShadowModel implements ShadowVerificationView, SimShadowHooks {
       }
     }
     const input = this.inputByEventId.get(ae.eventId) ?? this.githubByEventId.get(ae.eventId);
-    if (input !== undefined) this.registeredBySeq.set(ae.eventSeq, { kind: "event", input });
+    if (input !== undefined) { this.registeredBySeq.set(ae.eventSeq, { kind: "event", input }); return; }
+    if (ae.triggerEvent === "scope_lock_acquired") {
+      this.registeredBySeq.set(ae.eventSeq, {
+        kind: "event",
+        input: { eventId: ae.eventId, layer: ae.layer, triggerEvent: ae.triggerEvent, projectId: ae.projectId, workGroupId: ae.workGroupId, issueNumber: ae.issueNumber, ...(ae.subjectKey !== null ? { subjectKey: ae.subjectKey } : {}), payload: ae.payload },
+      });
+    }
   }
 
   private applyWakeAndCounterUpdates(batch: TxCommitRecord): void {

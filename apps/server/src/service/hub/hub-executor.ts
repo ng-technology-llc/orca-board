@@ -29,6 +29,11 @@ export interface HubExecutorOptions {
   readonly isGateOpen: () => boolean;
   readonly getDesiredReconcileRound: () => number;
   readonly tripRoleSlotInTx: (params: HubTripRoleSlotInTxInput) => void;
+  readonly onPermanentRespawnFailureInTx?: (params: {
+    readonly roleSlotKey: string;
+    readonly maxRetries: number;
+    readonly nowIso: string;
+  }) => void;
   readonly onEventsAppended: () => Promise<void>;
 }
 
@@ -191,6 +196,9 @@ export class HubExecutor {
         hubStore: this.options.hubStore, runtime: this.options.runtime, logger: this.options.logger,
         role, maxRetries: this.maxRetries(), retryBaseMs: this.retryBaseMs(), stuckAlarmMs: this.options.limits.stuckAlarmMs,
         ...(warnMs !== undefined ? { concurrencyWaitWarnMs: warnMs } : {}),
+        ...(this.options.onPermanentRespawnFailureInTx !== undefined
+          ? { onPermanentRespawnFailureInTx: this.options.onPermanentRespawnFailureInTx }
+          : {}),
         pushAlerts: (alerts) => { this.pushBoardUpdates(alerts); }, now: this.options.now,
       }),
     );

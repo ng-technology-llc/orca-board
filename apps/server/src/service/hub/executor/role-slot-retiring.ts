@@ -122,6 +122,11 @@ export interface ExecuteRespawnRoleParams {
   readonly retryBaseMs: number;
   readonly stuckAlarmMs: number;
   readonly concurrencyWaitWarnMs?: number;
+  readonly onPermanentRespawnFailureInTx?: (params: {
+    readonly roleSlotKey: string;
+    readonly maxRetries: number;
+    readonly nowIso: string;
+  }) => void;
   readonly pushAlerts?: (alerts: readonly HubAlert[]) => void;
   readonly now: () => Date;
 }
@@ -151,10 +156,16 @@ function applyRespawnOutcome(params: ExecuteRespawnRoleParams, res: HubRespawnRo
     params.logger.error("hub_executor_respawn_permanent_failure", {
       roleSlotKey: params.role.roleSlotKey, code: res.code, reason: res.reason,
     });
-    recordPermanentRespawnFailureInTx({
-      hubStore: params.hubStore, roleSlotKey: params.role.roleSlotKey,
-      maxRetries: params.maxRetries, nowIso: params.now().toISOString(),
-    });
+    const failureInput = {
+      roleSlotKey: params.role.roleSlotKey,
+      maxRetries: params.maxRetries,
+      nowIso: params.now().toISOString(),
+    };
+    if (params.onPermanentRespawnFailureInTx !== undefined) {
+      params.onPermanentRespawnFailureInTx(failureInput);
+    } else {
+      recordPermanentRespawnFailureInTx({ hubStore: params.hubStore, ...failureInput });
+    }
     return { ok: false, reason: `permanent_failure:${res.code}` };
   }
   if (res.kind === "transient_error") {

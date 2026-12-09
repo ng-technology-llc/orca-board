@@ -146,6 +146,9 @@ function handleWorkGroupDisbandedInTx(ctx: SyncStepContext, event: StoredHubEven
     }
   }
   ctx.hubStore.deleteTerminalWatermarks(deadAgentIds);
+  ctx.effectHandlers?.releaseScopeLockAndPromoteInTx?.({
+    projectId: event.projectId, workGroupId: event.workGroupId, nowIso: ctx.nowIso,
+  });
   ctx.hubStore.archiveProcessedEventsForQueue(event.queueKey);
 }
 
@@ -302,13 +305,13 @@ export function runHubProcessingLoopSync(params: {
   let processedEvents = 0;
   let haltedEvents = 0;
 
-  for (const queueKey of params.hubStore.listPendingQueueKeys()) {
-    const res = drainSingleQueueSync({
-      hubStore: params.hubStore, stateWriter: params.stateWriter, queueKey, makeCtx, nowIso: params.nowIso,
-      testSabotage: params.testSabotage, emittedAlerts,
-    });
-    processedEvents += res.processed;
-    haltedEvents += res.halted;
+  for (let pass = 0; pass < 8; pass += 1) {
+    let passProcessed = 0;
+    for (const queueKey of params.hubStore.listPendingQueueKeys()) {
+      const res = drainSingleQueueSync({ hubStore: params.hubStore, stateWriter: params.stateWriter, queueKey, makeCtx, nowIso: params.nowIso, testSabotage: params.testSabotage, emittedAlerts });
+      passProcessed += res.processed; processedEvents += res.processed; haltedEvents += res.halted;
+    }
+    if (passProcessed === 0) break;
   }
   return { processedEvents, haltedEvents, processedWatermarks, emittedAlerts, droppedInboxEntries };
 }

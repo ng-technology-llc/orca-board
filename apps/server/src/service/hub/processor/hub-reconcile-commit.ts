@@ -32,7 +32,10 @@ function resolveGitHubItemLayer(
   const st = hubStore.getSubTask(item.workGroupId, item.issueNumber);
   if (st !== null && st.state !== "merged") {
     if (trigger === "ci_passed" || trigger === "ci_failed") return "sub_task";
-    if (trigger === "pr_merged" && st.state === "awaiting_merge") return "sub_task";
+    if (trigger === "pr_merged") {
+      const track = hubStore.getWorkGroup(item.workGroupId)?.track;
+      if (track === "fast_track" || st.state === "awaiting_merge") return "sub_task";
+    }
   }
   return "work_group";
 }

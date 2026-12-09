@@ -7,9 +7,12 @@ import type {
   HubInboxStatus,
   InsertRetiringRoleInstanceInput,
   ListHubAlertsFilter,
+  RequestScopeLockRecordInput,
+  RequestScopeLockRecordResult,
   StoredHubAlarm,
   StoredHubEvent,
   StoredHubRole,
+  StoredHubScopeLock,
   StoredKnownFact,
   StoredLiaison,
   StoredReconcileMeta,
@@ -160,4 +163,13 @@ export interface HubStoragePort {
   saveHubAlert(alert: HubAlert): void;
   listHubAlerts(filter?: ListHubAlertsFilter): readonly HubAlert[];
   resolveHubAlert(alertId: HubAlertId, resolvedAtIso: string): boolean;
+
+  // Scope locks
+  requestScopeLock(input: RequestScopeLockRecordInput): RequestScopeLockRecordResult;
+  releaseAndPromoteScopeLocks(params: {
+    readonly projectId: ProjectId;
+    readonly workGroupId: WorkGroupId;
+    readonly nowIso: string;
+  }): readonly StoredHubScopeLock[];
+  listScopeLocks(projectId?: ProjectId): readonly StoredHubScopeLock[];
 }

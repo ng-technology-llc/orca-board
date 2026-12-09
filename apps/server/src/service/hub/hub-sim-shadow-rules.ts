@@ -53,6 +53,7 @@ function pickGitHubTrigger(item: HubGitHubWorkItemSnapshot): HubTriggerEvent | n
 export function buildGitHubSnapshotEventInputs(
   items: readonly HubGitHubWorkItemSnapshot[],
   subTasks: ReadonlyMap<string, ShadowSubTask>,
+  workGroups?: ReadonlyMap<WorkGroupId, ShadowWorkGroup>,
 ): readonly HubEventInput[] {
   const out: HubEventInput[] = [];
   for (const item of items) {
@@ -60,8 +61,9 @@ export function buildGitHubSnapshotEventInputs(
     if (trigger === null) continue;
     const subjectKey = `${item.prNumber !== null ? String(item.prNumber) : "no-pr"}:${item.headSha ?? "no-sha"}`;
     const st = subTasks.get(shadowSubTaskKey(item.workGroupId, item.issueNumber));
+    const isFastTrack = workGroups?.get(item.workGroupId)?.track === "fast_track";
     const autoSubTask = item.layer === undefined && st !== undefined && st.state !== "merged" &&
-      (trigger === "ci_passed" || trigger === "ci_failed" || (trigger === "pr_merged" && st.state === "awaiting_merge"));
+      (trigger === "ci_passed" || trigger === "ci_failed" || (trigger === "pr_merged" && (isFastTrack || st.state === "awaiting_merge")));
     const layer = item.layer === "sub_task" || autoSubTask ? "sub_task" : "work_group";
     const eventId = `gh:${layer}:${trigger}:${item.workGroupId}:${String(item.issueNumber)}:${subjectKey}`;
     out.push({

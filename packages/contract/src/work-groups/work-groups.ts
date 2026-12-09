@@ -35,6 +35,8 @@ export const WORK_GROUP_STATES = [
   "completed",
   "disbanded",
   "halted",
+  "escalated",
+  "stopped_for_owner",
 ] as const;
 export const WorkGroupStateSchema = z.enum(WORK_GROUP_STATES);
 export type WorkGroupState = z.infer<typeof WorkGroupStateSchema>;
@@ -46,14 +48,27 @@ export const SUB_TASK_STATES = [
   "awaiting_ci",
   "awaiting_verification",
   "awaiting_merge",
+  "awaiting_owner_merge_approval",
+  "merging",
   "merged",
   "rework_required",
   "diagnosing",
   "halted",
   "cancelled",
+  "escalated_to_full_track",
+  "stopped_for_owner",
 ] as const;
 export const SubTaskStateSchema = z.enum(SUB_TASK_STATES);
 export type SubTaskState = z.infer<typeof SubTaskStateSchema>;
+
+export const FAST_LANE_STATE_I18N_KEYS = {
+  workGroupEscalated: "board.work_group_state.escalated",
+  workGroupStoppedForOwner: "board.work_group_state.stopped_for_owner",
+  subTaskAwaitingOwnerMergeApproval: "board.sub_task_state.awaiting_owner_merge_approval",
+  subTaskMerging: "board.sub_task_state.merging",
+  subTaskEscalatedToFullTrack: "board.sub_task_state.escalated_to_full_track",
+  subTaskStoppedForOwner: "board.sub_task_state.stopped_for_owner",
+} as const;
 
 export const PLAN_DECISIONS = ["approve", "request_changes", "reject"] as const;
 export const PlanDecisionSchema = z.enum(PLAN_DECISIONS);

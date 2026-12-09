@@ -1,5 +1,5 @@
 import type { DatabaseSync } from "node:sqlite";
-import type { AgentId } from "@orca-board/contract";
+import { validateHubEventPayload, type AgentId } from "@orca-board/contract";
 import {
   HubEventRowSchema,
   KnownFactRowSchema,
@@ -71,10 +71,12 @@ export class SqliteHubEventsRepo {
   }
 
   appendEvent(input: AppendHubEventInput): { readonly inserted: boolean; readonly event: StoredHubEvent | null } {
+    const validated = validateHubEventPayload(input.triggerEvent, input.payload);
+    if (!validated.ok) return { inserted: false, event: null };
     const res = this.db.prepare(INSERT_EVENT_SQL).run(
       input.eventId, input.sourceKey, input.queueKey, input.layer, input.triggerEvent,
       input.projectId, input.workGroupId, input.issueNumber, input.subjectKey,
-      JSON.stringify(input.payload), input.createdAt,
+      JSON.stringify(validated.payload), input.createdAt,
     );
     const inserted = Number(res.changes) === 1;
     const row = this.db.prepare("SELECT * FROM hub_events WHERE event_id = ?").get(input.eventId);

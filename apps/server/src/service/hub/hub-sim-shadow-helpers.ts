@@ -312,5 +312,6 @@ export function wrapHubWithShadow(params: {
     listArmedAlarms: () => inner.listArmedAlarms(),
     listAlerts: (f) => inner.listAlerts(f),
     resolveAlert: (id) => inner.resolveAlert(id),
+    requestScopeLock: (i) => inner.requestScopeLock(i),
   };
 }

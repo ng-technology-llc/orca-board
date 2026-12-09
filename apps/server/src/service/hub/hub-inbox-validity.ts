@@ -31,7 +31,12 @@ function evaluateWorkGroupParent(
   if (wg === null) {
     return { kind: "drop", dropReason: "entity_missing", expectedState, actualState: null };
   }
-  if (wg.state === "disbanded" || wg.state === "completed") {
+  if (
+    wg.state === "disbanded" ||
+    wg.state === "completed" ||
+    wg.state === "escalated" ||
+    wg.state === "stopped_for_owner"
+  ) {
     return { kind: "drop", dropReason: "work_group_disbanded", expectedState, actualState: wg.state };
   }
   if (!skipCircuitBreaker && wg.state === "halted") {

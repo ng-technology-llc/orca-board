@@ -1,4 +1,4 @@
-import { WorkGroupStateSchema, type RoleKind, type WorkGroupId, type WorkGroupState } from "@orca-board/contract";
+import type { RoleKind, WorkGroupId, WorkGroupState } from "@orca-board/contract";
 import type {
   HubEntityState,
   HubRuleAppliedEvent,
@@ -7,7 +7,12 @@ import type {
   HubTransitionRule,
 } from "../hub-types.ts";
 import { buildRoleSlotKey } from "../hub-wake-rules.ts";
-import { writeEntityStateInTx, type BusinessTriggerParams, type SyncStepContext } from "./hub-processor-state.ts";
+import {
+  transitionWorkGroupStateInTx,
+  writeEntityStateInTx,
+  type BusinessTriggerParams,
+  type SyncStepContext,
+} from "./hub-processor-state.ts";
 
 function slotKeyForRole(params: BusinessTriggerParams, role: RoleKind): string {
   return buildRoleSlotKey({
@@ -134,15 +139,11 @@ export function applyRuleEffectsInTx(
 
 export function applyAlsoTransitionWorkGroupInTx(
   ctx: SyncStepContext,
-  workGroupId: WorkGroupId | null,
+  params: BusinessTriggerParams,
   targetState: WorkGroupState | undefined,
 ): void {
-  if (workGroupId === null || targetState === undefined) return;
-  const wg = ctx.hubStore.getWorkGroup(workGroupId);
-  const parsed = WorkGroupStateSchema.safeParse(targetState);
-  if (wg !== null && parsed.success && wg.state !== parsed.data) {
-    ctx.stateWriter.updateWorkGroup({ ...wg, state: parsed.data, stateEpoch: wg.stateEpoch + 1, updatedAt: ctx.nowIso });
-  }
+  if (targetState === undefined) return;
+  transitionWorkGroupStateInTx(ctx, params, targetState);
 }
 
 export function notifyRuleAppliedInTx(ctx: SyncStepContext, event: HubRuleAppliedEvent): void {
@@ -165,7 +166,7 @@ export function applyCounterGroupCapTransitionInTx(params: {
   });
   writeEntityStateInTx(ctx, trigger, cap.toState);
   if (trigger.layer === "sub_task") {
-    applyAlsoTransitionWorkGroupInTx(ctx, trigger.workGroupId, cap.alsoTransitionWorkGroupTo);
+    applyAlsoTransitionWorkGroupInTx(ctx, trigger, cap.alsoTransitionWorkGroupTo);
   }
   applyRuleEffectsInTx(ctx, trigger, cap.effects);
   notifyRuleAppliedInTx(ctx, {

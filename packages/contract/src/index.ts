@@ -282,6 +282,7 @@ export * from "./work-groups/panel-reviews.ts";
 export * from "./work-groups/work-groups.ts";
 export * from "./work-groups/work-group-io.ts";
 export * from "./hub/hub-rules.ts";
+export * from "./hub/fast-lane-event-payloads.ts";
 export * from "./work-groups/role-communications.ts";
 export * from "./work-groups/role-report-records.ts";
 export * from "./work-groups/liaison-dossier.ts";
