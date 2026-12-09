@@ -16,7 +16,7 @@ import { prepareStagedReleaseApp } from "../release/packaging/staging.ts";
 import {
   createSmallLayoutRepo,
   runSmallChecksInProcess,
-} from "./layout-acceptance.e2e-helper.ts";
+} from "../testing/fixtures/layout-acceptance.e2e-helper.ts";
 
 const REPO_ROOT = resolve(import.meta.dirname, "../..");
 const WORK_PREFIX = join(tmpdir(), "orca-acceptance-195-");

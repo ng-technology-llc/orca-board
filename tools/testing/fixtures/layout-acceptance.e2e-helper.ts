@@ -6,12 +6,12 @@ import { parseJson } from "@orca-board/contract";
 import { cruise, format, type ICruiseOptions, type IForbiddenRuleType } from "dependency-cruiser";
 import extractDepcruiseOptions from "dependency-cruiser/config-utl/extract-depcruise-options";
 import { z } from "zod";
-import { compareCodeUnitOrder, listGitWorkspaceFiles } from "../quality/check-shared.ts";
-import { checkLayout, createDefaultSource, formatViolationReport } from "./check-layout.ts";
-import { buildSharedBoundaryRules } from "./depcruise-rules.ts";
-import { OPENED_LAYOUT_BLOCKS } from "./opened-blocks.ts";
+import { compareCodeUnitOrder, listGitWorkspaceFiles } from "../../quality/check-shared.ts";
+import { checkLayout, createDefaultSource, formatViolationReport } from "../../layout/check-layout.ts";
+import { buildSharedBoundaryRules } from "../../layout/depcruise-rules.ts";
+import { OPENED_LAYOUT_BLOCKS } from "../../layout/opened-blocks.ts";
 
-export const REPO_ROOT = resolve(import.meta.dirname, "../..");
+export const REPO_ROOT = resolve(import.meta.dirname, "../../..");
 export const OPENED_BLOCKS_FILE = "tools/layout/opened-blocks.ts";
 const LIST_ANCHOR = "packages/host-runtime";
 const DEPCRUISE_CONFIG = join(REPO_ROOT, ".dependency-cruiser.mjs");

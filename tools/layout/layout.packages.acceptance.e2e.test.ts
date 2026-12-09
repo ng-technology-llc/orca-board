@@ -15,7 +15,7 @@ import {
   runSmallChecksInProcess,
   workspaceDirs,
   writeFiles,
-} from "./layout-acceptance.e2e-helper.ts";
+} from "../testing/fixtures/layout-acceptance.e2e-helper.ts";
 import { OPENED_LAYOUT_BLOCKS } from "./opened-blocks.ts";
 
 const WORK_PREFIX = join(tmpdir(), "orca-acceptance-210-");

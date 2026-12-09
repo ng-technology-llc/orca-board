@@ -12,7 +12,7 @@ import {
   runRepoFullChecksInProcess,
   runSmallChecksInProcess,
   writeFiles,
-} from "./layout-acceptance.e2e-helper.ts";
+} from "../testing/fixtures/layout-acceptance.e2e-helper.ts";
 
 const WORK_PREFIX = join(tmpdir(), "orca-acceptance-195-");
 const workDirs: string[] = [];
