@@ -11,7 +11,7 @@ import { parseJson } from "@orca-board/contract";
 import { afterEach, expect, it } from "vitest";
 import { z } from "zod";
 
-const REPO_ROOT = resolve(import.meta.dirname, "../..");
+const REPO_ROOT = resolve(import.meta.dirname, "../../..");
 const WORK_PREFIX = join(tmpdir(), "orca-acceptance-221-");
 const CHECK_SCRIPTS = ["check:layout", "check:deps"] as const;
 const PackageScriptsSchema = z.object({ scripts: z.record(z.string(), z.string()) });

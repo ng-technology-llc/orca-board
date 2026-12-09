@@ -8,7 +8,7 @@ import { readdir, readFile } from "node:fs/promises";
 import { join, resolve, sep } from "node:path";
 import { expect, it } from "vitest";
 
-const REPO_ROOT = resolve(import.meta.dirname, "../..");
+const REPO_ROOT = resolve(import.meta.dirname, "../../..");
 
 const SNAPSHOT_LISTS = ["REQUIRED_SNAPSHOT_FILES"] as const;
 const MARKER_LISTS = ["GIT_WRAPPER_MARKERS", "GH_WRAPPER_MARKERS", "GIT_SHIM_MARKERS"] as const;
