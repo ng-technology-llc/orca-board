@@ -107,6 +107,9 @@ async function startProbeServer(): Promise<{ readonly server: RunningServer; rea
     },
     frontGatePorts: {
       researchLibrary: { execute: () => Promise.resolve({ ok: false, reason: "research_not_used_in_this_test" }) },
+      // 扫描器换成固定返回「干净」：本测试只看合入请求有没有出现，不测泄密扫描；真 gitleaks 子进程每条用例要起十几次，会把 CI 拖过 integration 档的 5000ms。
+      // 返回干净只会让写动作更多走到底（更容易碰到合入），不会让断言变弱。
+      gitleaksScanner: { scanVirtualFiles: () => Promise.resolve({ kind: "clean" }) },
     },
   });
   servers.push(server);
