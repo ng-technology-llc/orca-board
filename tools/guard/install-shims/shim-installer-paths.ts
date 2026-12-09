@@ -1,4 +1,3 @@
-import { homedir } from "node:os";
 import { delimiter, isAbsolute, join, resolve } from "node:path";
 import {
   checkPrivateConfigReadable,
@@ -21,6 +20,7 @@ import {
   verifyNodeBinary,
 } from "./shim-probes.ts";
 import { resolvePrivateConfigPath } from "../scan/types.ts";
+import { resolveInstallLocationPlan } from "./shim-location-migration.ts";
 
 const SYSTEM_TRUSTED_BIN_DIRS: readonly string[] = [
   "/usr/bin",
@@ -37,7 +37,9 @@ export interface InstallShimsParams extends Omit<InstallShimsCliOptions, "showHe
 export interface ResolvedInstallPaths {
   readonly sourceRoot: string;
   readonly binDir: string;
+  readonly isDefaultBinDir: boolean;
   readonly installDir: string;
+  readonly legacyInstallDir: string;
   readonly bashBin: string;
   readonly nodeBin: string;
   readonly realGit: string;
@@ -273,16 +275,15 @@ export async function resolveAllInstallPaths(
 ): Promise<ResolvedInstallPaths> {
   const env = params.env ?? process.env;
   const cwd = params.cwd ?? process.cwd();
-  const homeDir = env["HOME"]?.trim() ?? homedir();
-  const xdgDataHome = env["XDG_DATA_HOME"]?.trim();
-  const defaultDataRoot =
-    xdgDataHome !== undefined && xdgDataHome.length > 0
-      ? xdgDataHome
-      : join(homeDir, ".local", "share");
-
   const sourceRoot = resolve(cwd, params.sourceRoot ?? resolve(import.meta.dirname, "..", "..", ".."));
-  const binDir = resolve(cwd, params.binDir ?? join(homeDir, ".local", "bin"));
-  const installDir = resolve(cwd, params.installDir ?? join(defaultDataRoot, "orca-board", "shims"));
+  const { homeDir, binDir, isDefaultBinDir, installDir, legacyInstallDir } =
+    resolveInstallLocationPlan({
+      env,
+      cwd,
+      ...(params.binDir !== undefined ? { binDir: params.binDir } : {}),
+      ...(params.installDir !== undefined ? { installDir: params.installDir } : {}),
+    });
+
   const nodeBin = await resolveTargetNodeBin({
     explicit: resolveOptionalAbsolute(params.nodeBin, cwd),
     env,
@@ -298,5 +299,14 @@ export async function resolveAllInstallPaths(
   }
 
   const tools = await resolveTargetToolBinaries({ input: params, binDir, homeDir, env, cwd });
-  return { sourceRoot, binDir, installDir, nodeBin, privateConfig, ...tools };
+  return {
+    sourceRoot,
+    binDir,
+    isDefaultBinDir,
+    installDir,
+    legacyInstallDir,
+    nodeBin,
+    privateConfig,
+    ...tools,
+  };
 }

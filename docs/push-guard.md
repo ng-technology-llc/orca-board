@@ -13,7 +13,7 @@
   - 别的项目跑测试时换掉 `HOME`（例如指向空临时目录）或把 `PATH` 收窄到只剩替身目录，非推送命令仍照常执行，推送仍按写死的路径正常检查。
   - 启动文件缺了任何一项必需的绝对路径（`ORCA_BOARD_REAL_GIT`、`ORCA_BOARD_NODE_BIN`、`ORCA_BOARD_GITLEAKS_BIN`、`ORCA_BOARD_PRIVATE_GITLEAKS`）时，替身直接报错并提示重装，不会悄悄退回按 `HOME` 或 `PATH` 推导。
 - **版本化只读快照与完整性校验**：
-  - 安装脚本把检查脚本和它们的依赖（`zod` 等）打包成仅依赖 Node 内置模块的独立产物，写入带版本的独立目录（默认 `${XDG_DATA_HOME:-$HOME/.local/share}/orca-board/shims/releases/<版本>/`），收紧全部文件与目录为只读（`0444`/`0555`），把整个快照目录的完整 SHA-256 摘要写死进启动文件（`ORCA_BOARD_SHIM_DIGEST`），再原子更新启动文件与 `current` 软链。
+  - 安装脚本把检查脚本和它们的依赖（`zod` 等）打包成仅依赖 Node 内置模块的独立产物，写入账号级带版本的独立目录（默认 `${XDG_DATA_HOME:-$HOME/.local/share}/orca-board-shims/releases/<版本>/`，不跟 `ORCA_HOME` 走），收紧全部文件与目录为只读（`0444`/`0555`），把整个快照目录的完整 SHA-256 摘要写死进启动文件（`ORCA_BOARD_SHIM_DIGEST`），再原子更新启动文件与 `current` 软链。
   - 进入 Node 检查时实时核对快照全目录 SHA-256，快照被改动或损坏会立即拦下并提示重装；重新运行安装脚本会核对已有同名快照的内容哈希与只读权限，发现异常时原子替换为干净快照。
   - 替身运行时不读取主检出里随时在变的 `tools/` 代码和 `node_modules`，因此主检出拉新代码但尚未跑 `pnpm install` 时，不会拖挂整台机器上其他仓库的 `git push`。
   - 升级替身需要显式重新运行安装脚本。
@@ -36,22 +36,43 @@
 
 ## 怎么安装与升级
 
-在 `orca-board` 仓库根目录运行安装脚本（不再手抄启动文件；会同时安装 `~/.local/bin/git` 和 `~/.local/bin/gh` 两个启动文件，并把版本快照装进 `~/.local/share/orca-board/shims/releases/<版本>/`）：
+在 `orca-board` 仓库根目录运行安装脚本（不再手抄启动文件；会同时安装 `~/.local/bin/git` 和 `~/.local/bin/gh` 两个启动文件，并把版本快照装进账号级目录 `${XDG_DATA_HOME:-$HOME/.local/share}/orca-board-shims/releases/<版本>/`）：
 
 ```bash
 node tools/install-shims.ts
 ```
 
-需要覆盖默认路径时可传参（运行 `node tools/install-shims.ts --help` 查看完整选项）：
+需要覆盖默认路径时可传参（运行 `node tools/install-shims.ts --help` 查看完整选项；`--install-dir` 不能指向 `orca-board` 默认的配置、数据或状态目录及其子目录，否则安装脚本会直接拒绝并提示新位置）：
 
 ```bash
 node tools/install-shims.ts \
   --bin-dir ~/.local/bin \
-  --install-dir ~/.local/share/orca-board/shims \
+  --install-dir ~/.local/share/orca-board-shims \
   --private-config <账号配置目录>/gitleaks-private.toml
 ```
 
 仓库里的替身检查代码更新、或本机 `node` / `git` / `gh` / `gitleaks` / 私人词配置路径有变动时，重新执行 `node tools/install-shims.ts` 即可原子切换到新版本。
+
+### 从旧位置迁过来
+
+旧版安装脚本默认把快照装在 `${XDG_DATA_HOME:-$HOME/.local/share}/orca-board/shims/`（位于 `orca-board` 数据目录内）。现在默认位置已改为账号级独立目录 `${XDG_DATA_HOME:-$HOME/.local/share}/orca-board-shims/`。
+
+在仓库根目录直接再跑一次默认安装命令即可自动迁移：
+
+```bash
+node tools/install-shims.ts
+```
+
+安装脚本会先在新位置落盘只读快照并原子替换 `~/.local/bin/git`、`~/.local/bin/gh`，随后检测到旧位置 `orca-board/shims/` 存在时自动放开只读权限并删掉它（只删 `shims/`，不碰 `orca-board/` 下的数据库、备份等其他文件）。你会看到类似下面的输出：
+
+- `安装根目录` 与 `快照目录` 指向新位置 `<XDG 数据目录>/orca-board-shims/...`；
+- `旧位置迁移：发现旧位置 <XDG 数据目录>/orca-board/shims，已迁至新位置 <XDG 数据目录>/orca-board-shims，旧位置已清掉`。
+
+补充说明：
+
+- 只有更新默认位置的启动文件（未传 `--bin-dir`，或显式传入 `<HOME>/.local/bin`）时才会清理旧位置；传了其他 `--bin-dir` 时会保留旧位置，并在输出中提示不传 `--bin-dir` 重装一次即可迁走。
+- 如果旧位置因父目录权限原因删除失败，启动文件此时已经切换到新位置生效，安装脚本会以非 0 退出并给出旧路径和手动删除命令（`chmod -R u+w ... && rm -rf ...`）。
+- 迁完之后再次运行安装脚本不会再出现迁移提示。
 
 ## 安装后自检
 

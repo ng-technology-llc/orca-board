@@ -9,9 +9,12 @@ import {
   getDefaultAppDirSegments,
   normalizeOrcaHome,
   resolveAccountConfigDir,
+  resolveDefaultAppDirs,
   resolveEffectiveHomeDir,
+  resolveLegacyShimsInstallDir,
   resolvePrivateGitleaksConfigFile,
   resolveRuntimePaths,
+  resolveShimsInstallDir,
   resolveXdgCacheHome,
   resolveXdgConfigHome,
   resolveXdgDataHome,
@@ -131,4 +134,37 @@ it("resolves XDG base dirs, private gitleaks config path, and remote default pat
   expect(formatRemoteDefaultPath("state", { homePrefix: "~", subpaths: ["roles"] })).toBe(
     "~/.local/state/orca-board/roles",
   );
+});
+
+it("resolves account-level shims install dir, legacy shims dir, and default app dirs ignoring ORCA_HOME", () => {
+  const isoEnv = {
+    HOME: "/v/h",
+    XDG_CONFIG_HOME: "/v/xc",
+    XDG_DATA_HOME: "/v/xd",
+    XDG_STATE_HOME: "/v/xs",
+    ORCA_HOME: "/v/iso",
+    ORCA_DATA_DIR: "/v/override-data",
+    ORCA_STATE_DIR: "/v/override-state",
+  };
+  expect(resolveShimsInstallDir({ env: isoEnv })).toBe("/v/xd/orca-board-shims");
+  expect(resolveLegacyShimsInstallDir({ env: isoEnv })).toBe("/v/xd/orca-board/shims");
+  expect(resolveDefaultAppDirs({ env: isoEnv })).toEqual({
+    configDir: "/v/xc/orca-board",
+    dataDir: "/v/xd/orca-board",
+    stateDir: "/v/xs/orca-board",
+  });
+
+  const relEnv = {
+    HOME: "/v/h",
+    XDG_CONFIG_HOME: "rel-cfg",
+    XDG_DATA_HOME: "rel-data",
+    XDG_STATE_HOME: "rel-state",
+  };
+  expect(resolveShimsInstallDir({ env: relEnv })).toBe("/v/h/.local/share/orca-board-shims");
+  expect(resolveLegacyShimsInstallDir({ env: relEnv })).toBe("/v/h/.local/share/orca-board/shims");
+  expect(resolveDefaultAppDirs({ env: relEnv })).toEqual({
+    configDir: "/v/h/.config/orca-board",
+    dataDir: "/v/h/.local/share/orca-board",
+    stateDir: "/v/h/.local/state/orca-board",
+  });
 });

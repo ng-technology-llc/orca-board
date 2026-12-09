@@ -56,7 +56,7 @@ export const INSTALL_SHIMS_USAGE = [
   "",
   "选项：",
   "  --bin-dir <dir>         启动文件目录（默认 $HOME/.local/bin）",
-  "  --install-dir <dir>     版本快照根目录（默认 ${XDG_DATA_HOME:-$HOME/.local/share}/orca-board/shims）",
+  "  --install-dir <dir>     版本快照根目录（默认 ${XDG_DATA_HOME:-$HOME/.local/share}/orca-board-shims；不能装进 orca-board 默认配置/数据/状态目录）",
   "  --source-root <dir>     orca-board 仓库根目录（默认当前脚本所在仓库）",
   "  --real-git <path>       真 git 绝对路径（默认从系统可信路径跳过替身发现）",
   "  --real-gh <path>        真 gh 绝对路径（默认从系统可信路径跳过替身发现）",

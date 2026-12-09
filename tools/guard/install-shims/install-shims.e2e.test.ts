@@ -1,4 +1,5 @@
-import { mkdir, readFile, readlink, rm, symlink } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { chmod, mkdir, mkdtemp, readFile, readlink, rm, symlink, writeFile } from "node:fs/promises";
 import { delimiter, join } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { installShims } from "./shim-installer.ts";
@@ -189,4 +190,66 @@ it("已有旧替身排在 PATH 前面时，再次运行安装脚本能自动跳�
   expect(reinstall.resolvedPaths.gitleaksBin).toContain("gitleaks");
   expect(reinstall.digest).toMatch(/^[0-9a-f]{64}$/u);
   expect(reinstall.releaseDir).toContain(firstInstall.installDir);
+});
+
+it("--help 显示账号级新默认位置；显式传入默认 --bin-dir (<HOME>/.local/bin) 时同样迁走旧位置（#279）", async () => {
+  const accountRoot = await mkdtemp(join(fx.tempDir, "default-bin-migrate-"));
+  const home = join(accountRoot, "home");
+  const xdgConfig = join(accountRoot, "xdg-config");
+  const xdgData = join(accountRoot, "xdg-data");
+  const xdgState = join(accountRoot, "xdg-state");
+  const xdgCache = join(accountRoot, "xdg-cache");
+  for (const dir of [home, xdgConfig, xdgData, xdgState, xdgCache]) {
+    await mkdir(dir, { recursive: true });
+  }
+  const env = {
+    PATH: fx.toolBinDir,
+    HOME: home,
+    XDG_CONFIG_HOME: xdgConfig,
+    XDG_DATA_HOME: xdgData,
+    XDG_STATE_HOME: xdgState,
+    XDG_CACHE_HOME: xdgCache,
+  };
+
+  const helpRes = await spawnCommand({
+    bin: process.execPath,
+    args: [INSTALL_SHIMS_SCRIPT, "--help"],
+    cwd: accountRoot,
+    env,
+  });
+  expect(helpRes.code, helpRes.stderr).toBe(0);
+  expect(helpRes.stdout).toContain("orca-board-shims");
+  expect(helpRes.stdout).not.toContain("orca-board/shims");
+
+  const orcaDataDir = join(xdgData, "orca-board");
+  const legacyDir = join(orcaDataDir, "shims");
+  const legacyRelease = join(legacyDir, "releases", "legacy01-deadbeef");
+  await mkdir(legacyRelease, { recursive: true });
+  await writeFile(join(legacyRelease, "manifest.json"), "{}\n", "utf8");
+  await chmod(join(legacyRelease, "manifest.json"), 0o444);
+  await chmod(legacyRelease, 0o555);
+  await writeFile(join(orcaDataDir, "keep.txt"), "orca-data\n", "utf8");
+
+  const defaultBinDir = join(home, ".local", "bin");
+  const cliRes = await spawnCommand({
+    bin: process.execPath,
+    args: [
+      INSTALL_SHIMS_SCRIPT,
+      "--bin-dir", defaultBinDir,
+      "--real-git", fx.realGitPath,
+      "--real-gh", fx.realGhPath,
+      "--node-bin", process.execPath,
+      "--gitleaks-bin", fx.gitleaksPath,
+      "--private-config", fx.privateConfigPath,
+      "--bash-bin", fx.bashPath,
+    ],
+    cwd: accountRoot,
+    env,
+  });
+  expect(cliRes.code, cliRes.stderr).toBe(0);
+  expect(cliRes.stdout).toContain(legacyDir);
+  expect(cliRes.stdout).toContain(join(xdgData, "orca-board-shims"));
+  expect(cliRes.stdout).toContain("已清掉");
+  expect(existsSync(legacyDir)).toBe(false);
+  expect(await readFile(join(orcaDataDir, "keep.txt"), "utf8")).toBe("orca-data\n");
 });
