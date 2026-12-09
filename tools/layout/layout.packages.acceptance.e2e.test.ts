@@ -128,7 +128,8 @@ async function runChecks(repo: string, sandbox: string): Promise<{ failed: boole
   return { failed: results.some((r) => r.failed), output: results.map((r) => r.output).join("") };
 }
 
-// 「已打开的块」清单：tools/layout/ 下（不算测试和夹具）唯一一行写着 "packages/host-runtime" 的非注释行（同 #195 验收测试的认法）。
+// 「已打开的块」清单：tools/layout/opened-blocks.ts 里唯一一行写着 "packages/host-runtime" 的非注释行。
+// （#221 起只认这个文件：check-layout.ts、layout-rules.ts 挪进 tools/layout/ 后，它们的报错文字和工作区包清单里也写着 packages/host-runtime。）
 const LIST_ANCHOR = "packages/host-runtime";
 
 interface ListLine {
@@ -143,11 +144,7 @@ function blockToken(block: string): RegExp {
 }
 
 async function findListAnchor(repo: string): Promise<ListLine> {
-  const entries = await readdir(join(repo, "tools", "layout"), { recursive: true, withFileTypes: true });
-  const files = entries
-    .filter((entry) => entry.isFile() && !/\.test\.tsx?$|-test-fixture\.ts$/u.test(entry.name))
-    .map((entry) => join(entry.parentPath, entry.name))
-    .filter((file) => !file.includes(`${sep}testing${sep}`));
+  const files = [join(repo, "tools", "layout", "opened-blocks.ts")];
   const hits: ListLine[] = [];
   for (const file of files) {
     const lines = (await readFile(file, "utf8")).split("\n");
