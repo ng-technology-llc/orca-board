@@ -82,7 +82,7 @@ it("#261 通用② 旧库（主干迁移 1..8）带样例行升级：已有行�
     expect(result.toVersion).toBeGreaterThan(MAIN_LAST_VERSION);
     expect(VersionRowSchema.parse(db.prepare("PRAGMA user_version").get()).user_version).toBe(result.toVersion);
 
-    expect(countRowsPerTable(db)).toEqual({ ...rowsBefore, hub_retiring_role_instances: 0, front_gate_pushed_commits: 0 });
+    expect(countRowsPerTable(db)).toEqual({ ...rowsBefore, hub_retiring_role_instances: 0, front_gate_pushed_commits: 0, hub_counter_groups: 0 });
     const factsAfter = readFacts(db, true);
     expect(factsAfter).toEqual(factsBefore);
     expect(factsAfter.every((f) => f.commit_sha === "")).toBe(true);
