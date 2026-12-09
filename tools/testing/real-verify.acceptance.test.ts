@@ -8,7 +8,7 @@ import { parseJson } from "@orca-board/contract";
 import * as hostRuntime from "@orca-board/host-runtime";
 import { expect, it } from "vitest";
 import { z } from "zod";
-import { CI_ENV_WRAPPER_PREFIX, findCiEnvConfigViolations } from "../ci-env.ts";
+import { CI_ENV_WRAPPER_PREFIX, findCiEnvConfigViolations } from "../ci-guards/ci-env/ci-env.ts";
 
 const REPO_ROOT = resolve(import.meta.dirname, "..", "..");
 const ENTRY_FILE = "tools/testing/real-verify.ts";
