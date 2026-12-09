@@ -8,10 +8,10 @@ import { join, relative, resolve } from "node:path";
 import { parseJson } from "@orca-board/contract";
 import { afterEach, expect, it } from "vitest";
 import { z } from "zod";
-import { prepareStagedReleaseApp } from "../staging.ts";
+import { prepareStagedReleaseApp } from "./staging.ts";
 
-const REPO_ROOT = resolve(import.meta.dirname, "../../..");
-const RELEASE_TOOLS_DIR = resolve(import.meta.dirname, "..");
+const REPO_ROOT = resolve(import.meta.dirname, "../..");
+const RELEASE_TOOLS_DIR = import.meta.dirname;
 const PackageJsonSchema = z.object({ name: z.string(), dependencies: z.record(z.string(), z.string()).optional() });
 const tempDirs: string[] = [];
 

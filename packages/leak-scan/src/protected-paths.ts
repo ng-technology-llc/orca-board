@@ -83,8 +83,14 @@ function getBasename(filePath: string): string {
   return slashIdx === -1 ? filePath : filePath.slice(slashIdx + 1);
 }
 
+function isAcceptanceTestPath(filePath: string, baseName: string): boolean {
+  return (
+    /\.acceptance(?:\.[^./]+)?\.test\.[^/]+$/u.test(baseName) ||
+    /(?:^|\/)acceptance\/.+\.test\.[^/]+$/u.test(filePath)
+  );
+}
+
 function classifyProtectedConfigBasename(
-  filePath: string,
   baseName: string,
 ): ProtectedPathClassification | null {
   if (/^eslint\.config\.[^/]+$/u.test(baseName) || /^\.eslintrc(?:\.[^/]+)?$/u.test(baseName)) {
@@ -105,11 +111,24 @@ function classifyProtectedConfigBasename(
   if (baseName === ".gitleaks.toml" || baseName === ".gitleaksignore") {
     return { kind: "full", category: "gitleaks_config" };
   }
-  if (
-    /\.acceptance\.test\.[^/]+$/u.test(baseName) ||
-    /(?:^|\/)acceptance\/.+\.test\.[^/]+$/u.test(filePath)
-  ) {
-    return { kind: "full", category: "acceptance_test" };
+  return null;
+}
+
+const PROTECTED_PREFIX_CATEGORIES: ReadonlyArray<
+  readonly [prefix: string, category: ProtectedPathCategory]
+> = [
+  [".github/", "github_config"],
+  [".githooks/", "git_hooks"],
+  ["tools/", "repo_tools"],
+];
+
+function classifyProtectedPrefix(
+  filePath: string,
+): ProtectedPathClassification | null {
+  for (const [prefix, category] of PROTECTED_PREFIX_CATEGORIES) {
+    if (filePath.startsWith(prefix)) {
+      return { kind: "full", category };
+    }
   }
   return null;
 }
@@ -142,16 +161,13 @@ export function classifyProtectedPath(
   if (PROTECTED_IGNORE_FILES.has(baseName)) {
     return { kind: "full", category: "ignore_or_attributes" };
   }
-  if (filePath.startsWith(".github/")) {
-    return { kind: "full", category: "github_config" };
+  if (isAcceptanceTestPath(filePath, baseName)) {
+    return { kind: "full", category: "acceptance_test" };
   }
-  if (filePath.startsWith(".githooks/")) {
-    return { kind: "full", category: "git_hooks" };
-  }
-  if (filePath.startsWith("tools/")) {
-    return { kind: "full", category: "repo_tools" };
-  }
-  return classifyProtectedConfigBasename(filePath, baseName) ?? { kind: "none" };
+  return (
+    classifyProtectedPrefix(filePath) ??
+    classifyProtectedConfigBasename(baseName) ?? { kind: "none" }
+  );
 }
 
 export function isProtectedPath(filePath: string): boolean {
