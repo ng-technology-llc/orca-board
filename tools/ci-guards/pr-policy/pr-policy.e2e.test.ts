@@ -4,9 +4,9 @@ import { dirname, join, resolve } from "node:path";
 import { parseJson } from "@orca-board/contract";
 import { afterEach, expect, it } from "vitest";
 import { z } from "zod";
-import { spawnCommand } from "./guard-runner.ts";
+import { spawnCommand } from "../../testing/guard-runner.ts";
 
-const REPO_ROOT = resolve(import.meta.dirname, "../..");
+const REPO_ROOT = resolve(import.meta.dirname, "../../..");
 const PR_GUARD_SCRIPT = join(REPO_ROOT, "tools", "check-pr-guard.ts");
 const BUG_REGRESSION_SCRIPT = join(REPO_ROOT, "tools", "ci-guards", "bug-regression", "check-bug-regression.ts");
 const tempDirs: string[] = [];

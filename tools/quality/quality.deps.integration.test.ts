@@ -6,7 +6,7 @@ import {
   initBaseCruiseOptions,
   runDepCruiseCli,
   typecheckVirtualFiles,
-} from "./check-deps-fixture.ts";
+} from "../testing/check-deps-fixture.ts";
 
 beforeAll(async () => {
   await initBaseCruiseOptions();

@@ -5,11 +5,11 @@ import {
   REPO_ROOT,
   cruiseTempWorkspace,
   initBaseCruiseOptions,
-} from "./check-deps-fixture.ts";
+} from "../../testing/check-deps-fixture.ts";
 import {
   createSyntaxOnlyRepoEslint,
   lintRepoSnippetSyntaxOnly,
-} from "./eslint-runner.ts";
+} from "../../testing/eslint-runner.ts";
 
 const syntaxEslint = createSyntaxOnlyRepoEslint();
 

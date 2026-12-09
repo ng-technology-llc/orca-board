@@ -4,7 +4,7 @@ import {
   createSyntaxOnlyRepoEslint,
   lintMinimalTypedSamples,
   lintRepoSnippetSyntaxOnly,
-} from "./eslint-runner.ts";
+} from "../testing/eslint-runner.ts";
 
 const syntaxEslint = createSyntaxOnlyRepoEslint();
 
