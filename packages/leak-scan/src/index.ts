@@ -4,20 +4,20 @@ export {
   detectTextEncoding,
   isValidUtf8Bytes,
   type DetectedTextEncoding,
-} from "./binary-text.ts";
+} from "./shared/binary-text.ts";
 export {
   parseDiffAddedLines,
   parseDiffEntries,
   type DiffLocationFormatter,
-} from "./diff-parser.ts";
+} from "./git/diff-parser.ts";
 export {
   hasExecutableCommand,
   inspectPrivateConfigReadable,
   isExecutableFile,
   resolvePrivateConfigPath,
   type PrivateConfigCheckResult,
-} from "./fs-utils.ts";
-export { resolveNonShimGitBinary } from "./git-binary-resolve.ts";
+} from "./leak-guard/private-config-probe.ts";
+export { resolveNonShimGitBinary } from "./git/git-binary-resolve.ts";
 export {
   assertReadOnlyGitArgs,
   captureReadOnlyGitBuffer,
@@ -26,14 +26,14 @@ export {
   verifyGitBinary,
   type GitCommandBufferResult,
   type GitCommandTextResult,
-} from "./git-command.ts";
+} from "./git/git-command.ts";
 export {
   extractGitCommitFiles,
   extractGitStagedFiles,
   type ExtractFilesOutcome,
   type GitExecContext,
-} from "./git-extract.ts";
-export { extractPrePushFiles } from "./git-pre-push-extract.ts";
+} from "./git/git-extract.ts";
+export { extractPrePushFiles } from "./git/git-pre-push-extract.ts";
 export {
   extractGitRangeContent,
   parseRawDiffTreeZ,
@@ -43,12 +43,12 @@ export {
   type GitRangeExtractOutcome,
   type GitRangeLimits,
   type GitTagInput,
-} from "./git-range-extract.ts";
+} from "./git/git-range-extract.ts";
 export {
   runGitleaksStdin,
   spawnGitleaksProcess,
   type GitleaksSpawnParams,
-} from "./gitleaks-runner.ts";
+} from "./leak-guard/gitleaks-runner.ts";
 export {
   BLOCK_SEPARATOR_LINES,
   buildScanPayload,
@@ -57,7 +57,7 @@ export {
   normalizeUnderscoreBoundary,
   type BuiltScanPayload,
   type ScanPayloadLocation,
-} from "./payload.ts";
+} from "./leak-guard/payload.ts";
 export {
   CHECK_ADJUSTMENT_LABEL,
   classifyProtectedPath,
@@ -67,7 +67,7 @@ export {
   type ProtectedPathCategory,
   type ProtectedPathClassification,
   type WorkspacePackageJsonInspection,
-} from "./protected-paths.ts";
+} from "./leak-guard/protected-paths.ts";
 export {
   DEFAULT_GIT_COMMAND_TIMEOUT_MS,
   DEFAULT_GITLEAKS_CONFIG_TOML,
@@ -93,11 +93,11 @@ export {
   type PrePushUpdate,
   type ScanSourceLine,
   type ScanVirtualFile,
-} from "./types.ts";
-export { isGitleaksControlRelPath } from "./virtual-scan-helpers.ts";
+} from "./shared/types.ts";
+export { isGitleaksControlRelPath } from "./leak-guard/virtual-scan-batches.ts";
 export {
   scanContentItems,
   scanLines,
   scanVirtualFiles,
   type ScanContentItem,
-} from "./virtual-scan.ts";
+} from "./leak-guard/virtual-scan.ts";

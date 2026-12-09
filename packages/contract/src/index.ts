@@ -4,13 +4,13 @@ export {
   StagedCredentialFileSchema,
   type RestrictedCredentialFile,
   type StagedCredentialFile,
-} from "./credentials.ts";
+} from "./agents/credentials.ts";
 export {
   compareAgentSummaries,
   compareProjectGroups,
   groupAndSortProjectAgents,
   groupAndSortProjectItems,
-} from "./board-ordering.ts";
+} from "./agents/board-ordering.ts";
 export {
   CONTRACT_COMMON_SCHEMAS,
   CONTRACT_VERSION,
@@ -33,7 +33,7 @@ export {
   type Segment2Contract,
   type Segment2ContractInputs,
   type Segment2ContractOutputs,
-} from "./contract.ts";
+} from "./agents/contract.ts";
 export {
   CreatePairingInputSchema,
   CreatePairingOutputSchema,
@@ -62,7 +62,7 @@ export {
   type PublicBoardShellAsset,
   type RevokeDeviceInput,
   type RevokeDeviceOutput,
-} from "./devices.ts";
+} from "./agents/devices.ts";
 export {
   AGENT_NOT_FOUND_ERROR,
   AI_HINT_CODES,
@@ -116,7 +116,7 @@ export {
   type ErrorMessageI18nKey,
   type ErrorParamValue,
   type ErrorParams,
-} from "./errors.ts";
+} from "./api-definition/errors.ts";
 export {
   AgentActivityEventSchema,
   AgentRemovedEventSchema,
@@ -135,7 +135,7 @@ export {
   type SseResumeAction,
   type SseResumeCursorState,
   type SubscribeEventsInput,
-} from "./events.ts";
+} from "./agents/events.ts";
 export {
   API_PREFIX,
   AUTHORIZATION_HEADER,
@@ -179,7 +179,7 @@ export {
   type RemoteRepoProjectId,
   type TerminalId,
   type WorkGroupId,
-} from "./identifiers.ts";
+} from "./shared/identifiers.ts";
 export {
   IdentitySchema,
   LiaisonRoleIdentitySchema,
@@ -193,8 +193,8 @@ export {
   type RoleIdentity,
   type StandaloneAgentIdentity,
   type WorkGroupRoleIdentity,
-} from "./identity.ts";
-export { parseJson } from "./parse-json.ts";
+} from "./shared/identity.ts";
+export { parseJson } from "./api-definition/parse-json.ts";
 export {
   BearerAccessSchema,
   OneTimeCodeAccessSchema,
@@ -213,17 +213,17 @@ export {
   type ProcedureRateLimit,
   type ProcedureRouteOptions,
   type ProcedureScope,
-} from "./procedure.ts";
+} from "./api-definition/procedure.ts";
 export {
   validateContractMetadata,
   type ContractMetadataViolation,
-} from "./procedure-validate.ts";
+} from "./api-definition/procedure-validate.ts";
 export {
   ORIGIN_REMOTE_NAME,
   deriveLocalProjectId,
   deriveRemoteProjectId,
   normalizeGitRemoteUrl,
-} from "./remote-url.ts";
+} from "./agents/remote-url.ts";
 export {
   AGENT_ISOLATION_MODES,
   AgentIsolationModeSchema,
@@ -247,20 +247,47 @@ export {
   type MarkAgentReadOutput,
   type ProjectGroup,
   type ProjectSummary,
-} from "./schemas.ts";
-export { sha256Hex } from "./sha256.ts";
-export { computeContractVersion } from "./version.ts";
-export * from "./vocabulary.ts";
-export * from "./segment3-identifiers.ts";
-export * from "./segment3-errors.ts";
-export * from "./terminals.ts";
-export * from "./segment3-events.ts";
-export * from "./conversation-blocks.ts";
-export * from "./conversations.ts";
-export * from "./conversation-events.ts";
-export * from "./agent-actions.ts";
-export * from "./segment3-contract.ts";
-export * from "./segment5-index.ts";
-export * from "./segment6-index.ts";
-export * from "./segment7-index.ts";
-export * from "./release.ts";
+} from "./agents/schemas.ts";
+export { sha256Hex } from "./shared/sha256.ts";
+export { computeContractVersion } from "./api-definition/version.ts";
+export * from "./shared/vocabulary.ts";
+export * from "./shared/session-identifiers.ts";
+export * from "./conversation/conversation-errors.ts";
+export * from "./terminals/terminals.ts";
+export * from "./terminals/terminal-events.ts";
+export * from "./conversation/conversation-blocks.ts";
+export * from "./conversation/conversations.ts";
+export * from "./conversation/conversation-events.ts";
+export * from "./agents/agent-actions.ts";
+export * from "./conversation/conversation-contract.ts";
+export * from "./questions/question-identifiers.ts";
+export * from "./questions/question-errors.ts";
+export * from "./questions/question-types.ts";
+export * from "./questions/questions.ts";
+export * from "./questions/question-events.ts";
+export * from "./questions/questions-contract.ts";
+export * from "./front-gate/front-gate-identifiers.ts";
+export * from "./front-gate/front-gate-errors.ts";
+export * from "./front-gate/front-gate-schemas.ts";
+export * from "./front-gate/front-gate-events.ts";
+export * from "./front-gate/isolation.ts";
+export * from "./front-gate/front-gate-contract.ts";
+export * from "./shared/collaboration-identifiers.ts";
+export * from "./hub/hub-error-catalog.ts";
+export * from "./hub/hub-errors.ts";
+export * from "./roles/roles.ts";
+export * from "./roles/quota.ts";
+export * from "./hub/hub-alerts.ts";
+export * from "./work-groups/panel-reviews.ts";
+export * from "./work-groups/work-groups.ts";
+export * from "./work-groups/work-group-io.ts";
+export * from "./hub/hub-rules.ts";
+export * from "./work-groups/role-communications.ts";
+export * from "./work-groups/role-report-records.ts";
+export * from "./work-groups/liaison-dossier.ts";
+export * from "./hub/hub-access.ts";
+export * from "./hub/hub-events.ts";
+export * from "./hub/hub-core-procedures.ts";
+export * from "./hub/hub-collab-procedures.ts";
+export * from "./hub/hub-contract.ts";
+export * from "./release/release.ts";
