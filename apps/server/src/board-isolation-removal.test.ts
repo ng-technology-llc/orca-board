@@ -1,5 +1,6 @@
 // #299 验收测试：第 3 条（看板里隔离相关的代码删干净）、第 5 条里「删掉的测试只限测被删代码的」（守护用，现在就该过）。
 // 只看文件在不在、文件里有什么字，不管怎么删的。
+// 放在后台这边：要读文件，看板目录不许引 Node 内置模块；tools/ 是受保护路径，普通单的 PR 碰不得。
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { expect, it } from "vitest";
