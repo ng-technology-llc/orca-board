@@ -36,6 +36,12 @@ const IsolationSectionSchema = z.strictObject({
   ai_account_machine: z.string().min(1).max(120).optional(),
 });
 
+const MergeGateRequiredCheckSchema = z.strictObject({
+  name: z.string().trim().min(1).max(200),
+  event: z.string().trim().min(1).max(100),
+});
+export type MergeGateRequiredCheck = z.infer<typeof MergeGateRequiredCheckSchema>;
+
 const HubSectionSchema = z.strictObject({
   stuck_alarm_minutes: z.number().int().min(1).max(1440),
   max_wakes_per_role: z.number().int().min(1).max(1000),
@@ -45,6 +51,7 @@ const HubSectionSchema = z.strictObject({
   max_fast_track_rework_rounds: z.number().int().min(1).max(10),
   max_audit_rounds: z.number().int().min(1).max(10),
   reconcile_timeout_ms: z.number().int().min(1000).max(120000),
+  merge_gate_required_checks: z.array(MergeGateRequiredCheckSchema).min(1).max(50),
 });
 
 const FrontGateSectionSchema = z.strictObject({
