@@ -3,13 +3,11 @@ import {
   FrontGateBlockedItemSchema,
   ListFrontGateBlockedOutputSchema,
   Segment6BoardEventSchema,
-  type AgentSummary,
 } from "@orca-board/contract";
 import { expect, it } from "vitest";
 import { createBoardStore } from "../agents/board-store.ts";
 import {
   formatFindingCategoryLabel,
-  isAgentUnisolated,
   isBlockedItemApprovable,
 } from "./front-gate-labels.ts";
 import { createFrontGateStore } from "./front-gate-store.ts";
@@ -101,7 +99,7 @@ it("applies front_gate_changed SSE events in BoardStore without advancing durabl
   expect(boardStore.getSnapshot().frontGateSyncTrigger).toBe(1);
 });
 
-it("formats all finding categories bilingually, classifies approvability, and enforces fail-closed agent isolation", () => {
+it("formats all finding categories bilingually and classifies approvability", () => {
   for (const category of FRONT_GATE_FINDING_CATEGORIES) {
     expect(formatFindingCategoryLabel("zh-CN", category).length).toBeGreaterThan(0);
     expect(formatFindingCategoryLabel("en", category).length).toBeGreaterThan(0);
@@ -110,23 +108,4 @@ it("formats all finding categories bilingually, classifies approvability, and en
   expect(isBlockedItemApprovable(makeBlockedItem({ id: "fgb:pol12345", allowable: false, category: "git_protected_branch" }))).toBe(false);
   expect(isBlockedItemApprovable(makeBlockedItem({ id: "fgb:ok123456", allowable: true, category: "private_word" }))).toBe(true);
   expect(isBlockedItemApprovable(makeBlockedItem({ id: "fgb:done1234", allowable: true, category: "private_word", status: "approved" }))).toBe(false);
-
-  const baseAgent: AgentSummary = {
-    id: "m3:t4",
-    terminalId: "m3:t4",
-    machineCode: "m3",
-    machineLabel: "worker-box",
-    projectId: "repo:1111111111111111",
-    name: "manual-remote",
-    provider: "claude_code",
-    status: "working",
-    waitingKind: null,
-    statusSince: "2026-12-07T10:00:00.000Z",
-    activity: null,
-    turnSeq: 1,
-  };
-  expect(isAgentUnisolated({ ...baseAgent, machineCode: "m2", id: "m2:t3", terminalId: "m2:t3", isolationMode: "ai_account" })).toBe(false);
-  expect(isAgentUnisolated(baseAgent)).toBe(true);
-  expect(isAgentUnisolated({ ...baseAgent, isolationMode: "owner_account_manual" })).toBe(true);
-  expect(isAgentUnisolated({ ...baseAgent, isolationMode: "owner_account_degraded" })).toBe(true);
 });

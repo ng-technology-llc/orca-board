@@ -55,30 +55,6 @@ afterEach(() => {
   cleanup();
 });
 
-it("renders fail-closed unisolated badges in agent rows and conversation header", async () => {
-  const user = userEvent.setup();
-  const state: FakeFrontGateServerState = {
-    blockedItems: [],
-    listCalls: [],
-    approveCalls: [],
-  };
-  setupFrontGateBoard(state);
-
-  await screen.findByTestId("project-list");
-
-  // Fail-closed badges: manual (m1:t1), degraded (m1:t2), and omitted isolationMode on remote m3:t4 show 未隔离;
-  // only proven ai_account on m2 (m2:t3) does NOT show 未隔离.
-  expect(within(screen.getByTestId("agent-row-m1:t1")).getByTestId("agent-unisolated-badge").textContent).toBe("未隔离");
-  expect(within(screen.getByTestId("agent-row-m1:t2")).getByTestId("agent-unisolated-badge").textContent).toBe("未隔离");
-  expect(within(screen.getByTestId("agent-row-m3:t4")).getByTestId("agent-unisolated-badge").textContent).toBe("未隔离");
-  expect(within(screen.getByTestId("agent-row-m2:t3")).queryByTestId("agent-unisolated-badge")).toBeNull();
-
-  await user.click(screen.getByTestId("agent-open-m3:t4"));
-  expect(await screen.findByTestId("conversation-unisolated-badge")).toBeTruthy();
-  await user.click(screen.getByTestId("locale-toggle"));
-  expect(screen.getByTestId("conversation-unisolated-badge").textContent).toBe("Unisolated");
-});
-
 it("omits approve buttons on secret and policy blocks, requires two-step confirmation with categories and locations, and prevents double clicks", async () => {
   const user = userEvent.setup();
   const approveGate = Promise.withResolvers<undefined>();
@@ -135,7 +111,6 @@ it("omits approve buttons on secret and policy blocks, requires two-step confirm
 
   await user.click(screen.getByTestId("locale-toggle"));
   expect(screen.getByText("Front-Gate Blocked Items")).toBeTruthy();
-  expect(screen.getAllByText("Unisolated")).toHaveLength(3);
 });
 
 it("handles 403 board-device, 409 fingerprint mismatch, and SSE reconnect resync cleanly", async () => {

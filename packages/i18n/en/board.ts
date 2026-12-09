@@ -56,11 +56,6 @@ export const enBoard = defineTranslation<typeof zhCnBoard>()({
   "board.agent_activity": "{activity}",
   "board.machine_label": "{label}",
   "board.machine_unreachable": "Machine unreachable",
-  "board.role_unisolated": "Unisolated",
-  "board.agent_unisolated_manual_hint":
-    "Unisolated: manually started AI running in your own system account",
-  "board.agent_unisolated_degraded_hint":
-    "Unisolated: role confirmed to run in your own system account",
   "board.provider_claude_code": "Claude Code",
   "board.provider_agy": "agy",
   "board.provider_codex": "Codex",
@@ -79,45 +74,6 @@ export const enBoard = defineTranslation<typeof zhCnBoard>()({
   "board.unreported_hint":
     "Missed startup status handshake; restart this AI to report status",
   "board.error_banner_dismiss": "Dismiss",
-  "board.isolation_unconfirmed_banner":
-    "Isolation status cannot be confirmed; treating as unisolated and retrying automatically.",
-  "board.isolation_check_failed_title": {
-    one: "AI account isolation self-check failed; role launches are blocked ({count} failed):",
-    other:
-      "AI account isolation self-check failed; role launches are blocked ({count} failed):",
-  },
-  "board.isolation_check_failed_no_items":
-    "AI account isolation self-check failed; role launches are blocked. Fix the issue and re-run the check.",
-  "board.isolation_not_configured_banner":
-    "No dedicated AI account is configured (unisolated). Run orca setup to configure isolation.",
-  "board.isolation_recheck_button": "Re-run check",
-  "board.isolation_rechecking_button": "Checking...",
-  "board.isolation_check_owner_home_inaccessible":
-    "Owner home directory isolation",
-  "board.isolation_check_owner_github_credentials_inaccessible":
-    "Owner GitHub credential isolation",
-  "board.isolation_check_owner_private_words_inaccessible":
-    "Private words config isolation",
-  "board.isolation_check_owner_herdr_socket_inaccessible":
-    "Owner herdr-core socket isolation",
-  "board.isolation_check_owner_ssh_agent_inaccessible":
-    "SSH agent and environment isolation",
-  "board.isolation_check_backend_proc_env_inaccessible":
-    "Backend process environment isolation",
-  "board.isolation_check_sudo_denied": "AI account privilege escalation block",
-  "board.isolation_check_owner_loopback_port_blocked":
-    "Localhost loopback port isolation",
-  "board.isolation_check_lan_and_private_network_blocked":
-    "LAN and private network egress block",
-  "board.isolation_check_abstract_unix_sockets_safe":
-    "Abstract Unix socket isolation",
-  "board.isolation_check_public_tmp_hygiene": "Shared temp directory hygiene",
-  "board.isolation_check_ai_account_no_write_credentials":
-    "AI account zero write credentials",
-  "board.isolation_check_linger_active": "System linger status",
-  "board.isolation_check_network_isolation": "Network egress isolation",
-  "board.isolation_check_credential_isolation": "Credential isolation",
-  "board.isolation_check_generic": "Isolation check",
   "board.duration_under_minute": "< 1m",
   "board.duration_minutes": { other: "{count}m" },
   "board.duration_hours": { other: "{count}h" },
