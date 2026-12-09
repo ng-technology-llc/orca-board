@@ -119,6 +119,9 @@ export function findBacktickCodeSpans(line: string): readonly CodeSpanRange[] {
   return spans;
 }
 
+const UTF8_DECODER_FATAL = new TextDecoder("utf-8", { fatal: true });
+const UTF8_DECODER_LENIENT = new TextDecoder("utf-8", { fatal: false });
+
 export function runCommandBuffer(
   command: string,
   args: readonly string[],
@@ -131,9 +134,7 @@ export function runCommandBuffer(
       { cwd, encoding: "buffer", maxBuffer: 64 * 1024 * 1024 },
       (error, stdout, stderr) => {
         if (error !== null) {
-          const stderrText = new TextDecoder("utf-8", { fatal: false })
-            .decode(stderr)
-            .trim();
+          const stderrText = UTF8_DECODER_LENIENT.decode(stderr).trim();
           rejectPromise(
             new Error(stderrText.length > 0 ? stderrText : error.message, {
               cause: error,
@@ -151,7 +152,7 @@ export async function listGitTrackedFiles(
   cwd: string,
 ): Promise<readonly string[]> {
   const stdout = await runCommandBuffer("git", ["ls-files", "-z"], cwd);
-  const decoded = new TextDecoder("utf-8", { fatal: true }).decode(stdout);
+  const decoded = UTF8_DECODER_FATAL.decode(stdout);
   const rawPaths = decoded.split("\0").filter((entry) => entry.length > 0);
   return GitTrackedFilesSchema.parse(rawPaths);
 }
@@ -164,7 +165,7 @@ export async function listGitWorkspaceFiles(
     ["ls-files", "--cached", "--others", "--exclude-standard", "-z"],
     cwd,
   );
-  const decoded = new TextDecoder("utf-8", { fatal: true }).decode(stdout);
+  const decoded = UTF8_DECODER_FATAL.decode(stdout);
   const rawPaths = [
     ...new Set(decoded.split("\0").filter((entry) => entry.length > 0)),
   ].sort(compareCodeUnitOrder);
@@ -194,9 +195,8 @@ export async function readRepoTrackedFileText(
   if (buffer.includes(0)) {
     return null;
   }
-  return new TextDecoder("utf-8", {
-    fatal: options?.fatalUtf8 ?? false,
-  }).decode(buffer);
+  const decoder = options?.fatalUtf8 === true ? UTF8_DECODER_FATAL : UTF8_DECODER_LENIENT;
+  return decoder.decode(buffer);
 }
 
 export function runCliIfMain(

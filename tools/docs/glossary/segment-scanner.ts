@@ -1,8 +1,10 @@
 import { findBacktickCodeSpans } from "../../quality/check-shared.ts";
 import {
-  isPureAsciiTerm,
+  getGlossaryMatcher,
   isSameTerm,
   type AvoidTermEntry,
+  type CompiledGlossaryMatcher,
+  type CompiledTerm,
   type GlossaryViolation,
   type ParsedGlossary,
   type TextSpan,
@@ -17,8 +19,9 @@ interface AvoidCandidateMatch extends TextSpan {
   readonly replacement: string;
 }
 
-function escapeRegExp(literal: string): string {
-  return literal.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
+interface RawAvoidHit extends TextSpan {
+  readonly avoid: string;
+  readonly replacement: string;
 }
 
 function isAsciiWordChar(ch: string | undefined): boolean {
@@ -121,30 +124,66 @@ function isStandaloneAsciiOccurrence(text: string, start: number, end: number): 
   return isStandaloneAsciiBoundary(prev, prev2) && isStandaloneAsciiBoundary(next, next2);
 }
 
-function findTermOccurrences(text: string, term: string): readonly TextSpan[] {
+function findCompiledTermOccurrences(text: string, compiled: CompiledTerm): readonly TextSpan[] {
   const spans: TextSpan[] = [];
-  if (term.length === 0) return spans;
+  const { literal, asciiPattern } = compiled;
+  if (literal.length === 0) return spans;
 
-  if (isPureAsciiTerm(term)) {
-    const pattern = new RegExp(escapeRegExp(term), "giu");
-    for (const match of text.matchAll(pattern)) {
+  if (asciiPattern !== null) {
+    asciiPattern.lastIndex = 0;
+    let match = asciiPattern.exec(text);
+    while (match !== null) {
       const start = match.index;
       const end = start + match[0].length;
       if (isStandaloneAsciiOccurrence(text, start, end)) {
         spans.push({ start, end });
       }
+      match = asciiPattern.exec(text);
     }
     return spans;
   }
 
   let searchFrom = 0;
-  while (searchFrom <= text.length - term.length) {
-    const found = text.indexOf(term, searchFrom);
+  while (searchFrom <= text.length - literal.length) {
+    const found = text.indexOf(literal, searchFrom);
     if (found === -1) break;
-    spans.push({ start: found, end: found + term.length });
+    spans.push({ start: found, end: found + literal.length });
     searchFrom = found + 1;
   }
   return spans;
+}
+
+function collectRawAvoidHits(
+  text: string,
+  matcher: CompiledGlossaryMatcher,
+  skipPureAsciiAvoid: boolean,
+): readonly RawAvoidHit[] {
+  const hits: RawAvoidHit[] = [];
+  for (const entry of matcher.avoidTerms) {
+    if (skipPureAsciiAvoid && entry.isPureAscii) continue;
+    for (const span of findCompiledTermOccurrences(text, entry)) {
+      hits.push({
+        start: span.start,
+        end: span.end,
+        avoid: entry.literal,
+        replacement: entry.replacement,
+      });
+    }
+  }
+  return hits;
+}
+
+function collectFormalMatches(
+  text: string,
+  matcher: CompiledGlossaryMatcher,
+): readonly FormalMatchSpan[] {
+  const formalMatches: FormalMatchSpan[] = [];
+  for (const formal of matcher.formalTerms) {
+    for (const span of findCompiledTermOccurrences(text, formal)) {
+      formalMatches.push({ term: formal.literal, start: span.start, end: span.end });
+    }
+  }
+  return formalMatches;
 }
 
 function isSpanShielded(
@@ -193,30 +232,27 @@ export function scanSingleLineSegment(params: {
   const { file, lineNumber, columnOffset, text, glossary } = params;
   if (text.trim().length === 0) return [];
 
+  const matcher = getGlossaryMatcher(glossary);
+  if (!matcher.mayContainAvoid(text, params.skipPureAsciiAvoid)) return [];
+
+  const rawHits = collectRawAvoidHits(text, matcher, params.skipPureAsciiAvoid);
+  if (rawHits.length === 0) return [];
+
   const urlSpans = findUrlSpans(text);
   const mentionSpans = params.allowStrikethroughMention
     ? findStrikethroughMentionSpans(text, glossary.avoidTerms)
     : [];
-
-  const formalMatches: FormalMatchSpan[] = [];
-  for (const formal of glossary.formalTerms) {
-    for (const span of findTermOccurrences(text, formal.term)) {
-      formalMatches.push({ term: formal.term, start: span.start, end: span.end });
-    }
-  }
+  const formalMatches = collectFormalMatches(text, matcher);
 
   const candidates: AvoidCandidateMatch[] = [];
-  for (const entry of glossary.avoidTerms) {
-    if (params.skipPureAsciiAvoid && isPureAsciiTerm(entry.avoid)) continue;
-    for (const span of findTermOccurrences(text, entry.avoid)) {
-      if (isSpanShielded(span, entry.avoid, urlSpans, mentionSpans, formalMatches)) continue;
-      candidates.push({
-        start: span.start,
-        end: span.end,
-        matchedText: text.slice(span.start, span.end),
-        replacement: entry.replacement,
-      });
-    }
+  for (const hit of rawHits) {
+    if (isSpanShielded(hit, hit.avoid, urlSpans, mentionSpans, formalMatches)) continue;
+    candidates.push({
+      start: hit.start,
+      end: hit.end,
+      matchedText: text.slice(hit.start, hit.end),
+      replacement: hit.replacement,
+    });
   }
   if (candidates.length === 0) return [];
 

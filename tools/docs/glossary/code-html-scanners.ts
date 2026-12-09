@@ -1,64 +1,29 @@
 import ts from "typescript";
 import { scanSingleLineSegment } from "./segment-scanner.ts";
 import {
+  getGlossaryMatcher,
   isPureAsciiTerm,
   maskPreservingNewlines,
   stripHtmlCommentsPreservingLayout,
+  type CompiledGlossaryMatcher,
   type GlossaryViolation,
   type ParsedGlossary,
   type TextSpan,
 } from "./types.ts";
 
 const TECHNICAL_JSX_ATTRIBUTES = new Set<string>([
-  "action",
-  "as",
-  "autoComplete",
-  "class",
-  "className",
-  "d",
-  "encType",
-  "fill",
-  "for",
-  "href",
-  "htmlFor",
-  "id",
-  "inputMode",
-  "key",
-  "method",
-  "name",
-  "points",
-  "ref",
-  "rel",
-  "role",
-  "src",
-  "srcSet",
-  "stroke",
-  "target",
-  "to",
-  "transform",
-  "type",
-  "viewBox",
-  "xmlns",
+  "action", "as", "autoComplete", "class", "className", "d", "encType", "fill", "for", "href",
+  "htmlFor", "id", "inputMode", "key", "method", "name", "points", "ref", "rel", "role",
+  "src", "srcSet", "stroke", "target", "to", "transform", "type", "viewBox", "xmlns",
 ]);
 
 const HUMAN_FACING_ARIA_ATTRIBUTES = new Set<string>([
-  "aria-description",
-  "aria-label",
-  "aria-placeholder",
-  "aria-roledescription",
-  "aria-valuetext",
+  "aria-description", "aria-label", "aria-placeholder", "aria-roledescription", "aria-valuetext",
 ]);
 
 const HUMAN_FACING_HTML_ATTRIBUTES = new Set<string>([
-  "alt",
-  "aria-description",
-  "aria-label",
-  "aria-placeholder",
-  "aria-roledescription",
-  "aria-valuetext",
-  "label",
-  "placeholder",
-  "title",
+  "alt", "aria-description", "aria-label", "aria-placeholder",
+  "aria-roledescription", "aria-valuetext", "label", "placeholder", "title",
 ]);
 
 function maskJsStringEscapesPreservingOffsets(rawSlice: string): string {
@@ -103,21 +68,39 @@ function isSkippedAstSubtree(node: ts.Node, sourceFile: ts.SourceFile): boolean 
   return false;
 }
 
+function prepareCodeSlice(
+  params: {
+    readonly content: string;
+    readonly matcher: CompiledGlossaryMatcher;
+    readonly sliceStart: number;
+    readonly sliceEnd: number;
+    readonly maskStringEscapes: boolean;
+  },
+): string | null {
+  if (params.sliceEnd <= params.sliceStart) return null;
+  const rawSlice = params.content.slice(params.sliceStart, params.sliceEnd);
+  if (params.matcher.canPrefilterRawText && !params.matcher.mayContainAvoid(rawSlice, false)) {
+    return null;
+  }
+  const prepared = params.maskStringEscapes
+    ? maskJsStringEscapesPreservingOffsets(rawSlice)
+    : rawSlice;
+  return params.matcher.mayContainAvoid(prepared, false) ? prepared : null;
+}
+
 function scanCodeSourceSlice(params: {
   readonly file: string;
   readonly content: string;
   readonly sourceFile: ts.SourceFile;
   readonly glossary: ParsedGlossary;
+  readonly matcher: CompiledGlossaryMatcher;
   readonly sliceStart: number;
   readonly sliceEnd: number;
   readonly maskStringEscapes: boolean;
   readonly out: GlossaryViolation[];
 }): void {
-  if (params.sliceEnd <= params.sliceStart) return;
-  const rawSlice = params.content.slice(params.sliceStart, params.sliceEnd);
-  const prepared = params.maskStringEscapes
-    ? maskJsStringEscapesPreservingOffsets(rawSlice)
-    : rawSlice;
+  const prepared = prepareCodeSlice(params);
+  if (prepared === null) return;
 
   let pos = 0;
   while (pos <= prepared.length) {
@@ -126,7 +109,7 @@ function scanCodeSourceSlice(params: {
     const cleanEnd = lineEnd > pos && prepared[lineEnd - 1] === "\r" ? lineEnd - 1 : lineEnd;
     const segment = prepared.slice(pos, cleanEnd);
 
-    if (segment.trim().length > 0) {
+    if (segment.trim().length > 0 && params.matcher.mayContainAvoid(segment, false)) {
       const lc = params.sourceFile.getLineAndCharacterOfPosition(params.sliceStart + pos);
       params.out.push(
         ...scanSingleLineSegment({
@@ -151,6 +134,7 @@ function sortByPosition(violations: GlossaryViolation[]): readonly GlossaryViola
 
 function extractTextSliceRange(
   node: ts.Node,
+  parent: ts.Node | undefined,
   sourceFile: ts.SourceFile,
 ): { readonly start: number; readonly end: number; readonly maskEscapes: boolean } | null {
   if (ts.isJsxText(node)) {
@@ -158,10 +142,11 @@ function extractTextSliceRange(
   }
   if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) {
     const isObjectKey =
-      (ts.isPropertyAssignment(node.parent) ||
-        ts.isPropertySignature(node.parent) ||
-        ts.isMethodDeclaration(node.parent)) &&
-      node.parent.name === node;
+      parent !== undefined &&
+      (ts.isPropertyAssignment(parent) ||
+        ts.isPropertySignature(parent) ||
+        ts.isMethodDeclaration(parent)) &&
+      parent.name === node;
     if (isObjectKey && isPureAsciiTerm(node.text)) return null;
     return { start: node.getStart(sourceFile) + 1, end: node.getEnd() - 1, maskEscapes: true };
   }
@@ -182,24 +167,30 @@ export function scanCodeContent(
   content: string,
   glossary: ParsedGlossary,
 ): readonly GlossaryViolation[] {
+  const matcher = getGlossaryMatcher(glossary);
+  if (matcher.canPrefilterRawText && !matcher.mayContainAvoid(content, false)) {
+    return [];
+  }
+
   const sourceFile = ts.createSourceFile(
     file,
     content,
     ts.ScriptTarget.Latest,
-    true,
+    false,
     resolveScriptKind(file),
   );
   const rawViolations: GlossaryViolation[] = [];
 
-  function visit(node: ts.Node): void {
+  function visit(node: ts.Node, parent: ts.Node | undefined): void {
     if (isSkippedAstSubtree(node, sourceFile)) return;
-    const range = extractTextSliceRange(node, sourceFile);
+    const range = extractTextSliceRange(node, parent, sourceFile);
     if (range !== null) {
       scanCodeSourceSlice({
         file,
         content,
         sourceFile,
         glossary,
+        matcher,
         sliceStart: range.start,
         sliceEnd: range.end,
         maskStringEscapes: range.maskEscapes,
@@ -207,10 +198,12 @@ export function scanCodeContent(
       });
       return;
     }
-    ts.forEachChild(node, visit);
+    ts.forEachChild(node, (child) => {
+      visit(child, node);
+    });
   }
 
-  visit(sourceFile);
+  visit(sourceFile, undefined);
   return sortByPosition(rawViolations);
 }
 
@@ -257,6 +250,10 @@ export function scanHtmlContent(
   rawContent: string,
   glossary: ParsedGlossary,
 ): readonly GlossaryViolation[] {
+  const matcher = getGlossaryMatcher(glossary);
+  if (matcher.canPrefilterRawText && !matcher.mayContainAvoid(rawContent, false)) {
+    return [];
+  }
   const withoutComments = stripHtmlCommentsPreservingLayout(rawContent);
   const violations: GlossaryViolation[] = [];
 
