@@ -251,7 +251,7 @@ function main(): void {
   const ghSrc = generateGhReadRulesSource();
   if (!writeMode) {
     if (readFileSync(GIT_TABLE_PATH, "utf8") !== gitSrc || readFileSync(GH_TABLE_PATH, "utf8") !== ghSrc) {
-      process.stderr.write("generated outbound tables are out of date; run: node tools/check-outbound-tables.ts --write\n");
+      process.stderr.write("generated outbound tables are out of date; run: node tools/quality/check-outbound-tables.ts --write\n");
       process.exitCode = 1;
     }
     return;
