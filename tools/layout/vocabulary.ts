@@ -33,6 +33,7 @@ export const FEATURE_VOCABULARY: readonly FeatureTerm[] = [
   { name: "conversation", glossaryTerm: "对话", description: "交办人与 AI 之间的对话流与展示" },
   { name: "credentials", glossaryTerm: null, description: "本机凭证文件格式与读写校验" },
   { name: "env", glossaryTerm: null, description: "子进程环境变量过滤与清理" },
+  { name: "files", glossaryTerm: null, description: "本机文件哈希与本机文件读写操作" },
   { name: "front-gate", glossaryTerm: "前台", description: "对外发请求的防泄露与放行入口" },
   { name: "hub", glossaryTerm: null, description: "多角色工作组协同中枢" },
   { name: "pairing", glossaryTerm: null, description: "设备配对与接入授权" },
@@ -42,6 +43,7 @@ export const FEATURE_VOCABULARY: readonly FeatureTerm[] = [
   { name: "release", glossaryTerm: null, description: "发版打包、签名与升级校验" },
   { name: "roles", glossaryTerm: "章程", description: "AI 角色分工、章程与额度管理" },
   { name: "system-service", glossaryTerm: null, description: "本机后台守护服务的安装与管理" },
+  { name: "tar", glossaryTerm: null, description: "本机 tar 归档打包与安全解包读写" },
   { name: "terminals", glossaryTerm: "终端", description: "herdr-core 托管的终端与屏幕视图" },
   { name: "work-groups", glossaryTerm: "工作组", description: "按任务组建与解散的协作工作组" },
 ];

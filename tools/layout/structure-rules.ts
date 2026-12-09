@@ -1,9 +1,5 @@
 import { compareCodeUnitOrder } from "../check-shared.ts";
-import {
-  checkSubDirName,
-  isTestFilePath,
-  type LayoutRuleViolation,
-} from "./naming-rules.ts";
+import { checkSubDirName, isTestFilePath, type LayoutRuleViolation } from "./naming-rules.ts";
 import {
   checkBlockFilesNamingAndTests,
   isTestForbiddenRootDir,
@@ -23,18 +19,13 @@ import {
 const MAX_DIRECT_NON_TEST_FILES = 12;
 const MAX_DIRECT_TOTAL_FILES = 24;
 const MAX_DIRECT_SUBDIRS = 12;
-
 const DISPERSED_DOC_RE = /^(?:readme|agents|claude)\.md$/iu;
 
 export function getBlockCodeRoot(block: string): string {
   return block === "tools" ? "tools" : `${block}/src`;
 }
 
-function addSubdirEntry(
-  subdirsMap: Map<string, Set<string>>,
-  parent: string,
-  child: string,
-): void {
+function addSubdirEntry(subdirsMap: Map<string, Set<string>>, parent: string, child: string): void {
   let subs = subdirsMap.get(parent);
   if (subs === undefined) {
     subs = new Set<string>();
@@ -78,10 +69,7 @@ function buildDirIndex(block: string, blockFiles: readonly string[]): DirTreeInd
   };
 }
 
-function checkDispersedDocs(
-  blockFiles: readonly string[],
-  violations: LayoutRuleViolation[],
-): void {
+function checkDispersedDocs(blockFiles: readonly string[], violations: LayoutRuleViolation[]): void {
   for (const filePath of blockFiles) {
     const fileName = filePath.slice(filePath.lastIndexOf("/") + 1);
     if (!DISPERSED_DOC_RE.test(fileName)) continue;
@@ -101,6 +89,7 @@ interface VocabScope {
 
 function getVocabularyScopes(block: string): readonly VocabScope[] {
   if (block === "apps/server") {
+    const featureSet = new Set([...FEATURE_NAME_SET, ...SPECIAL_SUBDIRS]);
     return [
       {
         parentDir: "apps/server/src",
@@ -108,18 +97,8 @@ function getVocabularyScopes(block: string): readonly VocabScope[] {
         kindLabel: "后台分层（api / service / adapters / shared / testing）",
         placeholder: "apps/server/src/<分层>/",
       },
-      {
-        parentDir: "apps/server/src/api",
-        allowed: new Set([...FEATURE_NAME_SET, ...SPECIAL_SUBDIRS]),
-        kindLabel: "功能词表",
-        placeholder: "apps/server/src/api/<功能>/",
-      },
-      {
-        parentDir: "apps/server/src/service",
-        allowed: new Set([...FEATURE_NAME_SET, ...SPECIAL_SUBDIRS]),
-        kindLabel: "功能词表",
-        placeholder: "apps/server/src/service/<功能>/",
-      },
+      { parentDir: "apps/server/src/api", allowed: featureSet, kindLabel: "功能词表", placeholder: "apps/server/src/api/<功能>/" },
+      { parentDir: "apps/server/src/service", allowed: featureSet, kindLabel: "功能词表", placeholder: "apps/server/src/service/<功能>/" },
       {
         parentDir: "apps/server/src/adapters",
         allowed: new Set([...EXTERNAL_SYSTEM_NAME_SET, ...SPECIAL_SUBDIRS]),
@@ -141,20 +120,17 @@ function getVocabularyScopes(block: string): readonly VocabScope[] {
   const allowed = isSingleFeaturePackage(block)
     ? new Set([...FEATURE_NAME_SET, "testing"])
     : new Set([...FEATURE_NAME_SET, ...SPECIAL_SUBDIRS]);
-  return [
-    {
-      parentDir: `${block}/src`,
-      allowed,
-      kindLabel: "功能词表",
-      placeholder: `${block}/src/<功能>/`,
-    },
-  ];
+  return [{ parentDir: `${block}/src`, allowed, kindLabel: "功能词表", placeholder: `${block}/src/<功能>/` }];
 }
 
-function formatFirstLevelDirViolation(
-  scope: VocabScope,
-  dirName: string,
-): LayoutRuleViolation {
+function formatAcceptanceDirViolation(dirPath: string, destinationHint: string): LayoutRuleViolation {
+  return {
+    path: dirPath,
+    message: `禁止按「谁写的」建 acceptance/ 文件夹；验收测试请移到被测文件旁（${destinationHint}）并按 <模块>.acceptance.test.ts 或 <模块>.acceptance.<种类>.test.ts（如 <模块>.acceptance.e2e.test.ts）起名（词表见 tools/layout/vocabulary.ts）。`,
+  };
+}
+
+function formatFirstLevelDirViolation(scope: VocabScope, dirName: string): LayoutRuleViolation {
   const dirPath = `${scope.parentDir}/${dirName}`;
   if (DISALLOWED_TECH_DIRS.has(dirName)) {
     return {
@@ -163,10 +139,7 @@ function formatFirstLevelDirViolation(
     };
   }
   if (dirName === "acceptance") {
-    return {
-      path: dirPath,
-      message: `禁止按「谁写的」建 acceptance/ 文件夹（不在词表中）；验收测试请紧挨被测文件放进 ${scope.placeholder} 并命名为 <模块>.acceptance.test.ts 或 <模块>.acceptance.e2e.test.ts（词表见 tools/layout/vocabulary.ts）。`,
-    };
+    return formatAcceptanceDirViolation(dirPath, scope.placeholder);
   }
   return {
     path: dirPath,
@@ -183,11 +156,21 @@ function checkScopedSubdirs(
     const subs = index.subdirsByDir.get(scope.parentDir);
     if (subs === undefined) continue;
     for (const dirName of [...subs].sort(compareCodeUnitOrder)) {
-      if (!scope.allowed.has(dirName)) {
-        violations.push(formatFirstLevelDirViolation(scope, dirName));
-      }
+      if (!scope.allowed.has(dirName)) violations.push(formatFirstLevelDirViolation(scope, dirName));
     }
   }
+}
+
+function checkNestedDirChild(dirPath: string, dirName: string, codeRoot: string): LayoutRuleViolation | null {
+  const childPath = `${dirPath}/${dirName}`;
+  if (DISALLOWED_TECH_DIRS.has(dirName)) {
+    return {
+      path: childPath,
+      message: `禁止按技术分类建文件夹 "${dirName}/"；请移入具体功能文件夹（如 ${codeRoot}/<功能>/，词表见 tools/layout/vocabulary.ts）。`,
+    };
+  }
+  if (dirName === "acceptance") return formatAcceptanceDirViolation(childPath, `${dirPath}/`);
+  return checkSubDirName(childPath, dirName);
 }
 
 function checkNestedSubdirs(
@@ -200,35 +183,20 @@ function checkNestedSubdirs(
     const subs = index.subdirsByDir.get(dirPath);
     if (subs === undefined) continue;
     for (const dirName of [...subs].sort(compareCodeUnitOrder)) {
-      const childPath = `${dirPath}/${dirName}`;
-      if (DISALLOWED_TECH_DIRS.has(dirName)) {
-        violations.push({
-          path: childPath,
-          message: `禁止按技术分类建文件夹 "${dirName}/"；请移入具体功能文件夹（如 ${index.codeRoot}/<功能>/，词表见 tools/layout/vocabulary.ts）。`,
-        });
-        continue;
-      }
-      const nameIssue = checkSubDirName(childPath, dirName);
-      if (nameIssue !== null) violations.push(nameIssue);
+      const issue = checkNestedDirChild(dirPath, dirName, index.codeRoot);
+      if (issue !== null) violations.push(issue);
     }
   }
 }
 
-function checkPackageRequiresFeatureDirs(
-  block: string,
-  index: DirTreeIndex,
-  violations: LayoutRuleViolation[],
-): void {
+function checkPackageRequiresFeatureDirs(block: string, index: DirTreeIndex, violations: LayoutRuleViolation[]): void {
   if (!block.startsWith("packages/") || isSingleFeaturePackage(block)) return;
   const srcDir = `${block}/src`;
   const subdirs = index.subdirsByDir.get(srcDir);
   if (subdirs !== undefined && subdirs.size > 0) return;
   const directFiles = index.filesByDir.get(srcDir) ?? [];
   const allowedEntries = getAllowedEntryFilesForDir(block, srcDir);
-  const looseFiles = directFiles.filter((filePath) => {
-    const fileName = filePath.slice(filePath.lastIndexOf("/") + 1);
-    return !allowedEntries.has(fileName);
-  });
+  const looseFiles = directFiles.filter((filePath) => !allowedEntries.has(filePath.slice(filePath.lastIndexOf("/") + 1)));
   if (looseFiles.length === 0) return;
   violations.push({
     path: srcDir,
@@ -277,8 +245,7 @@ function checkLayerLooseFiles(
     : "（无已登记入口）";
   for (const filePath of directFiles) {
     if (isTestFilePath(filePath) && isTestForbiddenRootDir(block, dirPath)) continue;
-    const fileName = filePath.slice(filePath.lastIndexOf("/") + 1);
-    if (allowedEntries.has(fileName)) continue;
+    if (allowedEntries.has(filePath.slice(filePath.lastIndexOf("/") + 1))) continue;
     violations.push({
       path: filePath,
       message: `目录 "${dirPath}/" 已有子文件夹，该层只准放已登记的入口文件（${entryDesc}）；请将 "${filePath}" 移入对应的功能文件夹（如 ${codeRoot}/<功能>/，词表与入口清单见 tools/layout/vocabulary.ts）。`,
@@ -286,25 +253,16 @@ function checkLayerLooseFiles(
   }
 }
 
-function checkFlatLimitsAndLayerEntries(
-  block: string,
-  index: DirTreeIndex,
-  violations: LayoutRuleViolation[],
-): void {
+function checkFlatLimitsAndLayerEntries(block: string, index: DirTreeIndex, violations: LayoutRuleViolation[]): void {
   for (const dirPath of index.allDirs) {
     const directFiles = index.filesByDir.get(dirPath) ?? [];
     const directSubdirsCount = (index.subdirsByDir.get(dirPath) ?? new Set<string>()).size;
     checkSingleDirFlatLimits(dirPath, index.codeRoot, directFiles, directSubdirsCount, violations);
-    if (directSubdirsCount > 0) {
-      checkLayerLooseFiles(block, index.codeRoot, dirPath, directFiles, violations);
-    }
+    if (directSubdirsCount > 0) checkLayerLooseFiles(block, index.codeRoot, dirPath, directFiles, violations);
   }
 }
 
-export function checkBlockStructureAndNaming(
-  block: string,
-  blockFiles: readonly string[],
-): LayoutRuleViolation[] {
+export function checkBlockStructureAndNaming(block: string, blockFiles: readonly string[]): LayoutRuleViolation[] {
   const violations: LayoutRuleViolation[] = [];
   checkDispersedDocs(blockFiles, violations);
   const index = buildDirIndex(block, blockFiles);
