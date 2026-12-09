@@ -6,35 +6,35 @@ import {
   createBoardApiClient,
   type BoardApiClientBundle,
   type BoardApiErrorCode,
-} from "./api-client.ts";
+} from "./shared/api-client.ts";
 import {
   consumeOneTimeCodeFromLocation,
   createBrowserCredentialStore,
   type CredentialStore,
   type LocationHistoryLike,
-} from "./auth.ts";
-import { createBoardStore, type BoardStore } from "./board-store.ts";
+} from "./pairing/auth.ts";
+import { createBoardStore, type BoardStore } from "./agents/board-store.ts";
 import {
   createFrontGateStore,
   type FrontGateStore,
-} from "./front-gate-store.ts";
-import { createQuestionStore, type QuestionStore } from "./question-store.ts";
+} from "./front-gate/front-gate-store.ts";
+import { createQuestionStore, type QuestionStore } from "./questions/question-store.ts";
 import {
   createOrpcConversationStreamAdapter,
   type ConversationStreamAdapter,
-} from "./conversation-stream.ts";
+} from "./conversation/session/conversation-stream.ts";
 import {
   createOrpcEventStreamAdapter,
   type EventStreamAdapter,
-} from "./event-stream.ts";
+} from "./agents/event-stream.ts";
 import {
   createIsolationClient,
   type IsolationClient,
-} from "./isolation-client.ts";
+} from "./ai-account/isolation-client.ts";
 import {
   createOwnerSendClient,
   type OwnerSendClient,
-} from "./owner-send-client.ts";
+} from "./conversation/composer/owner-send-client.ts";
 
 export interface BoardSessionOptions {
   readonly baseUrl?: string;

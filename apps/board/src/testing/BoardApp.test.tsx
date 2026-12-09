@@ -1,0 +1,293 @@
+// @vitest-environment happy-dom
+import {
+  BoardEventSchema,
+  CONTRACT_VERSION,
+  CONTRACT_VERSION_HEADER,
+  type BoardEvent,
+} from "@orca-board/contract";
+import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { userEvent } from "@testing-library/user-event";
+import { afterEach, expect, it } from "vitest";
+import { createBoardApiClient } from "../shared/api-client.ts";
+import { createBrowserCredentialStore, type StorageLike } from "../pairing/auth.ts";
+import type { EventStreamAdapter } from "../agents/event-stream.ts";
+import { BoardApp } from "../BoardApp.tsx";
+
+function createMemoryStorage(): StorageLike {
+  const map = new Map<string, string>();
+  return {
+    getItem: (key) => map.get(key) ?? null,
+    setItem: (key, value) => {
+      map.set(key, value);
+    },
+    removeItem: (key) => {
+      map.delete(key);
+    },
+  };
+}
+
+class ControllableStream {
+  private readonly queue: BoardEvent[] = [];
+  private waiter: ((result: IteratorResult<BoardEvent>) => void) | null = null;
+  private closed = false;
+
+  push(event: BoardEvent): void {
+    if (this.closed) return;
+    if (this.waiter !== null) {
+      const resolve = this.waiter;
+      this.waiter = null;
+      resolve({ done: false, value: event });
+    } else {
+      this.queue.push(event);
+    }
+  }
+
+  close(): void {
+    this.closed = true;
+    if (this.waiter !== null) {
+      const resolve = this.waiter;
+      this.waiter = null;
+      resolve({ done: true, value: undefined });
+    }
+  }
+
+  toAdapter(): EventStreamAdapter {
+    return {
+      subscribeEvents: (...args) => {
+        const options = args[1];
+        options.signal.addEventListener("abort", () => {
+          this.close();
+        });
+        const iterable: AsyncIterable<BoardEvent> = {
+          [Symbol.asyncIterator]: () => ({
+            next: () => {
+              const queued = this.queue.shift();
+              if (queued !== undefined) {
+                return Promise.resolve({ done: false, value: queued });
+              }
+              if (this.closed) {
+                return Promise.resolve({ done: true, value: undefined });
+              }
+              return new Promise((resolve) => {
+                this.waiter = resolve;
+              });
+            },
+          }),
+        };
+        return Promise.resolve(iterable);
+      },
+    };
+  }
+}
+
+function createInitialSnapshotEvent(): BoardEvent {
+  return BoardEventSchema.parse({
+    kind: "snapshot",
+    seq: 1,
+    serverTime: "2026-12-06T12:15:00.000Z",
+    reason: "initial",
+    projects: [
+      {
+        kind: "remote_repo",
+        id: "repo:1111111111111111",
+        machineCode: null,
+        name: "beta-app",
+        agents: [
+          {
+            id: "m1:t1",
+            terminalId: "m1:t1",
+            machineCode: "m1",
+            machineLabel: null,
+            projectId: "repo:1111111111111111",
+            name: "claude-reply",
+            provider: "claude_code",
+            status: "new_reply",
+            waitingKind: null,
+            statusSince: "2026-12-06T12:10:00.000Z",
+            activity: "Summary ready",
+            turnSeq: 2,
+          },
+        ],
+      },
+      {
+        kind: "remote_repo",
+        id: "repo:2222222222222222",
+        machineCode: null,
+        name: "zebra-core",
+        agents: [
+          {
+            id: "m1:t2",
+            terminalId: "m1:t2",
+            machineCode: "m1",
+            machineLabel: null,
+            projectId: "repo:2222222222222222",
+            name: "agy-wait",
+            provider: "agy",
+            status: "waiting",
+            waitingKind: "approval",
+            statusSince: "2026-12-06T12:00:00.000Z",
+            activity: "Approve command",
+            turnSeq: 1,
+          },
+        ],
+      },
+    ],
+  });
+}
+
+function createIdleEventAfterMarkRead(): BoardEvent {
+  return BoardEventSchema.parse({
+    kind: "agent_upserted",
+    seq: 2,
+    serverTime: "2026-12-06T12:15:05.000Z",
+    project: {
+      kind: "remote_repo",
+      id: "repo:1111111111111111",
+      machineCode: null,
+      name: "beta-app",
+    },
+    agent: {
+      id: "m1:t1",
+      terminalId: "m1:t1",
+      machineCode: "m1",
+      machineLabel: null,
+      projectId: "repo:1111111111111111",
+      name: "claude-reply",
+      provider: "claude_code",
+      status: "idle",
+      waitingKind: null,
+      statusSince: "2026-12-06T12:15:05.000Z",
+      activity: "Summary ready",
+      turnSeq: 2,
+    },
+  });
+}
+
+function createFakeApiFetch(
+  stream: ControllableStream,
+  seenHeaders: string[],
+  onToken: (token: string) => void,
+): typeof globalThis.fetch {
+  return (input, init) => {
+    const req = input instanceof Request ? input : new Request(input, init);
+    const url = new URL(req.url);
+    seenHeaders.push(req.headers.get(CONTRACT_VERSION_HEADER) ?? "");
+    if (url.pathname === "/api/auth/exchange" && req.method === "POST") {
+      onToken("tok-exchanged-owner");
+      return Promise.resolve(
+        new Response(
+          JSON.stringify({
+            token: "tok-exchanged-owner",
+            tokenType: "Bearer",
+            identity: { kind: "owner" },
+            expiresAt: null,
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        ),
+      );
+    }
+    if (
+      decodeURIComponent(url.pathname) === "/api/agents/m1:t1/read" &&
+      req.method === "POST"
+    ) {
+      stream.push(createIdleEventAfterMarkRead());
+      return Promise.resolve(
+        new Response(
+          JSON.stringify({
+            agentId: "m1:t1",
+            readUpToTurn: 2,
+            status: "idle",
+            changed: true,
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        ),
+      );
+    }
+    return Promise.resolve(new Response("Not found", { status: 404 }));
+  };
+}
+
+afterEach(() => {
+  cleanup();
+});
+
+it("exchanges hash one-time code, clears URL, renders grouped agents, marks read, and switches locale", async () => {
+  const user = userEvent.setup();
+  const credentialStore = createBrowserCredentialStore(createMemoryStorage());
+  const stream = new ControllableStream();
+  const replacedUrls: string[] = [];
+  const seenHeaders: string[] = [];
+  let currentToken: string | null = null;
+  const apiBundle = createBoardApiClient({
+    baseUrl: "http://127.0.0.1:47130",
+    getToken: () => currentToken,
+    fetch: createFakeApiFetch(stream, seenHeaders, (tok) => {
+      currentToken = tok;
+    }),
+  });
+
+  render(
+    <BoardApp
+      apiBundle={apiBundle}
+      eventStreamAdapter={stream.toAdapter()}
+      credentialStore={credentialStore}
+      initialLocale="zh-CN"
+      now={() => Date.parse("2026-12-06T12:15:00.000Z")}
+      locationHistory={{
+        location: { pathname: "/", search: "", hash: "#code=otc_valid_123" },
+        history: {
+          replaceState: (...args) => {
+            replacedUrls.push(String(args[2] ?? ""));
+          },
+        },
+      }}
+    />,
+  );
+
+  expect(replacedUrls).toEqual(["/"]);
+  await waitFor(() => {
+    expect(credentialStore.read()).toBe("tok-exchanged-owner");
+  });
+
+  stream.push(createInitialSnapshotEvent());
+  await waitFor(() => {
+    expect(screen.getByTestId("project-list")).toBeTruthy();
+  });
+
+  const sections = screen.getAllByRole("heading", { level: 2 });
+  expect(sections.map((el) => el.textContent)).toEqual([
+    "zebra-core",
+    "beta-app",
+  ]);
+  expect(screen.getByText("等你 · 要批准")).toBeTruthy();
+  expect(screen.getByText("15 分钟")).toBeTruthy();
+  expect(screen.getByText("有新回复")).toBeTruthy();
+
+  await user.click(
+    screen.getByRole("button", { name: "将 claude-reply 标为看过" }),
+  );
+  await waitFor(() => {
+    expect(screen.getByText("空着")).toBeTruthy();
+  });
+
+  await user.click(screen.getByTestId("locale-toggle"));
+  expect(screen.getByText("Waiting · Approval")).toBeTruthy();
+  expect(screen.getByText("Idle")).toBeTruthy();
+  expect(seenHeaders.every((v) => v === CONTRACT_VERSION)).toBe(true);
+});
+
+it("shows CLI guidance when unauthenticated and no hash code is present", () => {
+  const credentialStore = createBrowserCredentialStore(createMemoryStorage());
+  render(
+    <BoardApp
+      credentialStore={credentialStore}
+      initialLocale="zh-CN"
+      locationHistory={{
+        location: { pathname: "/", search: "", hash: "" },
+        history: { replaceState: () => undefined },
+      }}
+    />,
+  );
+  expect(screen.getByTestId("auth-required")).toBeTruthy();
+  expect(screen.getByText("orca open")).toBeTruthy();
+});

@@ -1,0 +1,310 @@
+import {
+  isAgentStatusSendable,
+  type AgentId,
+  type AgentSummary,
+  type SendAgentMessageOutput,
+  type SendableAgentStatus,
+} from "@orca-board/contract";
+import { useMutation } from "@tanstack/react-query";
+import { useRef, useState } from "react";
+import {
+  classifyApiError,
+  type BoardApiClientBundle,
+  type BoardApiErrorCode,
+} from "../../shared/api-client.ts";
+import {
+  readImageAsDataUrl,
+  validateImageFileForUpload,
+  type ComposerImageItem,
+} from "./image-attachments.ts";
+import type { OwnerSendClient } from "./owner-send-client.ts";
+
+export interface UseComposerControllerParams {
+  readonly apiBundle: BoardApiClientBundle;
+  readonly ownerSendClient: OwnerSendClient;
+  readonly agent: AgentSummary | null;
+  readonly isLocked: boolean;
+  readonly onMessageSent: (
+    output: SendAgentMessageOutput,
+    sentText: string,
+  ) => void;
+  readonly onUnauthorized: () => void;
+  readonly onVersionMismatch: () => void;
+}
+
+export interface ComposerController {
+  readonly text: string;
+  readonly setText: (next: string) => void;
+  readonly images: readonly ComposerImageItem[];
+  readonly hasFailedImage: boolean;
+  readonly sending: boolean;
+  readonly errorCode: BoardApiErrorCode | null;
+  readonly canSubmit: boolean;
+  readonly addFiles: (files: readonly File[]) => void;
+  readonly retryImage: (localId: string) => void;
+  readonly retryFailedImages: () => void;
+  readonly removeImage: (localId: string) => void;
+  readonly send: () => void;
+}
+
+interface UploadImageRequest {
+  readonly localId: string;
+  readonly agentId: AgentId;
+  readonly expectedStatus: SendableAgentStatus;
+  readonly file: File;
+  readonly isRetry: boolean;
+}
+
+function createPendingImageItem(
+  localId: string,
+  file: File,
+  mimeType: string,
+): ComposerImageItem {
+  return {
+    localId,
+    file,
+    name: file.name.length > 0 ? file.name : `${localId}.png`,
+    mimeType,
+    sizeBytes: file.size,
+    previewDataUrl: null,
+    status: "uploading",
+    imageId: null,
+    errorCode: null,
+  };
+}
+
+function useImageUploadMutation(params: {
+  readonly apiBundle: BoardApiClientBundle;
+  readonly setImages: React.Dispatch<React.SetStateAction<readonly ComposerImageItem[]>>;
+  readonly onUnauthorized: () => void;
+  readonly onVersionMismatch: () => void;
+  readonly onError: (code: BoardApiErrorCode | null) => void;
+}) {
+  return useMutation({
+    mutationFn: async (req: UploadImageRequest) => {
+      const previewDataUrl = await readImageAsDataUrl(req.file);
+      params.setImages((prev) =>
+        prev.map((item) =>
+          item.localId === req.localId ? { ...item, previewDataUrl } : item,
+        ),
+      );
+      const uploaded = await params.apiBundle.client.agents.uploadImage({
+        agentId: req.agentId,
+        expectedStatus: req.expectedStatus,
+        file: req.file,
+      });
+      return { localId: req.localId, imageId: uploaded.imageId, isRetry: req.isRetry };
+    },
+    onSuccess: ({ localId, imageId, isRetry }) => {
+      params.setImages((prev) => {
+        const next = prev.map((item) =>
+          item.localId === localId
+            ? { ...item, status: "ready" as const, imageId, errorCode: null }
+            : item,
+        );
+        if (isRetry && !next.some((item) => item.status === "error")) {
+          params.onError(null);
+        }
+        return next;
+      });
+    },
+    onError: (err: unknown, req) => {
+      const code = classifyApiError(err);
+      if (code === "UNAUTHORIZED") params.onUnauthorized();
+      else if (code === "CONTRACT_VERSION_MISMATCH") params.onVersionMismatch();
+      else {
+        params.onError(code);
+        params.setImages((prev) =>
+          prev.map((item) =>
+            item.localId === req.localId
+              ? { ...item, status: "error", errorCode: code }
+              : item,
+          ),
+        );
+      }
+    },
+  });
+}
+
+function enqueueImageBatch(params: {
+  readonly files: readonly File[];
+  readonly existingCount: number;
+  readonly agentId: AgentId;
+  readonly expectedStatus: SendableAgentStatus;
+  readonly nextSeqRef: React.RefObject<number>;
+  readonly setImages: React.Dispatch<React.SetStateAction<readonly ComposerImageItem[]>>;
+  readonly mutate: (req: UploadImageRequest) => void;
+  readonly onError: (code: BoardApiErrorCode | null) => void;
+}): void {
+  let count = params.existingCount;
+  let batchError: BoardApiErrorCode | null = null;
+  let enqueuedAny = false;
+  for (const file of params.files) {
+    const validation = validateImageFileForUpload(file, count);
+    if (!validation.ok) {
+      if (batchError === null) batchError = validation.code;
+      continue;
+    }
+    count += 1;
+    enqueuedAny = true;
+    const localId = `img-${String(params.nextSeqRef.current)}`;
+    params.nextSeqRef.current += 1;
+    params.setImages((prev) => [...prev, createPendingImageItem(localId, file, validation.mimeType)]);
+    params.mutate({ localId, agentId: params.agentId, expectedStatus: params.expectedStatus, file, isRetry: false });
+  }
+  if (batchError !== null) params.onError(batchError);
+  else if (enqueuedAny) params.onError(null);
+}
+
+function useImageUploadQueue(params: {
+  readonly apiBundle: BoardApiClientBundle;
+  readonly onUnauthorized: () => void;
+  readonly onVersionMismatch: () => void;
+  readonly onError: (code: BoardApiErrorCode | null) => void;
+}) {
+  const [images, setImages] = useState<readonly ComposerImageItem[]>([]);
+  const nextImageSeqRef = useRef<number>(1);
+  const uploadMutation = useImageUploadMutation({ ...params, setImages });
+
+  const retryItems = (
+    targets: readonly ComposerImageItem[],
+    agentId: AgentId,
+    expectedStatus: SendableAgentStatus,
+  ): void => {
+    if (targets.length === 0) return;
+    const retryIds = new Set(targets.map((item) => item.localId));
+    setImages((prev) =>
+      prev.map((item) =>
+        retryIds.has(item.localId) ? { ...item, status: "uploading", errorCode: null } : item,
+      ),
+    );
+    for (const item of targets) {
+      uploadMutation.mutate({ localId: item.localId, agentId, expectedStatus, file: item.file, isRetry: true });
+    }
+  };
+
+  return {
+    images,
+    enqueueFiles: (files: readonly File[], agentId: AgentId, expectedStatus: SendableAgentStatus) => {
+      enqueueImageBatch({
+        files, existingCount: images.length, agentId, expectedStatus,
+        nextSeqRef: nextImageSeqRef, setImages, mutate: uploadMutation.mutate, onError: params.onError,
+      });
+    },
+    retryImage: (localId: string, agentId: AgentId, expectedStatus: SendableAgentStatus) => {
+      const target = images.find((item) => item.localId === localId && item.status === "error");
+      if (target !== undefined) retryItems([target], agentId, expectedStatus);
+    },
+    retryAllFailed: (agentId: AgentId, expectedStatus: SendableAgentStatus) => {
+      retryItems(images.filter((item) => item.status === "error"), agentId, expectedStatus);
+    },
+    removeImage: (localId: string): void => {
+      setImages((prev) => {
+        const removed = prev.find((item) => item.localId === localId);
+        const next = prev.filter((item) => item.localId !== localId);
+        if (removed?.status === "error" && !next.some((item) => item.status === "error")) {
+          params.onError(null);
+        }
+        return next;
+      });
+    },
+    clearImages: (): void => { setImages([]); },
+  };
+}
+
+function useSendMessageMutation(params: {
+  readonly ownerSendClient: OwnerSendClient;
+  readonly onSuccess: (output: SendAgentMessageOutput, sentText: string) => void;
+  readonly onUnauthorized: () => void;
+  readonly onVersionMismatch: () => void;
+  readonly onError: (code: BoardApiErrorCode) => void;
+}) {
+  return useMutation({
+    mutationFn: async (input: {
+      readonly agentId: AgentId;
+      readonly expectedStatus: SendableAgentStatus;
+      readonly text: string;
+      readonly imageIds: readonly NonNullable<ComposerImageItem["imageId"]>[];
+    }) => {
+      const output = await params.ownerSendClient.sendMessage({
+        agentId: input.agentId,
+        expectedStatus: input.expectedStatus,
+        text: input.text,
+        ...(input.imageIds.length > 0 ? { imageIds: [...input.imageIds] } : {}),
+      });
+      return { output, sentText: input.text };
+    },
+    onSuccess: ({ output, sentText }) => {
+      params.onSuccess(output, sentText);
+    },
+    onError: (err: unknown) => {
+      const code = classifyApiError(err);
+      if (code === "UNAUTHORIZED") params.onUnauthorized();
+      else if (code === "CONTRACT_VERSION_MISMATCH") params.onVersionMismatch();
+      else params.onError(code);
+    },
+  });
+}
+
+export function useComposerController(
+  params: UseComposerControllerParams,
+): ComposerController {
+  const { apiBundle, ownerSendClient, agent, isLocked, onUnauthorized, onVersionMismatch } = params;
+  const [text, setText] = useState<string>("");
+  const [errorCode, setErrorCode] = useState<BoardApiErrorCode | null>(null);
+  const uploadQueue = useImageUploadQueue({
+    apiBundle, onUnauthorized, onVersionMismatch, onError: setErrorCode,
+  });
+  const sendMutation = useSendMessageMutation({
+    ownerSendClient,
+    onSuccess: (output, sentText) => {
+      setText("");
+      uploadQueue.clearImages();
+      setErrorCode(null);
+      params.onMessageSent(output, sentText);
+    },
+    onUnauthorized, onVersionMismatch, onError: setErrorCode,
+  });
+
+  const sendableStatus: SendableAgentStatus | null =
+    !isLocked && agent !== null && isAgentStatusSendable(agent.status) ? agent.status : null;
+  const hasUploading = uploadQueue.images.some((item) => item.status === "uploading");
+  const hasFailedImage = uploadQueue.images.some((item) => item.status === "error");
+  const readyImageIds = uploadQueue.images
+    .map((item) => item.imageId)
+    .filter((id): id is NonNullable<typeof id> => id !== null);
+  const canSubmit =
+    sendableStatus !== null &&
+    !sendMutation.isPending &&
+    !hasUploading &&
+    !hasFailedImage &&
+    (text.trim().length > 0 || readyImageIds.length > 0);
+
+  return {
+    text, setText, images: uploadQueue.images, hasFailedImage, sending: sendMutation.isPending,
+    errorCode, canSubmit,
+    addFiles: (files) => {
+      if (agent !== null && sendableStatus !== null) {
+        uploadQueue.enqueueFiles(files, agent.id, sendableStatus);
+      }
+    },
+    retryImage: (localId) => {
+      if (agent !== null && sendableStatus !== null && !sendMutation.isPending) {
+        uploadQueue.retryImage(localId, agent.id, sendableStatus);
+      }
+    },
+    retryFailedImages: () => {
+      if (agent !== null && sendableStatus !== null && !sendMutation.isPending) {
+        uploadQueue.retryAllFailed(agent.id, sendableStatus);
+      }
+    },
+    removeImage: uploadQueue.removeImage,
+    send: () => {
+      if (!canSubmit || agent === null) return;
+      setErrorCode(null);
+      sendMutation.mutate({
+        agentId: agent.id, expectedStatus: sendableStatus, text, imageIds: readyImageIds,
+      });
+    },
+  };
+}

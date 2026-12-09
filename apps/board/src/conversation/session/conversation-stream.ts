@@ -1,0 +1,283 @@
+import {
+  ConversationEventSchema,
+  type AgentId,
+  type ConversationEvent,
+  type ConversationResetReason,
+  type SubscribeConversationInput,
+} from "@orca-board/contract";
+import {
+  classifyApiError,
+  type BoardApiErrorCode,
+  type BoardContractClient,
+} from "../../shared/api-client.ts";
+import type { ConversationStore } from "./conversation-store.ts";
+import {
+  computeReconnectBackoffMs,
+  createAbortableStreamHandle,
+  waitForReconnectDelay,
+} from "../../agents/event-stream.ts";
+
+export type ConversationSyncReason =
+  | "initial"
+  | "reconnect"
+  | ConversationResetReason;
+
+export interface ConversationStreamAdapter {
+  subscribeConversation(
+    input: SubscribeConversationInput,
+    options: { readonly signal: AbortSignal; readonly lastEventId?: string },
+  ): Promise<AsyncIterable<ConversationEvent>>;
+}
+
+export interface ConversationEventStreamOptions {
+  readonly agentId: AgentId;
+  readonly adapter: ConversationStreamAdapter;
+  readonly store: ConversationStore;
+  readonly onReloadRequired: (reason: ConversationSyncReason) => Promise<void>;
+  readonly onUnauthorized: () => void;
+  readonly onVersionMismatch: () => void;
+  readonly initialBackoffMs?: number;
+  readonly maxBackoffMs?: number;
+  readonly waitForReconnect?: (
+    delayMs: number,
+    signal: AbortSignal,
+  ) => Promise<void>;
+}
+
+const DEFAULT_INITIAL_BACKOFF_MS = 500;
+const DEFAULT_MAX_BACKOFF_MS = 10_000;
+
+type SyncAbortReason =
+  | "unauthorized"
+  | "version_mismatch"
+  | "agent_not_found"
+  | "error"
+  | null;
+
+type AttemptOutcome =
+  | { readonly action: "stop" }
+  | { readonly action: "retry"; readonly resetBackoff: boolean };
+
+interface StreamSyncCoordinator {
+  readonly startSync: (reason: ConversationSyncReason) => void;
+  readonly handleEvent: (event: ConversationEvent) => void;
+  readonly waitSettled: () => Promise<SyncAbortReason>;
+}
+
+function isAborted(signal: AbortSignal): boolean {
+  return signal.aborted;
+}
+
+export function createOrpcConversationStreamAdapter(
+  client: BoardContractClient,
+): ConversationStreamAdapter {
+  return {
+    subscribeConversation(input, options) {
+      return client.conversations.subscribe(input, {
+        signal: options.signal,
+        context:
+          options.lastEventId !== undefined
+            ? { lastEventId: options.lastEventId }
+            : {},
+      });
+    },
+  };
+}
+
+function mergeSyncReasons(
+  current: ConversationSyncReason | null,
+  incoming: ConversationSyncReason,
+): ConversationSyncReason {
+  if (incoming === "file_rotated" || incoming === "fallback_to_terminal") {
+    return incoming;
+  }
+  return current ?? incoming;
+}
+
+function drainBufferedEvents(
+  buffered: ConversationEvent[],
+  store: ConversationStore,
+): ConversationSyncReason | null {
+  let followUp: ConversationSyncReason | null = null;
+  while (buffered.length > 0) {
+    const ev = buffered.shift();
+    if (ev === undefined) break;
+    if (ev.kind === "conversation_reset") {
+      if (ev.reason !== "resync") followUp = mergeSyncReasons(followUp, ev.reason);
+      continue;
+    }
+    if (store.applyEvent(ev) === "reload_required") {
+      followUp = mergeSyncReasons(followUp, "resync");
+      break;
+    }
+  }
+  return followUp;
+}
+
+function classifySyncFailure(
+  err: unknown,
+  outerSignal: AbortSignal,
+  store: ConversationStore,
+): SyncAbortReason {
+  if (isAborted(outerSignal)) return null;
+  const code = classifyApiError(err);
+  if (code === "UNAUTHORIZED") return "unauthorized";
+  if (code === "CONTRACT_VERSION_MISMATCH") return "version_mismatch";
+  store.setError(code);
+  return code === "AGENT_NOT_FOUND" ? "agent_not_found" : "error";
+}
+
+async function runOneReloadStep(
+  options: ConversationEventStreamOptions,
+  reason: ConversationSyncReason,
+  outerSignal: AbortSignal,
+): Promise<{ readonly ok: true } | { readonly ok: false; readonly abortReason: SyncAbortReason }> {
+  try {
+    await options.onReloadRequired(reason);
+    return { ok: true };
+  } catch (err: unknown) {
+    return {
+      ok: false,
+      abortReason: classifySyncFailure(err, outerSignal, options.store),
+    };
+  }
+}
+
+function createStreamSyncCoordinator(
+  options: ConversationEventStreamOptions,
+  outerSignal: AbortSignal,
+  attemptController: AbortController,
+): StreamSyncCoordinator {
+  let inFlight: Promise<void> | null = null;
+  let queuedReason: ConversationSyncReason | null = null;
+  let abortReason: SyncAbortReason = null;
+  const buffered: ConversationEvent[] = [];
+
+  const runLoop = async (firstReason: ConversationSyncReason): Promise<void> => {
+    let nextReason: ConversationSyncReason | null = firstReason;
+    try {
+      while (nextReason !== null && !isAborted(outerSignal) && !isAborted(attemptController.signal)) {
+        const step = await runOneReloadStep(options, nextReason, outerSignal);
+        if (!step.ok) {
+          abortReason = step.abortReason;
+          attemptController.abort();
+          return;
+        }
+        if (isAborted(outerSignal) || isAborted(attemptController.signal)) return;
+        const fromBuffer = drainBufferedEvents(buffered, options.store);
+        nextReason = queuedReason !== null ? mergeSyncReasons(fromBuffer, queuedReason) : fromBuffer;
+        queuedReason = null;
+      }
+    } finally {
+      inFlight = null;
+    }
+  };
+
+  const startSync = (reason: ConversationSyncReason): void => {
+    if (isAborted(outerSignal) || isAborted(attemptController.signal)) return;
+    if (inFlight !== null) {
+      queuedReason = mergeSyncReasons(queuedReason, reason);
+      return;
+    }
+    inFlight = runLoop(reason);
+  };
+
+  return {
+    startSync,
+    handleEvent: (event) => {
+      if (inFlight !== null) { buffered.push(event); return; }
+      if (options.store.applyEvent(event) === "reload_required") {
+        startSync(event.kind === "conversation_reset" ? event.reason : "resync");
+      }
+    },
+    waitSettled: async (): Promise<SyncAbortReason> => {
+      if (inFlight !== null) await inFlight;
+      return abortReason;
+    },
+  };
+}
+
+function resolveSyncAbortOutcome(
+  options: ConversationEventStreamOptions,
+  abortReason: SyncAbortReason,
+): AttemptOutcome {
+  if (abortReason === "unauthorized") { options.onUnauthorized(); return { action: "stop" }; }
+  if (abortReason === "version_mismatch") { options.onVersionMismatch(); return { action: "stop" }; }
+  if (abortReason === "agent_not_found") return { action: "stop" };
+  return { action: "retry", resetBackoff: abortReason !== "error" };
+}
+
+async function consumeConversationStreamOnce(
+  options: ConversationEventStreamOptions,
+  outerSignal: AbortSignal,
+  isReconnect: boolean,
+): Promise<SyncAbortReason> {
+  const attemptController = new AbortController();
+  const forwardAbort = (): void => { attemptController.abort(); };
+  outerSignal.addEventListener("abort", forwardAbort, { once: true });
+  const coordinator = createStreamSyncCoordinator(options, outerSignal, attemptController);
+  try {
+    const afterSeq = options.store.getSnapshot().conversationSeq;
+    const input: SubscribeConversationInput =
+      afterSeq !== null ? { agentId: options.agentId, afterSeq } : { agentId: options.agentId };
+    const stream = await options.adapter.subscribeConversation(input, {
+      signal: attemptController.signal,
+      ...(afterSeq !== null ? { lastEventId: String(afterSeq) } : {}),
+    });
+    if (isAborted(outerSignal)) return null;
+    coordinator.startSync(isReconnect ? "reconnect" : "initial");
+    for await (const rawEvent of stream) {
+      if (isAborted(outerSignal) || isAborted(attemptController.signal)) break;
+      coordinator.handleEvent(ConversationEventSchema.parse(rawEvent));
+    }
+    return await coordinator.waitSettled();
+  } catch (err: unknown) {
+    const abortReason = await coordinator.waitSettled();
+    if (abortReason !== null) return abortReason;
+    throw err;
+  } finally {
+    outerSignal.removeEventListener("abort", forwardAbort);
+  }
+}
+
+async function runConversationAttempt(
+  options: ConversationEventStreamOptions,
+  signal: AbortSignal,
+  isReconnect: boolean,
+): Promise<AttemptOutcome> {
+  try {
+    const abortReason = await consumeConversationStreamOnce(options, signal, isReconnect);
+    if (isAborted(signal)) return { action: "stop" };
+    return resolveSyncAbortOutcome(options, abortReason);
+  } catch (err: unknown) {
+    if (isAborted(signal)) return { action: "stop" };
+    const code: BoardApiErrorCode = classifyApiError(err);
+    if (code === "UNAUTHORIZED") { options.onUnauthorized(); return { action: "stop" }; }
+    if (code === "CONTRACT_VERSION_MISMATCH") { options.onVersionMismatch(); return { action: "stop" }; }
+    options.store.setError(code);
+    return code === "AGENT_NOT_FOUND" ? { action: "stop" } : { action: "retry", resetBackoff: false };
+  }
+}
+
+export function startConversationEventStream(
+  options: ConversationEventStreamOptions,
+): { readonly stop: () => void; readonly done: Promise<void> } {
+  const controller = new AbortController();
+  const initialMs = options.initialBackoffMs ?? DEFAULT_INITIAL_BACKOFF_MS;
+  const maxMs = options.maxBackoffMs ?? DEFAULT_MAX_BACKOFF_MS;
+  const waitFn = options.waitForReconnect ?? waitForReconnectDelay;
+
+  const done = (async (): Promise<void> => {
+    let attempt = 0;
+    let hasEverConnected = false;
+    while (!isAborted(controller.signal)) {
+      const outcome = await runConversationAttempt(options, controller.signal, hasEverConnected);
+      if (outcome.action === "stop") return;
+      if (outcome.resetBackoff) hasEverConnected = true;
+      attempt = outcome.resetBackoff ? 1 : attempt + 1;
+      await waitFn(computeReconnectBackoffMs(Math.max(0, attempt - 1), initialMs, maxMs), controller.signal);
+    }
+  })();
+
+  return createAbortableStreamHandle(controller, done);
+}
