@@ -55,7 +55,12 @@ export default defineConfig({
         "packages/*/src/**/*.{ts,tsx}",
         "tools/**/*.ts",
       ],
-      exclude: ["**/*.test.{ts,tsx}", "tools/eslint-rules/rule-tester.ts"],
+      exclude: [
+        "**/*.test.{ts,tsx}",
+        "**/testing/**",
+        "**/hub/sim/**",
+        "tools/eslint-rules/rule-tester.ts",
+      ],
       reporter: ["text", "json-summary"],
     },
   },

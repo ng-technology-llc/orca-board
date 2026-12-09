@@ -1,0 +1,75 @@
+import type { IForbiddenRuleType } from "dependency-cruiser";
+import { OPENED_LAYOUT_BLOCKS } from "./opened-blocks.ts";
+
+/**
+ * 整个仓库通用的测试专用目录正则（testing/ 与 hub/sim/）：
+ * 无论所属块是否打开，正式代码一律禁止引用这些目录下的任何文件。
+ */
+export const TEST_DIR_PATH_PATTERN = "(?:^|/)testing/|/hub/sim/";
+
+const TEST_FILE_EXEMPT_PATTERN =
+  "(?:(?:\\.test|\\.(?:integration|e2e)-helper|-test-fixture)\\.tsx?$|(?:^|/)testing/|/hub/sim/)";
+
+function escapeRegExp(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
+}
+
+function buildServerSharedRules(slug: string): readonly IForbiddenRuleType[] {
+  return [
+    {
+      name: `layout-shared-no-feature-import-${slug}`,
+      severity: "error",
+      comment:
+        "布局违规（ADR 0012）：apps/server/src/shared/ 是跨功能共用底层，禁止反向引用同程序的功能文件夹或三层业务代码；请移到被引用功能文件夹，或把双方共用的纯底层抽到 shared/。",
+      from: { path: "^apps/server/src/shared/", pathNot: TEST_FILE_EXEMPT_PATTERN },
+      to: { path: "^apps/server/src/(?!shared/|testing/)" },
+    },
+    {
+      name: `layout-shared-no-feature-import-${slug}-layers`,
+      severity: "error",
+      comment:
+        "布局违规（ADR 0012）：apps/server 分层下的 shared/ 禁止反向引用同层的其他功能文件夹；请移到被引用功能文件夹，或把纯底层抽到 shared/。",
+      from: {
+        path: "^apps/server/src/(api|service|adapters)/shared/",
+        pathNot: TEST_FILE_EXEMPT_PATTERN,
+      },
+      to: { path: "^apps/server/src/$1/(?!shared/|testing/)" },
+    },
+  ];
+}
+
+function buildBlockSharedRules(block: string): readonly IForbiddenRuleType[] {
+  const slug = block.replaceAll("/", "-");
+  if (block === "apps/server") return buildServerSharedRules(slug);
+  if (block === "tools") {
+    return [
+      {
+        name: `layout-shared-no-feature-import-${slug}`,
+        severity: "error",
+        comment:
+          "布局违规（ADR 0012）：tools/shared/ 是检查工具共用底层，禁止反向引用具体检查主题文件夹；请移到被引用主题文件夹，或把纯底层抽到 tools/shared/。",
+        from: { path: "^tools/shared/", pathNot: TEST_FILE_EXEMPT_PATTERN },
+        to: { path: "^tools/(?!shared/|testing/)" },
+      },
+    ];
+  }
+  const escaped = escapeRegExp(block);
+  return [
+    {
+      name: `layout-shared-no-feature-import-${slug}`,
+      severity: "error",
+      comment: `布局违规（ADR 0012）：${block}/src/shared/ 是跨功能共用底层，禁止反向引用同包或同程序里的任何功能文件夹或根入口；请移到被引用功能文件夹，或把纯底层抽到 ${block}/src/shared/。`,
+      from: { path: `^${escaped}/src/shared/`, pathNot: TEST_FILE_EXEMPT_PATTERN },
+      to: { path: `^${escaped}/src/(?!shared/|testing/)` },
+    },
+  ];
+}
+
+export function buildSharedBoundaryRules(
+  openedBlocks: readonly string[] = OPENED_LAYOUT_BLOCKS,
+): readonly IForbiddenRuleType[] {
+  return openedBlocks.flatMap((block) => buildBlockSharedRules(block));
+}
+
+export const LAYOUT_DEPCRUISE_RULES: readonly IForbiddenRuleType[] =
+  buildSharedBoundaryRules(OPENED_LAYOUT_BLOCKS);

@@ -181,7 +181,11 @@ export default defineConfig(
     },
   },
   {
-    files: ["**/*.test.{ts,tsx}"],
+    files: [
+      "**/*.test.{ts,tsx}",
+      "**/testing/**/*.{ts,tsx}",
+      "**/hub/sim/**/*.{ts,tsx}",
+    ],
     plugins: {
       vitest,
     },

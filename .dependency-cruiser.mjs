@@ -1,4 +1,8 @@
 import { HUB_BOUNDARY_DEPCRUISE_RULES } from "./tools/hub-boundary/depcruise-rules.ts";
+import {
+  LAYOUT_DEPCRUISE_RULES,
+  TEST_DIR_PATH_PATTERN,
+} from "./tools/layout/depcruise-rules.ts";
 
 /** @type {import("dependency-cruiser").IConfiguration} */
 export default {
@@ -213,12 +217,12 @@ export default {
       name: "no-prod-import-test",
       severity: "error",
       comment:
-        "生产代码不准引用测试文件（*.test.ts / *.test.tsx）或受控测试辅助文件（*.integration-helper.* / *.e2e-helper.* / *-test-fixture.*）。如需复用辅助逻辑，请提取到正式模块。",
+        "生产代码不准引用测试文件（*.test.ts / *.test.tsx）、受控测试辅助文件（*.integration-helper.* / *.e2e-helper.* / *-test-fixture.*）或测试专用目录（testing/、hub/sim/）。如需复用辅助逻辑，请提取到正式模块。",
       from: {
-        pathNot: "(?:\\.test|\\.(?:integration|e2e)-helper|-test-fixture)\\.tsx?$",
+        pathNot: `(?:(?:\\.test|\\.(?:integration|e2e)-helper|-test-fixture)\\.tsx?$|${TEST_DIR_PATH_PATTERN})`,
       },
       to: {
-        path: "(?:\\.test|\\.(?:integration|e2e)-helper|-test-fixture)\\.tsx?$",
+        path: `(?:(?:\\.test|\\.(?:integration|e2e)-helper|-test-fixture)\\.tsx?$|${TEST_DIR_PATH_PATTERN})`,
       },
     },
     {
@@ -235,6 +239,7 @@ export default {
       },
     },
     ...HUB_BOUNDARY_DEPCRUISE_RULES,
+    ...LAYOUT_DEPCRUISE_RULES,
   ],
   options: {
     doNotFollow: {
