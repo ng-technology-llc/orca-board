@@ -40,8 +40,8 @@ function createRecordingHerdrClient(calls: RemoteExecParams[]): HerdrClientPort 
       calls.push(params);
       return Promise.resolve({
         code: 0,
-        stdout: Buffer.from(initOutput, "utf8").toString("base64"),
-        stderr: "",
+        stdout: Buffer.from(initOutput, "utf8"),
+        stderr: Buffer.alloc(0),
         truncated: false,
         timed_out: false,
         ms: 1,
