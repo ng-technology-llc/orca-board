@@ -1,0 +1,39 @@
+// #210 验收预写：第 5 条。eslint 里写死的 contract 路径跟着搬：parse-json.ts（全仓唯一准许直接 JSON.parse 的入口）
+// 搬到哪，放行就跟到哪——在它现在的位置上直接 JSON.parse 不被拦，同一文件夹里别的文件照样被拦。
+// 用仓库真实的 eslint.config.ts、不带类型信息跑；不绑规则名：比两处报出的规则，别的文件比 parse-json.ts 多报的就是这条检查。
+import { readdirSync } from "node:fs";
+import { basename, dirname, join } from "node:path";
+import type { ESLint } from "eslint";
+import { beforeAll, expect, it } from "vitest";
+import { REPO_ROOT, createSyntaxOnlyRepoEslint } from "../eslint-test-helpers.ts";
+
+const SNIPPET = 'export const value: unknown = JSON.parse("{}");\n';
+
+function locateParseJson(): string {
+  const hits = readdirSync(join(REPO_ROOT, "packages/contract/src"), { recursive: true, encoding: "utf8" })
+    .filter((rel) => basename(rel) === "parse-json.ts" && !rel.includes("node_modules"));
+  const [hit] = hits;
+  if (hits.length !== 1 || hit === undefined) throw new Error(`packages/contract/src 里的 parse-json.ts 应恰好一份，实际 ${String(hits.length)} 份`);
+  return `packages/contract/src/${hit}`;
+}
+
+async function ruleIdsAt(eslint: ESLint, path: string): Promise<string[]> {
+  const results = await eslint.lintText(SNIPPET, { filePath: join(REPO_ROOT, path) });
+  return results.flatMap((r) => r.messages.map((m) => m.ruleId ?? "fatal"));
+}
+
+let eslint: ESLint | undefined;
+
+beforeAll(() => {
+  eslint = createSyntaxOnlyRepoEslint();
+});
+
+it("第 5 条：eslint 对 parse-json.ts 的放行跟着它搬到现在的位置——它那里直接 JSON.parse 不拦，同文件夹别的文件照样拦", async () => {
+  if (eslint === undefined) throw new Error("eslint 没建起来");
+  const parseJsonPath = locateParseJson();
+  const siblingPath = `${dirname(parseJsonPath)}/json-sample.ts`;
+  const atParseJson = new Set(await ruleIdsAt(eslint, parseJsonPath));
+  const atSibling = await ruleIdsAt(eslint, siblingPath);
+  const onlyAtSibling = atSibling.filter((ruleId) => !atParseJson.has(ruleId));
+  expect(onlyAtSibling, `${siblingPath} 直接 JSON.parse 应被拦，而 ${parseJsonPath} 应放行；两处报的规则一样：${atSibling.length > 0 ? atSibling.join("、") : "（都没报）"}`).not.toEqual([]);
+});
