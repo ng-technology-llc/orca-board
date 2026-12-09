@@ -126,10 +126,10 @@ describe("ADR 0022 依赖图 30 条禁令逐条注入必红与后续功能预留
 
   it("正例：#96 前台逐文件豁免、#110 查额度/起角色出口、#154 leak-scan 运行器与 *-assembly.ts 均放行", async () => {
     const outcome = await cruiseTempWorkspace({
-      "packages/leak-scan/src/gitleaks-runner.ts": 'import { spawn } from "node:child_process"; export const run = spawn;\n',
-      "packages/leak-scan/src/git-command.ts": 'import { spawn } from "node:child_process"; export const git = spawn;\n',
-      "packages/leak-scan/src/leak-scan.e2e-helper.ts": 'import { spawn } from "node:child_process"; export const helper = spawn;\n',
-      "packages/leak-scan/src/index.ts": 'export { run } from "./gitleaks-runner.ts"; export { git } from "./git-command.ts";\n',
+      [F.leakScanGitleaksRunner]: 'import { spawn } from "node:child_process"; export const run = spawn;\n',
+      [F.leakScanGitCommand]: 'import { spawn } from "node:child_process"; export const git = spawn;\n',
+      "packages/leak-scan/src/testing/leak-scan.e2e-helper.ts": 'import { spawn } from "node:child_process"; export const helper = spawn;\n',
+      "packages/leak-scan/src/index.ts": 'export { run } from "./leak-guard/gitleaks-runner.ts"; export { git } from "./git/git-command.ts";\n',
       "apps/server/src/adapters/account-pool-quota.ts": 'import { execFile } from "node:child_process"; export const probe = execFile;\n',
       "apps/server/src/adapters/front-gate/outbound-types.ts": "export type Ok = string;\n",
       "apps/server/src/adapters/front-gate/gitleaks-adapter.ts": 'import { spawn } from "node:child_process"; import type { Ok } from "./outbound-types.ts"; export const g = (x: Ok) => [spawn, x];\n',

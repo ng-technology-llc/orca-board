@@ -31,8 +31,6 @@ const FRONT_GATE_CHILD_PROCESS_ADAPTERS_PATTERN =
   "apps/server/src/adapters/front-gate/(?:git-bare-repo-helpers|github-cli-adapter|gitleaks-adapter)\\.ts$";
 const FRONT_GATE_HTTP_ADAPTER_PATTERN =
   "apps/server/src/adapters/front-gate/research-http-adapter\\.ts$";
-const LEAK_SCAN_CHILD_PROCESS_PATTERN =
-  "packages/leak-scan/src/(?:gitleaks-runner|git-command)\\.ts$";
 const LOCAL_QUOTA_ADAPTER_PATTERN = "apps/server/src/adapters/account-pool-quota\\.ts$";
 const SQLITE_ADAPTER_PATTERN =
   "apps/server/src/adapters/(?:front-gate/)?sqlite-[^/]+\\.ts$";
@@ -60,10 +58,11 @@ export const PRIMITIVE_AND_EXIT_RULES: readonly IForbiddenRuleType[] = [
           F.cliTailscaleSchemas,
           F.cliPracticeFixture,
           F.cliPracticeHcDriver,
+          F.leakScanGitleaksRunner,
+          F.leakScanGitCommand,
         ],
         [
           FRONT_GATE_CHILD_PROCESS_ADAPTERS_PATTERN,
-          LEAK_SCAN_CHILD_PROCESS_PATTERN,
           LOCAL_QUOTA_ADAPTER_PATTERN,
           INTEGRATION_OR_E2E_TEST_FILES,
         ],

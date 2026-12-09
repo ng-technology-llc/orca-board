@@ -78,6 +78,11 @@ export const HUB_BOUNDARY_FILES = {
   boardMessageComposer: "apps/board/src/components/MessageComposer.tsx",
   boardUseComposer: "apps/board/src/use-composer.ts",
 
+  // Shared package concrete files referenced by eslint / depcruise allowlists
+  contractParseJson: "packages/contract/src/api-definition/parse-json.ts",
+  leakScanGitleaksRunner: "packages/leak-scan/src/leak-guard/gitleaks-runner.ts",
+  leakScanGitCommand: "packages/leak-scan/src/git/git-command.ts",
+
   // Named test files in allowlists
   sqliteHubStateWriterTest: "apps/server/src/adapters/sqlite-hub-state-writer.test.ts",
   sqliteStoreTest: "apps/server/src/adapters/sqlite-store.test.ts",
