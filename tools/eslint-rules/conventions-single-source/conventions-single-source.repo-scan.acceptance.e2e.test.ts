@@ -10,7 +10,7 @@ import { join, relative } from "node:path";
 import type { ESLint } from "eslint";
 import { beforeAll, expect, it } from "vitest";
 import { z } from "zod";
-import { REPO_ROOT } from "../../testing/eslint-runner.ts";
+import { REPO_ROOT } from "../../testing/fixtures/eslint-runner.ts";
 import {
   OWNER_DIRS,
   PROBES,

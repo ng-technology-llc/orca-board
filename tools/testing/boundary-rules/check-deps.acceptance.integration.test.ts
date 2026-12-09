@@ -3,7 +3,7 @@
 import { join } from "node:path";
 import extractDepcruiseOptions from "dependency-cruiser/config-utl/extract-depcruise-options";
 import { beforeAll, expect, it } from "vitest";
-import { REPO_ROOT, cruiseTempWorkspace, initBaseCruiseOptions } from "./check-deps-fixture.ts";
+import { REPO_ROOT, cruiseTempWorkspace, initBaseCruiseOptions } from "../fixtures/check-deps-fixture.ts";
 
 const ruleComments = new Map<string, string>();
 

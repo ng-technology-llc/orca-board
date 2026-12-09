@@ -7,7 +7,7 @@ import {
   createIsolatedToolBin,
   runRealGit,
   writeExecutableScript,
-} from "../../testing/guard-runner.ts";
+} from "../../testing/fixtures/guard-runner.ts";
 import { unlockTreeWritable } from "./shim-integrity.ts";
 
 export const REPO_ROOT = resolve(import.meta.dirname, "..", "..", "..");

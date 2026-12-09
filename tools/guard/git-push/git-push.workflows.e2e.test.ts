@@ -6,7 +6,7 @@ import { connect as netConnect, createServer as createNetServer } from "node:net
 import { delimiter, join } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { captureReadOnlyGitText, extractGitRangeContent } from "@orca-board/leak-scan";
-import { buildFakeGitHubToken, runRealGit, spawnCommand } from "../../testing/guard-runner.ts";
+import { buildFakeGitHubToken, runRealGit, spawnCommand } from "../../testing/fixtures/guard-runner.ts";
 import { createInstallerFixture, type InstallerFixture } from "../install-shims/install-shims-test-fixture.ts";
 import { installShims } from "../install-shims/shim-installer.ts";
 

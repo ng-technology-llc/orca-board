@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { expect, it } from "vitest";
 import { scanLinesWithGitleaks } from "../../guard-shared.ts";
-import { createIsolatedToolBin, spawnCommand } from "../../testing/guard-runner.ts";
+import { createIsolatedToolBin, spawnCommand } from "../../testing/fixtures/guard-runner.ts";
 import { HUB_BOUNDARY_FILES } from "../../hub-boundary/manifest.ts";
 
 const REPO_ROOT = resolve(import.meta.dirname, "../../..");

@@ -11,7 +11,7 @@ import * as hostRuntimeExports from "@orca-board/host-runtime";
 import * as leakScanExports from "@orca-board/leak-scan";
 import { beforeAll, expect, it } from "vitest";
 import { z } from "zod";
-import { REPO_ROOT } from "../../testing/eslint-runner.ts";
+import { REPO_ROOT } from "../../testing/fixtures/eslint-runner.ts";
 import {
   CASES,
   collectCaseOutcomes,

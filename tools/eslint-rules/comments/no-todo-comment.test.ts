@@ -1,5 +1,5 @@
 import { noTodoCommentRule } from "./no-todo-comment.ts";
-import { createRuleTester } from "../../testing/rule-tester.ts";
+import { createRuleTester } from "../../testing/fixtures/rule-tester.ts";
 
 const ruleTester = createRuleTester();
 const SG_MARKER = ["STOP", "GAP"].join("");

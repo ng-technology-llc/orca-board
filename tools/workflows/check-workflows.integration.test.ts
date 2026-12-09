@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, expect, it } from "vitest";
 import { checkWorkflows } from "./check-workflows.ts";
-import { spawnCommand } from "../testing/guard-runner.ts";
+import { spawnCommand } from "../testing/fixtures/guard-runner.ts";
 import {
   resolveActionlintBinary,
   runActionlintOnFiles,

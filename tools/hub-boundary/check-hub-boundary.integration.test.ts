@@ -1,12 +1,12 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { REPO_ROOT } from "../testing/check-deps-fixture.ts";
+import { REPO_ROOT } from "../testing/fixtures/check-deps-fixture.ts";
 import { runHubBoundaryCheck } from "./check-hub-boundary.ts";
 import {
   createSyntaxOnlyRepoEslint,
   lintRepoSnippetSyntaxOnly,
-} from "../testing/eslint-runner.ts";
+} from "../testing/fixtures/eslint-runner.ts";
 import {
   checkManifestExportsExist,
   scanModuleExports,

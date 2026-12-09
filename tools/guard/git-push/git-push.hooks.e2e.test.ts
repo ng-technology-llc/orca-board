@@ -8,7 +8,7 @@ import {
   createWarningGitDir,
   spawnCommand,
   writeExecutableScript,
-} from "../../testing/guard-runner.ts";
+} from "../../testing/fixtures/guard-runner.ts";
 import {
   GIT_PUSH_SHIM_SCRIPT,
   createGitPushFixture,

@@ -7,7 +7,7 @@ import {
   createIsolatedToolBin,
   runRealGit,
   writeExecutableScript,
-} from "../../testing/guard-runner.ts";
+} from "../../testing/fixtures/guard-runner.ts";
 
 export const CHECK_GIT_PUSH_SCRIPT = resolve(import.meta.dirname, "..", "..", "check-git-push.ts");
 export const GIT_PUSH_SHIM_SCRIPT = resolve(import.meta.dirname, "..", "..", "git-push-shim.sh");

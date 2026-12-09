@@ -2,7 +2,7 @@ import { beforeAll, describe, expect, it } from "vitest";
 import {
   cruiseTempWorkspace,
   initBaseCruiseOptions,
-} from "../testing/check-deps-fixture.ts";
+} from "../testing/fixtures/check-deps-fixture.ts";
 import {
   DISPATCH_AND_EXIT_CASES,
   HUB_CLI_BOARD_AND_FRONT_GATE_CASES,

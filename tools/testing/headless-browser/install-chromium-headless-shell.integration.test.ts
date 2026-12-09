@@ -10,8 +10,8 @@ import { afterEach, expect, it } from "vitest";
 import { z } from "zod";
 
 const execFileAsync = promisify(execFile);
-const REPO_ROOT = resolve(import.meta.dirname, "../..");
-const INSTALL_SCRIPT = resolve(REPO_ROOT, "tools/testing/install-chromium-headless-shell.sh");
+const REPO_ROOT = resolve(import.meta.dirname, "../../..");
+const INSTALL_SCRIPT = resolve(REPO_ROOT, "tools/testing/headless-browser/install-chromium-headless-shell.sh");
 const tempDirs: string[] = [];
 
 function makeTempDir(prefix: string): string {

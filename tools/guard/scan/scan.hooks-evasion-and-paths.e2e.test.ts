@@ -1,7 +1,7 @@
 import { mkdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
-import { buildFakeGitHubToken, buildFakeStripeKey } from "../../testing/guard-runner.ts";
+import { buildFakeGitHubToken, buildFakeStripeKey } from "../../testing/fixtures/guard-runner.ts";
 import {
   createHooksTestFixture,
   type HooksTestFixture,

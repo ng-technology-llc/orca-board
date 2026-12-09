@@ -9,7 +9,7 @@ import {
 import {
   buildFakePrivateConfigToml,
   createIsolatedToolBin,
-} from "../../testing/guard-runner.ts";
+} from "../../testing/fixtures/guard-runner.ts";
 
 export const OUTBOUND_GH_SCRIPT = resolve(import.meta.dirname, "..", "..", "check-outbound-github.ts");
 

@@ -5,7 +5,7 @@ import { parseJson } from "@orca-board/contract";
 import { afterEach, expect, it } from "vitest";
 import { z } from "zod";
 import { CI_ENV_NOTICE } from "./ci-env.ts";
-import { spawnCommand } from "../../testing/guard-runner.ts";
+import { spawnCommand } from "../../testing/fixtures/guard-runner.ts";
 
 const REPO_ROOT = resolve(import.meta.dirname, "../../..");
 const WRAPPER_PATH = join(REPO_ROOT, "tools", "run-with-ci-env.ts");

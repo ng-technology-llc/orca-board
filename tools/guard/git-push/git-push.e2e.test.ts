@@ -1,6 +1,6 @@
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
-import { buildFakeGitHubToken, runRealGit, spawnCommand } from "../../testing/guard-runner.ts";
+import { buildFakeGitHubToken, runRealGit, spawnCommand } from "../../testing/fixtures/guard-runner.ts";
 import {
   CHECK_GIT_PUSH_SCRIPT,
   createGitPushFixture,

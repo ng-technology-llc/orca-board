@@ -25,7 +25,7 @@ const SINGLE_SOURCE_TEST_AND_FIXTURE_IGNORES = [
   "**/test-utils.{ts,tsx}",
   "**/*.integration-helper.{ts,tsx}",
   "**/*.e2e-helper.{ts,tsx}",
-  "tools/testing/rule-tester.ts",
+  "tools/testing/fixtures/rule-tester.ts",
   "**/testing/**",
   "**/hub/sim/**",
 ] as const;

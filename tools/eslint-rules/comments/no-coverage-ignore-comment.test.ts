@@ -1,5 +1,5 @@
 import { noCoverageIgnoreCommentRule } from "./no-coverage-ignore-comment.ts";
-import { createRuleTester } from "../../testing/rule-tester.ts";
+import { createRuleTester } from "../../testing/fixtures/rule-tester.ts";
 
 const ruleTester = createRuleTester();
 

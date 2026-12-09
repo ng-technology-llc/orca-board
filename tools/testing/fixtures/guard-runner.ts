@@ -1,8 +1,8 @@
 import { spawn } from "node:child_process";
 import { mkdir, symlink, writeFile } from "node:fs/promises";
 import { delimiter, join } from "node:path";
-import { findRealGitBinary } from "../check-git-push.ts";
-import { isExecutableFile } from "../guard-shared.ts";
+import { findRealGitBinary } from "../../check-git-push.ts";
+import { isExecutableFile } from "../../guard-shared.ts";
 import { writeExecutableScript } from "./executable-script.ts";
 
 export { writeExecutableScript };

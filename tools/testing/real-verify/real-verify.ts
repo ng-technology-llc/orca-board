@@ -9,7 +9,7 @@ import {
   type RealVerifyPlan,
 } from "./real-verify-plan.ts";
 
-const REPO_ROOT = resolve(import.meta.dirname, "..", "..");
+const REPO_ROOT = resolve(import.meta.dirname, "..", "..", "..");
 const CLI_BIN_PATH = resolve(REPO_ROOT, "apps", "cli", "src", "bin.ts");
 const FORWARD_SIGNALS: readonly NodeJS.Signals[] = ["SIGINT", "SIGTERM"];
 

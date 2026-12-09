@@ -11,7 +11,7 @@ import {
   buildFakeGitHubToken,
   spawnCommand,
   writeExecutableScript,
-} from "../../testing/guard-runner.ts";
+} from "../../testing/fixtures/guard-runner.ts";
 import { CHECK_GIT_PUSH_SCRIPT } from "../git-push/git-push-test-fixture.ts";
 
 let fx: InstallerFixture;

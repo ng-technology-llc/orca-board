@@ -1,4 +1,4 @@
-import { createRuleTester } from "../../testing/rule-tester.ts";
+import { createRuleTester } from "../../testing/fixtures/rule-tester.ts";
 import { noChineseInSourceRule } from "./no-chinese-in-source.ts";
 
 const ruleTester = createRuleTester();

@@ -7,7 +7,7 @@ import { join } from "node:path";
 import eslintReact from "@eslint-react/eslint-plugin";
 import { ESLint, type Linter } from "eslint";
 import tseslint from "typescript-eslint";
-import { REPO_ROOT, createSyntaxOnlyRepoEslint } from "../../testing/eslint-runner.ts";
+import { REPO_ROOT, createSyntaxOnlyRepoEslint } from "../../testing/fixtures/eslint-runner.ts";
 
 export type OwnerPackage = "host-runtime" | "contract" | "leak-scan";
 
