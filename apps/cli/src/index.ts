@@ -1,13 +1,13 @@
 export {
   parseGeneratedCommandArgs,
   type ParseProcedureInputResult,
-} from "./arg-input.ts";
+} from "./api-definition/arg-input.ts";
 export {
   routeCliArgv,
   type GlobalCliFlags,
   type MatchedCommand,
   type RouteArgvResult,
-} from "./arg-router.ts";
+} from "./api-definition/arg-router.ts";
 export {
   callContractProcedure,
   createOrcaOpenApiLink,
@@ -17,7 +17,7 @@ export {
   type CliFetchFn,
   type OrcaClientOptions,
   type RpcCallResult,
-} from "./client.ts";
+} from "./shared/client.ts";
 export {
   CONFIG_FILE_NAME,
   DEFAULT_API_PREFIX,
@@ -31,7 +31,7 @@ export {
   type ResolveCliConfigOptions,
   type ResolveCliConfigResult,
   type ResolvedCliConfig,
-} from "./config.ts";
+} from "./config/config.ts";
 export {
   OwnerCredentialFileSchema,
   RestrictedCredentialFileSchema,
@@ -39,7 +39,7 @@ export {
   type CredentialResolutionResult,
   type CredentialSource,
   type ResolveCredentialOptions,
-} from "./credentials.ts";
+} from "./credentials/credentials.ts";
 export {
   executeDeviceListCommand,
   executeDeviceRevokeCommand,
@@ -49,12 +49,12 @@ export {
   parseDeviceCommandArgs,
   type DeviceCommandArgsResult,
   type ExecuteDeviceRpcOptions,
-} from "./device-command.ts";
+} from "./pairing/device-command.ts";
 export {
   CLI_EXIT_CODES,
   mapErrorCodeToExitCode,
   type CliExitCode,
-} from "./exit-codes.ts";
+} from "./shared/exit-codes.ts";
 export {
   defaultFileExists,
   defaultReadFileOutcome,
@@ -64,7 +64,7 @@ export {
   type ReadFileOutcome,
   type RealPathOutcome,
   type StatFileOutcome,
-} from "./fs-defaults.ts";
+} from "./shared/fs-defaults.ts";
 export {
   DEFAULT_CLI_ALIASES,
   camelToKebab,
@@ -76,7 +76,7 @@ export {
   type CliOptionSpec,
   type GenerateCliOptions,
   type GeneratedCommandSpec,
-} from "./generator.ts";
+} from "./api-definition/generator.ts";
 export {
   CLI_DETAIL_I18N_KEYS,
   buildCliFailure,
@@ -89,7 +89,7 @@ export {
   type CliFailure,
   type CliMessageKey,
   type CliTranslator,
-} from "./messages.ts";
+} from "./shared/messages.ts";
 export {
   buildBoardOpenUrl,
   createDefaultBrowserOpener,
@@ -102,7 +102,7 @@ export {
   type ExecuteOpenCommandOptions,
   type OpenCommandArgsResult,
   type OpenCommandOutput,
-} from "./open-command.ts";
+} from "./pairing/open-command.ts";
 export {
   checkPairTtyGuard,
   executePairCommand,
@@ -112,7 +112,7 @@ export {
   type ExecutePairCommandOptions,
   type PairCommandArgsResult,
   type PairCommandOutcome,
-} from "./pair-command.ts";
+} from "./pairing/pair-command.ts";
 export {
   ALT_SCREEN_ENTER,
   ALT_SCREEN_EXIT,
@@ -128,7 +128,7 @@ export {
   type PairingScreenSession,
   type PairingScreenShowOptions,
   type PairingScreenSignalTarget,
-} from "./qr.ts";
+} from "./pairing/qr.ts";
 export {
   createDefaultCliDeps,
   runOrcaCli,
@@ -140,7 +140,7 @@ export {
   parseRunCommandArgs,
   type ExecuteRunCommandOptions,
   type RunCommandArgsResult,
-} from "./run-command.ts";
+} from "./agents/run-command.ts";
 export {
   createDefaultServerLauncher,
   executeServeCommand,
@@ -151,7 +151,7 @@ export {
   type ServeCommandArgsResult,
   type ServerLaunchSpec,
   type ServerLauncher,
-} from "./serve-command.ts";
+} from "./system-service/serve-command.ts";
 export {
   DEFAULT_SERVICE_READY_TIMEOUT_MS,
   executeServiceCommand,
@@ -159,7 +159,7 @@ export {
   parseServiceCommandArgs,
   type ExecuteServiceCommandOptions,
   type ServiceCommandArgsResult,
-} from "./service-command.ts";
+} from "./system-service/service-command.ts";
 export {
   inspectInstalledServiceRuntime,
   parseLaunchdPlistEnvironment,
@@ -167,14 +167,14 @@ export {
   parseSystemdInlineEnvironment,
   parseSystemdUnitEnvironmentFile,
   type InstalledServiceRuntime,
-} from "./service-installed.ts";
+} from "./system-service/service-installed.ts";
 export {
   parseLaunchctlPrintOutput,
   parseLingerOutput,
   parseSystemctlShowOutput,
   type ParsedLaunchctlPrint,
   type ParsedSystemdShow,
-} from "./service-parsers.ts";
+} from "./system-service/service-parsers.ts";
 export {
   createDefaultServicePlatformAdapter,
   probeServerHealth,
@@ -184,7 +184,7 @@ export {
   type ManagerRuntimeSnapshot,
   type ServicePlatformAdapter,
   type ServiceReadyOutcome,
-} from "./service-platform.ts";
+} from "./system-service/service-platform.ts";
 export {
   DEFAULT_DARWIN_LABEL,
   DEFAULT_SERVICE_NAME,
@@ -202,7 +202,7 @@ export {
   type ServiceIdentity,
   type ServicePaths,
   type ServicePlatform,
-} from "./service-spec.ts";
+} from "./system-service/service-spec.ts";
 export {
   type ServiceAction,
   type ServiceManagerKind,
@@ -212,7 +212,7 @@ export {
   type ServiceOpErrorKind,
   type ServiceOpResult,
   type ServiceStatusOutput,
-} from "./service-types.ts";
+} from "./system-service/service-types.ts";
 export {
   TAILSCALE_ADMIN_DNS_URL,
   checkTailscaleSetup,
@@ -227,20 +227,20 @@ export {
   type TailscaleCommandRunner,
   type TailscaleIssueCode,
   type TailscaleReadOnlyArgs,
-} from "./tailscale.ts";
+} from "./pairing/tailscale.ts";
 export {
   buildTailscaleNotReadyFailure,
   formatTailscaleCheckHelp,
   formatTailscaleHelp,
   parseTailscaleCommandArgs,
   type TailscaleCommandArgsResult,
-} from "./tailscale-command.ts";
+} from "./pairing/tailscale-command.ts";
 export {
   CliMergedTomlSchema,
   CliOverrideTomlSchema,
   findTomlFieldLine,
   type CliMergedTomlConfig,
-} from "./toml-config.ts";
+} from "./config/toml-config.ts";
 export {
   PINNED_RELEASE_PUBLIC_KEY_FILENAME,
   PINNED_RELEASE_PUBLIC_KEY_PATH,
@@ -276,4 +276,10 @@ export {
   type ExtractVerifiedReleaseArchiveOptions,
   type ExtractVerifiedReleaseArchiveResult,
 } from "./release/extract.ts";
-export * from "./ai-account/index.ts";
+export { AI_FIREWALL_BASELINE_UNIT, AI_FIREWALL_CONF_PATH, AI_FIREWALL_FULL_UNIT, AI_FIREWALL_HELPER_PATH, AI_FIREWALL_MARK_BIT, AI_FIREWALL_TABLE_NAME, renderLinuxFirewallBundle, renderLinuxNftablesHelperScript, type LinuxFirewallConfig } from "./ai-account/setup/nftables-rules.ts";
+export { renderLinuxAdminSetupScript, renderLinuxAdminUndoScript, type LinuxAdminScriptOptions } from "./ai-account/setup/admin-scripts.ts";
+export { buildHardenedHerdrViaCommand, buildHcMachineAddArgv, renderAiAccountGhShimScript, renderAiAccountGitShimScript, renderAiAccountProvisionScript, type AiAccountProvisionOptions, type HardenedViaOptions, type HcMachineAddOptions } from "./ai-account/setup/via-command.ts";
+export { executeSetupCommand, formatSetupHelp, parseSetupCommandArgs, type ExecuteSetupCommandOptions, type ParsedSetupOptions, type SetupCommandArgsResult, type SetupCommandOutput } from "./ai-account/setup/setup-command.ts";
+export { executePushCommand, formatPushHelp, parsePushCommandArgs, resolveGitMetadata, type ExecutePushCommandOptions, type ParsedPushOptions, type PushCommandArgsResult } from "./ai-account/proxy/push-command.ts";
+export { parseGhCliToProxyPlan, type ParseGhOperationResult, type ParsedGhOperationPlan } from "./ai-account/proxy/gh-proxy-parser.ts";
+export { executeGhCommand, formatGhHelp, parseGhCommandArgs, type ExecuteGhCommandOptions, type GhCommandArgsResult } from "./ai-account/proxy/gh-proxy-command.ts";

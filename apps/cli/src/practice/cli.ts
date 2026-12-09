@@ -1,6 +1,6 @@
 import { homedir } from "node:os";
 import { parseArgs } from "node:util";
-import { CLI_EXIT_CODES, type CliExitCode } from "../exit-codes.ts";
+import { CLI_EXIT_CODES, type CliExitCode } from "../shared/exit-codes.ts";
 import { formatPracticeChecklist, formatPracticeHelp } from "./format.ts";
 import { createDefaultHcDriver, type PracticeHcDriver } from "./hc-driver.ts";
 import {
