@@ -15,7 +15,6 @@ import {
   runSmallChecksInProcess,
   writeFiles,
 } from "../fixtures/layout-acceptance.e2e-helper.ts";
-import { OPENED_LAYOUT_BLOCKS } from "../../layout/opened-blocks.ts";
 
 const WORK_PREFIX = join(tmpdir(), "orca-acceptance-221-");
 const MOD = "export const VALUE = 1;\n";
@@ -46,8 +45,7 @@ it("第 6 条：tools 登记在 tools/layout/opened-blocks.ts 的已打开块清
 });
 
 it("第 6 条：tools 打开时，在真仓库上整仓 check:layout 和 check:deps 零报错", async () => {
-  const openedBlocks = [...new Set([...OPENED_LAYOUT_BLOCKS, "tools"])];
-  const result = await runRepoFullChecksInProcess(openedBlocks);
+  const result = await runRepoFullChecksInProcess();
   expect(result.failed, result.output).toBe(false);
 });
 

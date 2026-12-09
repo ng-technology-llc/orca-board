@@ -23,8 +23,13 @@ import {
 } from "./layout-rules.ts";
 
 export {
-  ALLOWED_APPS, ALLOWED_PACKAGES, ALLOWED_ROOT_DIRS, ALLOWED_ROOT_FILES,
-  GitTrackedFilesSchema, RepoRelativePathSchema, WORKSPACE_PACKAGES,
+  ALLOWED_APPS,
+  ALLOWED_PACKAGES,
+  ALLOWED_ROOT_DIRS,
+  ALLOWED_ROOT_FILES,
+  GitTrackedFilesSchema,
+  RepoRelativePathSchema,
+  WORKSPACE_PACKAGES,
 };
 
 const PackageJsonObjectSchema = z.record(z.string(), z.unknown());
@@ -270,7 +275,6 @@ async function checkSinglePackageExports(
 
 export async function checkLayout(
   source: LayoutCheckSource,
-  options?: { readonly openedBlocks?: readonly string[] },
 ): Promise<LayoutCheckResult> {
   const trackedFiles = GitTrackedFilesSchema.parse(await source.listTrackedFiles());
   const sortedFiles = [...trackedFiles].sort(compareCodeUnitOrder);
@@ -281,7 +285,7 @@ export async function checkLayout(
     const violation = await checkSinglePackageExports(pkgDir, trackedSet, source);
     if (violation !== null) violations.push(violation);
   }
-  violations.push(...(await checkOpenedBlockLayouts(sortedFiles, source.readTrackedFileText, options?.openedBlocks)));
+  violations.push(...(await checkOpenedBlockLayouts(sortedFiles, source.readTrackedFileText)));
   violations.sort((a, b) => compareCodeUnitOrder(a.path, b.path));
 
   return { ok: violations.length === 0, checkedFiles: sortedFiles.length, violations };
