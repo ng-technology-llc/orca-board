@@ -23,7 +23,11 @@ ruleTester.run("no-hub-state-sql-bypass", noHubStateSqlBypassRule, {
     },
     {
       filename: "apps/server/src/adapters/sqlite-migrations.ts",
-      code: 'import { MIGRATION_V4_HUB_SQL } from "./sqlite-hub-schema.ts"; import { MIGRATION_V5_FRONT_GATE_SQL } from "./front-gate/sqlite-front-gate-store.ts"; db.exec(MIGRATION_V4_HUB_SQL); db.exec(MIGRATION_V5_FRONT_GATE_SQL); db.exec(`PRAGMA user_version = ${v}`); db.exec(`VACUUM INTO \'${p}\'`);',
+      code: 'import { MIGRATION_V4_HUB_SQL } from "./sqlite-hub-schema.ts"; import { MIGRATION_V5_FRONT_GATE_SQL } from "./front-gate/sqlite-front-gate-store.ts"; import { MIGRATION_V9_FAST_LANE_SQL } from "./sqlite/sqlite-fast-lane.ts"; db.exec(MIGRATION_V4_HUB_SQL); db.exec(MIGRATION_V5_FRONT_GATE_SQL); db.exec(MIGRATION_V9_FAST_LANE_SQL); db.exec(`PRAGMA user_version = ${v}`); db.exec(`VACUUM INTO \'${p}\'`);',
+    },
+    {
+      filename: "apps/server/src/adapters/sqlite/sqlite-migration-list.ts",
+      code: 'import { MIGRATION_V9_FAST_LANE_SQL } from "./sqlite-fast-lane.ts"; db.exec(MIGRATION_V9_FAST_LANE_SQL);',
     },
     {
       filename: "apps/server/src/adapters/agy-full-output.ts",
@@ -93,6 +97,29 @@ ruleTester.run("no-hub-state-sql-bypass", noHubStateSqlBypassRule, {
       filename: "apps/server/src/adapters/sqlite-hub-store.ts",
       code: 'import { MIGRATION_V4_HUB_SQL } from "./sqlite-hub-schema.ts"; db.exec(MIGRATION_V4_HUB_SQL);',
       errors: [{ messageId: "dynamicSqlNotAllowed" }],
+    },
+    {
+      filename: "apps/server/src/adapters/sqlite/sqlite-fast-lane.ts",
+      code: 'db.prepare("SELECT * FROM hub_work_groups");',
+      errors: [{ messageId: "noStateTableName" }],
+    },
+    {
+      filename: "apps/server/src/adapters/sqlite/sqlite-fast-lane.ts",
+      code: "export function leak(db: { exec: (s: string) => void }, tbl: string): void { db.exec(`UPDATE ${tbl} SET state = 'idle'`); }",
+      errors: [{ messageId: "dynamicSqlNotAllowed" }],
+    },
+    {
+      filename: "apps/server/src/adapters/sqlite/sqlite-other.ts",
+      code: 'import { MIGRATION_V9_FAST_LANE_SQL } from "./sqlite-fast-lane.ts"; db.exec(MIGRATION_V9_FAST_LANE_SQL);',
+      errors: [{ messageId: "dynamicSqlNotAllowed" }],
+    },
+    {
+      filename: "apps/server/src/adapters/sqlite/sqlite-migration-list.ts",
+      code: 'import { MIGRATION_V4_HUB_SQL } from "../sqlite-hub-schema.ts"; import { MIGRATION_V9_FAST_LANE_SQL } from "./nested/sqlite-fast-lane.ts"; db.exec(MIGRATION_V4_HUB_SQL); db.exec(MIGRATION_V9_FAST_LANE_SQL);',
+      errors: [
+        { messageId: "dynamicSqlNotAllowed" },
+        { messageId: "dynamicSqlNotAllowed" },
+      ],
     },
   ],
 });

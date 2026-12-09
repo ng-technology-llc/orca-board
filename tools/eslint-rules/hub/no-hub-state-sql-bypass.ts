@@ -12,10 +12,21 @@ const STATE_TABLES: ReadonlySet<string> = new Set([
 const STATE_TABLE_RE = /\b(?:hub_work_groups|hub_sub_tasks|hub_liaisons)\b/iu;
 const SQLITE_MODULE_RE = /^(?:node:)?sqlite$/u;
 const SQLITE_FILE_RE =
-  /(?:^|\/)apps\/server\/src\/adapters\/(?:front-gate\/)?sqlite-[^/]+\.ts$/u;
-const MIGRATIONS_FILE_RE = /(?:^|\/)apps\/server\/src\/adapters\/sqlite-migrations\.ts$/u;
-const MIGRATION_IMPORT_SOURCE_RE = /^\.\/(?:front-gate\/)?sqlite-[^/]+\.ts$/u;
+  /(?:^|\/)apps\/server\/src\/adapters\/(?:(?:front-gate\/)?sqlite-[^/]+|sqlite\/[^/]+)\.ts$/u;
+const ROOT_MIGRATIONS_FILE_RE =
+  /(?:^|\/)apps\/server\/src\/adapters\/sqlite-migrations\.ts$/u;
+const FOLDER_MIGRATIONS_FILE_RE =
+  /(?:^|\/)apps\/server\/src\/adapters\/sqlite\/sqlite-migration-list\.ts$/u;
+const ROOT_MIGRATION_IMPORT_SOURCE_RE =
+  /^\.\/(?:front-gate\/|sqlite\/)?sqlite-[^/]+\.ts$/u;
+const FOLDER_MIGRATION_IMPORT_SOURCE_RE = /^\.\/sqlite-[^/]+\.ts$/u;
 const MIGRATION_CONST_NAME_RE = /^MIGRATION_V\d+_[A-Z0-9_]+_SQL$/u;
+
+function getMigrationImportSourcePattern(normalizedPath: string): RegExp | null {
+  if (ROOT_MIGRATIONS_FILE_RE.test(normalizedPath)) return ROOT_MIGRATION_IMPORT_SOURCE_RE;
+  if (FOLDER_MIGRATIONS_FILE_RE.test(normalizedPath)) return FOLDER_MIGRATION_IMPORT_SOURCE_RE;
+  return null;
+}
 
 const ALLOWED_CONTROL_PREFIXES: readonly RegExp[] = [
   /^(?:SAVEPOINT|RELEASE\s+SAVEPOINT|ROLLBACK\s+TO\s+SAVEPOINT)\s+$/iu,
@@ -71,14 +82,14 @@ function collectTopLevelStaticStrings(program: TSESTree.Program): ReadonlySet<st
 
 function collectAllowedMigrationSqlLocalNames(
   program: TSESTree.Program,
-  isMigrationsFile: boolean,
+  importSourcePattern: RegExp | null,
 ): ReadonlySet<string> {
   const names = new Set<string>();
-  if (!isMigrationsFile) return names;
+  if (importSourcePattern === null) return names;
   for (const stmt of program.body) {
     if (
       stmt.type !== AST_NODE_TYPES.ImportDeclaration ||
-      !MIGRATION_IMPORT_SOURCE_RE.test(stmt.source.value)
+      !importSourcePattern.test(stmt.source.value)
     ) {
       continue;
     }
@@ -99,6 +110,29 @@ function isRegexExecReceiver(node: TSESTree.Expression): boolean {
   return node.type === AST_NODE_TYPES.Literal && "regex" in node;
 }
 
+function inspectSqlCall(
+  node: TSESTree.CallExpression,
+  localConstStrings: ReadonlySet<string>,
+  migrationSqlLocalNames: ReadonlySet<string>,
+): { readonly node: TSESTree.Node; readonly method: "prepare" | "exec" } | null {
+  if (node.callee.type !== AST_NODE_TYPES.MemberExpression) return null;
+  const method = getStaticMemberName(node.callee);
+  if (method !== "prepare" && method !== "exec") return null;
+  if (isRegexExecReceiver(node.callee.object)) return null;
+  const arg = node.arguments[0];
+  if (arg === undefined || extractStaticString(arg) !== null) return null;
+  if (
+    arg.type === AST_NODE_TYPES.Identifier &&
+    (localConstStrings.has(arg.name) || migrationSqlLocalNames.has(arg.name))
+  ) {
+    return null;
+  }
+  if (arg.type === AST_NODE_TYPES.TemplateLiteral && isAllowedTemplateSql(arg, method)) {
+    return null;
+  }
+  return { node: arg, method };
+}
+
 export const noHubStateSqlBypassRule = createOrcaRule<[], MessageId>({
   name: "no-hub-state-sql-bypass",
   meta: {
@@ -113,13 +147,13 @@ export const noHubStateSqlBypassRule = createOrcaRule<[], MessageId>({
       noStateTableName:
         '禁止在状态写入口（sqlite-hub-state-writer.ts）以外的服务端文件出现中枢状态表名 "{{table}}"（ADR 0022）。三张状态表的全部读写 SQL 必须收口在 apps/server/src/adapters/sqlite-hub-state-writer.ts。',
       dynamicSqlNotAllowed:
-        "禁止向 {{method}}() 传入动态 SQL 或外部变量（ADR 0022）。只允许传入本文件静态字符串常量（或 sqlite-migrations.ts 中来自 sqlite-*.ts 的 MIGRATION_V*_SQL 常量），或静态前缀已写死非状态目标表/控制命令（SAVEPOINT、PRAGMA、VACUUM INTO）的模板字面量。",
+        "禁止向 {{method}}() 传入动态 SQL 或外部变量（ADR 0022）。只允许传入本文件静态字符串常量（或 sqlite-migrations.ts / sqlite-migration-list.ts 中来自对应 sqlite-*.ts 的 MIGRATION_V*_SQL 常量），或静态前缀已写死非状态目标表/控制命令（SAVEPOINT、PRAGMA、VACUUM INTO）的模板字面量。",
     },
   },
   create(context) {
     const normalizedPath = context.filename.replaceAll("\\", "/");
     let isStorageFile = SQLITE_FILE_RE.test(normalizedPath);
-    const isMigrationsFile = MIGRATIONS_FILE_RE.test(normalizedPath);
+    const migrationImportPattern = getMigrationImportSourcePattern(normalizedPath);
     let localConstStrings: ReadonlySet<string> = new Set();
     let migrationSqlLocalNames: ReadonlySet<string> = new Set();
     const tableHits: Array<{ readonly node: TSESTree.Node; readonly table: string }> = [];
@@ -128,7 +162,10 @@ export const noHubStateSqlBypassRule = createOrcaRule<[], MessageId>({
     return {
       Program(node) {
         localConstStrings = collectTopLevelStaticStrings(node);
-        migrationSqlLocalNames = collectAllowedMigrationSqlLocalNames(node, isMigrationsFile);
+        migrationSqlLocalNames = collectAllowedMigrationSqlLocalNames(
+          node,
+          migrationImportPattern,
+        );
       },
       ImportDeclaration(node) {
         if (SQLITE_MODULE_RE.test(node.source.value)) isStorageFile = true;
@@ -144,26 +181,8 @@ export const noHubStateSqlBypassRule = createOrcaRule<[], MessageId>({
         if (match !== null) tableHits.push({ node, table: match[0] });
       },
       CallExpression(node) {
-        if (node.callee.type !== AST_NODE_TYPES.MemberExpression) return;
-        const method = getStaticMemberName(node.callee);
-        if (method !== "prepare" && method !== "exec") return;
-        if (isRegexExecReceiver(node.callee.object)) return;
-        const arg = node.arguments[0];
-        if (arg === undefined) return;
-        if (extractStaticString(arg) !== null) return;
-        if (
-          arg.type === AST_NODE_TYPES.Identifier &&
-          (localConstStrings.has(arg.name) || migrationSqlLocalNames.has(arg.name))
-        ) {
-          return;
-        }
-        if (
-          arg.type === AST_NODE_TYPES.TemplateLiteral &&
-          isAllowedTemplateSql(arg, method)
-        ) {
-          return;
-        }
-        sqlHits.push({ node: arg, method });
+        const hit = inspectSqlCall(node, localConstStrings, migrationSqlLocalNames);
+        if (hit !== null) sqlHits.push(hit);
       },
       "Program:exit"() {
         for (const hit of tableHits) {
