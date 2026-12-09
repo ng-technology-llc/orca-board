@@ -283,7 +283,7 @@ it("#261 3b② 推进与 headSha 同事务：worker_completed(sha_B) 在任意�
 const FIXTURE_RULES: readonly HubTransitionRule[] = [
   ...DEFAULT_HUB_RULES.map((r) => (r.ruleId === "wr:st-verify-passed" ? { ...r, recordAsKnownFact: false } : r)),
   {
-    ruleId: "wr:fx-st-merge-back", layer: "sub_task", fromState: "awaiting_merge",
+    ruleId: "wr:fx-st-merge-back", layer: "sub_task", tracks: ["full"], fromState: "awaiting_merge",
     triggerEvent: "verification_rejected", toState: "rework_required", targetRole: null,
     promptTemplateKey: null, counterScope: "sub_task", maxTriggerCount: null,
   },

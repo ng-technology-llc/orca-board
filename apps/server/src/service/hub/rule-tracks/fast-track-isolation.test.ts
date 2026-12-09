@@ -34,12 +34,14 @@ function hitRuleIds(world: HubSimWorld, probe: Probe): readonly string[] {
   ).map((r) => r.ruleId);
 }
 
+const FLOOD_HEAD_SHA = "ftflood1";
+
 function openFlood(track: WorkGroupTrack, wgState: WorkGroupState, subTaskState: SubTaskState) {
   const env = createFastTrackWorld({ withFastTrackGroup: false });
   env.world.faults.deferDispatchWake = true;
   const workGroupId = WorkGroupIdSchema.parse("m1:wgprobe1");
   env.world.hub.initWorkGroup({ workGroupId, projectId: SIM_IDS.projectId, issueNumber: 1001, track, initialState: wgState });
-  env.world.hub.initSubTask({ workGroupId, issueNumber: 1, projectId: SIM_IDS.projectId, initialState: subTaskState });
+  env.world.hub.initSubTask({ workGroupId, issueNumber: 1, projectId: SIM_IDS.projectId, initialState: subTaskState, initialHeadSha: FLOOD_HEAD_SHA });
   return { env, workGroupId };
 }
 
@@ -48,6 +50,7 @@ async function fireAll(world: HubSimWorld, probes: readonly Probe[]): Promise<re
     await world.hub.handleEvent({
       eventId: `ev:${p.subjectKey}`, triggerEvent: p.triggerEvent, projectId: SIM_IDS.projectId,
       workGroupId: p.workGroupId, issueNumber: p.issueNumber, layer: p.layer, subjectKey: p.subjectKey,
+      payload: { headSha: FLOOD_HEAD_SHA },
     });
   }
   return probes.flatMap((p) => hitRuleIds(world, p));
@@ -108,7 +111,7 @@ it("#260 3a② 小工单停在 full 规则有、夹具没有的状态时，向 f
     const probes: Probe[] = [];
     for (const [i, rule] of leakCandidates.entries()) {
       const issueNumber = 10 + i;
-      env.world.hub.initSubTask({ workGroupId, issueNumber, projectId: SIM_IDS.projectId, initialState: SubTaskStateSchema.parse(rule.fromState) });
+      env.world.hub.initSubTask({ workGroupId, issueNumber, projectId: SIM_IDS.projectId, initialState: SubTaskStateSchema.parse(rule.fromState), initialHeadSha: FLOOD_HEAD_SHA });
       probes.push({ layer: "sub_task", workGroupId, issueNumber, triggerEvent: rule.triggerEvent, subjectKey: `leak-${String(i)}` });
     }
     const hits = await fireAll(env.world, probes);
