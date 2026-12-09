@@ -8,7 +8,7 @@ import { checkDecisions } from "./decisions-format.ts";
 
 type Violation = ReturnType<typeof checkDecisions>[number];
 
-const REAL = readFileSync(resolve(import.meta.dirname, "../../docs/decisions.md"), "utf8");
+const REAL = readFileSync(resolve(import.meta.dirname, "../../../docs/decisions.md"), "utf8");
 const ENTRY_RE = /^(\d+)\. /u;
 const ANNOTATION_RE = /^(\d+\. )（([^）]*)）/u;
 const DATE = "2026-12-09";

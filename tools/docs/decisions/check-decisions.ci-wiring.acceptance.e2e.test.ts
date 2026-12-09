@@ -11,7 +11,7 @@ import { afterEach, expect, it } from "vitest";
 import { parse as parseYaml } from "yaml";
 import { z } from "zod";
 
-const REPO_ROOT = resolve(import.meta.dirname, "../..");
+const REPO_ROOT = resolve(import.meta.dirname, "../../..");
 const WORK_PREFIX = join(tmpdir(), "orca-acceptance-218-ci-");
 const SHA = { mergeBase: "a".repeat(40), base: "b".repeat(40), head: "c".repeat(40), before: "d".repeat(40), prBefore: "e".repeat(40) };
 const FAKE_PNPM = "#!/usr/bin/env bash\n{ printf '%s\\x1f' \"$@\"; printf '\\x1e'; } >> \"$FAKE_PNPM_LOG\"\n";
@@ -323,6 +323,6 @@ it("第 9 条：跑 check:decisions 的步骤，run 里不直接写表达式，�
 
 it("第 9 条：package.json 有 check:decisions 跑 tools/docs/check-decisions.ts，并接进 check 那一串", async () => {
   const { scripts } = parseJson(await readFile(join(REPO_ROOT, "package.json"), "utf8"), PackageSchema);
-  expect(scripts["check:decisions"] ?? "").toContain("tools/docs/check-decisions.ts");
+  expect(scripts["check:decisions"] ?? "").toContain("tools/docs/decisions/check-decisions.ts");
   expect((scripts["check"] ?? "").split("&&").map((part) => part.trim())).toContain("pnpm run check:decisions");
 });
