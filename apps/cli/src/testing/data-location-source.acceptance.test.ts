@@ -6,7 +6,7 @@ import { parseJson } from "@orca-board/contract";
 import { expect, it } from "vitest";
 import { z } from "zod";
 
-const CLI_SRC = dirname(fileURLToPath(import.meta.url));
+const CLI_SRC = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const REPO_ROOT = resolve(CLI_SRC, "../../..");
 const NON_SOURCE = /(?:\.test\.tsx?|-test-fixture\.tsx?|\.(?:integration|e2e)-helper\.tsx?)$|(?:^|\/)(?:testing|node_modules|dist)\//u;
 
@@ -42,7 +42,7 @@ const OWN_LOCATION_MARKERS: readonly RegExp[] = [
 ];
 
 it("criterion 2: apps/cli/src/paths.ts no longer computes directories, file names or ports itself", () => {
-  const pathsFile = join(CLI_SRC, "paths.ts");
+  const pathsFile = join(CLI_SRC, "shared/paths.ts");
   expect(filesMatching(existsSync(pathsFile) ? [pathsFile] : [], OWN_LOCATION_MARKERS)).toEqual([]);
 });
 
@@ -74,7 +74,7 @@ it("criterion 2: the format of the sections both programs read is not defined in
 });
 
 it("criterion 2: config.ts and service-installed.ts no longer carry their own port priority or port parsing", () => {
-  const files = ["config.ts", "service-installed.ts"].map((name) => join(CLI_SRC, name)).filter((file) => existsSync(file));
+  const files = ["config/config.ts", "system-service/service-installed.ts"].map((name) => join(CLI_SRC, name)).filter((file) => existsSync(file));
   const markers = [/["'`]ORCA_PORT["'`]/u, /deriveIsolatedPort\(/u, /\[1-9\]\[0-9\]/u, /\^\\d\+\$/u];
   expect(filesMatching(files, markers)).toEqual([]);
 });

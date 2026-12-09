@@ -85,7 +85,7 @@ describe("#205 4 交办人那份的清单只在 host-runtime 里定", () => {
   it("#205 4 默认服务名和 macOS 标签从 apps/cli/src/service-spec.ts 搬到 host-runtime，service-spec.ts 从那里引", () => {
     expect(DEFAULT_SERVICE_NAME).toBe("orca-board");
     expect(DEFAULT_DARWIN_LABEL).toBe("io.orca-board.server");
-    const specFile = join(REPO_ROOT, "apps/cli/src/service-spec.ts");
+    const specFile = join(REPO_ROOT, "apps/cli/src/system-service/service-spec.ts");
     const spec = readFileSync(specFile, "utf8");
     expect(spec).not.toMatch(/(["'`])orca-board\1/u);
     expect(spec).not.toMatch(/(["'`])io\.orca-board\.server\1/u);
