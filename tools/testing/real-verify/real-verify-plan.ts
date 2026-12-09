@@ -22,23 +22,13 @@ import {
 const DEFAULT_INSTANCE_NAME = "default";
 export const VERIFY_CACHE_SUBDIR = "orca-board-verify";
 const INSTANCE_NAME_RE = /^[a-z0-9][a-z0-9-]*$/u;
-const USAGE =
-  "Usage: pnpm run verify:real -- [--instance <name>] [--clean] <orca args...>";
-
+const USAGE = "Usage: pnpm run verify:real -- [--instance <name>] [--clean] <orca args...>";
 const DIR_ENV_KEYS: readonly string[] = [
-  ORCA_HOME_ENV,
-  ORCA_DATA_DIR_ENV,
-  ORCA_STATE_DIR_ENV,
-  ORCA_LOG_DIR_ENV,
+  ORCA_HOME_ENV, ORCA_DATA_DIR_ENV, ORCA_STATE_DIR_ENV, ORCA_LOG_DIR_ENV,
 ];
 
 export type ParsedVerifyArgv =
-  | {
-      readonly ok: true;
-      readonly instanceName: string;
-      readonly clean: boolean;
-      readonly orcaArgs: readonly string[];
-    }
+  | { readonly ok: true; readonly instanceName: string; readonly clean: boolean; readonly orcaArgs: readonly string[] }
   | { readonly ok: false; readonly reason: string };
 
 export interface RealVerifyPlan {
@@ -67,10 +57,6 @@ type InstanceTokenResult =
   | { readonly matched: false }
   | { readonly matched: true; readonly ok: false; readonly reason: string }
   | { readonly matched: true; readonly ok: true; readonly value: string; readonly step: number };
-
-function isValidInstanceName(name: string): boolean {
-  return INSTANCE_NAME_RE.test(name);
-}
 
 function readInlineFlagValue(token: string, prefix: string): string | null {
   return token.startsWith(prefix) ? token.slice(prefix.length) : null;
@@ -115,7 +101,7 @@ export function parseVerifyArgv(rawArgv: readonly string[]): ParsedVerifyArgv {
   }
 
   const finalName = instanceName ?? DEFAULT_INSTANCE_NAME;
-  if (!isValidInstanceName(finalName)) {
+  if (!INSTANCE_NAME_RE.test(finalName)) {
     return {
       ok: false,
       reason: `Refused: invalid --instance name "${finalName}". Only lowercase letters, digits, and hyphens are allowed.`,
@@ -144,6 +130,10 @@ function checkUrlRefusal(label: string, rawUrl: string): string | null {
   return port !== null ? firstCollisionRefusal(`${label} (${rawUrl})`, { ports: [port] }) : null;
 }
 
+function instanceOnlyRefusal(source: string): string {
+  return `Refused: ${source} is not allowed in verify:real; use --instance <name> instead.`;
+}
+
 function checkExternalEnvRefusals(
   env: Readonly<Record<string, string | undefined>>,
 ): string | null {
@@ -153,59 +143,55 @@ function checkExternalEnvRefusals(
   }
   for (const key of DIR_ENV_KEYS) {
     const val = readNonEmptyEnv(env, key);
-    if (val !== undefined) {
-      const refusal = firstCollisionRefusal(key, { dirs: [val] });
-      if (refusal !== null) return refusal;
-    }
+    const refusal = val !== undefined ? firstCollisionRefusal(key, { dirs: [val] }) : null;
+    if (refusal !== null) return refusal;
   }
   const rawPort = readNonEmptyEnv(env, ORCA_PORT_ENV);
-  if (rawPort !== undefined) {
-    const portRefusal = checkPortRefusal(ORCA_PORT_ENV, rawPort);
-    if (portRefusal !== null) return portRefusal;
-  }
+  const portRefusal = rawPort !== undefined ? checkPortRefusal(ORCA_PORT_ENV, rawPort) : null;
+  if (portRefusal !== null) return portRefusal;
   const rawUrl = readNonEmptyEnv(env, ORCA_URL_ENV);
-  return rawUrl !== undefined ? checkUrlRefusal(ORCA_URL_ENV, rawUrl) : null;
+  return rawUrl !== undefined
+    ? (checkUrlRefusal(ORCA_URL_ENV, rawUrl) ?? instanceOnlyRefusal(ORCA_URL_ENV))
+    : null;
 }
 
 type InspectedFlag = "--orca-home" | "--port" | "--url" | "--name";
-const INSPECTED_FLAGS: readonly InspectedFlag[] = [
-  "--orca-home",
-  "--port",
-  "--url",
-  "--name",
-];
+const INSPECTED_FLAGS: readonly InspectedFlag[] = ["--orca-home", "--port", "--url", "--name"];
 
-function matchInspectedFlag(
-  args: readonly string[],
-  idx: number,
-): { readonly flag: InspectedFlag; readonly value: string; readonly step: number } | null {
+interface MatchedFlag {
+  readonly flag: InspectedFlag;
+  readonly value: string | undefined;
+  readonly step: number;
+}
+
+function matchInspectedFlag(args: readonly string[], idx: number): MatchedFlag | null {
   const token = args[idx];
   if (token === undefined) return null;
   for (const flag of INSPECTED_FLAGS) {
     if (token === flag) {
       const value = args[idx + 1];
-      return value !== undefined ? { flag, value, step: 2 } : null;
+      return { flag, value, step: value !== undefined ? 2 : 1 };
     }
     const inline = readInlineFlagValue(token, `${flag}=`);
-    if (inline !== null) {
-      return { flag, value: inline, step: 1 };
-    }
+    if (inline !== null) return { flag, value: inline, step: 1 };
   }
   return null;
 }
 
-function checkSingleFlagValue(flag: InspectedFlag, value: string): string | null {
+function checkSingleFlagValue(flag: InspectedFlag, value: string | undefined): string | null {
   switch (flag) {
     case "--orca-home":
-      return value.trim().length === 0
-        ? "Refused: --orca-home must not be empty or whitespace-only."
-        : firstCollisionRefusal("--orca-home", { dirs: [value] });
+      return (value !== undefined && value.trim().length > 0
+        ? firstCollisionRefusal("--orca-home", { dirs: [value] })
+        : null) ?? instanceOnlyRefusal("--orca-home");
     case "--port":
-      return checkPortRefusal("--port", value);
+      return value !== undefined ? checkPortRefusal("--port", value) : null;
     case "--url":
-      return checkUrlRefusal("--url", value);
+      return (value !== undefined ? checkUrlRefusal("--url", value) : null) ?? instanceOnlyRefusal("--url");
     case "--name":
-      return firstCollisionRefusal(`--name "${value}"`, { serviceNames: [value] });
+      return (value !== undefined
+        ? firstCollisionRefusal(`--name "${value}"`, { serviceNames: [value] })
+        : null) ?? instanceOnlyRefusal("--name");
   }
 }
 
@@ -220,13 +206,9 @@ function inspectOrcaArgs(orcaArgs: readonly string[]): ArgInspectionResult {
       idx += 1;
       continue;
     }
-    if (matched.flag === "--port") {
-      cliPort = matched.value;
-    }
+    if (matched.flag === "--port" && matched.value !== undefined) cliPort = matched.value;
     const refusal = checkSingleFlagValue(matched.flag, matched.value);
-    if (refusal !== null) {
-      return { refusal, cliPort };
-    }
+    if (refusal !== null) return { refusal, cliPort };
     idx += matched.step;
   }
   return { refusal: null, cliPort };
@@ -241,10 +223,7 @@ function assembleResolvedPlan(params: {
 }): PlanRealVerifyResult {
   const verifyRoot = resolve(resolveXdgCacheHome({ env: params.env }), VERIFY_CACHE_SUBDIR);
   const instanceDir = resolve(verifyRoot, params.instanceName);
-  if (
-    dirname(instanceDir) !== verifyRoot ||
-    !instanceDir.startsWith(`${verifyRoot}${sep}`)
-  ) {
+  if (dirname(instanceDir) !== verifyRoot || !instanceDir.startsWith(`${verifyRoot}${sep}`)) {
     return {
       ok: false,
       reason: `Refused: --instance "${params.instanceName}" resolves outside ${VERIFY_CACHE_SUBDIR}.`,
@@ -262,17 +241,12 @@ function assembleResolvedPlan(params: {
   });
   const port = portRes.ok ? portRes.port : isolatedPort;
   const serviceName = deriveIsolatedServiceIdentity(instanceDir).serviceName;
-  const firstCollision = findOwnerCopyCollisions({
+  const targetCollision = firstCollisionRefusal("resolved target", {
     dirs: [instanceDir],
     ports: [port],
     serviceNames: [serviceName],
-  })[0];
-  if (firstCollision !== undefined) {
-    return {
-      ok: false,
-      reason: `Refused: resolved target collides with the owner's copy (${firstCollision.message}).`,
-    };
-  }
+  });
+  if (targetCollision !== null) return { ok: false, reason: targetCollision };
   return {
     ok: true,
     plan: {
