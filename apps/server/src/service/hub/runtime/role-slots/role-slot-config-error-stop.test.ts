@@ -36,13 +36,18 @@ function unresolvedAlertKinds(world: SlotWorld, workGroupId: WorkGroupId): reado
   return world.hub.listAlerts().filter((a) => a.workGroupId === workGroupId && a.resolvedAt === null).map((a) => a.kind);
 }
 
-/** 本组先持锁、另一个完整工作组申请重叠路径排队，然后登记一个配置有硬错的验收槽位并起中枢。 */
+/**
+ * 本组先持锁、另一个完整工作组申请重叠路径排队，然后登记一个配置有硬错的验收槽位并起中枢。
+ * 排队组停在「等交办人批计划」（`awaiting_owner_approval`）：完整工作组规则表里只有 `awaiting_scope_lock`
+ * 收到 `scope_lock_acquired` 会起角色（`wr:scope-acquired-tests` 起 verifier），而整台模拟共用同一份配错的配置，
+ * 排队组若起角色也会判 `permanent_failure` 并停下放锁；停在这个状态，晋升持锁后不起任何角色，收口结果只反映本组。
+ */
 async function runMisconfiguredVerifierSlot(toml: string): Promise<SlotWorld> {
   const world = new SlotWorld({ toml });
   worlds.push(world);
   world.seedWorkGroup();
   world.hub.initWorkGroup({
-    workGroupId: QUEUED_WG, projectId: PROJECT_ID, issueNumber: 9267, track: "full", initialState: "awaiting_scope_lock",
+    workGroupId: QUEUED_WG, projectId: PROJECT_ID, issueNumber: 9267, track: "full", initialState: "awaiting_owner_approval",
   });
   await Promise.resolve(world.hub.requestScopeLock({
     projectId: PROJECT_ID, workGroupId: WORK_GROUP_ID, allowedPaths: [SHARED_PATH, "apps/server/src/fast-lane-fixture/holder.ts"],
