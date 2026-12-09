@@ -17,7 +17,11 @@ export {
   resolvePrivateConfigPath,
   type PrivateConfigCheckResult,
 } from "./leak-guard/private-config-probe.ts";
-export { resolveNonShimGitBinary } from "./git/git-binary-resolve.ts";
+export {
+  MAX_SHIM_SCRIPT_BYTES,
+  isShimScriptFileSync,
+  resolveNonShimGitBinary,
+} from "./git/git-binary-resolve.ts";
 export {
   assertReadOnlyGitArgs,
   captureReadOnlyGitBuffer,

@@ -1,10 +1,11 @@
 import { constants as fsConstants } from "node:fs";
-import { access, open, realpath, stat } from "node:fs/promises";
+import { access, realpath, stat } from "node:fs/promises";
 import { delimiter, isAbsolute, join, resolve } from "node:path";
 import {
   hasExecutableCommand,
   inspectPrivateConfigReadable,
   isExecutableFile,
+  isShimScriptFileSync,
   verifyGitBinary as verifyGitBinaryCore,
 } from "@orca-board/leak-scan";
 import { isIgnorableFsProbeError } from "./types.ts";
@@ -28,20 +29,6 @@ export async function checkPrivateConfigReadable(
   }
 }
 
-const WRAPPER_HEAD_BYTES = 4096;
-
-async function readHeadUtf8(filePath: string, size: number): Promise<string> {
-  const bytesToRead = Math.min(size, WRAPPER_HEAD_BYTES);
-  const fh = await open(filePath, "r");
-  try {
-    const buf = Buffer.alloc(bytesToRead);
-    const { bytesRead } = await fh.read(buf, 0, bytesToRead, 0);
-    return buf.subarray(0, bytesRead).toString("utf8");
-  } finally {
-    await fh.close();
-  }
-}
-
 async function isSelfOrUnusableBinary(
   candidatePath: string,
   skipPaths: ReadonlySet<string>,
@@ -54,13 +41,7 @@ async function isSelfOrUnusableBinary(
     const info = await stat(candidateReal);
     if (!info.isFile()) return true;
     await access(candidateReal, fsConstants.X_OK);
-    if (info.size > 0) {
-      const head = await readHeadUtf8(candidateReal, info.size);
-      if (head.startsWith("#!") && wrapperMarkers.some((marker) => head.includes(marker))) {
-        return true;
-      }
-    }
-    return false;
+    return isShimScriptFileSync(candidateReal, wrapperMarkers);
   } catch (err: unknown) {
     if (isIgnorableFsProbeError(err)) return true;
     throw err;
