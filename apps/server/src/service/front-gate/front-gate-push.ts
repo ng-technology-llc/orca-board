@@ -186,6 +186,7 @@ async function finalizePreparedPush(params: {
     }
   }
 
+  recordPushedCommitsForPush({ options, caller, input, githubRepo: params.githubRepo, prepared, approvedBlockId });
   const pushRes = await prepared.pushStagingRef({ branch: input.branch, forceWithLease });
   if (!pushRes.ok) {
     return {
@@ -193,7 +194,6 @@ async function finalizePreparedPush(params: {
       reason: normalizeSafeErrorCode(pushRes.reason, "git_push_failed"),
     };
   }
-  recordPushedCommitsForPush({ options, caller, input, githubRepo: params.githubRepo, prepared, approvedBlockId });
   hooks.recordAllowedAudit({
     caller, channel: "git_push", action: "push_branch", projectId: input.projectId,
     contentFingerprint: fp, findings: findingsRes.findings, approvedBlockId,
