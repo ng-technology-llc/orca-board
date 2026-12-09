@@ -10,6 +10,7 @@ import {
   segment2Contract,
   segment5Contract,
   segment6Contract,
+  segment7Contract,
   type AnyContractRouter,
   type BearerToken,
 } from "@orca-board/contract";
@@ -236,6 +237,13 @@ export function resolveSegment6Router(
   router: AnyContractRouter,
 ): AnyContractRouter {
   return "frontGate" in router ? router : segment6Contract;
+}
+
+export function resolveSegment7Router(
+  router: AnyContractRouter,
+  groupKey: "workGroups" | "roleReports",
+): AnyContractRouter {
+  return groupKey in router ? router : segment7Contract;
 }
 
 export async function callContractProcedure(

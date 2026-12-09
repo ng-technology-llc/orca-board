@@ -44,6 +44,9 @@ it("#258 C③ 现有命令帮助不变：orca --help", async () => {
       questions cancel  撤回自己登记的待答问题
       questions register （别名：ask）  登记一个需要交办人回答的问题
       questions wait  短窗口等待交办人对该问题的回答
+      role-reports submit  提交结构化的角色阶段汇报
+      work-groups decide-merge  同意或退回等待交办人点头的快车道合入请求
+      work-groups start-fast-lane  开启一个带冻结路径范围的快车道工作组
 
     内置命令:
       open       签发一次性码并在浏览器打开看板

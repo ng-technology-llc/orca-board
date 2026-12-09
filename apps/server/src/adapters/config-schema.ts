@@ -42,7 +42,7 @@ const MergeGateRequiredCheckSchema = z.strictObject({
 });
 export type MergeGateRequiredCheck = z.infer<typeof MergeGateRequiredCheckSchema>;
 
-const HubSectionSchema = z.strictObject({
+export const HubSectionSchema = z.strictObject({
   stuck_alarm_minutes: z.number().int().min(1).max(1440),
   max_wakes_per_role: z.number().int().min(1).max(1000),
   role_timeout_minutes: z.number().int().min(1).max(2880),
@@ -52,8 +52,14 @@ const HubSectionSchema = z.strictObject({
   max_audit_rounds: z.number().int().min(1).max(10),
   reconcile_timeout_ms: z.number().int().min(1000).max(120000),
   concurrency_wait_warn_ms: z.number().int().min(1000).max(86400000),
+  budget_limit_tokens: z.number().int().min(1).max(100_000_000),
+  fast_track_max_files: z.number().int().min(1).max(20),
+  max_merge_transient_retries: z.number().int().min(1).max(20),
+  max_inspect_transient_retries: z.number().int().min(1).max(20),
+  auto_merge_enabled: z.boolean(),
   merge_gate_required_checks: z.array(MergeGateRequiredCheckSchema).min(1).max(50),
 });
+export type HubSectionConfig = z.infer<typeof HubSectionSchema>;
 
 const FrontGateSectionSchema = z.strictObject({
   gitleaks_bin: z.string().min(1).max(512),

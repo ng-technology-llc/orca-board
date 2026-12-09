@@ -77,6 +77,9 @@ export const CLI_DETAIL_I18N_KEYS = {
   COMMAND_QUESTIONS_REGISTER_SUMMARY: "cli.help.command.questions.register",
   COMMAND_QUESTIONS_WAIT_SUMMARY: "cli.help.command.questions.wait",
   COMMAND_QUESTIONS_CANCEL_SUMMARY: "cli.help.command.questions.cancel",
+  COMMAND_WORK_GROUPS_START_FAST_LANE_SUMMARY: "cli.help.command.work_groups.start_fast_lane",
+  COMMAND_WORK_GROUPS_DECIDE_MERGE_SUMMARY: "cli.help.command.work_groups.decide_merge",
+  COMMAND_ROLE_REPORTS_SUBMIT_SUMMARY: "cli.help.command.role_reports.submit",
   BACKEND_NOT_RUNNING: "cli.error.backend_not_running",
   CREDENTIAL_MISSING: "cli.error.credential_missing",
   CREDENTIAL_INVALID: "cli.error.credential_invalid",
@@ -162,6 +165,9 @@ export const PROCEDURE_SUMMARY_I18N_KEYS: Readonly<
   "frontGate.pushCode": CLI_DETAIL_I18N_KEYS.COMMAND_FRONT_GATE_PUSH_SUMMARY,
   "frontGate.githubProxy": CLI_DETAIL_I18N_KEYS.COMMAND_FRONT_GATE_GITHUB_SUMMARY,
   "frontGate.researchProxy": CLI_DETAIL_I18N_KEYS.COMMAND_FRONT_GATE_RESEARCH_SUMMARY,
+  "workGroups.startFastLane": CLI_DETAIL_I18N_KEYS.COMMAND_WORK_GROUPS_START_FAST_LANE_SUMMARY,
+  "workGroups.decideMerge": CLI_DETAIL_I18N_KEYS.COMMAND_WORK_GROUPS_DECIDE_MERGE_SUMMARY,
+  "roleReports.submit": CLI_DETAIL_I18N_KEYS.COMMAND_ROLE_REPORTS_SUBMIT_SUMMARY,
 };
 
 const PLACEHOLDER_PATTERN = /\{([A-Za-z][A-Za-z0-9_]*)\}/gu;

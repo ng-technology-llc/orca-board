@@ -51,6 +51,16 @@ import {
   upsertLiaisonNoteProcedure,
 } from "./hub-collab-procedures.ts";
 import {
+  decideMergeProcedure,
+  startFastLaneProcedure,
+} from "./fast-lane-procedures.ts";
+import {
+  DecideMergeInputSchema,
+  DecideMergeOutputSchema,
+  StartFastLaneInputSchema,
+  StartFastLaneOutputSchema,
+} from "../work-groups/fast-lane-io.ts";
+import {
   decidePlanProcedure,
   decideScopeChangeProcedure,
   getWorkGroupProcedure,
@@ -102,7 +112,9 @@ export const segment7Contract = {
   workGroups: {
     list: listWorkGroupsProcedure,
     get: getWorkGroupProcedure,
+    startFastLane: startFastLaneProcedure,
     decidePlan: decidePlanProcedure,
+    decideMerge: decideMergeProcedure,
     requestScopeChange: requestScopeChangeProcedure,
     decideScopeChange: decideScopeChangeProcedure,
   },
@@ -150,6 +162,10 @@ export const SEGMENT7_COMMON_SCHEMAS = {
   ListWorkGroupsInput: { schema: ListWorkGroupsInputSchema },
   ListWorkGroupsOutput: { schema: ListWorkGroupsOutputSchema },
   GetWorkGroupInput: { schema: GetWorkGroupInputSchema },
+  StartFastLaneInput: { schema: StartFastLaneInputSchema },
+  StartFastLaneOutput: { schema: StartFastLaneOutputSchema },
+  DecideMergeInput: { schema: DecideMergeInputSchema },
+  DecideMergeOutput: { schema: DecideMergeOutputSchema },
   DecidePlanInput: { schema: DecidePlanInputSchema },
   DecidePlanOutput: { schema: DecidePlanOutputSchema },
   RequestScopeChangeInput: { schema: RequestScopeChangeInputSchema },

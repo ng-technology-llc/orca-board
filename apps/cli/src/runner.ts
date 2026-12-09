@@ -1,4 +1,4 @@
-import { CONTRACT_VERSION, computeContractVersion, contract, segment5Contract, segment6Contract, type AnyContractRouter, type BearerToken } from "@orca-board/contract";
+import { CONTRACT_VERSION, computeContractVersion, contract, segment5Contract, segment6Contract, segment7Contract, type AnyContractRouter, type BearerToken } from "@orca-board/contract";
 import { dispatchAiAccountBuiltin } from "./ai-account/proxy/handlers.ts";
 import { parseGeneratedCommandArgs } from "./api-definition/arg-input.ts";
 import { invalidOptionFailure, routeCliArgv, type GlobalCliFlags } from "./api-definition/arg-router.ts";
@@ -11,7 +11,7 @@ import {
   handleTailscaleCommand,
   type BuiltinHandlerContext,
 } from "./builtin-handlers.ts";
-import { callContractProcedure, resolveSegment5Router, resolveSegment6Router, type CliFetchFn } from "./shared/client.ts";
+import { callContractProcedure, resolveSegment5Router, resolveSegment6Router, resolveSegment7Router, type CliFetchFn } from "./shared/client.ts";
 import { readNonEmptyEnv, resolveCliConfig, type ResolvedCliConfig } from "./config/config.ts";
 import { resolveCliCredential } from "./credentials/credentials.ts";
 import { CLI_EXIT_CODES, type CliExitCode } from "./shared/exit-codes.ts";
@@ -224,7 +224,9 @@ async function handleGeneratedCommand(
         ? resolveSegment5Router(opts.router, "questions")
         : command.pathSegments[0] === "frontGate"
           ? resolveSegment6Router(opts.router)
-          : opts.router;
+          : command.pathSegments[0] === "workGroups" || command.pathSegments[0] === "roleReports"
+            ? resolveSegment7Router(opts.router, command.pathSegments[0])
+            : opts.router;
     return callContractProcedure({ ...opts, router: targetRouter }, command.pathSegments, parsed.input);
   });
 }
@@ -233,7 +235,18 @@ async function dispatchCli(argv: readonly string[], deps: CliRuntimeDeps): Promi
   const ver = deps.router === contract ? CONTRACT_VERSION : computeContractVersion(deps.router);
   const effectiveRouter: AnyContractRouter =
     deps.router === contract
-      ? { ...contract, questions: segment5Contract.questions, frontGate: segment6Contract.frontGate }
+      ? {
+          ...contract,
+          questions: segment5Contract.questions,
+          frontGate: segment6Contract.frontGate,
+          workGroups: {
+            startFastLane: segment7Contract.workGroups.startFastLane,
+            decideMerge: segment7Contract.workGroups.decideMerge,
+          },
+          roleReports: {
+            submit: segment7Contract.roleReports.submit,
+          },
+        }
       : deps.router;
   const effectiveAliases: Readonly<Record<string, readonly (readonly string[])[]>> =
     deps.router === contract ? { "questions.register": [["ask"]], ...deps.aliases } : deps.aliases;

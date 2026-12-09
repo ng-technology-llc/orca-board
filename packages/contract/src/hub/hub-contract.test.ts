@@ -106,11 +106,13 @@ describe("Segment 7 sub-contract procedures and combined router validation", () 
       "roles.list",
       "roles.spawn",
       "roles.stop",
+      "workGroups.decideMerge",
       "workGroups.decidePlan",
       "workGroups.decideScopeChange",
       "workGroups.get",
       "workGroups.list",
       "workGroups.requestScopeChange",
+      "workGroups.startFastLane",
     ]);
     expect(SEGMENT7_CONTRACT_VERSION).toMatch(/^v1-[0-9a-f]{16}$/u);
     expect(validateContractMetadata(segment7Contract)).toEqual([]);

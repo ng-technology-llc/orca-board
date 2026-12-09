@@ -36,6 +36,14 @@ export type AcceptanceTestFileManifest = z.infer<
   typeof AcceptanceTestFileManifestSchema
 >;
 
+export const AcceptanceTestFileContentSchema = z.strictObject({
+  path: SanitizedRepoRelativePathSchema,
+  content: z.string().min(1).max(512 * 1024),
+});
+export type AcceptanceTestFileContent = z.infer<
+  typeof AcceptanceTestFileContentSchema
+>;
+
 export const DeliveryEvidenceSchema = z.strictObject({
   kind: z.enum(["screenshot_ref", "recording_ref", "pr_url", "summary"]),
   label: SafeShortTextSchema,
@@ -85,12 +93,35 @@ const PlanBriefingSubmittedReportSchema = z.strictObject({
   scenarios: z.array(PlanScenarioSchema).min(1).max(20),
 });
 
-const AcceptanceTestsStagedReportSchema = z.strictObject({
-  ...ReportBaseFields,
-  kind: z.literal("acceptance_tests_staged"),
-  commitSha: GitCommitShaSchema,
-  testFiles: z.array(AcceptanceTestFileManifestSchema).min(1).max(100),
-});
+const AcceptanceTestsStagedReportSchema = z
+  .strictObject({
+    ...ReportBaseFields,
+    kind: z.literal("acceptance_tests_staged"),
+    commitSha: GitCommitShaSchema.optional(),
+    testFiles: z.union([
+      z.array(AcceptanceTestFileManifestSchema).min(1).max(100),
+      z.array(AcceptanceTestFileContentSchema).min(1).max(20),
+    ]),
+  })
+  .superRefine((report, ctx) => {
+    const first = report.testFiles[0];
+    if (first === undefined) return;
+    const isManifest = "blobOid" in first;
+    if (isManifest && report.commitSha === undefined) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["commitSha"],
+        message: "manifest acceptance_tests_staged report requires commitSha",
+      });
+    }
+    if (!isManifest && report.commitSha !== undefined) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["commitSha"],
+        message: "full-content acceptance_tests_staged report must not include commitSha",
+      });
+    }
+  });
 
 const WorkerCompletedReportSchema = z.strictObject({
   ...ReportBaseFields,
