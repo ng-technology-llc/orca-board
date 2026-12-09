@@ -57,7 +57,7 @@ const VALID_MULTI_FEATURE_FILES: Readonly<Record<string, string>> = {
     'const b = "common.questions";',
     "export const used = [a, b];",
   ].join("\n"),
-  "packages/contract/src/errors.ts": [
+  "packages/contract/src/api-definition/errors.ts": [
     'export const ERROR_KEYS = { auth_required: "errors.message.auth_required" } as const;',
   ].join("\n"),
 };
