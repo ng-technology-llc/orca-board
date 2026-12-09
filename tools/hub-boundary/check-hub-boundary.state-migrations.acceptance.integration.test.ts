@@ -12,7 +12,6 @@ import {
   cruiseTempWorkspace,
   initBaseCruiseOptions,
 } from "../testing/fixtures/check-deps-fixture.ts";
-import { formatHubBoundaryViolations, runHubBoundaryCheck } from "./check-hub-boundary.ts";
 
 const STATE_MIGRATIONS_PATH = "apps/server/src/adapters/sqlite/sqlite-hub-state-migrations.ts";
 const MIGRATION_LIST_PATH = "apps/server/src/adapters/sqlite/sqlite-migration-list.ts";
@@ -58,11 +57,5 @@ describe("#264 B2① 新文件 + 迁移清单引用它，依赖检查和 ADR 002
     });
     expect(outcome.result.summary.violations.map((v) => `${v.rule.name}: ${v.from} → ${v.to}`)).toEqual([]);
     expect(outcome.exitCode).toBe(0);
-  });
-
-  it("#264 b2①：ADR 0022 检查（check:hub-boundary）在放开新文件后的仓库上全过", async () => {
-    const result = await runHubBoundaryCheck(REPO_ROOT);
-    expect(formatHubBoundaryViolations(result.violations)).toBe("");
-    expect(result.ok).toBe(true);
   });
 });

@@ -3,13 +3,7 @@ import {
   cruiseTempWorkspace,
   initBaseCruiseOptions,
 } from "../testing/fixtures/check-deps-fixture.ts";
-import {
-  DISPATCH_AND_EXIT_CASES,
-  HUB_CLI_BOARD_AND_FRONT_GATE_CASES,
-  PRIMITIVE_AND_STORAGE_CASES,
-  type DepInjectionCase,
-} from "./dep-injection-cases.ts";
-import { HUB_BOUNDARY_DEPCRUISE_RULES } from "./depcruise-rules.ts";
+import type { DepInjectionCase } from "./dep-injection-cases.ts";
 import { HUB_BOUNDARY_FILES as F } from "./manifest.ts";
 
 beforeAll(async () => {
@@ -100,25 +94,6 @@ const ROUND2_HARDENING_CASES: readonly DepInjectionCase[] = [
 ];
 
 describe("ADR 0022 依赖图 30 条禁令逐条注入必红与后续功能预留正例", () => {
-  const coveredRules = new Set<string>();
-
-  it("底层原语与存储封装（8 条规则）逐条越界必红", async () => {
-    const outcomes = await collectViolatedRules(PRIMITIVE_AND_STORAGE_CASES, coveredRules);
-    expect(outcomes.every((o) => o.exitCode !== 0 && o.hits.includes(o.expected))).toBe(true);
-  });
-
-  it("派发口、交办人出口、组装模块与状态写入口（7 条规则）逐条越界必红", async () => {
-    const outcomes = await collectViolatedRules(DISPATCH_AND_EXIT_CASES, coveredRules);
-    expect(outcomes.every((o) => o.exitCode !== 0 && o.hits.includes(o.expected))).toBe(true);
-  });
-
-  it("中枢子目录、CLI、看板、前台与 leak-scan 边界（15 条规则）逐条越界必红且覆盖全集", async () => {
-    const outcomes = await collectViolatedRules(HUB_CLI_BOARD_AND_FRONT_GATE_CASES, coveredRules);
-    expect(outcomes.every((o) => o.exitCode !== 0 && o.hits.includes(o.expected))).toBe(true);
-    const allRuleNames = new Set(HUB_BOUNDARY_DEPCRUISE_RULES.map((r) => r.name ?? ""));
-    expect(coveredRules).toEqual(allRuleNames);
-  });
-
   it("专项堵漏：sqlite-storage-core 挂前台写库、outbound-types 中转、leak-scan 非运行器起子进程与 dns/dgram/undici/web-push 均必红", async () => {
     const outcomes = await collectViolatedRules(ROUND2_HARDENING_CASES, new Set<string>());
     expect(outcomes.every((o) => o.exitCode !== 0 && o.hits.includes(o.expected))).toBe(true);

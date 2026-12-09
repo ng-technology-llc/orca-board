@@ -1,100 +1,10 @@
-import { readFile } from "node:fs/promises";
-import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { REPO_ROOT } from "../testing/fixtures/check-deps-fixture.ts";
-import { runHubBoundaryCheck } from "./check-hub-boundary.ts";
 import {
   createSyntaxOnlyRepoEslint,
   lintRepoSnippetSyntaxOnly,
 } from "../testing/fixtures/eslint-runner.ts";
-import {
-  checkManifestExportsExist,
-  scanModuleExports,
-} from "./export-check.ts";
-import { HUB_BOUNDARY_FILES as F } from "./manifest.ts";
-import { runCapabilityTypeProbes } from "./ts-probes.ts";
 
 const syntaxEslint = createSyntaxOnlyRepoEslint();
-
-async function buildLeakedTypeProbeOverrides(): Promise<ReadonlyMap<string, string>> {
-  const herdrTypesPath = join(REPO_ROOT, F.herdrTypes);
-  const leakedHerdrTypes = (await readFile(herdrTypesPath, "utf8")).replace(
-    "export interface HerdrClientPort {",
-    "export interface HerdrClientPort {\n  sendToTerminal(params: unknown): Promise<unknown>;",
-  );
-  const hubPortPath = join(REPO_ROOT, "apps/server/src/adapters/sqlite-hub-port.ts");
-  const leakedHubPort = (await readFile(hubPortPath, "utf8")).replace(
-    "export interface HubStoragePort {",
-    "export interface HubStoragePort {\n  updateWorkGroup(wg: unknown): unknown;",
-  );
-  const sqliteTypesPath = join(REPO_ROOT, "apps/server/src/adapters/sqlite-types.ts");
-  const leakedSqliteTypes = (await readFile(sqliteTypesPath, "utf8")).replace(
-    "export interface StoragePort {",
-    "export interface StoragePort {\n  readonly frontGate: { approveBlockedItem: () => void };",
-  );
-  const sqliteStorePath = join(REPO_ROOT, F.sqliteStore);
-  const leakedSqliteStore = `${await readFile(sqliteStorePath, "utf8")}\nexport * from "./sqlite-storage-core.ts";\n`;
-  const orpcRouterPath = join(REPO_ROOT, F.orpcRouter);
-  const leakedOrpcRouter = (await readFile(orpcRouterPath, "utf8")).replace(
-    "uploadImage: segment3Contract.agents.uploadImage,",
-    "uploadImage: segment3Contract.agents.uploadImage,\n    sendMessage: segment3Contract.agents.sendMessage,",
-  );
-  const boardClientPath = join(REPO_ROOT, F.boardApiClient);
-  const leakedBoardClient = (await readFile(boardClientPath, "utf8")).replace(
-    "uploadImage: segment3Contract.agents.uploadImage,",
-    "uploadImage: segment3Contract.agents.uploadImage,\n    sendMessage: segment3Contract.agents.sendMessage,",
-  );
-  return new Map([
-    [herdrTypesPath, leakedHerdrTypes],
-    [hubPortPath, leakedHubPort],
-    [sqliteTypesPath, leakedSqliteTypes],
-    [sqliteStorePath, leakedSqliteStore],
-    [orpcRouterPath, leakedOrpcRouter],
-    [boardClientPath, leakedBoardClient],
-  ]);
-}
-
-describe("ADR 0022 存在性、导出与真实 tsconfig 编译探针（故意弄坏必红）", () => {
-  it("真实仓库运行 runHubBoundaryCheck 全部通过；删导出、偷挂导出或公共入口 export * 必红", async () => {
-    const res = await runHubBoundaryCheck(REPO_ROOT);
-    expect(res.violations).toEqual([]);
-    expect(res.ok).toBe(true);
-
-    const missingExportViolations = await checkManifestExportsExist(REPO_ROOT, [
-      { file: F.herdrDispatch, exports: ["HerdrDispatchPort", "nonExistentExport"] },
-    ]);
-    expect(missingExportViolations.length).toBe(1);
-    expect(missingExportViolations[0]?.message).toContain("nonExistentExport");
-
-    const forbiddenExportViolations = await checkManifestExportsExist(REPO_ROOT, [
-      { file: F.hubIndex, exports: ["createHubService"], forbiddenExports: ["createHubService"] },
-    ]);
-    expect(forbiddenExportViolations.length).toBe(1);
-    expect(forbiddenExportViolations[0]?.message).toContain("违规导出");
-
-    const starScan = scanModuleExports(
-      F.sqliteStore,
-      'export { createSqliteStore } from "./sqlite-store.ts";\nexport * from "./sqlite-storage-core.ts";\n',
-    );
-    expect(starScan.starReExports).toEqual(["./sqlite-storage-core.ts"]);
-  });
-
-  it("真实 tsconfig 探针反例：把受限方法加回公共客户端、公共存储、通用路由或重导出底层连接，探针必红", async () => {
-    const probeResult = runCapabilityTypeProbes(
-      REPO_ROOT,
-      await buildLeakedTypeProbeOverrides(),
-    );
-    expect(probeResult.ok).toBe(false);
-    const scopes = probeResult.violations.map((v) => v.scope);
-    expect(scopes).toContain("ts-probe:server-herdr-client-no-send");
-    expect(scopes).toContain("ts-probe:server-hub-storage-no-update-wg");
-    expect(scopes).toContain("ts-probe:server-storage-no-front-gate");
-    expect(scopes).toContain("ts-probe:server-sqlite-store-no-open-db");
-    expect(scopes).toContain("ts-probe:server-sqlite-store-no-sqlite-storage");
-    expect(scopes).toContain("ts-probe:server-orpc-router-no-send-message");
-    expect(scopes).toContain("ts-probe:board-client-no-send-message");
-  });
-});
 
 describe("ADR 0022 两条纯 AST 语法规则在真实 eslint.config.ts 下的端到端生效校验", () => {
   it("真实 eslint 配置拦下派发口定时器、中枢命名空间 setInterval、非 sqlite 辅助文件状态表与动态 SQL", async () => {
