@@ -10,7 +10,7 @@ import {
 } from "./actionlint-runner.ts";
 
 const REPO_ROOT = resolve(import.meta.dirname, "../..");
-const CHECK_WORKFLOWS_CLI = join(REPO_ROOT, "tools", "check-workflows.ts");
+const CHECK_WORKFLOWS_CLI = join(REPO_ROOT, "tools", "workflows", "check-workflows.ts");
 const tempDirs: string[] = [];
 
 afterEach(async () => {
