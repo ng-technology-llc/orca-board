@@ -88,6 +88,7 @@ export const CHECK_TOPIC_VOCABULARY: readonly VocabularyEntry[] = [
  * 测试工具子目录词表：tools/testing/ 下第一层子目录名必须出自本表。
  */
 export const TESTING_SUBDIR_VOCABULARY: readonly VocabularyEntry[] = [
+  { name: "apps-tree", description: "看板与命令工具 src/ 根入口清单与目录检查验收测试" },
   { name: "boundary-rules", description: "跨包依赖边界与宿主运行时能力边界验收测试" },
   { name: "fixtures", description: "跨主题共用的测试夹具、运行器与规则测试辅助" },
   { name: "headless-browser", description: "无头浏览器固定版本安装脚本与校验测试" },
