@@ -214,7 +214,7 @@ export function parseIndexModule(file: string, content: string): ParsedIndexModu
     file,
     content,
     ts.ScriptTarget.Latest,
-    true,
+    false,
     ts.ScriptKind.TS,
   );
   const importedFeatures = new Set<string>();
@@ -303,7 +303,7 @@ export function collectReferencedStringLiterals(
     file,
     content,
     ts.ScriptTarget.Latest,
-    true,
+    false,
     resolveScriptKind(file),
   );
   const refs = new Set<string>();
