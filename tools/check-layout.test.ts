@@ -16,6 +16,7 @@ const WORKSPACE_ENTRIES = [
   ["apps/server", "@orca-board/server"],
   ["packages/charters", "@orca-board/charters"],
   ["packages/contract", "@orca-board/contract"],
+  ["packages/host-runtime", "@orca-board/host-runtime"],
   ["packages/i18n", "@orca-board/i18n"],
   ["packages/leak-scan", "@orca-board/leak-scan"],
   ["packages/outbound-args", "@orca-board/outbound-args"],
@@ -45,6 +46,8 @@ const BASE_TRACKED_FILES: readonly string[] = [
   "packages/charters/src/index.ts",
   "packages/contract/package.json",
   "packages/contract/src/index.ts",
+  "packages/host-runtime/package.json",
+  "packages/host-runtime/src/index.ts",
   "packages/i18n/package.json",
   "packages/i18n/src/index.ts",
   "packages/leak-scan/package.json",
@@ -102,6 +105,7 @@ it("白名单常量完整且无交叉冲突", () => {
   expect([...ALLOWED_PACKAGES].sort()).toEqual([
     "charters",
     "contract",
+    "host-runtime",
     "i18n",
     "leak-scan",
     "outbound-args",
@@ -171,6 +175,8 @@ it("拦下 apps/ 与 packages/ 下未登记的包目录或游离文件，并写�
   expect(report).toContain("packages/notes.md");
   expect(report).toContain("packages/utils/");
   expect(report).toContain("packages/contract");
+  expect(report).toContain("packages/host-runtime");
+  expect(report).toContain("packages/outbound-args");
 });
 
 it("拦下子包 package.json 缺少 exports、暴露多入口、使用通配符或入口文件不存在", async () => {

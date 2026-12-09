@@ -5,7 +5,7 @@ import {
   parseJson,
   type BearerToken,
 } from "@orca-board/contract";
-import { z } from "zod";
+import { OwnerCredentialFileSchema } from "@orca-board/host-runtime";
 import { readNonEmptyEnv } from "./config.ts";
 import { defaultReadFileOutcome, type ReadFileOutcome } from "./fs-defaults.ts";
 import {
@@ -16,11 +16,7 @@ import {
   type CliTranslator,
 } from "./messages.ts";
 
-export { RestrictedCredentialFileSchema };
-
-export const OwnerCredentialFileSchema = z.strictObject({
-  token: BearerTokenSchema,
-});
+export { OwnerCredentialFileSchema, RestrictedCredentialFileSchema };
 
 export type CredentialSource = "env" | "token_file" | "owner_file";
 

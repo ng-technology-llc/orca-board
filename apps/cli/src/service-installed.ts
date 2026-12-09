@@ -1,6 +1,10 @@
+import {
+  LOOPBACK_HOST,
+  SharedOverrideConfigSchema,
+  resolveRuntimePaths,
+  resolveRuntimePort,
+} from "@orca-board/host-runtime";
 import { parse as parseToml } from "smol-toml";
-import { z } from "zod";
-import { DEFAULT_PORT, LOOPBACK_HOST, deriveIsolatedPort, resolveCliPaths } from "./paths.ts";
 import type { ServiceOpContext } from "./service-types.ts";
 
 export interface InstalledServiceRuntime {
@@ -155,18 +159,6 @@ export function parseLaunchdPlistEnvironment(plistText: string): Readonly<Record
   return out;
 }
 
-function parsePositivePort(raw: string | undefined): number | null {
-  if (raw === undefined) return null;
-  const trimmed = raw.trim();
-  if (!/^\d+$/u.test(trimmed)) return null;
-  const num = Number.parseInt(trimmed, 10);
-  return num >= 1 && num <= 65535 ? num : null;
-}
-
-const TomlServerPortSchema = z.object({
-  server: z.object({ port: z.number().int().min(1).max(65535).optional() }).optional(),
-});
-
 async function readTomlServerPort(
   configFilePath: string,
   readFileIfExists: (filePath: string) => Promise<string | null>,
@@ -174,7 +166,7 @@ async function readTomlServerPort(
   const raw = await readFileIfExists(configFilePath);
   if (raw === null || raw.trim().length === 0) return { port: null, parseError: null };
   try {
-    const validated = TomlServerPortSchema.safeParse(parseToml(raw));
+    const validated = SharedOverrideConfigSchema.safeParse(parseToml(raw));
     return { port: validated.success ? (validated.data.server?.port ?? null) : null, parseError: null };
   } catch (err: unknown) {
     return { port: null, parseError: err instanceof Error ? err.message : String(err) };
@@ -246,24 +238,20 @@ export async function inspectInstalledServiceRuntime(
     recordedEnv = parseLaunchdPlistEnvironment(serviceText);
   }
 
-  const serviceHome = recordedEnv["HOME"]?.trim();
-  const effectiveHome = serviceHome !== undefined && serviceHome.length > 0 ? serviceHome : ctx.homeDir;
-  const ownPaths = resolveCliPaths(recordedEnv, effectiveHome);
+  const ownPaths = resolveRuntimePaths({ env: recordedEnv, homeDir: ctx.homeDir });
 
   let effectivePort = ctx.port;
   if (!ctx.explicitPortOverride) {
-    const envPort = parsePositivePort(recordedEnv["ORCA_PORT"]);
-    if (envPort !== null) {
-      effectivePort = envPort;
-    } else {
-      const tomlOutcome = await readTomlServerPort(ownPaths.configFilePath, (p) => ctx.adapter.readFileIfExists(p));
-      const orcaHome = recordedEnv["ORCA_HOME"]?.trim();
-      const defaultOwnPort =
-        ownPaths.isolated && orcaHome !== undefined && orcaHome.length > 0
-          ? deriveIsolatedPort(orcaHome)
-          : DEFAULT_PORT;
-      effectivePort = tomlOutcome.port ?? defaultOwnPort;
-    }
+    const tomlOutcome = await readTomlServerPort(ownPaths.configFile, (p) =>
+      ctx.adapter.readFileIfExists(p),
+    );
+    const portRes = resolveRuntimePort({
+      purpose: "connect",
+      env: recordedEnv,
+      paths: ownPaths,
+      filePort: tomlOutcome.port,
+    });
+    effectivePort = portRes.ok ? portRes.port : ownPaths.defaultPort;
   }
 
   return {

@@ -1,4 +1,5 @@
 import {
+  API_PREFIX,
   AUTHORIZATION_HEADER,
   CONTRACT_VERSION,
   CONTRACT_VERSION_HEADER,
@@ -18,7 +19,7 @@ import {
   type RequestContext,
 } from "./orpc-shared.ts";
 
-export const API_PREFIX = "/api";
+export { API_PREFIX };
 
 interface BoardStaticAssetPayload {
   readonly body: Uint8Array;

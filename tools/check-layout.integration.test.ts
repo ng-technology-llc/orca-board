@@ -18,6 +18,7 @@ const LAYOUT_WORKSPACE_PACKAGES = [
   ["apps/server", "@orca-board/server"],
   ["packages/charters", "@orca-board/charters"],
   ["packages/contract", "@orca-board/contract"],
+  ["packages/host-runtime", "@orca-board/host-runtime"],
   ["packages/i18n", "@orca-board/i18n"],
   ["packages/leak-scan", "@orca-board/leak-scan"],
   ["packages/outbound-args", "@orca-board/outbound-args"],

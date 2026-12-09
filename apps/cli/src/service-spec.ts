@@ -1,6 +1,15 @@
-import { dirname, isAbsolute, join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { sha256Hex } from "@orca-board/contract";
-import { readNonEmptyEnv } from "./paths.ts";
+import {
+  ORCA_DATA_DIR_ENV,
+  ORCA_LOG_DIR_ENV,
+  ORCA_PORT_ENV,
+  ORCA_STATE_DIR_ENV,
+  normalizeOrcaHome,
+  readAbsoluteEnvPath,
+  readNonEmptyEnv,
+  resolveEffectiveHomeDir,
+} from "@orca-board/host-runtime";
 
 export type ServicePlatform = "linux" | "darwin";
 
@@ -9,17 +18,9 @@ export const DEFAULT_DARWIN_LABEL = "io.orca-board.server";
 
 const SERVICE_NAME_PATTERN = /^[a-z0-9][a-z0-9._-]{0,62}$/u;
 
-const PASSTHROUGH_ENV_KEYS: readonly string[] = [
-  "ORCA_DATA_DIR",
-  "ORCA_STATE_DIR",
-  "ORCA_LOG_DIR",
-  "ORCA_HC_BIN",
-  "HC_SESSION",
-  "XDG_CONFIG_HOME",
-  "XDG_DATA_HOME",
-  "XDG_STATE_HOME",
-  "XDG_RUNTIME_DIR",
-];
+const ABSOLUTE_PATH_ENV_KEYS: readonly string[] = [ORCA_DATA_DIR_ENV, ORCA_STATE_DIR_ENV, ORCA_LOG_DIR_ENV];
+const ABSOLUTE_ONLY_XDG_ENV_KEYS: readonly string[] = ["XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_RUNTIME_DIR"];
+const RAW_PASSTHROUGH_ENV_KEYS: readonly string[] = ["ORCA_HC_BIN", "HC_SESSION"];
 
 export interface ServiceIdentity {
   readonly serviceName: string;
@@ -100,14 +101,6 @@ export function resolveServiceIdentity(params: {
   };
 }
 
-function readAbsolutePathEnv(
-  env: Readonly<Record<string, string | undefined>>,
-  key: string,
-): string | undefined {
-  const val = readNonEmptyEnv(env, key);
-  return val !== undefined && isAbsolute(val) ? val : undefined;
-}
-
 export function resolveServiceFiles(params: {
   readonly platform: ServicePlatform;
   readonly homeDir: string;
@@ -115,9 +108,9 @@ export function resolveServiceFiles(params: {
   readonly stateDir: string;
   readonly identity: ServiceIdentity;
 }): ServicePaths {
-  const effectiveHome = readAbsolutePathEnv(params.env, "HOME") ?? params.homeDir;
+  const effectiveHome = resolveEffectiveHomeDir(params.env, params.homeDir);
   if (params.platform === "linux") {
-    const xdgConfig = readAbsolutePathEnv(params.env, "XDG_CONFIG_HOME");
+    const xdgConfig = readAbsoluteEnvPath(params.env, "XDG_CONFIG_HOME");
     const unitDir = join(xdgConfig ?? join(effectiveHome, ".config"), "systemd", "user");
     return {
       unitDir,
@@ -170,7 +163,7 @@ export function buildServiceEnvironment(params: {
   readonly orcaHome?: string;
   readonly portOverride?: number;
 }): Readonly<Record<string, string>> {
-  const effectiveHome = readAbsolutePathEnv(params.env, "HOME") ?? params.homeDir;
+  const effectiveHome = resolveEffectiveHomeDir(params.env, params.homeDir);
   const out: Record<string, string> = {
     HOME: effectiveHome,
     PATH: buildServicePath({
@@ -181,25 +174,29 @@ export function buildServiceEnvironment(params: {
     }),
     ORCA_SERVICE_MODE: "1",
   };
-  const orcaHome =
-    normalizeOptionalValue(params.orcaHome) ??
-    readNonEmptyEnv(params.env, "ORCA_HOME");
+  const orcaHome = normalizeOrcaHome(params.orcaHome, params.env);
   if (orcaHome !== undefined) {
-    out["ORCA_HOME"] = resolve(orcaHome);
+    out["ORCA_HOME"] = orcaHome;
   }
   if (params.portOverride !== undefined) {
-    out["ORCA_PORT"] = String(params.portOverride);
+    out[ORCA_PORT_ENV] = String(params.portOverride);
   } else {
-    const envPort = readNonEmptyEnv(params.env, "ORCA_PORT");
+    const envPort = readNonEmptyEnv(params.env, ORCA_PORT_ENV);
     if (envPort !== undefined) {
-      out["ORCA_PORT"] = envPort;
+      out[ORCA_PORT_ENV] = envPort;
     }
   }
-  for (const key of PASSTHROUGH_ENV_KEYS) {
+  for (const key of ABSOLUTE_PATH_ENV_KEYS) {
     const val = readNonEmptyEnv(params.env, key);
-    if (val !== undefined) {
-      out[key] = val;
-    }
+    if (val !== undefined) out[key] = resolve(val);
+  }
+  for (const key of ABSOLUTE_ONLY_XDG_ENV_KEYS) {
+    const val = readAbsoluteEnvPath(params.env, key);
+    if (val !== undefined) out[key] = val;
+  }
+  for (const key of RAW_PASSTHROUGH_ENV_KEYS) {
+    const val = readNonEmptyEnv(params.env, key);
+    if (val !== undefined) out[key] = val;
   }
   return out;
 }

@@ -1,54 +1,35 @@
-import { isAbsolute, join, resolve } from "node:path";
-import { sha256Hex } from "@orca-board/contract";
+import { API_PREFIX } from "@orca-board/contract";
+import {
+  CONFIG_FILE_NAME,
+  DEFAULT_SERVER_PORT,
+  LOOPBACK_HOST,
+  OWNER_CREDENTIAL_FILE_NAME,
+  deriveIsolatedPort,
+  readNonEmptyEnv,
+  resolveRuntimePaths,
+} from "@orca-board/host-runtime";
 
-export const LOOPBACK_HOST = "127.0.0.1";
-export const DEFAULT_PORT = 47821;
-export const DEFAULT_API_PREFIX = "/api";
-export const CONFIG_FILE_NAME = "config.toml";
-export const OWNER_CREDENTIAL_FILE_NAME = "owner-credential.json";
-
-const ISOLATED_PORT_BASE = 48000;
-const ISOLATED_PORT_RANGE = 15000;
+export {
+  API_PREFIX as DEFAULT_API_PREFIX,
+  CONFIG_FILE_NAME,
+  DEFAULT_SERVER_PORT as DEFAULT_PORT,
+  LOOPBACK_HOST,
+  OWNER_CREDENTIAL_FILE_NAME,
+  deriveIsolatedPort,
+  readNonEmptyEnv,
+};
 
 export interface CliPaths {
   readonly configDir: string;
+  readonly accountConfigDir: string;
   readonly dataDir: string;
   readonly stateDir: string;
   readonly logDir: string;
   readonly configFilePath: string;
   readonly ownerTokenPath: string;
   readonly isolated: boolean;
-}
-
-export function readNonEmptyEnv(
-  env: Readonly<Record<string, string | undefined>>,
-  key: string,
-): string | undefined {
-  const raw = env[key];
-  if (raw === undefined) {
-    return undefined;
-  }
-  const trimmed = raw.trim();
-  return trimmed.length > 0 ? trimmed : undefined;
-}
-
-function readAbsoluteEnvPath(
-  env: Readonly<Record<string, string | undefined>>,
-  key: string,
-): string | undefined {
-  const value = readNonEmptyEnv(env, key);
-  return value !== undefined && isAbsolute(value) ? value : undefined;
-}
-
-/**
- * Matches apps/server/src/adapters/paths.ts so CLI and server derive the exact
- * same isolated port for a given ORCA_HOME directory.
- */
-export function deriveIsolatedPort(orcaHome: string): number {
-  const canonical = resolve(orcaHome);
-  const hexPrefix = sha256Hex(`orca-home-port:${canonical}`).slice(0, 8);
-  const hashInt = Number.parseInt(hexPrefix, 16);
-  return ISOLATED_PORT_BASE + (hashInt % ISOLATED_PORT_RANGE);
+  readonly orcaHomeRoot: string | null;
+  readonly defaultPort: number;
 }
 
 export function resolveCliPaths(
@@ -56,49 +37,21 @@ export function resolveCliPaths(
   homeDir: string,
   orcaHomeOverride?: string,
 ): CliPaths {
-  const orcaHome =
-    orcaHomeOverride !== undefined && orcaHomeOverride.trim().length > 0
-      ? orcaHomeOverride.trim()
-      : readNonEmptyEnv(env, "ORCA_HOME");
-  if (orcaHome !== undefined) {
-    const root = resolve(orcaHome);
-    const configDir = join(root, "config");
-    const dataDir = readNonEmptyEnv(env, "ORCA_DATA_DIR") ?? join(root, "data");
-    const stateDir = readNonEmptyEnv(env, "ORCA_STATE_DIR") ?? join(root, "state");
-    const logDir = readNonEmptyEnv(env, "ORCA_LOG_DIR") ?? join(stateDir, "logs");
-    return {
-      configDir,
-      dataDir,
-      stateDir,
-      logDir,
-      configFilePath: join(configDir, CONFIG_FILE_NAME),
-      ownerTokenPath: join(configDir, OWNER_CREDENTIAL_FILE_NAME),
-      isolated: true,
-    };
-  }
-  const effectiveHome = readAbsoluteEnvPath(env, "HOME") ?? homeDir;
-  const xdgConfig = readAbsoluteEnvPath(env, "XDG_CONFIG_HOME");
-  const xdgData = readAbsoluteEnvPath(env, "XDG_DATA_HOME");
-  const xdgState = readAbsoluteEnvPath(env, "XDG_STATE_HOME");
-  const configDir = join(xdgConfig ?? join(effectiveHome, ".config"), "orca-board");
-  const baseDataDir = join(
-    xdgData ?? join(effectiveHome, ".local", "share"),
-    "orca-board",
-  );
-  const baseStateDir = join(
-    xdgState ?? join(effectiveHome, ".local", "state"),
-    "orca-board",
-  );
-  const dataDir = readNonEmptyEnv(env, "ORCA_DATA_DIR") ?? baseDataDir;
-  const stateDir = readNonEmptyEnv(env, "ORCA_STATE_DIR") ?? baseStateDir;
-  const logDir = readNonEmptyEnv(env, "ORCA_LOG_DIR") ?? join(stateDir, "logs");
+  const paths = resolveRuntimePaths({
+    env,
+    homeDir,
+    ...(orcaHomeOverride !== undefined ? { orcaHomeOverride } : {}),
+  });
   return {
-    configDir,
-    dataDir,
-    stateDir,
-    logDir,
-    configFilePath: join(configDir, CONFIG_FILE_NAME),
-    ownerTokenPath: join(configDir, OWNER_CREDENTIAL_FILE_NAME),
-    isolated: false,
+    configDir: paths.configDir,
+    accountConfigDir: paths.accountConfigDir,
+    dataDir: paths.dataDir,
+    stateDir: paths.stateDir,
+    logDir: paths.logDir,
+    configFilePath: paths.configFile,
+    ownerTokenPath: paths.credentialsFile,
+    isolated: paths.isolated,
+    orcaHomeRoot: paths.orcaHomeRoot,
+    defaultPort: paths.defaultPort,
   };
 }

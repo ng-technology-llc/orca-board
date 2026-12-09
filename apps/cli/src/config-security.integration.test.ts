@@ -95,7 +95,7 @@ it("never echoes raw TOML source lines on syntax errors and localizes all config
   expect(parseJson(enHost.stderr, ErrSchema).error.detail ?? "").toContain("Hint:");
 });
 
-it("localizes env config errors (ORCA_URL, ORCA_PORT, ORCA_API_PREFIX) into zh-CN", async () => {
+it("localizes env config errors (ORCA_URL, ORCA_PORT) into zh-CN", async () => {
   const cleanDir = await makeTempDir("orca-cfgsec-env-");
   const badUrl = await runCapturedStderr(
     ["ls"],
@@ -113,11 +113,11 @@ it("localizes env config errors (ORCA_URL, ORCA_PORT, ORCA_API_PREFIX) into zh-C
   );
   expect(parseJson(badPort.stderr, ErrSchema).error.detail ?? "").toContain("端口值");
 
-  const badPrefix = await runCapturedStderr(
+  const leadingZeroPort = await runCapturedStderr(
     ["ls"],
-    { ORCA_HOME: cleanDir, ORCA_API_PREFIX: "no-slash", ORCA_LANG: "zh-CN" },
+    { ORCA_HOME: cleanDir, ORCA_PORT: "047821", ORCA_LANG: "zh-CN" },
     cleanDir,
     cleanDir,
   );
-  expect(parseJson(badPrefix.stderr, ErrSchema).error.detail ?? "").toContain("接口前缀");
+  expect(parseJson(leadingZeroPort.stderr, ErrSchema).error.detail ?? "").toContain("端口值");
 });

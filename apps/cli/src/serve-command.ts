@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { BASE_SUBPROCESS_ENV_KEYS, filterAllowedEnv } from "@orca-board/contract";
+import { BASE_SUBPROCESS_ENV_KEYS, filterAllowedEnv } from "@orca-board/host-runtime";
 import {
   formatBuiltinCommandHelp,
   parseStrictStringFlags,
@@ -147,7 +147,6 @@ export interface ExecuteServeCommandOptions {
 
 const SERVE_ALLOWED_ENV_KEYS: ReadonlySet<string> = new Set([
   ...BASE_SUBPROCESS_ENV_KEYS,
-  "ORCA_HOME",
   "ORCA_DATA_DIR",
   "ORCA_STATE_DIR",
   "ORCA_LOG_DIR",
@@ -161,15 +160,12 @@ const SERVE_ALLOWED_ENV_KEYS: ReadonlySet<string> = new Set([
 function buildServeLaunchEnv(
   options: ExecuteServeCommandOptions,
 ): Readonly<Record<string, string | undefined>> {
-  const apiPrefix =
-    options.config.apiPrefix.length > 0 ? options.config.apiPrefix : "/";
   const filtered = filterAllowedEnv(options.env, SERVE_ALLOWED_ENV_KEYS);
   return {
     ...filtered,
     ORCA_PORT: String(options.config.port),
-    ORCA_API_PREFIX: apiPrefix,
-    ...(options.orcaHomeOverride !== undefined
-      ? { ORCA_HOME: options.orcaHomeOverride }
+    ...(options.config.paths.orcaHomeRoot !== null
+      ? { ORCA_HOME: options.config.paths.orcaHomeRoot }
       : {}),
   };
 }
