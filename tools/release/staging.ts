@@ -33,12 +33,18 @@ const EXCLUDED_DIR_NAMES: ReadonlySet<string> = new Set([
   "node_modules",
   "dist",
   "coverage",
+  "testing",
 ]);
+
+const HUB_SIM_DIR_RE = /(?:^|\/)hub\/sim(?:\/|$)/u;
 
 export function isExcludedFromReleaseCopy(relPath: string): boolean {
   const normalized = relPath.replaceAll("\\", "/");
   const segments = normalized.split("/");
   if (segments.some((seg) => EXCLUDED_DIR_NAMES.has(seg))) {
+    return true;
+  }
+  if (HUB_SIM_DIR_RE.test(normalized)) {
     return true;
   }
   return TEST_OR_FIXTURE_RE.test(normalized);

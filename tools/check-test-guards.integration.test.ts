@@ -167,3 +167,23 @@ it("vitest.config.ts 配置三层 projects（3s / 5s / 20s）且锁死 retry: 0 
   );
   expect(retryRules).toContain("orca/no-test-retry");
 });
+
+it("testing/ 与 hub/sim/ 目录同样受测试 lint 规则约束（禁固定毫秒等待与禁 mock 自有模块）", async () => {
+  const badTestDirSnippet = [
+    'import { vi } from "vitest";',
+    'vi.mock("./own-module.ts");',
+    "export async function waitBriefly(): Promise<void> {",
+    "  await new Promise((resolve) => setTimeout(resolve, 100));",
+    "}",
+    "",
+  ].join("\n");
+
+  for (const filePath of [
+    "packages/contract/src/testing/fake-timer.ts",
+    "apps/server/src/service/hub/sim/sim-timer.ts",
+  ]) {
+    const rules = await lintRepoSnippetSyntaxOnly(syntaxEslint, badTestDirSnippet, filePath);
+    expect(rules, filePath).toContain("orca/no-fixed-sleep-in-test");
+    expect(rules, filePath).toContain("orca/no-mock-own-modules");
+  }
+});

@@ -9,6 +9,7 @@ import {
   readRepoTrackedFileText,
   runCliIfMain,
 } from "./check-shared.ts";
+import { checkOpenedBlockLayouts } from "./layout/block-layout-check.ts";
 import {
   ALLOWED_APPS,
   ALLOWED_PACKAGES,
@@ -282,10 +283,9 @@ export async function checkLayout(
   const violations = checkRootAndWorkspacePaths(sortedFiles);
   for (const pkgDir of WORKSPACE_PACKAGES) {
     const violation = await checkSinglePackageExports(pkgDir, trackedSet, source);
-    if (violation !== null) {
-      violations.push(violation);
-    }
+    if (violation !== null) violations.push(violation);
   }
+  violations.push(...(await checkOpenedBlockLayouts(sortedFiles, source.readTrackedFileText)));
   violations.sort((a, b) => compareCodeUnitOrder(a.path, b.path));
 
   return { ok: violations.length === 0, checkedFiles: sortedFiles.length, violations };

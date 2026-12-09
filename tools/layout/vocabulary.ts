@@ -1,0 +1,181 @@
+import { HUB_BOUNDARY_FILES } from "../hub-boundary/manifest.ts";
+
+export interface FeatureTerm {
+  readonly name: string;
+  readonly glossaryTerm: string | null;
+  readonly description: string;
+}
+
+export interface VocabularyEntry {
+  readonly name: string;
+  readonly description: string;
+}
+
+export interface SingleFeaturePackageEntry {
+  readonly packagePath: string;
+  readonly reason: string;
+}
+
+interface LayerEntryRegistration {
+  readonly file: string;
+  readonly usedBy: string;
+}
+
+/**
+ * 功能词表（ADR 0012「程序内部」）：程序与包的 src/ 下（后台在 api/、service/ 下）
+ * 第一层功能文件夹名必须出自本表；每个词注明对应 GLOSSARY.md 的中文正式词（无则 null）。
+ */
+export const FEATURE_VOCABULARY: readonly FeatureTerm[] = [
+  { name: "agents", glossaryTerm: null, description: "AI 实例清单、运行状态与动作控制" },
+  { name: "ai-account", glossaryTerm: "AI 账号", description: "隔离给 AI 使用的系统账号与代理" },
+  { name: "api-definition", glossaryTerm: null, description: "跨端接口清单、契约定义与错误码" },
+  { name: "config", glossaryTerm: null, description: "共享配置文件合并与端口解析" },
+  { name: "conversation", glossaryTerm: "对话", description: "交办人与 AI 之间的对话流与展示" },
+  { name: "credentials", glossaryTerm: null, description: "本机凭证文件格式与读写校验" },
+  { name: "env", glossaryTerm: null, description: "子进程环境变量过滤与清理" },
+  { name: "front-gate", glossaryTerm: "前台", description: "对外发请求的防泄露与放行入口" },
+  { name: "hub", glossaryTerm: null, description: "多角色工作组协同中枢" },
+  { name: "pairing", glossaryTerm: null, description: "设备配对与接入授权" },
+  { name: "paths", glossaryTerm: null, description: "本机数据、状态、配置与日志路径约定" },
+  { name: "practice", glossaryTerm: "练习项目", description: "验收专用练习项目与演练驱动" },
+  { name: "questions", glossaryTerm: "问题", description: "AI 向交办人提出的问题与审批" },
+  { name: "release", glossaryTerm: null, description: "发版打包、签名与升级校验" },
+  { name: "roles", glossaryTerm: "章程", description: "AI 角色分工、章程与额度管理" },
+  { name: "system-service", glossaryTerm: null, description: "本机后台守护服务的安装与管理" },
+  { name: "terminals", glossaryTerm: "终端", description: "herdr-core 托管的终端与屏幕视图" },
+  { name: "work-groups", glossaryTerm: "工作组", description: "按任务组建与解散的协作工作组" },
+];
+
+/**
+ * 外部系统词表：后台外部适配层（apps/server/src/adapters/）下第一层目录名必须出自本表。
+ */
+export const EXTERNAL_SYSTEM_VOCABULARY: readonly VocabularyEntry[] = [
+  { name: "agy", description: "Antigravity CLI 与本地集成" },
+  { name: "claude", description: "Claude Code CLI 与权限钩子" },
+  { name: "git", description: "Git 命令、仓库操作与推送钩子" },
+  { name: "github", description: "GitHub CLI 与远端 API 交互" },
+  { name: "gitleaks", description: "gitleaks 密钥扫描调用" },
+  { name: "herdr", description: "herdr-core 终端会话连接与派发" },
+  { name: "launchd", description: "macOS launchd 系统服务管理" },
+  { name: "nftables", description: "Linux nftables 网络隔离规则" },
+  { name: "sqlite", description: "SQLite 持久化存储与迁移" },
+  { name: "systemd", description: "Linux systemd 系统服务管理" },
+  { name: "tailscale", description: "Tailscale 远程访问配置与检查" },
+];
+
+/**
+ * 检查主题词表：tools/ 下第一层目录名必须出自本表。
+ */
+export const CHECK_TOPIC_VOCABULARY: readonly VocabularyEntry[] = [
+  { name: "ci-guards", description: "CI 守卫与受保护文件检查" },
+  { name: "docs", description: "文档、ADR 与词汇表检查" },
+  { name: "eslint-rules", description: "自定义 ESLint 规则与测试工具" },
+  { name: "guard", description: "独立安装的防泄露替身快照与校验" },
+  { name: "hub-boundary", description: "ADR 0022 能力边界清单与依赖图规则" },
+  { name: "i18n", description: "中英双语词典一致性检查" },
+  { name: "layout", description: "目录结构、词表与命名规范检查" },
+  { name: "quality", description: "复杂度、复制粘贴与未用代码检查" },
+  { name: "release", description: "发版预检、打包与签名工具" },
+  { name: "workflows", description: "GitHub Actions 工作流安全策略检查" },
+];
+
+/**
+ * 禁止按技术分类命名的文件夹（ADR 0012）。
+ */
+export const DISALLOWED_TECH_DIRS: ReadonlySet<string> = new Set([
+  "components",
+  "handlers",
+  "helpers",
+  "hooks",
+  "lib",
+  "stores",
+  "types",
+  "utils",
+]);
+
+/**
+ * 登记为单功能包的清单：src/ 下允许直接放模块与紧挨被测文件的测试，不强制再拆一层功能目录。
+ */
+export const SINGLE_FEATURE_PACKAGES: readonly SingleFeaturePackageEntry[] = [
+  {
+    packagePath: "packages/charters",
+    reason: "只有 3–5 个源文件、整个包就是一个功能",
+  },
+  {
+    packagePath: "packages/i18n",
+    reason: "只有 3–5 个源文件、整个包就是一个功能",
+  },
+];
+
+/**
+ * 有子文件夹的那一层允许保留的入口文件清单（逐个注明直接调用方）。
+ * 各共用包 src/ 根固定只允许 index.ts；应用 src/ 根与 tools 随各块打开逐步定死。
+ */
+export const LAYER_ENTRY_FILES: Readonly<Record<string, readonly LayerEntryRegistration[]>> = {
+  "apps/board/src": [
+    { file: "index.ts", usedBy: 'apps/board/package.json exports["."]' },
+    { file: "mount.tsx", usedBy: "apps/board/index.html" },
+    { file: "styles.css", usedBy: "apps/board/src/mount.tsx" },
+  ],
+  "apps/cli/src": [
+    { file: "index.ts", usedBy: 'apps/cli/package.json exports["."]' },
+    { file: "bin.ts", usedBy: "apps/cli/package.json bin 与 tools/release/staging.ts" },
+  ],
+  "apps/server/src": [
+    { file: "index.ts", usedBy: 'apps/server/package.json exports["."]' },
+  ],
+};
+
+/**
+ * ADR 0022 点名的受控入口 index.ts（从 hub-boundary 单一清单读取，不在此另写一份）。
+ */
+export const ADR0022_NAMED_INDEX_FILES: ReadonlySet<string> = new Set([
+  HUB_BOUNDARY_FILES.hubIndex,
+  HUB_BOUNDARY_FILES.hubProcessorIndex,
+  HUB_BOUNDARY_FILES.hubRuntimeIndex,
+]);
+
+export const FEATURE_NAME_SET: ReadonlySet<string> = new Set(
+  FEATURE_VOCABULARY.map((entry) => entry.name),
+);
+
+export const EXTERNAL_SYSTEM_NAME_SET: ReadonlySet<string> = new Set(
+  EXTERNAL_SYSTEM_VOCABULARY.map((entry) => entry.name),
+);
+
+export const CHECK_TOPIC_NAME_SET: ReadonlySet<string> = new Set(
+  CHECK_TOPIC_VOCABULARY.map((entry) => entry.name),
+);
+
+const SINGLE_FEATURE_PACKAGE_SET: ReadonlySet<string> = new Set(
+  SINGLE_FEATURE_PACKAGES.map((entry) => entry.packagePath),
+);
+
+export const SERVER_LAYER_DIRS: ReadonlySet<string> = new Set([
+  "adapters",
+  "api",
+  "service",
+]);
+
+export const SPECIAL_SUBDIRS: ReadonlySet<string> = new Set([
+  "shared",
+  "testing",
+]);
+
+export function getAllowedEntryFilesForDir(
+  block: string,
+  dirPath: string,
+): ReadonlySet<string> {
+  if (block.startsWith("packages/") && dirPath === `${block}/src`) {
+    return new Set(["index.ts"]);
+  }
+  const registered = LAYER_ENTRY_FILES[dirPath];
+  if (registered !== undefined) {
+    return new Set(registered.map((item) => item.file));
+  }
+  return new Set();
+}
+
+export function isSingleFeaturePackage(block: string): boolean {
+  return SINGLE_FEATURE_PACKAGE_SET.has(block);
+}
