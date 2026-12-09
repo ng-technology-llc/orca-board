@@ -77,6 +77,23 @@ describe("#264 B2④ 正式代码和别的子文件夹照旧被拦", () => {
     expect(outcome.exitCode).not.toBe(0);
   });
 
+  it("#264 B2④：正式代码（service/hub/processor/ 下的非测试文件）引 sim/hub-sim-*.ts 报 hub-boundary-hub-sim-no-prod-import", async () => {
+    const outcome = await violationsOf({
+      [`${HUB_DIR}/sim/hub-sim-helper.ts`]: simUserSource(".."),
+      [`${HUB_DIR}/processor/hub-processor-fixture.ts`]: [
+        'import { useSim } from "../sim/hub-sim-helper.ts";',
+        "",
+        "export const probe = useSim;",
+        "",
+      ].join("\n"),
+    });
+    const hits = outcome.all.filter((line) => line.startsWith(`${RULE_NAME}: `));
+    expect(hits).toContain(
+      `${RULE_NAME}: ${HUB_DIR}/processor/hub-processor-fixture.ts → ${HUB_DIR}/sim/hub-sim-helper.ts`,
+    );
+    expect(outcome.exitCode).not.toBe(0);
+  });
+
   it("#264 B2④：放到 service/hub/rule-tracks/ 这类别的子文件夹的帮手引模拟环境报 hub-boundary-hub-sim-no-prod-import", async () => {
     const outcome = await violationsOf({
       [`${HUB_DIR}/rule-tracks/hub-sim-helper.ts`]: simUserSource(".."),
