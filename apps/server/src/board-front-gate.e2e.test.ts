@@ -59,22 +59,6 @@ async function readHtmlOverflow(page: Page): Promise<number> {
   );
 }
 
-async function verifyFailClosedUnisolatedBadges(page: Page): Promise<void> {
-  // Fail-closed badges: m1 manual (m1:t1), m1 degraded (m1:t2), m1 forged ai_account label (m1:t5),
-  // m2 label-only without authoritative role (m2:t6), and remote unlabeled (m3:t4) ALL show 未隔离;
-  // ONLY authoritative hub_role_instances ai_account on m2 (m2:t3) has no 未隔离 badge.
-  expect(await page.getByTestId("agent-row-m1:t1").getByTestId("agent-unisolated-badge").textContent()).toBe("未隔离");
-  expect(await page.getByTestId("agent-row-m1:t2").getByTestId("agent-unisolated-badge").textContent()).toBe("未隔离");
-  expect(await page.getByTestId("agent-row-m1:t5").getByTestId("agent-unisolated-badge").textContent()).toBe("未隔离");
-  expect(await page.getByTestId("agent-row-m2:t6").getByTestId("agent-unisolated-badge").textContent()).toBe("未隔离");
-  expect(await page.getByTestId("agent-row-m3:t4").getByTestId("agent-unisolated-badge").textContent()).toBe("未隔离");
-  expect(await page.getByTestId("agent-row-m2:t3").getByTestId("agent-unisolated-badge").count()).toBe(0);
-
-  await page.getByTestId("agent-open-m1:t5").click();
-  await page.getByTestId("conversation-unisolated-badge").waitFor({ state: "visible" });
-  await page.getByTestId("detail-back-button").click();
-}
-
 async function approveBottomCardOnMobileViewport(params: {
   readonly page: Page;
   readonly width: number;
@@ -177,7 +161,7 @@ afterEach(() => {
   }
 });
 
-it("verifies front-gate blocked list, secret non-approvable guard, fail-closed unisolated badges, and 390x844 & 375x667 mobile scroll end to end", async () => {
+it("verifies front-gate blocked list, secret non-approvable guard, and 390x844 & 375x667 mobile scroll end to end", async () => {
   const rootDir = makeTempDir("orca-board-fg-e2e-");
   const distDir = join(rootDir, "board-dist");
   const fixture = createFrontGateBrowserFixture(rootDir);
@@ -220,7 +204,6 @@ it("verifies front-gate blocked list, secret non-approvable guard, fail-closed u
     await page.getByTestId("project-list").waitFor({ state: "visible" });
     expect(page.url()).toBe(`${server.baseUrl}/`);
 
-    await verifyFailClosedUnisolatedBadges(page);
     await verifyBlockedListAndMobileScrollApproval(page, server, roleToken);
   } finally {
     if (browser !== null) await browser.close();

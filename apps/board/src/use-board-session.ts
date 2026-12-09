@@ -28,10 +28,6 @@ import {
   type EventStreamAdapter,
 } from "./agents/event-stream.ts";
 import {
-  createIsolationClient,
-  type IsolationClient,
-} from "./ai-account/isolation-client.ts";
-import {
   createOwnerSendClient,
   type OwnerSendClient,
 } from "./conversation/composer/owner-send-client.ts";
@@ -39,7 +35,6 @@ import {
 export interface BoardSessionOptions {
   readonly baseUrl?: string;
   readonly apiBundle?: BoardApiClientBundle;
-  readonly isolationClient?: IsolationClient;
   readonly ownerSendClient?: OwnerSendClient;
   readonly eventStreamAdapter?: EventStreamAdapter;
   readonly conversationStreamAdapter?: ConversationStreamAdapter;
@@ -68,7 +63,6 @@ export interface BoardSessionSetup {
   readonly frontGateStore: FrontGateStore;
   readonly queryClient: QueryClient;
   readonly apiBundle: BoardApiClientBundle;
-  readonly isolationClient: IsolationClient | null;
   readonly ownerSendClient: OwnerSendClient;
   readonly eventStreamAdapter: EventStreamAdapter;
   readonly conversationStreamAdapter: ConversationStreamAdapter;
@@ -109,9 +103,6 @@ function createSessionClients(
   const apiBaseUrl = options.baseUrl ?? getDefaultBaseUrl();
   const clientOpts = { baseUrl: apiBaseUrl, getToken: () => tokenHolder.get() };
   const apiBundle = options.apiBundle ?? createBoardApiClient(clientOpts);
-  const isolationClient =
-    options.isolationClient ??
-    (options.apiBundle === undefined ? createIsolationClient(clientOpts) : null);
   const ownerSendClient = options.ownerSendClient ?? createOwnerSendClient(clientOpts);
   const eventStreamAdapter =
     options.eventStreamAdapter ?? createOrpcEventStreamAdapter(apiBundle.client);
@@ -120,7 +111,6 @@ function createSessionClients(
     createOrpcConversationStreamAdapter(apiBundle.client);
   return {
     apiBundle,
-    isolationClient,
     ownerSendClient,
     eventStreamAdapter,
     conversationStreamAdapter,

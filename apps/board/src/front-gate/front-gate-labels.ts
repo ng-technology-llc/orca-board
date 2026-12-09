@@ -1,25 +1,10 @@
 import type {
-  AgentIsolationMode,
-  AgentSummary,
   FrontGateBlockStatus,
   FrontGateBlockedItem,
   FrontGateChannel,
   FrontGateFindingCategory,
 } from "@orca-board/contract";
 import { t, type Locale, type LocalizedText } from "@orca-board/i18n";
-
-export function isAgentUnisolated(agent: AgentSummary): boolean {
-  return agent.isolationMode !== "ai_account";
-}
-
-export function formatAgentUnisolatedHint(
-  locale: Locale,
-  mode: AgentIsolationMode | undefined,
-): LocalizedText {
-  return mode === "owner_account_degraded"
-    ? t(locale, "board.agent_unisolated_degraded_hint")
-    : t(locale, "board.agent_unisolated_manual_hint");
-}
 
 export function hasSecretFinding(item: FrontGateBlockedItem): boolean {
   return item.findings.some((finding) => finding.category === "secret");

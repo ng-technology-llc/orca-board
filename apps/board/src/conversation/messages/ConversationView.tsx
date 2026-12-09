@@ -4,10 +4,6 @@ import { useState, type ReactElement } from "react";
 import type { BoardApiClientBundle } from "../../shared/api-client.ts";
 import type { ConversationStreamAdapter } from "../session/conversation-stream.ts";
 import {
-  formatAgentUnisolatedHint,
-  isAgentUnisolated,
-} from "../../front-gate/front-gate-labels.ts";
-import {
   formatAgentStatusLabel,
   formatBoardApiError,
   formatFallbackReasonLabel,
@@ -47,15 +43,6 @@ function ConversationTitleMeta(props: {
         <>
           <span className="conversation-provider-meta">{formatProviderLabel(locale, agent.provider)}</span>
           <span className={`status-badge status-badge--${agent.status}`}>{formatAgentStatusLabel(locale, agent)}</span>
-          {isAgentUnisolated(agent) ? (
-            <span
-              className="unisolated-tag"
-              data-testid="conversation-unisolated-badge"
-              title={formatAgentUnisolatedHint(locale, agent.isolationMode)}
-            >
-              {t(locale, "board.role_unisolated")}
-            </span>
-          ) : null}
         </>
       ) : null}
     </div>
