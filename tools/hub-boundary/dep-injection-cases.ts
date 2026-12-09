@@ -225,6 +225,14 @@ export const HUB_CLI_BOARD_AND_FRONT_GATE_CASES: readonly DepInjectionCase[] = [
     },
   },
   {
+    rule: "hub-boundary-front-gate-merge-port-allowlist",
+    files: {
+      [F.frontGateMergePort]: "export const createFrontGateMergePort = 1;\n",
+      "apps/server/src/adapters/front-gate/create-front-gate-ports.ts":
+        'import { createFrontGateMergePort } from "./front-gate-merge-port.ts"; export const x = createFrontGateMergePort;\n',
+    },
+  },
+  {
     rule: "hub-boundary-front-gate-store-allowlist",
     files: {
       "apps/server/src/adapters/front-gate/sqlite-front-gate-store.ts": "export const SqliteFrontGateRepo = 1;\n",

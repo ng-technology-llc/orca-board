@@ -133,6 +133,7 @@ describe("ADR 0022 依赖图 30 条禁令逐条注入必红与后续功能预留
       "apps/server/src/adapters/account-pool-quota.ts": 'import { execFile } from "node:child_process"; export const probe = execFile;\n',
       "apps/server/src/adapters/front-gate/outbound-types.ts": "export type Ok = string;\n",
       "apps/server/src/adapters/front-gate/gitleaks-adapter.ts": 'import { spawn } from "node:child_process"; import type { Ok } from "./outbound-types.ts"; export const g = (x: Ok) => [spawn, x];\n',
+      [F.frontGateMergePort]: 'import { spawn } from "node:child_process"; import type { Ok } from "./outbound-types.ts"; export const mergePort = (x: Ok) => [spawn, x];\n',
       "apps/server/src/adapters/front-gate/research-http-adapter.ts": 'import { request } from "node:https"; export const httpReq = request;\n',
       "apps/server/src/adapters/front-gate/create-front-gate-ports.ts": 'import { g } from "./gitleaks-adapter.ts"; import { httpReq } from "./research-http-adapter.ts"; export const ports = [g, httpReq];\n',
       "apps/server/src/adapters/front-gate/sqlite-front-gate-store.ts": 'import type { DatabaseSync } from "node:sqlite"; export type Db = DatabaseSync; export const SqliteFrontGateRepo = 1;\n',
@@ -144,7 +145,7 @@ describe("ADR 0022 依赖图 30 条禁令逐条注入必红与后续功能预留
       "apps/server/src/service/owner-role-spawn-service.ts": 'import { createRoleRuntime } from "./hub/runtime/index.ts"; export const spawn = createRoleRuntime;\n',
       "apps/server/src/api/owner-role-spawn-route.ts": 'import { spawn } from "../service/owner-role-spawn-service.ts"; export const route = spawn;\n',
       "apps/server/src/api/front-gate-route.ts": "export const fgRoute = 1;\n",
-      "apps/server/src/front-gate-assembly.ts": 'import { ports } from "./adapters/front-gate/create-front-gate-ports.ts"; import { scan } from "./service/front-gate/leak-scanner.ts"; import { createHerdrDispatch } from "./adapters/herdr-dispatch.ts"; export const fg = [ports, scan, createHerdrDispatch];\n',
+      "apps/server/src/front-gate-assembly.ts": 'import { ports } from "./adapters/front-gate/create-front-gate-ports.ts"; import { mergePort } from "./adapters/front-gate/front-gate-merge-port.ts"; import { scan } from "./service/front-gate/leak-scanner.ts"; import { createHerdrDispatch } from "./adapters/herdr-dispatch.ts"; export const fg = [ports, mergePort, scan, createHerdrDispatch];\n',
       [F.serverIndex]: 'import { fg } from "./front-gate-assembly.ts"; import { fgRoute } from "./api/front-gate-route.ts"; import { route } from "./api/owner-role-spawn-route.ts"; export const boot = [fg, fgRoute, route];\n',
     });
     expect(outcome.result.summary.violations).toEqual([]);

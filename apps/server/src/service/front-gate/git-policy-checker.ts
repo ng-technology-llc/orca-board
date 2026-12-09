@@ -40,6 +40,16 @@ function isAllowedAuthorEmail(
   return trimmed.toLowerCase() === expected.toLowerCase();
 }
 
+export function isCommitAllNoreply(
+  commit: Pick<BareCommitInspection, "authorEmail" | "committerEmail">,
+  allowedGitAuthorEmail: string | undefined,
+): boolean {
+  return (
+    isAllowedAuthorEmail(commit.authorEmail, allowedGitAuthorEmail) &&
+    isAllowedAuthorEmail(commit.committerEmail, allowedGitAuthorEmail)
+  );
+}
+
 function evaluateCommitFiles(
   commit: BareCommitInspection,
   limits: { readonly maxBinaryBytes: number; readonly maxSingleFileBytes: number },

@@ -1,6 +1,7 @@
 import type { DatabaseSync } from "node:sqlite";
-import { MIGRATION_V9_TASK_ACCOUNTING_SQL } from "./sqlite-task-accounting.ts";
+import { applyMigrationV12FrontGatePushedCommits } from "../front-gate/sqlite-front-gate-pushed-commits.ts";
 import { MIGRATION_V11_ROLE_SLOT_GENERATIONS_SQL } from "./sqlite-role-slot-retiring.ts";
+import { MIGRATION_V9_TASK_ACCOUNTING_SQL } from "./sqlite-task-accounting.ts";
 
 export interface SqliteMigration {
   readonly version: number;
@@ -63,5 +64,10 @@ export const SQLITE_FOLDER_MIGRATIONS: SqliteMigration[] = [
     up(db: DatabaseSync): void {
       db.exec(MIGRATION_V11_ROLE_SLOT_GENERATIONS_SQL);
     },
+  },
+  {
+    version: 12,
+    name: "segment_7_front_gate_pushed_commits",
+    up: applyMigrationV12FrontGatePushedCommits,
   },
 ];

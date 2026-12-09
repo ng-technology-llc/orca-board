@@ -167,7 +167,75 @@ export interface SaveBlockedItemInput {
   readonly findings: readonly FrontGateFinding[];
 }
 
-export interface FrontGateStoragePort {
+export interface FrontGatePushedCommitRecord {
+  readonly projectId: ProjectId;
+  readonly githubRepo: GithubRepoSlug;
+  readonly commitSha: string;
+  readonly branch: GitBranchName;
+  readonly allNoreply: boolean;
+  readonly actorKind: IdentityKind;
+  readonly actorLabel: string;
+  readonly approvedBlockId: FrontGateBlockId | null;
+  readonly pushedAt: string;
+}
+
+export interface FrontGatePushedCommitsStoragePort {
+  recordPushedCommits(records: readonly FrontGatePushedCommitRecord[]): void;
+  listPushedCommitsByShas(params: {
+    readonly projectId: ProjectId;
+    readonly commitShas: readonly string[];
+  }): readonly FrontGatePushedCommitRecord[];
+  listPushedCommitsByRepoAndShas(params: {
+    readonly githubRepo: GithubRepoSlug;
+    readonly commitShas: readonly string[];
+  }): readonly FrontGatePushedCommitRecord[];
+}
+
+export interface FrontGateMergeApiRequest {
+  readonly method: "GET" | "PUT";
+  readonly path: string;
+  readonly body?: unknown;
+}
+
+export type FrontGateMergeApiResponse =
+  | {
+      readonly kind: "response";
+      readonly status: number;
+      readonly headers: Readonly<Record<string, string>>;
+      readonly body: unknown;
+    }
+  | {
+      readonly kind: "network_error";
+      readonly reason: string;
+    };
+
+export type FrontGateMergeApiRunner = (
+  request: FrontGateMergeApiRequest,
+) => Promise<FrontGateMergeApiResponse>;
+
+export interface RebaseMergeInput {
+  readonly repo: GithubRepoSlug;
+  readonly prNumber: number;
+  readonly expectedHeadSha: string;
+}
+
+export type RebaseMergeOutcome =
+  | { readonly kind: "merged"; readonly mergedSha: string | null }
+  | { readonly kind: "already_merged"; readonly headSha: string }
+  | { readonly kind: "conflict_rework"; readonly reason: string; readonly status: number }
+  | { readonly kind: "hard_reject"; readonly reason: string; readonly status: number | null }
+  | {
+      readonly kind: "transient";
+      readonly reason: string;
+      readonly status: number | null;
+      readonly retryAfterSeconds: number | null;
+    };
+
+export interface FrontGateMergePort {
+  rebaseMerge(params: RebaseMergeInput): Promise<RebaseMergeOutcome>;
+}
+
+export interface FrontGateStoragePort extends FrontGatePushedCommitsStoragePort {
   saveBlockedItem(input: SaveBlockedItemInput): FrontGateBlockedItem;
   getBlockedItem(blockId: FrontGateBlockId): FrontGateBlockedItem | null;
   listBlockedItems(params: {
