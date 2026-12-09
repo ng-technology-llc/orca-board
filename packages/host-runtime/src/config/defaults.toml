@@ -39,6 +39,7 @@ max_rework_rounds = 2
 max_fast_track_rework_rounds = 1
 max_audit_rounds = 2
 reconcile_timeout_ms = 15000
+concurrency_wait_warn_ms = 600000
 merge_gate_required_checks = [
   { name = "guard", event = "pull_request_target" },
   { name = "check", event = "pull_request" },

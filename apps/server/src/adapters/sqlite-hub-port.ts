@@ -5,6 +5,7 @@ import type {
   HubEventStatus,
   HubInboxMessage,
   HubInboxStatus,
+  InsertRetiringRoleInstanceInput,
   ListHubAlertsFilter,
   StoredHubAlarm,
   StoredHubEvent,
@@ -12,6 +13,7 @@ import type {
   StoredKnownFact,
   StoredLiaison,
   StoredReconcileMeta,
+  StoredRetiringRoleInstance,
   StoredSubTask,
   StoredTerminalWatermark,
   StoredWorkGroup,
@@ -122,6 +124,14 @@ export interface HubStoragePort {
   listRoles(): readonly StoredHubRole[];
   listRolesNeedingStop(): readonly StoredHubRole[];
   listRolesNeedingRespawn(): readonly StoredHubRole[];
+
+  // Retiring role instances (slot generation separation)
+  insertRetiringRoleInstance(input: InsertRetiringRoleInstanceInput): StoredRetiringRoleInstance;
+  listPendingRetiringRoleInstances(roleSlotKey?: string): readonly StoredRetiringRoleInstance[];
+  listRetiringRoleInstancesForSlot(roleSlotKey: string): readonly StoredRetiringRoleInstance[];
+  markRetiringStopCompleted(roleInstanceId: string, nowIso: string): boolean;
+  recordRetiringStopRetry(roleInstanceId: string, retryCount: number, nextRetryAt: string | null, nowIso: string): boolean;
+  findRoleInstanceIdByAgentId(agentId: AgentId): string | null;
 
   // Alarms
   getAlarm(alarmKey: string): StoredHubAlarm | null;

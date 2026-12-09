@@ -1,5 +1,51 @@
-import type { HubStoragePort, StoredHubRole } from "../../adapters/sqlite-hub-types.ts";
+import type {
+  HubRoleDesiredState,
+  HubRoleSpawnReason,
+  HubRuleLayer,
+  HubStoragePort,
+  StoredHubRole,
+} from "../../adapters/sqlite-hub-types.ts";
 import { buildRuleScopeKey } from "./hub-wake-rules.ts";
+
+function resolveAlarmLayerForRole(hubStore: HubStoragePort, role: StoredHubRole): HubRuleLayer {
+  if (role.workGroupId === null) return "liaison";
+  if (role.issueNumber !== null && hubStore.getSubTask(role.workGroupId, role.issueNumber) !== null) {
+    return "sub_task";
+  }
+  return "work_group";
+}
+
+/**
+ * Ensures an active running role slot has an armed stuck alarm within the same
+ * synchronous transaction that writes back `agent_id` or commits reconnect
+ * baseline (ADR 0023 §1, #259 2②).
+ */
+export function ensureSlotStuckAlarmInTx(params: {
+  readonly hubStore: HubStoragePort;
+  readonly role: StoredHubRole;
+  readonly stuckAlarmMs: number;
+  readonly nowDate: Date;
+}): void {
+  const { hubStore, role, stuckAlarmMs, nowDate } = params;
+  if (hubStore.listAlarmsForSlot(role.roleSlotKey).some((a) => a.state === "armed")) return;
+  const nowIso = nowDate.toISOString();
+  const nowMs = nowDate.getTime();
+  hubStore.upsertArmedAlarm({
+    alarmKey: `slot:${role.roleSlotKey}:stuck`,
+    layer: resolveAlarmLayerForRole(hubStore, role),
+    projectId: role.projectId,
+    workGroupId: role.workGroupId,
+    issueNumber: role.issueNumber,
+    roleSlotKey: role.roleSlotKey,
+    armedAt: nowIso,
+    dueAt: new Date(nowMs + stuckAlarmMs).toISOString(),
+    durationMs: stuckAlarmMs,
+    baselineStatusChangedMs: nowMs,
+    baselineScreenDigest: null,
+    baselineConversationWriteMs: null,
+    updatedAt: nowIso,
+  });
+}
 
 export function appendManagedRoleLostEventInTx(params: {
   readonly hubStore: HubStoragePort;
@@ -96,5 +142,66 @@ export function confirmWakeDeliveredInTx(params: {
       });
     }
     return delivered;
+  });
+}
+
+export type RoleGenerationSpawnReason = Exclude<HubRoleSpawnReason, "initial">;
+
+/**
+ * Atomically retires the current role instance of a slot into
+ * `hub_retiring_role_instances`, clears `agent_id`/`terminal_id`, increments
+ * `instance_generation`, and sets the new `spawn_reason` (ADR 0023 §1).
+ * Must be called inside `hubStore.runSyncTx(...)`.
+ */
+export function rotateRoleSlotGenerationInTx(params: {
+  readonly hubStore: HubStoragePort;
+  readonly roleSlotKey: string;
+  readonly spawnReason: RoleGenerationSpawnReason;
+  readonly stopReason: string;
+  readonly nowIso: string;
+  readonly desiredState?: HubRoleDesiredState;
+  readonly roleInstanceId?: string | null;
+}): StoredHubRole {
+  const existing = params.hubStore.getRole(params.roleSlotKey);
+  if (existing === null) {
+    throw new Error(`Cannot rotate unknown role slot: ${params.roleSlotKey}`);
+  }
+  if (existing.agentId !== null) {
+    const roleInstanceId =
+      params.roleInstanceId ??
+      params.hubStore.findRoleInstanceIdByAgentId(existing.agentId) ??
+      `legacy:${existing.agentId}`;
+    params.hubStore.insertRetiringRoleInstance({
+      roleInstanceId,
+      agentId: existing.agentId,
+      terminalId: existing.terminalId,
+      roleSlotKey: existing.roleSlotKey,
+      workGroupId: existing.workGroupId,
+      stopReason: params.stopReason,
+      stopCompleted: false,
+      tokenSyncDone: false,
+      retryCount: 0,
+      nextRetryAt: null,
+      createdAt: params.nowIso,
+      updatedAt: params.nowIso,
+    });
+  }
+  params.hubStore.cancelAlarmsForSlot(existing.roleSlotKey, params.nowIso);
+  return params.hubStore.upsertRole({
+    ...existing,
+    agentId: null,
+    terminalId: null,
+    desiredState: params.desiredState ?? "running",
+    confirmedState: "stopped",
+    instanceGeneration: existing.instanceGeneration + 1,
+    spawnReason: params.spawnReason,
+    lastObservedTurn: 0,
+    expectedHubTurns: 0,
+    activeHubTurn: false,
+    actionRetryCount: 0,
+    nextActionRetryAt: null,
+    waitingSince: null,
+    waitWarnedAt: null,
+    updatedAt: params.nowIso,
   });
 }

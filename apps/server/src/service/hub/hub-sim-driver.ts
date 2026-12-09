@@ -191,7 +191,7 @@ export class HubSimWorld {
       respawnLostRole: (params) => {
         const spawned = this.spawnReplacementTerminal();
         this.shadow.recordRoleRespawned(params.roleSlotKey, spawned.agentId, spawned.initialTurn, this.clock.nowMsValue());
-        return Promise.resolve(spawned);
+        return Promise.resolve({ kind: "spawned" as const, ...spawned });
       },
       getAgentRuntimeSnapshot: (agentId) => {
         const term = this.terminals.get(agentId);

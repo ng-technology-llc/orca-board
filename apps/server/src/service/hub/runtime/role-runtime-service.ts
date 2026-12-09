@@ -5,19 +5,28 @@ import {
   type RoleInstance, type RoleInstanceId, type SpawnRoleInput, type StopRoleInput,
 } from "@orca-board/contract";
 import { createAccountPoolQuotaAdapter, type AccountPoolQuotaPort } from "../../../adapters/account-pool-quota.ts";
-import { buildRoleHandoffSummary, inspectRoleTranscriptText } from "../../../adapters/role-transcript-inspector.ts";
-import type { StoredRoleInstanceRecord } from "../../../adapters/sqlite-role-runtime.ts";
-import type { HubAgentRuntimeSnapshot, HubCoalescedWakeBatch, HubWakeDispatchResult } from "../hub-types.ts";
+import { inspectRoleTranscriptText } from "../../../adapters/role-transcript-inspector.ts";
+import type { StoredHubRole } from "../../../adapters/sqlite-hub-types.ts";
+import type {
+  HubAgentRuntimeSnapshot,
+  HubCoalescedWakeBatch,
+  HubRespawnRoleParams,
+  HubRespawnRoleResult,
+  HubSlotTerminalReconcileResult,
+  HubWakeDispatchResult,
+} from "../hub-types.ts";
 import { resolveConnectedAiAccountMachine } from "./role-isolation.ts";
 import { RoleLifecycleCoordinator } from "./role-lifecycle-coordinator.ts";
 import type {
   CreateHubRoleRuntimeOptions, HubRoleRuntimeService, QuotaFailoverOutcome,
   SpawnRoleExtraContext, SpawnRoleResult, StopRoleResult, VerifyRoleModelOutcome,
 } from "./role-runtime-types.ts";
+import { executeClassifiedRespawnRole } from "./role-slots/role-respawn-classify.ts";
+import { reconcileHubSlotTerminals } from "./role-slots/role-slot-reconcile.ts";
 import { executeSpawnRole } from "./role-spawn-executor.ts";
 import { cleanupStagedRoleDir } from "./role-staging.ts";
 import {
-  detectRoleQuotaExhausted, readTranscriptForRecord, resolveRestartMachineCode,
+  detectRoleQuotaExhausted,
   runRoleQuotaExhaustedFailover, runVerifyRoleModelAfterFirstTurn, type VerificationFailoverDeps,
 } from "./role-verification-failover.ts";
 
@@ -193,37 +202,24 @@ class HubRoleRuntimeServiceImpl implements HubRoleRuntimeService {
     await this.stopRole({ roleInstanceId: rec.roleInstance.roleInstanceId, reason: "circuit_breaker" });
   }
 
-  async respawnLostRole(params: {
-    readonly roleSlotKey: string;
-    readonly projectId: SpawnRoleInput["projectId"];
-    readonly workGroupId: SpawnRoleInput["workGroupId"];
-    readonly issueNumber: SpawnRoleInput["issueNumber"];
-    readonly role: SpawnRoleInput["role"];
-  }): Promise<{ readonly agentId: AgentId; readonly terminalId: RoleInstance["terminalId"]; readonly initialTurn?: number } | null> {
-    const prev = this.options.store.roleRuntime
-      .listRoleInstances(true)
-      .find((rec: StoredRoleInstanceRecord) => rec.roleSlotKey === params.roleSlotKey);
-    const restartMachine = prev !== undefined ? resolveRestartMachineCode(prev) : undefined;
-    const prevTranscript = prev !== undefined ? await readTranscriptForRecord(this.getFailoverDeps(), prev, "tail") : null;
-    const handoffSummary =
-      prev !== undefined
-        ? buildRoleHandoffSummary({
-            role: params.role, reason: "stuck_restart", issueNumber: params.issueNumber,
-            previousProvider: prev.roleInstance.provider, previousTranscriptText: prevTranscript,
-            ...(this.options.homeDir !== undefined ? { homeDir: this.options.homeDir } : {}),
-          })
-        : undefined;
-    const res = await this.spawnRole(
-      {
-        projectId: params.projectId, role: params.role, workGroupId: params.workGroupId, issueNumber: params.issueNumber,
-        ...(restartMachine !== undefined ? { machineCode: restartMachine } : {}),
-        allowUnisolatedFallback: prev?.roleInstance.isolationMode === "owner_account_degraded",
-        handoffReason: "stuck_restart",
-      },
-      handoffSummary !== undefined ? { handoffSummary } : undefined,
-    );
-    if (!res.ok) return null;
-    return { agentId: res.output.roleInstance.agentId, terminalId: res.output.roleInstance.terminalId, initialTurn: 0 };
+  respawnLostRole(params: HubRespawnRoleParams): Promise<HubRespawnRoleResult> {
+    return executeClassifiedRespawnRole({
+      options: this.options,
+      failoverDeps: this.getFailoverDeps(),
+      spawnRole: (input, extra) => this.spawnRole(input, extra),
+      request: params,
+    });
+  }
+
+  reconcileSlotTerminals(params: {
+    readonly roles: readonly StoredHubRole[];
+    readonly nowIso: string;
+  }): Promise<HubSlotTerminalReconcileResult> {
+    return reconcileHubSlotTerminals({
+      options: this.options,
+      roles: params.roles,
+      nowIso: params.nowIso,
+    });
   }
 
   getAgentRuntimeSnapshot(agentId: AgentId): HubAgentRuntimeSnapshot | null {

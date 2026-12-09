@@ -27,6 +27,7 @@ export const HUB_ALERT_KINDS = [
   "panel_divergence_pending",
   "bypass_turns_detected",
   "audit_deviation",
+  "concurrency_wait_prolonged",
 ] as const;
 export const HubAlertKindSchema = z.enum(HUB_ALERT_KINDS);
 export type HubAlertKind = z.infer<typeof HubAlertKindSchema>;
@@ -142,6 +143,16 @@ const AuditDeviationAlertSchema = z.strictObject({
   }),
 });
 
+const ConcurrencyWaitProlongedAlertSchema = z.strictObject({
+  ...AlertBaseFields,
+  kind: z.literal("concurrency_wait_prolonged"),
+  params: z.strictObject({
+    role: RoleKindSchema,
+    reason: z.enum(["deferred_concurrency", "retiring_stop_pending"]),
+    waitedMs: z.number().int().nonnegative(),
+  }),
+});
+
 /**
  * Strongly typed hub alert discriminated union (ADR 0012 & ADR 0018):
  * every `params` payload is restricted to controlled enums, IDs, model names,
@@ -157,5 +168,6 @@ export const HubAlertSchema = z.discriminatedUnion("kind", [
   PanelDivergencePendingAlertSchema,
   BypassTurnsDetectedAlertSchema,
   AuditDeviationAlertSchema,
+  ConcurrencyWaitProlongedAlertSchema,
 ]);
 export type HubAlert = z.infer<typeof HubAlertSchema>;

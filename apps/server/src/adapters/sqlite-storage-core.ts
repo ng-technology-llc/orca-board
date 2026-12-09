@@ -270,6 +270,7 @@ export class SqliteStorage implements StoragePort {
   saveCredential(params: SaveCredentialInput): void { this.authEvents.saveCredential(params); }
   findValidCredential(tokenHash: string, nowIso: string): Identity | null { return this.authEvents.findValidCredential(tokenHash, nowIso); }
   findValidCredentialWithMeta(tokenHash: string, nowIso: string): AuthenticatedCredential | null { return this.authEvents.findValidCredentialWithMeta(tokenHash, nowIso); }
+  hasValidCredentialForAgent(agentId: AgentId, nowIso: string): boolean { return this.authEvents.hasValidCredentialForAgent(agentId, nowIso); }
   revokeCredentialsForAgent(agentId: AgentId, nowIso: string): number { return this.authEvents.revokeCredentialsForAgent(agentId, nowIso); }
   saveStagedHookAssets(record: StoredStagedHookAssets): void { this.authEvents.saveStagedHookAssets(record); }
   getStagedHookAssets(agentId: AgentId): StoredStagedHookAssets | null { return this.authEvents.getStagedHookAssets(agentId); }

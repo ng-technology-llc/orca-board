@@ -27,6 +27,7 @@ export interface TxCommitRecord {
   readonly claimedWakes: readonly { readonly roleSlotKey: string; readonly wakeId: string }[];
   readonly rolledBackWakes: readonly { readonly roleSlotKey: string; readonly wakeId: string }[];
   readonly droppedLockKeys: readonly string[]; readonly trippedAlerts: readonly CommittedBreakerAlert[];
+  readonly armedAlarms: readonly { readonly alarmKey: string; readonly layer: HubRuleLayer; readonly projectId: ProjectId; readonly workGroupId: WorkGroupId | null; readonly issueNumber: number | null; readonly roleSlotKey: string }[];
   readonly firedAlarms: readonly { readonly alarmKey: string; readonly dueAt: string }[];
   readonly resetRuleScopes: readonly string[];
 }
@@ -56,6 +57,7 @@ interface MutableTxBatch {
   rolledBackWakes: { readonly roleSlotKey: string; readonly wakeId: string }[];
   droppedLockKeys: string[];
   trippedAlerts: CommittedBreakerAlert[];
+  armedAlarms: { readonly alarmKey: string; readonly layer: HubRuleLayer; readonly projectId: ProjectId; readonly workGroupId: WorkGroupId | null; readonly issueNumber: number | null; readonly roleSlotKey: string }[];
   firedAlarms: { readonly alarmKey: string; readonly dueAt: string }[];
   resetRuleScopes: string[];
 }
@@ -64,7 +66,7 @@ function createEmptyBatch(): MutableTxBatch {
   return {
     appendedEvents: [], processedEventSeqs: [], haltedEventSeqs: [], processedWatermarks: [],
     completedReconcile: false, claimedWakes: [], rolledBackWakes: [], droppedLockKeys: [],
-    trippedAlerts: [], firedAlarms: [], resetRuleScopes: [],
+    trippedAlerts: [], armedAlarms: [], firedAlarms: [], resetRuleScopes: [],
   };
 }
 
@@ -173,12 +175,23 @@ function buildRoleAlarmDelegates(inner: HubStoragePort, batch: () => MutableTxBa
     listRoles: () => inner.listRoles(),
     listRolesNeedingStop: () => inner.listRolesNeedingStop(),
     listRolesNeedingRespawn: () => inner.listRolesNeedingRespawn(),
+    insertRetiringRoleInstance: (i: Parameters<HubStoragePort["insertRetiringRoleInstance"]>[0]) => { const r = inner.insertRetiringRoleInstance(i); maybeCommit("insertRetiringRoleInstance"); return r; },
+    listPendingRetiringRoleInstances: (s?: string) => inner.listPendingRetiringRoleInstances(s),
+    listRetiringRoleInstancesForSlot: (s: string) => inner.listRetiringRoleInstancesForSlot(s),
+    markRetiringStopCompleted: (id: string, iso: string) => { const ok = inner.markRetiringStopCompleted(id, iso); if (ok) maybeCommit("markRetiringStopCompleted"); return ok; },
+    recordRetiringStopRetry: (id: string, c: number, n: string | null, iso: string) => { const ok = inner.recordRetiringStopRetry(id, c, n, iso); if (ok) maybeCommit("recordRetiringStopRetry"); return ok; },
+    findRoleInstanceIdByAgentId: (a: Parameters<HubStoragePort["findRoleInstanceIdByAgentId"]>[0]) => inner.findRoleInstanceIdByAgentId(a),
     getAlarm: (k: string) => inner.getAlarm(k),
     listAllAlarms: () => inner.listAllAlarms(),
     listArmedAlarms: () => inner.listArmedAlarms(),
     listAlarmsForSlot: (s: string) => inner.listAlarmsForSlot(s),
     getEarliestWakeupDueIso: () => inner.getEarliestWakeupDueIso(),
-    upsertArmedAlarm: (i: Parameters<HubStoragePort["upsertArmedAlarm"]>[0]) => { const a = inner.upsertArmedAlarm(i); maybeCommit("upsertArmedAlarm"); return a; },
+    upsertArmedAlarm: (i: Parameters<HubStoragePort["upsertArmedAlarm"]>[0]) => {
+      const a = inner.upsertArmedAlarm(i);
+      batch().armedAlarms.push({ alarmKey: a.alarmKey, layer: a.layer, projectId: a.projectId, workGroupId: a.workGroupId, issueNumber: a.issueNumber, roleSlotKey: a.roleSlotKey });
+      maybeCommit("upsertArmedAlarm");
+      return a;
+    },
     updateAlarmStateCas: (p: Parameters<HubStoragePort["updateAlarmStateCas"]>[0]) => {
       const a = inner.updateAlarmStateCas(p);
       if (a !== null) {

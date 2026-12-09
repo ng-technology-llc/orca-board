@@ -44,7 +44,11 @@ export function upsertRegisteredRole(params: {
     maxBypassTurnCount: input.maxBypassTurnCount ?? limits.maxBypassTurnsPerRole,
     lastObservedTurn: input.initialTurn ?? 0, expectedHubTurns: 0, activeHubTurn: false,
     trippedReason: existing?.trippedReason ?? null, trippedAt: existing?.trippedAt ?? null,
-    actionRetryCount: 0, nextActionRetryAt: null, updatedAt: nowIso,
+    actionRetryCount: 0, nextActionRetryAt: null,
+    instanceGeneration: existing?.instanceGeneration ?? 0,
+    spawnReason: existing?.spawnReason ?? "initial",
+    allowUnisolatedFallback: input.allowUnisolatedFallback ?? existing?.allowUnisolatedFallback ?? false,
+    waitingSince: null, waitWarnedAt: null, updatedAt: nowIso,
   });
 }
 

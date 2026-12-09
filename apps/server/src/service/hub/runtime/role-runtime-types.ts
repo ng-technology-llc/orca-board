@@ -85,6 +85,7 @@ export interface RoleTranscriptSourcePort {
 
 export interface SpawnRoleExtraContext {
   readonly cwd?: string;
+  readonly roleSlotKey?: string;
   readonly excludedSlots?: ReadonlySet<number>;
   readonly requireAccountSwitch?: boolean;
   readonly refreshQuota?: boolean;

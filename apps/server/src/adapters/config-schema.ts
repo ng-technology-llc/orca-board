@@ -51,6 +51,7 @@ const HubSectionSchema = z.strictObject({
   max_fast_track_rework_rounds: z.number().int().min(1).max(10),
   max_audit_rounds: z.number().int().min(1).max(10),
   reconcile_timeout_ms: z.number().int().min(1000).max(120000),
+  concurrency_wait_warn_ms: z.number().int().min(1000).max(86400000),
   merge_gate_required_checks: z.array(MergeGateRequiredCheckSchema).min(1).max(50),
 });
 
