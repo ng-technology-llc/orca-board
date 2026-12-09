@@ -57,9 +57,9 @@ ON CONFLICT(agent_id) DO UPDATE SET
   updated_at = excluded.updated_at`;
 
 const UPSERT_FACT_SQL = `INSERT INTO hub_known_facts (
-  scope_key, fact_category, fact_event, subject_key, project_id, work_group_id, issue_number, payload_json, observed_at
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-ON CONFLICT(scope_key, fact_category) DO UPDATE SET
+  scope_key, fact_category, commit_sha, fact_event, subject_key, project_id, work_group_id, issue_number, payload_json, observed_at
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+ON CONFLICT(scope_key, fact_category, commit_sha) DO UPDATE SET
   fact_event = excluded.fact_event, subject_key = excluded.subject_key,
   payload_json = excluded.payload_json, observed_at = excluded.observed_at`;
 
@@ -179,14 +179,14 @@ export class SqliteHubEventsRepo {
 
   upsertKnownFact(fact: StoredKnownFact): void {
     this.db.prepare(UPSERT_FACT_SQL).run(
-      fact.scopeKey, fact.factCategory, fact.factEvent, fact.subjectKey, fact.projectId,
+      fact.scopeKey, fact.factCategory, fact.commitSha, fact.factEvent, fact.subjectKey, fact.projectId,
       fact.workGroupId, fact.issueNumber, JSON.stringify(fact.payload), fact.observedAt,
     );
   }
 
   listKnownFactsByScope(scopeKey: string): readonly StoredKnownFact[] {
     return this.db
-      .prepare("SELECT * FROM hub_known_facts WHERE scope_key = ? ORDER BY observed_at ASC, fact_category ASC")
+      .prepare("SELECT * FROM hub_known_facts WHERE scope_key = ? ORDER BY observed_at ASC, fact_category ASC, commit_sha ASC")
       .all(scopeKey)
       .map((raw) => mapKnownFactRow(KnownFactRowSchema.parse(raw)));
   }

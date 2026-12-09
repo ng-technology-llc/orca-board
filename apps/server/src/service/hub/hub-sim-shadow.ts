@@ -123,7 +123,7 @@ export class SimShadowModel implements ShadowVerificationView, SimShadowHooks {
   }
 
   recordInitSubTask(workGroupId: WorkGroupId, issueNumber: number, state: SubTaskState): void {
-    this.subTasks.set(shadowSubTaskKey(workGroupId, issueNumber), { state, epoch: 1, preHaltState: null });
+    this.subTasks.set(shadowSubTaskKey(workGroupId, issueNumber), { state, epoch: 1, preHaltState: null, headSha: null });
     this.appendVersion();
   }
 

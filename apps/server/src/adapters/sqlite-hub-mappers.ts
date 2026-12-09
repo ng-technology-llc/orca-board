@@ -85,7 +85,7 @@ export const TerminalWatermarkRowSchema = z.object({
 });
 
 export const KnownFactRowSchema = z.object({
-  scope_key: z.string(), fact_category: z.string(), fact_event: HubTriggerEventSchema,
+  scope_key: z.string(), fact_category: z.string(), commit_sha: z.string(), fact_event: HubTriggerEventSchema,
   subject_key: z.string(), project_id: ProjectIdSchema, work_group_id: WorkGroupIdSchema.nullable(),
   issue_number: z.number().int().min(1).nullable(), payload_json: z.string(), observed_at: IsoTimestampSchema,
 });
@@ -204,7 +204,7 @@ export function mapWatermarkRow(r: z.infer<typeof TerminalWatermarkRowSchema>): 
 
 export function mapKnownFactRow(r: z.infer<typeof KnownFactRowSchema>): StoredKnownFact {
   return {
-    scopeKey: r.scope_key, factCategory: r.fact_category, factEvent: r.fact_event,
+    scopeKey: r.scope_key, factCategory: r.fact_category, commitSha: r.commit_sha, factEvent: r.fact_event,
     subjectKey: r.subject_key, projectId: r.project_id, workGroupId: r.work_group_id,
     issueNumber: r.issue_number, payload: parseJson(r.payload_json, PayloadRecordSchema), observedAt: r.observed_at,
   };

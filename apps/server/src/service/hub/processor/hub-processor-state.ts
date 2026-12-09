@@ -18,6 +18,15 @@ import {
   type StoredHubRole,
   type StoredKnownFact,
 } from "../../../adapters/sqlite-hub-types.ts";
+import {
+  extractCommitShaForFact,
+  extractPrFromEvent,
+  extractShaFromEvent,
+  factCategoryForEvent,
+  isCommitFactMatchingHeadSha,
+  isCommitScopedFactEvent,
+  isWorkerCompletableSubTaskState,
+} from "../facts/hub-known-fact-rules.ts";
 import type { InboxDropAuditEntry } from "../hub-inbox-validity.ts";
 import type { HubTestSabotage } from "../hub-service-types.ts";
 import type { HubEntityState, HubLimitsConfig, HubTransitionRule } from "../hub-types.ts";
@@ -47,46 +56,13 @@ function isLiaisonState(value: string): value is HubLiaisonState {
   return HUB_LIAISON_STATES.some((s) => s === value);
 }
 
-export function factCategoryForEvent(triggerEvent: HubTriggerEvent): string {
-  if (triggerEvent === "ci_passed" || triggerEvent === "ci_failed") return "ci_result";
-  if (triggerEvent === "pr_merged") return "pr_merge";
-  return triggerEvent;
-}
-
-function extractShaFromEvent(subjectKey: string, payload: Readonly<Record<string, unknown>>): string | null {
-  const fromPayload = payload["headSha"];
-  if (typeof fromPayload === "string" && fromPayload.length > 0) return fromPayload;
-  const colonIdx = subjectKey.indexOf(":");
-  if (colonIdx > 0 && colonIdx + 1 < subjectKey.length) {
-    const tail = subjectKey.slice(colonIdx + 1);
-    return tail === "no-sha" ? null : tail;
-  }
-  return null;
-}
-
-function extractPrFromEvent(subjectKey: string, payload: Readonly<Record<string, unknown>>): number | null {
-  const fromPayload = payload["prNumber"];
-  if (typeof fromPayload === "number" && Number.isInteger(fromPayload) && fromPayload >= 1) return fromPayload;
-  const colonIdx = subjectKey.indexOf(":");
-  if (colonIdx > 0) {
-    const pr = Number(subjectKey.slice(0, colonIdx));
-    if (Number.isInteger(pr) && pr >= 1) return pr;
-  }
-  return null;
-}
+export { factCategoryForEvent };
 
 export function syncSubTaskRefInTx(ctx: SyncStepContext, params: BusinessTriggerParams): void {
   if (params.layer !== "sub_task" || params.workGroupId === null || params.issueNumber === null) return;
-  if (
-    params.triggerEvent !== "worker_completed" &&
-    params.triggerEvent !== "ci_passed" &&
-    params.triggerEvent !== "ci_failed" &&
-    params.triggerEvent !== "pr_merged"
-  ) {
-    return;
-  }
+  if (params.triggerEvent !== "worker_completed") return;
   const st = ctx.hubStore.getSubTask(params.workGroupId, params.issueNumber);
-  if (st === null) return;
+  if (st === null || !isWorkerCompletableSubTaskState(st.state)) return;
   const nextSha = extractShaFromEvent(params.subjectKey, params.payload) ?? st.headSha;
   const nextPr = extractPrFromEvent(params.subjectKey, params.payload) ?? st.prNumber;
   if (nextSha !== st.headSha || nextPr !== st.prNumber) {
@@ -94,17 +70,28 @@ export function syncSubTaskRefInTx(ctx: SyncStepContext, params: BusinessTrigger
   }
 }
 
+export function isTriggerValidForEntity(
+  hubStore: HubStoragePort,
+  params: BusinessTriggerParams,
+): boolean {
+  if (params.layer !== "sub_task" || !isCommitScopedFactEvent(params.triggerEvent)) return true;
+  if (params.workGroupId === null || params.issueNumber === null) return false;
+  const st = hubStore.getSubTask(params.workGroupId, params.issueNumber);
+  if (st === null) return false;
+  const eventSha = extractCommitShaForFact(params.triggerEvent, params.subjectKey, params.payload);
+  return isCommitFactMatchingHeadSha(params.triggerEvent, eventSha, st.headSha);
+}
+
 export function isKnownFactValidForEntity(
   hubStore: HubStoragePort,
   layer: HubRuleLayer,
   fact: StoredKnownFact,
 ): boolean {
-  if (layer !== "sub_task" || fact.factCategory !== "ci_result") return true;
-  if (fact.workGroupId === null || fact.issueNumber === null) return true;
+  if (layer !== "sub_task" || !isCommitScopedFactEvent(fact.factEvent)) return true;
+  if (fact.workGroupId === null || fact.issueNumber === null) return false;
   const st = hubStore.getSubTask(fact.workGroupId, fact.issueNumber);
-  if (st === null || st.headSha === null) return true;
-  const factSha = extractShaFromEvent(fact.subjectKey, fact.payload);
-  return factSha === null || factSha === st.headSha;
+  if (st === null) return false;
+  return isCommitFactMatchingHeadSha(fact.factEvent, fact.commitSha, st.headSha);
 }
 
 export function readCurrentEntityState(

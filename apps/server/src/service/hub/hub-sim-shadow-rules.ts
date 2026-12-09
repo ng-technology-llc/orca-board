@@ -1,9 +1,17 @@
 import type { HubTriggerEvent, ProjectId, WorkGroupId } from "@orca-board/contract";
 import { SubTaskStateSchema, WorkGroupStateSchema } from "@orca-board/contract";
+import {
+  extractCommitShaForFact,
+  extractShaFromEvent,
+  factCategoryForEvent,
+  isCommitFactMatchingHeadSha,
+  isCommitScopedFactEvent,
+  isWorkerCompletableSubTaskState,
+  shouldRecordKnownFact,
+} from "./facts/hub-known-fact-rules.ts";
 import type { HubTestSabotage } from "./hub-service-types.ts";
 import {
   buildShadowFactScope,
-  factCategoryForShadowEvent,
   isLiaisonState,
   shadowSubTaskKey,
   type ShadowEvent,
@@ -135,25 +143,63 @@ function applyShadowMatchedRules(
   return { nextState, changed };
 }
 
+function syncShadowSubTaskRef(ctx: ShadowRuleEvalContext, ev: ShadowEvent): void {
+  if (ev.layer !== "sub_task" || ev.triggerEvent !== "worker_completed") return;
+  if (ev.workGroupId === null || ev.issueNumber === null) return;
+  const st = ctx.subTasks.get(shadowSubTaskKey(ev.workGroupId, ev.issueNumber));
+  if (st === undefined || !isWorkerCompletableSubTaskState(st.state)) return;
+  const nextSha = extractShaFromEvent(ev.subjectKey, ev.payload ?? {});
+  if (nextSha !== null) st.headSha = nextSha;
+}
+
+function isShadowEventValidForEntity(ctx: ShadowRuleEvalContext, ev: ShadowEvent): boolean {
+  if (ev.layer !== "sub_task" || !isCommitScopedFactEvent(ev.triggerEvent)) return true;
+  if (ev.workGroupId === null || ev.issueNumber === null) return false;
+  const st = ctx.subTasks.get(shadowSubTaskKey(ev.workGroupId, ev.issueNumber));
+  if (st === undefined) return false;
+  const factSha = extractCommitShaForFact(ev.triggerEvent, ev.subjectKey, ev.payload ?? {});
+  return isCommitFactMatchingHeadSha(ev.triggerEvent, factSha, st.headSha);
+}
+
+function replayShadowKnownFactsOnce(
+  ctx: ShadowRuleEvalContext,
+  layer: ShadowEvent["layer"],
+  state: HubEntityState,
+  scope: string,
+): { readonly nextState: HubEntityState; readonly changed: boolean } {
+  let nextState = state;
+  let changed = false;
+  for (const fact of ctx.knownFacts.get(scope)?.values() ?? []) {
+    if (!shouldRecordKnownFact(ctx.rules, layer, fact.triggerEvent)) continue;
+    if (!isShadowEventValidForEntity(ctx, fact)) continue;
+    const res = applyShadowMatchedRules(ctx, nextState, fact);
+    if (res.changed) changed = true;
+    nextState = res.nextState;
+  }
+  return { nextState, changed };
+}
+
 export function applyShadowBusinessEvent(ctx: ShadowRuleEvalContext, ev: ShadowEvent): boolean {
+  syncShadowSubTaskRef(ctx, ev);
   const scope = buildShadowFactScope(ev);
-  if (ctx.rules.some((r) => r.triggerEvent === ev.triggerEvent && r.recordAsKnownFact === true)) {
-    const byCat = ctx.knownFacts.get(scope) ?? new Map<string, ShadowEvent>();
-    byCat.set(factCategoryForShadowEvent(ev.triggerEvent), ev);
-    ctx.knownFacts.set(scope, byCat);
+  if (shouldRecordKnownFact(ctx.rules, ev.layer, ev.triggerEvent)) {
+    const byKey = ctx.knownFacts.get(scope) ?? new Map<string, ShadowEvent>();
+    const commitSha = extractCommitShaForFact(ev.triggerEvent, ev.subjectKey, ev.payload ?? {});
+    byKey.set(`${factCategoryForEvent(ev.triggerEvent)}|${commitSha}`, ev);
+    ctx.knownFacts.set(scope, byKey);
   }
   let state = readShadowState(ctx, ev);
   if (state === null) return false;
-  const first = applyShadowMatchedRules(ctx, state, ev);
+  const first = isShadowEventValidForEntity(ctx, ev)
+    ? applyShadowMatchedRules(ctx, state, ev)
+    : { nextState: state, changed: false };
   let nextState = first.nextState;
   let changed = first.changed;
   for (let hop = 0; hop < 8 && nextState !== state; hop += 1) {
     state = nextState;
-    for (const fact of ctx.knownFacts.get(scope)?.values() ?? []) {
-      const res = applyShadowMatchedRules(ctx, nextState, fact);
-      if (res.changed) changed = true;
-      nextState = res.nextState;
-    }
+    const replayed = replayShadowKnownFactsOnce(ctx, ev.layer, state, scope);
+    if (replayed.changed) changed = true;
+    nextState = replayed.nextState;
   }
   return changed;
 }
