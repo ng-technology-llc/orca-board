@@ -147,6 +147,35 @@ async function readTargetFileContent(
   }
 }
 
+const READ_CONCURRENCY = 32;
+
+interface ScanTargetEntry {
+  readonly filePath: string;
+  readonly targetKind: ScanTargetKind;
+}
+
+async function readTargetEntriesConcurrently(
+  entries: readonly ScanTargetEntry[],
+  glossaryPath: string,
+  glossaryText: string,
+  source: GlossaryCheckSource,
+): Promise<readonly TargetReadOutcome[]> {
+  const outcomes = new Array<TargetReadOutcome>(entries.length);
+  for (let start = 0; start < entries.length; start += READ_CONCURRENCY) {
+    const batch = entries.slice(start, start + READ_CONCURRENCY);
+    const batchResults = await Promise.all(
+      batch.map((entry) =>
+        readTargetFileContent(entry.filePath, glossaryPath, glossaryText, source),
+      ),
+    );
+    for (let offset = 0; offset < batchResults.length; offset += 1) {
+      const outcome = batchResults[offset];
+      if (outcome !== undefined) outcomes[start + offset] = outcome;
+    }
+  }
+  return outcomes;
+}
+
 export async function checkGlossary(
   source: GlossaryCheckSource,
 ): Promise<GlossaryCheckResult> {
@@ -170,24 +199,33 @@ export async function checkGlossary(
 
   const allFiles = RepoFileListSchema.parse(await source.listRepoFiles());
   const uniqueSortedFiles = [...new Set([glossaryPath, ...allFiles])].sort(compareCodeUnitOrder);
-
-  let checkedFileCount = 0;
+  const targets: ScanTargetEntry[] = [];
   for (const filePath of uniqueSortedFiles) {
     const targetKind = classifyScanTarget(filePath, glossaryPath);
-    if (targetKind === null) continue;
-    const readOutcome = await readTargetFileContent(
-      filePath,
-      glossaryPath,
-      loaded.text,
-      source,
-    );
+    if (targetKind !== null) targets.push({ filePath, targetKind });
+  }
+
+  const readOutcomes = await readTargetEntriesConcurrently(
+    targets,
+    glossaryPath,
+    loaded.text,
+    source,
+  );
+
+  let checkedFileCount = 0;
+  for (let idx = 0; idx < targets.length; idx += 1) {
+    const target = targets[idx];
+    const readOutcome = readOutcomes[idx];
+    if (target === undefined || readOutcome === undefined) continue;
     if (readOutcome.kind === "error") {
       violations.push(readOutcome.violation);
       continue;
     }
     if (readOutcome.kind === "missing") continue;
     checkedFileCount += 1;
-    violations.push(...scanByTargetKind(targetKind, filePath, readOutcome.text, glossary));
+    violations.push(
+      ...scanByTargetKind(target.targetKind, target.filePath, readOutcome.text, glossary),
+    );
   }
 
   return {
@@ -205,11 +243,8 @@ export function createDefaultSource(
 ): GlossaryCheckSource {
   return {
     glossaryPath,
-    listRepoFiles: async () => RepoFileListSchema.parse(await listGitWorkspaceFiles(cwd)),
-    readFileText: async (filePath) => {
-      const text = await readRepoTrackedFileText(cwd, filePath, { fatalUtf8: true });
-      return text === null ? null : ScannedFileContentSchema.parse(text);
-    },
+    listRepoFiles: () => listGitWorkspaceFiles(cwd),
+    readFileText: (filePath) => readRepoTrackedFileText(cwd, filePath, { fatalUtf8: true }),
   };
 }
 

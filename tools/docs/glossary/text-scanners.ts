@@ -1,6 +1,7 @@
 import { isFenceClose, matchFenceOpen, type FenceState } from "../guides/markdown-lines.ts";
 import { scanSingleLineSegment } from "./segment-scanner.ts";
 import {
+  getGlossaryMatcher,
   stripHtmlCommentsPreservingLayout,
   type GlossaryViolation,
   type ParsedGlossary,
@@ -15,6 +16,10 @@ export function scanMarkdownContent(
   glossary: ParsedGlossary,
   skipLines: ReadonlySet<number> = new Set<number>(),
 ): readonly GlossaryViolation[] {
+  const matcher = getGlossaryMatcher(glossary);
+  if (matcher.canPrefilterRawText && !matcher.mayContainAvoid(rawContent, false)) {
+    return [];
+  }
   const withoutBom = rawContent.startsWith("\uFEFF") ? ` ${rawContent.slice(1)}` : rawContent;
   const lines = stripHtmlCommentsPreservingLayout(withoutBom).split(/\r?\n/u);
   const violations: GlossaryViolation[] = [];
@@ -74,6 +79,10 @@ export function scanYamlTemplateContent(
   rawContent: string,
   glossary: ParsedGlossary,
 ): readonly GlossaryViolation[] {
+  const matcher = getGlossaryMatcher(glossary);
+  if (matcher.canPrefilterRawText && !matcher.mayContainAvoid(rawContent, false)) {
+    return [];
+  }
   const lines = rawContent.split(/\r?\n/u);
   const violations: GlossaryViolation[] = [];
 

@@ -122,3 +122,54 @@ it("词汇表自身的 _别说_：行不报，但词汇表释义正文若误用�
     { file: "GLOSSARY.md", line: 4, column: 2, message: "出现词汇表「别说」的词「前端」，请改用「看板」" },
   ]);
 });
+
+it("含空格的别说词在转义掩码后不漏检，且对象纯英文键名放行、属性值照常拦截", async () => {
+  const glossaryWithSpaceAvoid = [
+    "# 词汇表",
+    "",
+    "**终端**：",
+    "单个终端。",
+    "_别说_：pane、旧  词",
+  ].join("\n");
+
+  const result = await checkGlossary(
+    createMemoryGlossarySource({
+      "GLOSSARY.md": glossaryWithSpaceAvoid,
+      "src/app.ts": [
+        'export const obj = { "pane": "打开 pane", ok: "旧\\n词" };',
+      ].join("\n"),
+    }),
+  );
+  expect(result.ok).toBe(false);
+  expect(result.violations).toEqual([
+    { file: "src/app.ts", line: 1, column: 34, message: "出现词汇表「别说」的词「pane」，请改用「终端」" },
+    { file: "src/app.ts", line: 1, column: 46, message: "出现词汇表「别说」的词「旧  词」，请改用「终端」" },
+  ]);
+});
+
+it("多文件并发读取时报错仍按路径码点顺序稳定输出且只统计可读文件", async () => {
+  const files: Readonly<Record<string, string>> = {
+    "GLOSSARY.md": SAMPLE_GLOSSARY,
+    "docs/c.md": "这里用了面板。\n",
+    "docs/a.md": "这里用了老板。\n",
+    "docs/b.md": "合规正文。\n",
+  };
+  let releaseA: (() => void) | undefined;
+  const gateA = new Promise<void>((resolveGate) => {
+    releaseA = resolveGate;
+  });
+  const result = await checkGlossary({
+    listRepoFiles: () => Promise.resolve(["docs/c.md", "docs/missing.md", "docs/a.md", "docs/b.md"]),
+    readFileText: async (filePath) => {
+      if (filePath === "docs/a.md") {
+        await gateA;
+      } else if (filePath === "docs/c.md") {
+        releaseA?.();
+      }
+      return files[filePath] ?? null;
+    },
+  });
+  expect(result.ok).toBe(false);
+  expect(result.checkedFileCount).toBe(4);
+  expect(result.violations.map((v) => v.file)).toEqual(["docs/a.md", "docs/c.md"]);
+});
