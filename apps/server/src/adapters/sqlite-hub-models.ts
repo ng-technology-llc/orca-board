@@ -94,6 +94,7 @@ export interface StoredTerminalWatermark extends UpsertTerminalWatermarkInput {
 export interface StoredKnownFact {
   readonly scopeKey: string;
   readonly factCategory: string;
+  readonly commitSha: string;
   readonly factEvent: HubTriggerEvent;
   readonly subjectKey: string;
   readonly projectId: ProjectId;

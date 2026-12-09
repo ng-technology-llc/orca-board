@@ -57,6 +57,7 @@ export interface ShadowEvent {
   readonly workGroupId: WorkGroupId | null;
   readonly issueNumber: number | null;
   readonly subjectKey: string;
+  readonly payload?: Readonly<Record<string, unknown>>;
 }
 
 export interface ShadowRoleState {
@@ -97,6 +98,7 @@ export interface ShadowSubTask {
   state: SubTaskState;
   epoch: number;
   preHaltState: SubTaskState | null;
+  headSha: string | null;
 }
 
 export interface ShadowLiaison {
@@ -135,12 +137,6 @@ export function isLiaisonState(value: string): value is HubLiaisonState {
   return HUB_LIAISON_STATES.some((s) => s === value);
 }
 
-export function factCategoryForShadowEvent(triggerEvent: HubTriggerEvent): string {
-  if (triggerEvent === "ci_passed" || triggerEvent === "ci_failed") return "ci_result";
-  if (triggerEvent === "pr_merged") return "pr_merge";
-  return triggerEvent;
-}
-
 export function buildShadowFactScope(ev: ShadowEvent): string {
   if (ev.layer === "sub_task" && ev.workGroupId !== null && ev.issueNumber !== null) {
     return `st:${ev.workGroupId}:${String(ev.issueNumber)}`;
@@ -157,6 +153,7 @@ export function toShadowEvent(input: HubEventInput): ShadowEvent {
     workGroupId: input.workGroupId,
     issueNumber: input.issueNumber,
     subjectKey: input.subjectKey ?? input.eventId,
+    ...(input.payload !== undefined ? { payload: input.payload } : {}),
   };
 }
 

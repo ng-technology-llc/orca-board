@@ -3,12 +3,15 @@ import {
   HubAlertIdSchema,
   type CircuitBreakerReason,
   type HubAlert,
-  type HubTriggerEvent,
   type ProjectId,
   type RoleKind,
   type WorkGroupId,
 } from "@orca-board/contract";
 import type { HubRuleLayer, StoredHubRole } from "../../../adapters/sqlite-hub-types.ts";
+import {
+  extractCommitShaForFact,
+  shouldRecordKnownFact,
+} from "../facts/hub-known-fact-rules.ts";
 import { transitionRolePhaseInTx } from "../hub-role-state.ts";
 import type { HubEntityState, HubTransitionRule } from "../hub-types.ts";
 import { buildRoleSlotKey, buildRuleScopeKey, buildWakeLockKey, matchHubRules } from "../hub-wake-rules.ts";
@@ -17,6 +20,7 @@ import {
   factCategoryForEvent,
   haltEntitiesForTrippedRoleInTx,
   isKnownFactValidForEntity,
+  isTriggerValidForEntity,
   readCurrentEntityState,
   readCurrentEntityStateEpoch,
   syncSubTaskRefInTx,
@@ -88,10 +92,6 @@ export function tripRoleSlotInTx(
   ctx.hubStore.saveHubAlert(alert);
   ctx.emittedAlerts.push(alert);
   return updated;
-}
-
-function shouldRecordKnownFact(rules: readonly HubTransitionRule[], triggerEvent: HubTriggerEvent): boolean {
-  return rules.some((r) => r.triggerEvent === triggerEvent && r.recordAsKnownFact === true);
 }
 
 function tripCapForRuleInTx(
@@ -201,6 +201,7 @@ function replayKnownFactsOnceInTx(
 ): HubEntityState {
   let currentState = state;
   for (const fact of ctx.hubStore.listKnownFactsByScope(factScope)) {
+    if (!shouldRecordKnownFact(ctx.rules, layer, fact.factEvent)) continue;
     if (!isKnownFactValidForEntity(ctx.hubStore, layer, fact)) continue;
     const transitioned = applyMatchedListInTx(ctx, currentState, {
       layer, triggerEvent: fact.factEvent, projectId: fact.projectId,
@@ -219,9 +220,11 @@ export function applyBusinessTriggerInTx(
 ): void {
   syncSubTaskRefInTx(ctx, params);
   const factScope = buildFactScopeKey(params);
-  if (shouldRecordKnownFact(ctx.rules, params.triggerEvent)) {
+  if (shouldRecordKnownFact(ctx.rules, params.layer, params.triggerEvent)) {
     ctx.hubStore.upsertKnownFact({
-      scopeKey: factScope, factCategory: factCategoryForEvent(params.triggerEvent),
+      scopeKey: factScope,
+      factCategory: factCategoryForEvent(params.triggerEvent),
+      commitSha: extractCommitShaForFact(params.triggerEvent, params.subjectKey, params.payload),
       factEvent: params.triggerEvent, subjectKey: params.subjectKey,
       projectId: params.projectId, workGroupId: params.workGroupId,
       issueNumber: params.issueNumber, payload: params.payload, observedAt: ctx.nowIso,
@@ -233,7 +236,9 @@ export function applyBusinessTriggerInTx(
   let state = overrideInitialState ?? readCurrentEntityState(ctx.hubStore, params);
   if (state === null) return;
 
-  let nextState = applyMatchedListInTx(ctx, state, params);
+  let nextState = isTriggerValidForEntity(ctx.hubStore, params)
+    ? applyMatchedListInTx(ctx, state, params)
+    : state;
   for (let hop = 0; hop < MAX_KNOWN_FACT_CHAIN_HOPS && nextState !== state; hop += 1) {
     state = nextState;
     nextState = replayKnownFactsOnceInTx(ctx, params.layer, state, factScope);
