@@ -1,5 +1,6 @@
 import {
   TAGGED_ENTRY_MIN_NUMBER,
+  parseAnnotationRef,
   parseDecisionsDocument,
   type ParsedDocument,
   type ParsedEntry,
@@ -27,7 +28,6 @@ interface Rule4Context {
 
 const MAX_BODY_PERIODS = 2;
 const MAX_BODY_CHARS = 250;
-const ANNOTATION_STRICT_SEG_RE = /已被第 ([1-9]\d*) 条改写$/u;
 
 function addViolation(
   violations: DecisionViolation[],
@@ -38,6 +38,15 @@ function addViolation(
   fix: string,
 ): void {
   violations.push({ entry, line, rule, message, fix });
+}
+
+function pushIssue(
+  violations: DecisionViolation[],
+  entry: ParsedEntry,
+  rule: DecisionViolation["rule"],
+  issue: readonly [string, string] | null,
+): void {
+  if (issue !== null) addViolation(violations, entry.number, entry.line, rule, issue[0], issue[1]);
 }
 
 function previewLine(raw: string): string {
@@ -127,46 +136,27 @@ function checkRule2And3(headDoc: ParsedDocument, violations: DecisionViolation[]
   }
 }
 
-function validateAddedSegment(
-  baseEntry: ParsedEntry,
-  headEntry: ParsedEntry,
-  segment: string,
-  ctx: Rule4Context,
-): void {
+function addedSegmentIssue(baseEntry: ParsedEntry, segment: string, ctx: Rule4Context): readonly [string, string] | null {
   const preview = previewLine(baseEntry.raw);
-  const match = ANNOTATION_STRICT_SEG_RE.exec(segment);
-  if (match === null) {
-    addViolation(
-      ctx.violations, baseEntry.number, headEntry.line, 4,
-      `新加的改写标注段「${segment}」不合规（新段必须以「已被第 K 条改写」结尾）`,
-      `把新加的标注段改为「已被第 K 条改写」或「「…」已被第 K 条改写」，或恢复成基准上的原文（${preview}）`,
-    );
-    return;
+  const entryNum = String(baseEntry.number);
+  const refNum = parseAnnotationRef(segment, "strict");
+  if (refNum === null) {
+    return [
+      `新加的改写标注段「${segment}」不合规（新段只能是「已被第 K 条改写」或「「…」已被第 K 条改写」，前面不能夹别的条号或未加引号的说明）`,
+      `把新加的标注段改为「已被第 K 条改写」或「「…」已被第 K 条改写」（K 须为本次新增且标明取代第 ${entryNum} 条的条目），或恢复成基准上的原文（${preview}）`,
+    ];
   }
-  const refNum = Number(match[1]);
+  const ref = String(refNum);
   if (ctx.baseByNum.has(refNum)) {
-    addViolation(
-      ctx.violations, baseEntry.number, headEntry.line, 4,
-      `新加标注引用的第 ${String(refNum)} 条在基准中已存在，不能借已有条目给旧条补加或追加标注`,
-      `恢复成基准上的原文（${preview}）；只允许本次新增且标明取代第 ${String(baseEntry.number)} 条的条目追加标注`,
-    );
-    return;
+    return [`新加标注引用的第 ${ref} 条在基准中已存在，不能借已有条目给旧条补加或追加标注`, `恢复成基准上的原文（${preview}）；只允许本次新增且标明取代第 ${entryNum} 条的条目追加标注`];
   }
   if (!ctx.headByNum.has(refNum)) {
-    addViolation(
-      ctx.violations, baseEntry.number, headEntry.line, 4,
-      `新加标注引用的第 ${String(refNum)} 条不存在`,
-      `恢复成基准上的原文（${preview}），或先在文末新增第 ${String(refNum)} 条并写明取代第 ${String(baseEntry.number)} 条`,
-    );
-    return;
+    return [`新加标注引用的第 ${ref} 条不存在`, `恢复成基准上的原文（${preview}），或先在文末新增第 ${ref} 条并写明取代第 ${entryNum} 条`];
   }
   if (!(ctx.newSupersedesByNum.get(refNum)?.has(baseEntry.number) ?? false)) {
-    addViolation(
-      ctx.violations, baseEntry.number, headEntry.line, 4,
-      `新加标注引用了第 ${String(refNum)} 条，但第 ${String(refNum)} 条的标签未写明取代第 ${String(baseEntry.number)} 条`,
-      `在第 ${String(refNum)} 条的标签中写明「取代第 ${String(baseEntry.number)} 条」，或恢复成基准上的原文（${preview}）`,
-    );
+    return [`新加标注引用了第 ${ref} 条，但第 ${ref} 条的标签未写明取代第 ${entryNum} 条`, `在第 ${ref} 条的标签中写明「取代第 ${entryNum} 条」，或恢复成基准上的原文（${preview}）`];
   }
+  return null;
 }
 
 function extractAddedSegments(
@@ -221,7 +211,7 @@ function checkBaseEntryImmutability(baseEntry: ParsedEntry, ctx: Rule4Context): 
   const addedSegments = extractAddedSegments(baseEntry, headEntry, ctx.violations);
   if (addedSegments === null) return;
   for (const segment of addedSegments) {
-    validateAddedSegment(baseEntry, headEntry, segment, ctx);
+    pushIssue(ctx.violations, headEntry, 4, addedSegmentIssue(baseEntry, segment, ctx));
   }
 }
 
@@ -244,36 +234,55 @@ function checkRule4(
   }
 }
 
+function forwardSupersedesIssue(entry: ParsedEntry, targetNum: number, target: ParsedEntry | undefined): readonly [string, string] | null {
+  const entryNum = String(entry.number);
+  const targetStr = String(targetNum);
+  if (target === undefined) {
+    return [`标签写了取代第 ${targetStr} 条，但清单中不存在第 ${targetStr} 条`, "核对并修正取代的目标编号，或把取代关系改为「不取代」"];
+  }
+  if (targetNum >= entry.number) {
+    return [`只能取代编号小于本条的旧条目（当前写了取代第 ${targetStr} 条，不小于第 ${entryNum} 条）`, `把取代目标改为小于 ${entryNum} 的已有条目编号，或改为「不取代」`];
+  }
+  const requiredEnding = `已被第 ${entryNum} 条改写`;
+  if (!target.annotationSegments.some((seg) => seg.endsWith(requiredEnding))) {
+    return [`标签写了取代第 ${targetStr} 条，但第 ${targetStr} 条开头缺少以「${requiredEnding}」结尾的标注`, `在第 ${targetStr} 条编号后加上「（${requiredEnding}）」（已有标注则在括号末尾追加「；${requiredEnding}」）`];
+  }
+  return null;
+}
+
+function reverseAnnotationIssue(entry: ParsedEntry, segment: string, headByNum: ReadonlyMap<number, ParsedEntry>): readonly [string, string] | null {
+  const entryNum = String(entry.number);
+  const isTaggedEra = entry.number >= TAGGED_ENTRY_MIN_NUMBER;
+  const refNum = parseAnnotationRef(segment, isTaggedEra ? "strict" : "loose");
+  if (refNum === null) {
+    return isTaggedEra
+      ? [`开头改写标注段「${segment}」不合规（只能是「已被第 K 条改写」或「「…」已被第 K 条改写」）`, `把第 ${entryNum} 条的该标注段改为「已被第 K 条改写」或「「…」已被第 K 条改写」，或删除这段标注`]
+      : null;
+  }
+  if (!isTaggedEra && refNum < TAGGED_ENTRY_MIN_NUMBER) return null;
+  const ref = String(refNum);
+  const target = headByNum.get(refNum);
+  if (target === undefined) {
+    return [`开头标注写了「${segment}」，但清单中不存在第 ${ref} 条`, `删除第 ${entryNum} 条开头的这段无对应标注，或新增第 ${ref} 条并在其标签写明「取代第 ${entryNum} 条」`];
+  }
+  if (refNum <= entry.number) {
+    return [`开头标注写了「${segment}」，但第 ${ref} 条编号不大于第 ${entryNum} 条，不能取代本条`, `删除第 ${entryNum} 条开头的这段标注；只有编号大于 ${entryNum} 的新条目才能取代本条`];
+  }
+  if (!(target.tag?.supersedes.includes(entry.number) ?? false)) {
+    return [`开头标注写了「${segment}」，但第 ${ref} 条的标签未写明取代第 ${entryNum} 条`, `删除第 ${entryNum} 条开头的这段无对应标注，或在第 ${ref} 条的标签中写明「取代第 ${entryNum} 条」`];
+  }
+  return null;
+}
+
 function checkRule5(headDoc: ParsedDocument, violations: DecisionViolation[]): void {
   const headByNum = mapFirstByNumber(headDoc.entries);
   for (const entry of headDoc.entries) {
+    for (const segment of entry.annotationSegments) {
+      pushIssue(violations, entry, 5, reverseAnnotationIssue(entry, segment, headByNum));
+    }
     if (entry.number < TAGGED_ENTRY_MIN_NUMBER || entry.tag === null) continue;
     for (const targetNum of entry.tag.supersedes) {
-      const target = headByNum.get(targetNum);
-      if (target === undefined) {
-        addViolation(
-          violations, entry.number, entry.line, 5,
-          `标签写了取代第 ${String(targetNum)} 条，但清单中不存在第 ${String(targetNum)} 条`,
-          "核对并修正取代的目标编号，或把取代关系改为「不取代」",
-        );
-        continue;
-      }
-      if (targetNum >= entry.number) {
-        addViolation(
-          violations, entry.number, entry.line, 5,
-          `只能取代编号小于本条的旧条目（当前写了取代第 ${String(targetNum)} 条，不小于第 ${String(entry.number)} 条）`,
-          `把取代目标改为小于 ${String(entry.number)} 的已有条目编号，或改为「不取代」`,
-        );
-        continue;
-      }
-      const requiredEnding = `已被第 ${String(entry.number)} 条改写`;
-      if (!target.annotationSegments.some((seg) => seg.endsWith(requiredEnding))) {
-        addViolation(
-          violations, entry.number, entry.line, 5,
-          `标签写了取代第 ${String(targetNum)} 条，但第 ${String(targetNum)} 条开头缺少以「${requiredEnding}」结尾的标注`,
-          `在第 ${String(targetNum)} 条编号后加上「（${requiredEnding}）」（已有标注则在括号末尾追加「；${requiredEnding}」）`,
-        );
-      }
+      pushIssue(violations, entry, 5, forwardSupersedesIssue(entry, targetNum, headByNum.get(targetNum)));
     }
   }
 }

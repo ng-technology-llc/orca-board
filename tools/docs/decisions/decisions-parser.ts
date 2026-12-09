@@ -27,6 +27,7 @@ export const TAGGED_ENTRY_MIN_NUMBER = 66;
 const ENTRY_LINE_RE = /^(\d+)\. (.*)$/u;
 const ANNOTATION_WRAPPER_RE = /^（([^）]+)）(.*)$/u;
 const ANNOTATION_LOOSE_SEG_RE = /已被第 ([1-9]\d*) 条改写/u;
+const ANNOTATION_STRICT_SEG_RE = /^(?:「[^「」]*\S[^「」]*」)?已被第 ([1-9]\d*) 条改写$/u;
 const TAGGED_HEAD_RE = /^(\d{4}-\d{2}-\d{2})［([^｜］]+)｜([^］]+)］：(.*)$/u;
 const ISO_DATE_RE = /^(\d{4})-(\d{2})-(\d{2})$/u;
 const SUPERSEDES_RE = /^取代第 ([1-9]\d*(?:、[1-9]\d*)*) 条$/u;
@@ -45,6 +46,12 @@ function isValidIsoDate(date: string): boolean {
     parsed.getUTCMonth() === month - 1 &&
     parsed.getUTCDate() === day
   );
+}
+
+export function parseAnnotationRef(segment: string, mode: "strict" | "loose"): number | null {
+  const re = mode === "strict" ? ANNOTATION_STRICT_SEG_RE : ANNOTATION_LOOSE_SEG_RE;
+  const match = re.exec(segment);
+  return match === null ? null : Number(match[1]);
 }
 
 function parseAnnotation(rest: string): {
