@@ -196,7 +196,9 @@ export function patchSubprocessIsolationEnv(
   const disallowed = collectDisallowedRuntimeDirs(options.realRuntimeDirs);
 
   next[ORCA_ISOLATED_RUN_ENV] = markerValue;
-  next[DBUS_SESSION_BUS_ADDRESS_ENV] = options.dbusSessionBusAddress;
+  if (next[DBUS_SESSION_BUS_ADDRESS_ENV] !== undefined) {
+    next[DBUS_SESSION_BUS_ADDRESS_ENV] = options.dbusSessionBusAddress;
+  }
 
   if (shouldReplaceRuntimeDir(next[XDG_RUNTIME_DIR_ENV], disallowed)) {
     next[XDG_RUNTIME_DIR_ENV] = options.fallbackRuntimeDir;

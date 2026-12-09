@@ -146,13 +146,8 @@ it("scrubs secrets, revokes hook credential on exit(1), preserves live hooks on 
   expect(crashRes.status).toBe(200);
   expect(parseJson(await crashRes.text(), LaunchAgentOutputSchema).hookInstalled).toBe(true);
 
-  const hcDump = parseJson(
-    await waitForFileContent(f.sessionDumpFile),
-    z.object({ session: z.string(), ssh: z.null(), dbus: z.string().nullable(), gh: z.null() }),
-  );
+  const hcDump = parseJson(await waitForFileContent(f.sessionDumpFile), z.object({ session: z.string(), ssh: z.null(), dbus: z.null(), gh: z.null() }));
   expect(hcDump.session).toBe(f.sessionName);
-  expect(hcDump.dbus).not.toBe(f.hcEnv["DBUS_SESSION_BUS_ADDRESS"]);
-  expect(hcDump.dbus).toBe(process.env["DBUS_SESSION_BUS_ADDRESS"] ?? null);
 
   const crashCap = parseJson(await waitForFileContent(f.claudeCrashOut), z.object({ argv: z.array(z.string()), credFile: z.string(), token: z.string(), ssh: z.string(), dbus: z.string(), gh: z.string() }));
   expect(crashCap.argv[0]).toBe("--settings");
