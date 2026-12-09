@@ -1,6 +1,6 @@
 import { parseDocument } from "yaml";
 import { z } from "zod";
-import { compareCodeUnitOrder } from "../check-shared.ts";
+import { compareCodeUnitOrder } from "../quality/check-shared.ts";
 import { checkWorkflowActionPinning } from "./action-pinning-policy.ts";
 import {
   ALLOWED_PULL_REQUEST_TARGET_WORKFLOWS,

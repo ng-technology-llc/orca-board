@@ -1,6 +1,6 @@
 import { posix } from "node:path";
 import ts from "typescript";
-import { compareCodeUnitOrder } from "../check-shared.ts";
+import { compareCodeUnitOrder } from "../quality/check-shared.ts";
 import { isTestFilePath, type LayoutRuleViolation } from "./naming-rules.ts";
 import { getBlockCodeRoot } from "./structure-rules.ts";
 import { isInsideTestOnlyDir } from "./test-placement-rules.ts";

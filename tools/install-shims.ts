@@ -1,6 +1,6 @@
-import { runCliIfMain } from "./check-shared.ts";
-import { installShims } from "./guard/shim-installer.ts";
-import { INSTALL_SHIMS_USAGE, parseInstallShimsArgs } from "./guard/shim-installer-render.ts";
+import { runCliIfMain } from "./quality/check-shared.ts";
+import { installShims } from "./guard/install-shims/shim-installer.ts";
+import { INSTALL_SHIMS_USAGE, parseInstallShimsArgs } from "./guard/install-shims/shim-installer-render.ts";
 
 async function runCli(): Promise<void> {
   const parsed = parseInstallShimsArgs(process.argv.slice(2));

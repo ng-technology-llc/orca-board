@@ -1,8 +1,8 @@
 import { readFile } from "node:fs/promises";
 import { isAbsolute, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { runCliIfMain } from "./check-shared.ts";
-import { analyzeGhArgs, type OutboundCommandPlan } from "./guard/gh-args.ts";
+import { runCliIfMain } from "./quality/check-shared.ts";
+import { analyzeGhArgs, type OutboundCommandPlan } from "./guard/outbound-github/gh-args.ts";
 import {
   assembleOutboundScanPayload,
   evaluateOutboundScanOutcomes,
@@ -10,7 +10,7 @@ import {
   spawnRealGhProcess,
   type OutboundTextPart,
   type RealGhResult,
-} from "./guard/gh-exec.ts";
+} from "./guard/outbound-github/gh-exec.ts";
 import {
   GH_WRAPPER_MARKERS,
   REINSTALL_SHIMS_HINT,
@@ -20,8 +20,8 @@ import {
   resolvePinnedGitleaksBin,
   resolvePinnedRealBinary,
   type AbsolutePathResult,
-} from "./guard/shim-config.ts";
-import { verifyRuntimeSnapshotIntegrity } from "./guard/shim-integrity.ts";
+} from "./guard/git-push/shim-config.ts";
+import { verifyRuntimeSnapshotIntegrity } from "./guard/install-shims/shim-integrity.ts";
 import {
   checkPrivateConfigReadable,
   findRealBinary,

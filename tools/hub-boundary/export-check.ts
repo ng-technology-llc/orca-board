@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import ts from "typescript";
-import { formatUnknownError } from "../check-shared.ts";
+import { formatUnknownError } from "../quality/check-shared.ts";
 import {
   HUB_BOUNDARY_REQUIRED_EXPORTS,
   type RequiredFileExports,

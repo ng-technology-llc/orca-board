@@ -1,0 +1,80 @@
+import { spawn } from "node:child_process";
+import { sanitizeGitEnv, type GitAliasLookupFn } from "@orca-board/outbound-args";
+import { REINSTALL_SHIMS_HINT } from "./shim-config.ts";
+import type { LinesScanResult } from "../scan/types.ts";
+
+export function createGitAliasConfigLookup(
+  realGit: string,
+  cwd: string,
+  env: Readonly<Record<string, string | undefined>>,
+): GitAliasLookupFn {
+  const cleanEnv = sanitizeGitEnv(env, "guard");
+  return async ({ lookupArgs }) => {
+    const res = await captureStdout(realGit, lookupArgs, cwd, cleanEnv);
+    if (res.exitCode === 0) {
+      return { kind: "found", value: res.stdout.replace(/\r?\n$/u, "") };
+    }
+    if (res.exitCode === 1) return { kind: "not_found" };
+    return { kind: "error", message: `git config 退出码 ${String(res.exitCode)}` };
+  };
+}
+
+export function formatPrePushScanFailure(outcome: LinesScanResult): string | null {
+  if (outcome.kind === "clean") return null;
+  if (outcome.kind === "missing_binary") {
+    return `已拦下 git push：未找到 gitleaks，无法检查密钥和隐私。${REINSTALL_SHIMS_HINT}\n`;
+  }
+  if (outcome.kind === "error") {
+    return `已拦下 git push：${outcome.message}，不能查就不推。\n`;
+  }
+  return [
+    `已拦下 git push：gitleaks 检出 ${String(outcome.findings.length)} 处疑似密钥或隐私，请修改提交后再推：`,
+    ...outcome.findings,
+    "",
+  ].join("\n");
+}
+
+export function captureStdout(
+  bin: string,
+  args: readonly string[],
+  cwd: string,
+  env: Readonly<Record<string, string | undefined>>,
+): Promise<{ readonly exitCode: number; readonly stdout: string }> {
+  return new Promise((resolvePromise) => {
+    const child = spawn(bin, args, { cwd, env, stdio: ["ignore", "pipe", "ignore"] });
+    const chunks: Buffer[] = [];
+    child.stdout.on("data", (c: Buffer) => chunks.push(c));
+    child.on("error", () => {
+      resolvePromise({ exitCode: 1, stdout: "" });
+    });
+    child.on("close", (code) => {
+      resolvePromise({ exitCode: code ?? 1, stdout: Buffer.concat(chunks).toString("utf8") });
+    });
+  });
+}
+
+export function spawnInherited(
+  bin: string,
+  args: readonly string[],
+  cwd: string,
+  env: Readonly<Record<string, string | undefined>>,
+  stdinBytes?: Buffer,
+): Promise<number> {
+  return new Promise((resolvePromise, rejectPromise) => {
+    const child = spawn(bin, args, {
+      cwd,
+      env,
+      stdio: [stdinBytes === undefined ? "inherit" : "pipe", "inherit", "inherit"],
+    });
+    child.on("error", rejectPromise);
+    child.on("close", (code, signal) => {
+      resolvePromise(signal !== null ? 128 : (code ?? 1));
+    });
+    if (stdinBytes !== undefined && child.stdin !== null) {
+      child.stdin.on("error", () => {
+        // 子进程提前退出时跳过 EPIPE，由 close 事件返回退出码
+      });
+      child.stdin.end(stdinBytes);
+    }
+  });
+}

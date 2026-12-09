@@ -1,7 +1,7 @@
 import { appendFile } from "node:fs/promises";
 import { parseJson } from "@orca-board/contract";
 import { z } from "zod";
-import { formatUnknownError, runCliIfMain } from "./check-shared.ts";
+import { formatUnknownError, runCliIfMain } from "./quality/check-shared.ts";
 import {
   collectLocalPackageJsonDiffs,
   collectLocalPnpmWorkspaceDiff,
@@ -9,25 +9,25 @@ import {
   listGitDiffChangedFiles,
   resolveMergeBase,
   syncBaseProtectedConfigs,
-} from "./ci-guards/base-config-sync.ts";
-import { parseFlagArgs, requirePositiveIntFlag } from "./ci-guards/cli-args.ts";
-import { fetchApiFieldDiffs } from "./ci-guards/github-actions-api.ts";
+} from "./ci-guards/pr-policy/base-config-sync.ts";
+import { parseFlagArgs, requirePositiveIntFlag } from "./ci-guards/pr-policy/cli-args.ts";
+import { fetchApiFieldDiffs } from "./ci-guards/github/github-actions-api.ts";
 import {
   fetchIssueDetails,
   fetchPullRequestDetails,
   fetchPullRequestFiles,
   type GitHubApiClientOptions,
-} from "./ci-guards/github-api.ts";
+} from "./ci-guards/github/github-api.ts";
 import {
   evaluatePrPolicy,
   extractClosingIssueNumbers,
   type LinkedIssueRecord,
   type PrPolicyEvaluation,
-} from "./ci-guards/policy.ts";
+} from "./ci-guards/pr-policy/policy.ts";
 import {
   parseGitHubRepoSlug,
   resolveGitHubCredentialsAndRepo,
-} from "./stopgap-github.ts";
+} from "./quality/stopgap-github.ts";
 
 const OfflineIssuesSchema = z.array(
   z.object({

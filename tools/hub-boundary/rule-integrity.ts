@@ -1,7 +1,7 @@
 import { lstat } from "node:fs/promises";
 import { join } from "node:path";
 import type { IForbiddenRuleType } from "dependency-cruiser";
-import { formatUnknownError } from "../check-shared.ts";
+import { formatUnknownError } from "../quality/check-shared.ts";
 import { ALL_MANIFEST_FILES, HUB_BOUNDARY_DIRECTORIES } from "./manifest.ts";
 
 export interface BoundaryViolation {

@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
-import { CI_ENV_NOTICE, buildCiCheckEnv } from "./ci-env.ts";
-import { runCliIfMain } from "./check-shared.ts";
+import { CI_ENV_NOTICE, buildCiCheckEnv } from "./ci-guards/ci-env/ci-env.ts";
+import { runCliIfMain } from "./quality/check-shared.ts";
 
 function spawnWithCiEnv(
   command: string,

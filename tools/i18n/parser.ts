@@ -11,7 +11,7 @@ import {
   type I18nViolation,
   type ParsedDictionaryModule,
   type ParsedMessageEntry,
-} from "./ast-utils.ts";
+} from "./ast-inspect.ts";
 
 const VALID_KEY_PATTERN = /^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+$/u;
 const VALID_PLURAL_KEYS = new Set(["zero", "one", "two", "few", "many", "other"]);

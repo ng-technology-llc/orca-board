@@ -2,19 +2,19 @@ import { realpath } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { sanitizeGitEnv } from "@orca-board/outbound-args";
-import { runCliIfMain } from "./check-shared.ts";
+import { runCliIfMain } from "./quality/check-shared.ts";
 import {
   analyzeGitArgs,
   analyzeGitArgsAsync,
   stripInjectedHooksPathParam,
   type GitCommandPlan,
-} from "./guard/git-push-args.ts";
+} from "./guard/git-push/git-push-args.ts";
 import {
   captureStdout,
   createGitAliasConfigLookup,
   formatPrePushScanFailure,
   spawnInherited,
-} from "./guard/git-push-exec.ts";
+} from "./guard/git-push/git-push-exec.ts";
 import {
   GIT_WRAPPER_MARKERS,
   REINSTALL_SHIMS_HINT,
@@ -26,8 +26,8 @@ import {
   resolvePinnedTrustedGhPaths,
   stripShimInternalEnv,
   type AbsolutePathResult,
-} from "./guard/shim-config.ts";
-import { verifyRuntimeSnapshotIntegrity } from "./guard/shim-integrity.ts";
+} from "./guard/git-push/shim-config.ts";
+import { verifyRuntimeSnapshotIntegrity } from "./guard/install-shims/shim-integrity.ts";
 import {
   checkPrivateConfigReadable,
   DEFAULT_GIT_GITLEAKS_TIMEOUT_MS,
