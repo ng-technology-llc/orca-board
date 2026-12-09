@@ -5,6 +5,8 @@ export const PullResponseSchema = z.object({
   base: z.object({ sha: z.string().min(1) }),
   commits: z.number().int().nonnegative(),
   changed_files: z.number().int().nonnegative(),
+  merged: z.boolean().optional(),
+  state: z.string().min(1).optional(),
 });
 
 const CommitItemSchema = z.object({

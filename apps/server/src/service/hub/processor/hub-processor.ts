@@ -290,6 +290,7 @@ export function runHubProcessingLoopSync(params: {
   readonly nowIso: string;
   readonly onRuleAppliedInTx?: HubRuleAppliedCallback;
   readonly effectHandlers?: HubRuleEffectHandlers;
+  readonly fastLaneAutoMergeEnabled?: boolean;
   readonly testSabotage?: HubTestSabotage;
 }): ProcessLoopResult {
   const emittedAlerts: HubAlert[] = [];
@@ -299,6 +300,9 @@ export function runHubProcessingLoopSync(params: {
     nowIso: params.nowIso, emittedAlerts, droppedInboxEntries,
     ...(params.onRuleAppliedInTx !== undefined ? { onRuleAppliedInTx: params.onRuleAppliedInTx } : {}),
     ...(params.effectHandlers !== undefined ? { effectHandlers: params.effectHandlers } : {}),
+    ...(params.fastLaneAutoMergeEnabled !== undefined
+      ? { fastLaneAutoMergeEnabled: params.fastLaneAutoMergeEnabled }
+      : {}),
     ...(params.testSabotage !== undefined ? { testSabotage: params.testSabotage } : {}),
   });
   const processedWatermarks = processUnprocessedWatermarksSync(params.hubStore, makeCtx);

@@ -1,4 +1,17 @@
-import type { AgentId, HubAlert, HubAlertId, ProjectId, WorkGroupId } from "@orca-board/contract";
+import type {
+  AgentId,
+  DecideMergeInput,
+  DecideMergeOutput,
+  HubAlert,
+  HubAlertId,
+  Identity,
+  ProjectId,
+  StartFastLaneInput,
+  StartFastLaneOutput,
+  SubmitRoleReportInput,
+  SubmitRoleReportOutput,
+  WorkGroupId,
+} from "@orca-board/contract";
 import type {
   HubInboxMessage,
   ListHubAlertsFilter,
@@ -89,4 +102,9 @@ export interface HubService {
 
   // Scope locks
   requestScopeLock(input: HubScopeLockRequestInput): Promise<RequestScopeLockRecordResult>;
+
+  // Fast lane commands
+  startFastLane(caller: Identity, input: StartFastLaneInput): Promise<StartFastLaneOutput>;
+  submitRoleReport(caller: Identity, input: SubmitRoleReportInput): Promise<SubmitRoleReportOutput>;
+  decideMerge(caller: Identity, input: DecideMergeInput): Promise<DecideMergeOutput>;
 }

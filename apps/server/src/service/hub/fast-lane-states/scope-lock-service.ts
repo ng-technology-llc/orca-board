@@ -18,7 +18,8 @@ function appendScopeLockAcquiredEventInTx(
   nowIso: string,
 ): void {
   const key = `scope-lock:${lock.workGroupId}:${String(lock.queueSeq)}`;
-  const issueNumber = hubStore.getWorkGroup(lock.workGroupId)?.issueNumber ?? null;
+  const wg = hubStore.getWorkGroup(lock.workGroupId);
+  const issueNumber = wg?.issueNumber ?? null;
   hubStore.appendEvent({
     eventId: key,
     sourceKey: key,
@@ -32,6 +33,22 @@ function appendScopeLockAcquiredEventInTx(
     payload: { queueSeq: lock.queueSeq },
     createdAt: nowIso,
   });
+  if (wg?.track === "fast_track" && issueNumber !== null && hubStore.getSubTask(lock.workGroupId, issueNumber) !== null) {
+    const stKey = `scope-lock:st:${lock.workGroupId}:${String(issueNumber)}:${String(lock.queueSeq)}`;
+    hubStore.appendEvent({
+      eventId: stKey,
+      sourceKey: stKey,
+      queueKey: `wg:${lock.workGroupId}`,
+      layer: "sub_task",
+      triggerEvent: "scope_lock_acquired",
+      projectId: lock.projectId,
+      workGroupId: lock.workGroupId,
+      issueNumber,
+      subjectKey: key,
+      payload: { queueSeq: lock.queueSeq },
+      createdAt: nowIso,
+    });
+  }
 }
 
 /**

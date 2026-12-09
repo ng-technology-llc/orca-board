@@ -179,7 +179,7 @@ function classifyGhSpawnError(err: unknown): FrontGateMergeApiResponse {
     : { kind: "network_error", reason: `gh_${errCode}` };
 }
 
-function createGhMergeApiRunner(options: {
+export function createGhMergeApiRunner(options: {
   readonly ghBin: string;
   readonly env: Readonly<Record<string, string | undefined>>;
   readonly timeoutMs: number;

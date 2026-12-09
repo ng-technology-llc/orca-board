@@ -20,6 +20,7 @@ import {
   applyAlsoTransitionWorkGroupInTx,
   applyCounterGroupCapTransitionInTx,
   applyRuleEffectsInTx,
+  ensureRoleSlotInTx,
   notifyRuleAppliedInTx,
 } from "./hub-processor-effects.ts";
 import {
@@ -41,30 +42,6 @@ export type { BusinessTriggerParams, SyncStepContext };
 
 export function createHubAlertId(): HubAlert["alertId"] {
   return HubAlertIdSchema.parse(`alt:${randomBytes(9).toString("hex")}`);
-}
-
-function ensureRoleSlotInTx(
-  ctx: SyncStepContext,
-  params: {
-    readonly roleSlotKey: string;
-    readonly projectId: ProjectId;
-    readonly workGroupId: WorkGroupId | null;
-    readonly issueNumber: number | null;
-    readonly role: RoleKind;
-  },
-): StoredHubRole {
-  const existing = ctx.hubStore.getRole(params.roleSlotKey);
-  if (existing !== null) return existing;
-  const timeoutAt = new Date(Date.parse(ctx.nowIso) + ctx.limits.roleTimeoutMs).toISOString();
-  return ctx.hubStore.upsertRole({
-    roleSlotKey: params.roleSlotKey, projectId: params.projectId, workGroupId: params.workGroupId,
-    issueNumber: params.issueNumber, role: params.role, agentId: null, terminalId: null,
-    desiredState: "running", confirmedState: "stopped", startedAt: ctx.nowIso, timeoutAt,
-    wakeCount: 0, maxWakeCount: ctx.limits.maxWakesPerRole, bypassTurnCount: 0,
-    maxBypassTurnCount: ctx.limits.maxBypassTurnsPerRole, lastObservedTurn: 0, expectedHubTurns: 0,
-    activeHubTurn: false, trippedReason: null, trippedAt: null, actionRetryCount: 0,
-    nextActionRetryAt: null, updatedAt: ctx.nowIso,
-  });
 }
 
 export function tripRoleSlotInTx(
@@ -150,7 +127,14 @@ function checkAndIncrementCountersInTx(params: {
       issueNumber: trigger.issueNumber, targetRole: rule.targetRole,
     });
     const groupCount = ctx.hubStore.getCounterGroupTriggerCount(groupScopeKey, cg.groupKey);
-    if (!skipBreaker && groupCount >= cg.maxTriggers) {
+    const immediateFieldVal = cg.immediateCapPayloadValues !== undefined
+      ? trigger.payload[cg.immediateCapPayloadValues.field]
+      : undefined;
+    const immediateCapHit =
+      typeof immediateFieldVal === "string" &&
+      cg.immediateCapPayloadValues !== undefined &&
+      cg.immediateCapPayloadValues.values.includes(immediateFieldVal);
+    if (!skipBreaker && (immediateCapHit || groupCount >= cg.maxTriggers)) {
       if (cg.onCapReached === "trip_breaker") {
         tripCapForRuleInTx(ctx, rule, trigger, groupCount, cg.maxTriggers);
         return { kind: "done", nextState: null };
@@ -227,7 +211,7 @@ function applySingleMatchedRuleInTx(
   notifyRuleAppliedInTx(ctx, {
     rule, layer: params.layer, triggerEvent: params.triggerEvent, projectId: params.projectId,
     workGroupId: params.workGroupId, issueNumber: params.issueNumber, subjectKey: params.subjectKey,
-    fromState, toState: rule.toState, capReached: false,
+    fromState, toState: rule.toState, capReached: false, payload: params.payload,
   });
   return rule.toState;
 }
@@ -293,7 +277,7 @@ export function applyBusinessTriggerInTx(
   let state = overrideInitialState ?? readCurrentEntityState(ctx.hubStore, params);
   if (state === null) return;
 
-  let nextState = isTriggerValidForEntity(ctx.hubStore, params)
+  let nextState = isTriggerValidForEntity(ctx.hubStore, params, ctx.fastLaneAutoMergeEnabled)
     ? applyMatchedListInTx(ctx, state, params, track)
     : state;
   for (let hop = 0; hop < MAX_KNOWN_FACT_CHAIN_HOPS && nextState !== state; hop += 1) {

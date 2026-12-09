@@ -28,6 +28,11 @@ export type {
   UpsertTerminalWatermarkInput,
 } from "../../adapters/sqlite-hub-types.ts";
 export type { HubExecutorActionProvider } from "./executor/action-providers.ts";
+export {
+  FastLaneCommandError,
+  type FastLaneCommandErrorCode,
+  type FastLaneHubOptions,
+} from "./fast-lane/fast-lane-types.ts";
 export { evaluateStuckFacts } from "./hub-alarm-eval.ts";
 export {
   createHubService,

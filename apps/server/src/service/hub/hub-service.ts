@@ -1,6 +1,8 @@
 import type { ServerLogger } from "../../adapters/logger.ts";
 import type { HubStoragePort } from "../../adapters/sqlite-hub-types.ts";
 import type { HubExecutorActionProvider } from "./executor/action-providers.ts";
+import type { FastLaneHubOptions } from "./fast-lane/fast-lane-types.ts";
+import { buildFastLaneHubWiring, type FastLaneHubWiring } from "./fast-lane/fast-lane-wiring.ts";
 import { HubExecutor } from "./hub-executor.ts";
 import { emitDroppedInboxAuditLogs } from "./hub-inbox-validity.ts";
 import { buildHubEffectHandlers } from "./hub-service-helpers.ts";
@@ -46,6 +48,7 @@ export interface CreateHubServiceOptions {
   readonly onRuleAppliedInTx?: HubRuleAppliedCallback;
   readonly effectHandlers?: HubRuleEffectHandlers;
   readonly boardPush?: HubBoardPushPort;
+  readonly fastLane?: FastLaneHubOptions;
   readonly testSabotage?: HubTestSabotage;
   readonly subscribeLiveSources?: (handlers: {
     readonly onEvent: (event: HubEventInput) => Promise<void>;
@@ -58,6 +61,7 @@ export type { HubLiveUnsubscribe, HubService };
 class HubServiceRuntime {
   readonly ruleGraph: HubRuleSccGraph;
   readonly facade: HubEntityFacade;
+  readonly fastLaneWiring: FastLaneHubWiring;
   private readonly options: CreateHubServiceOptions;
   private readonly rules: readonly HubTransitionRule[];
   private readonly effectHandlers: HubRuleEffectHandlers;
@@ -72,8 +76,22 @@ class HubServiceRuntime {
   constructor(options: CreateHubServiceOptions) {
     this.options = options;
     this.now = options.now ?? (() => new Date());
-    this.rules = options.rules ?? DEFAULT_HUB_RULES;
-    this.effectHandlers = buildHubEffectHandlers(options.hubStore, options.effectHandlers);
+    this.fastLaneWiring = buildFastLaneHubWiring({
+      hubStore: options.hubStore,
+      baseRules: options.rules ?? DEFAULT_HUB_RULES,
+      customRulesProvided: options.rules !== undefined,
+      baseActionProviders: options.actionProviders ?? [],
+      baseOnRuleAppliedInTx: options.onRuleAppliedInTx,
+      fastLane: options.fastLane,
+      now: this.now,
+      processSyncAndSchedule: async () => {
+        if (!this.isGateOpen()) return;
+        await this.runProcessingAndPush();
+        this.executor.syncSingleTimer();
+      },
+    });
+    this.rules = this.fastLaneWiring.rules;
+    this.effectHandlers = buildHubEffectHandlers(options.hubStore, options.limits, options.effectHandlers);
     this.ruleGraph = assertValidHubRules(this.rules, { effectHandlers: this.effectHandlers });
 
     const meta = options.hubStore.getReconcileMeta();
@@ -89,7 +107,9 @@ class HubServiceRuntime {
       logger: options.logger,
       now: this.now,
       scheduler: options.scheduler ?? createNodeTimerScheduler(),
-      ...(options.actionProviders !== undefined ? { actionProviders: options.actionProviders } : {}),
+      ...(this.fastLaneWiring.actionProviders.length > 0
+        ? { actionProviders: this.fastLaneWiring.actionProviders }
+        : {}),
       ...(options.boardPush !== undefined ? { boardPush: options.boardPush } : {}),
       ...(options.testSabotage !== undefined ? { testSabotage: options.testSabotage } : {}),
       isGateOpen: () => this.isGateOpen(),
@@ -192,8 +212,9 @@ class HubServiceRuntime {
       limits: this.options.limits,
       nowIso,
       effectHandlers: this.effectHandlers,
-      ...(this.options.onRuleAppliedInTx !== undefined
-        ? { onRuleAppliedInTx: this.options.onRuleAppliedInTx }
+      fastLaneAutoMergeEnabled: this.fastLaneWiring.autoMergeEnabled,
+      ...(this.fastLaneWiring.onRuleAppliedInTx !== undefined
+        ? { onRuleAppliedInTx: this.fastLaneWiring.onRuleAppliedInTx }
         : {}),
       ...(this.options.testSabotage !== undefined ? { testSabotage: this.options.testSabotage } : {}),
     });
@@ -302,5 +323,6 @@ export function createHubService(options: CreateHubServiceOptions): HubService {
     isReconciling: () => runtime.isReconciling(),
     drain: () => runtime.drain(),
     ...runtime.facade,
+    ...runtime.fastLaneWiring.methods,
   };
 }

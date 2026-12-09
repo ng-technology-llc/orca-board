@@ -30,7 +30,7 @@ export async function readPullSummary(
   const path = `repos/${repo}/pulls/${String(prNumber)}`;
   const fetched = await fetchJson(runApi, path, PullResponseSchema, "pulls/{pr}");
   if (!fetched.ok) {
-    return rejectEvidence("evidence_inconsistent", fetched.detail);
+    return rejectEvidence("evidence_inconsistent", fetched.detail, fetched.transient);
   }
   return { ok: true, data: fetched.data };
 }

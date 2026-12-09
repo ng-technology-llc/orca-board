@@ -24,7 +24,7 @@ async function resolveTruncatedTreePath(
     if (entries === undefined) {
       const path = `repos/${repo}/git/trees/${currentTreeSha}`;
       const fetched = await fetchJson(runApi, path, GitTreeResponseSchema, "git/trees");
-      if (!fetched.ok) return rejectEvidence("evidence_inconsistent", fetched.detail);
+      if (!fetched.ok) return rejectEvidence("evidence_inconsistent", fetched.detail, fetched.transient);
       entries = fetched.data.tree;
       dirCache.set(currentTreeSha, entries);
     }
@@ -45,7 +45,7 @@ export async function readCommitTreeEntries(
 ): Promise<ReadOutcome<ReadonlyMap<string, GitTreeEntry>>> {
   const commitPath = `repos/${repo}/git/commits/${commitSha}`;
   const commitRes = await fetchJson(runApi, commitPath, GitCommitResponseSchema, "git/commits");
-  if (!commitRes.ok) return rejectEvidence("evidence_inconsistent", commitRes.detail);
+  if (!commitRes.ok) return rejectEvidence("evidence_inconsistent", commitRes.detail, commitRes.transient);
   if (commitRes.data.sha !== commitSha) {
     return rejectEvidence("evidence_inconsistent", "git/commits: commit sha mismatch");
   }
@@ -53,7 +53,7 @@ export async function readCommitTreeEntries(
   const rootTreeSha = commitRes.data.tree.sha;
   const treePath = `repos/${repo}/git/trees/${rootTreeSha}?recursive=1`;
   const treeRes = await fetchJson(runApi, treePath, GitTreeResponseSchema, "git/trees");
-  if (!treeRes.ok) return rejectEvidence("evidence_inconsistent", treeRes.detail);
+  if (!treeRes.ok) return rejectEvidence("evidence_inconsistent", treeRes.detail, treeRes.transient);
 
   if (treeRes.data.truncated !== true) {
     const map = new Map<string, GitTreeEntry>();
@@ -84,7 +84,7 @@ export async function readGitBlob(
   const fetched = await fetchJson(runApi, path, GitBlobResponseSchema, "git/blobs");
   if (!fetched.ok) {
     const code = fetched.status === 404 ? "sealed_test_mismatch" : "evidence_inconsistent";
-    return rejectEvidence(code, fetched.detail);
+    return rejectEvidence(code, fetched.detail, fetched.transient);
   }
   return { ok: true, data: fetched.data };
 }

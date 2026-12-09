@@ -10,11 +10,16 @@ const MAX_PAGINATION_PAGES = 100;
 
 export type ReadOutcome<T> =
   | { readonly ok: true; readonly data: T }
-  | { readonly ok: false; readonly code: MergeGateRejectCode; readonly detail: string };
+  | {
+      readonly ok: false;
+      readonly code: MergeGateRejectCode;
+      readonly detail: string;
+      readonly transient?: true;
+    };
 
 export type JsonFetchOutcome<T> =
   | { readonly ok: true; readonly data: T; readonly headers: Readonly<Record<string, string>> }
-  | { readonly ok: false; readonly status: number | null; readonly detail: string };
+  | { readonly ok: false; readonly status: number | null; readonly detail: string; readonly transient: boolean };
 
 function readHeaderCaseInsensitive(
   headers: Readonly<Record<string, string>>,
@@ -48,6 +53,18 @@ function parseNextLinkUrl(linkHeader: string | null): string | null {
   return null;
 }
 
+function isTransientHttpStatus(
+  status: number,
+  headers: Readonly<Record<string, string>>,
+): boolean {
+  if (status >= 500 && status <= 599) return true;
+  if (status === 429) return true;
+  if (status !== 403) return false;
+  const retryAfter = readHeaderCaseInsensitive(headers, "retry-after");
+  if (retryAfter !== null && retryAfter.trim().length > 0) return true;
+  return readHeaderCaseInsensitive(headers, "x-ratelimit-remaining")?.trim() === "0";
+}
+
 export async function fetchJson<T>(
   runApi: MergeGateRunApi,
   path: string,
@@ -56,14 +73,19 @@ export async function fetchJson<T>(
 ): Promise<JsonFetchOutcome<T>> {
   const response = await runApi({ method: "GET", path });
   if (response.kind === "network_error") {
-    return { ok: false, status: null, detail: `${label}: network error (${response.reason})` };
+    return { ok: false, status: null, detail: `${label}: network error (${response.reason})`, transient: true };
   }
   if (response.status !== 200) {
-    return { ok: false, status: response.status, detail: `${label}: HTTP ${String(response.status)}` };
+    return {
+      ok: false,
+      status: response.status,
+      detail: `${label}: HTTP ${String(response.status)}`,
+      transient: isTransientHttpStatus(response.status, response.headers),
+    };
   }
   const parsed = schema.safeParse(response.body);
   if (!parsed.success) {
-    return { ok: false, status: 200, detail: `${label}: invalid response payload` };
+    return { ok: false, status: 200, detail: `${label}: invalid response payload`, transient: false };
   }
   return { ok: true, data: parsed.data, headers: response.headers };
 }
@@ -96,7 +118,7 @@ export async function collectAllPages<TPage, TItem>(params: {
     visited.add(currentPath);
     const fetched = await fetchJson(params.runApi, currentPath, params.schema, params.label);
     if (!fetched.ok) {
-      return rejectEvidence("evidence_inconsistent", fetched.detail);
+      return rejectEvidence("evidence_inconsistent", fetched.detail, fetched.transient);
     }
     const extracted = params.extract(fetched.data, pageIndex);
     if (extracted.declaredTotal !== null) {

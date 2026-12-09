@@ -40,6 +40,54 @@ function resolveGitHubItemLayer(
   return "work_group";
 }
 
+const FAST_LANE_TERMINAL_SUB_TASK_STATES: ReadonlySet<string> = new Set([
+  "merged",
+  "cancelled",
+  "escalated_to_full_track",
+  "stopped_for_owner",
+]);
+const ZERO_COMMIT_SHA = "0000000000000000000000000000000000000000";
+
+function appendFastTrackMergedSnapshotEventInTx(
+  hubStore: HubStoragePort,
+  item: HubGitHubWorkItemSnapshot,
+  st: NonNullable<ReturnType<HubStoragePort["getSubTask"]>>,
+  nowIso: string,
+): boolean {
+  if (FAST_LANE_TERMINAL_SUB_TASK_STATES.has(st.state)) return true;
+  const prNumber = item.prNumber ?? st.prNumber ?? 1;
+  const observedSha = item.headSha ?? st.headSha ?? ZERO_COMMIT_SHA;
+  if (st.state === "merging" && st.approvedCommitSha !== null && observedSha === st.approvedCommitSha) {
+    const subjectKey = `${String(prNumber)}:${observedSha}`;
+    const sourceKey = `gh:sub_task:pr_merged:${item.workGroupId}:${String(item.issueNumber)}:${subjectKey}`;
+    hubStore.appendEvent({
+      eventId: sourceKey, sourceKey, queueKey: `wg:${item.workGroupId}`, layer: "sub_task",
+      triggerEvent: "pr_merged", projectId: item.projectId, workGroupId: item.workGroupId,
+      issueNumber: item.issueNumber, subjectKey,
+      payload: { source: "github_reconcile", prNumber, headSha: observedSha, prMerged: true },
+      createdAt: nowIso,
+    });
+    return true;
+  }
+  const reason = st.state === "merging" ? "head_sha_mismatch" : "merged_outside_merging_state";
+  const expectedCommitSha = st.state === "merging" ? st.approvedCommitSha : st.headSha;
+  const subjectKey = `${String(prNumber)}:${observedSha}`;
+  const sourceKey = `gh:sub_task:external_unverified_merge:${item.workGroupId}:${String(item.issueNumber)}:${subjectKey}`;
+  hubStore.appendEvent({
+    eventId: sourceKey, sourceKey, queueKey: `wg:${item.workGroupId}`, layer: "sub_task",
+    triggerEvent: "external_unverified_merge", projectId: item.projectId, workGroupId: item.workGroupId,
+    issueNumber: item.issueNumber, subjectKey,
+    payload: {
+      prNumber,
+      observedHeadSha: observedSha,
+      ...(expectedCommitSha !== null ? { expectedCommitSha } : {}),
+      reason,
+    },
+    createdAt: nowIso,
+  });
+  return true;
+}
+
 function appendGitHubSnapshotEventsInTx(
   hubStore: HubStoragePort,
   items: readonly HubGitHubWorkItemSnapshot[],
@@ -48,6 +96,14 @@ function appendGitHubSnapshotEventsInTx(
   for (const item of items) {
     const trigger = pickGitHubTrigger(item);
     if (trigger === null) continue;
+    if (trigger === "pr_merged") {
+      const wg = hubStore.getWorkGroup(item.workGroupId);
+      const st = hubStore.getSubTask(item.workGroupId, item.issueNumber);
+      if (wg?.track === "fast_track" && st !== null) {
+        appendFastTrackMergedSnapshotEventInTx(hubStore, item, st, nowIso);
+        continue;
+      }
+    }
     const prPart = item.prNumber !== null ? String(item.prNumber) : "no-pr";
     const shaPart = item.headSha ?? "no-sha";
     const subjectKey = `${prPart}:${shaPart}`;

@@ -68,11 +68,18 @@ export type InspectMergeGateResult =
       readonly ok: false;
       readonly code: MergeGateRejectCode;
       readonly detail: string;
+      readonly transient?: true;
     };
 
 export function rejectEvidence(
   code: MergeGateRejectCode,
   detail: string,
-): { readonly ok: false; readonly code: MergeGateRejectCode; readonly detail: string } {
-  return { ok: false, code, detail };
+  transient?: boolean,
+): {
+  readonly ok: false;
+  readonly code: MergeGateRejectCode;
+  readonly detail: string;
+  readonly transient?: true;
+} {
+  return transient === true ? { ok: false, code, detail, transient: true } : { ok: false, code, detail };
 }

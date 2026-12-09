@@ -11,6 +11,7 @@ import {
   requestScopeLockAtomicInTx,
   type HubScopeLockRequestInput,
 } from "./fast-lane-states/scope-lock-service.ts";
+import { rotateRoleSlotGenerationInTx } from "./hub-role-state.ts";
 import type {
   HubArmAlarmInput,
   HubEventInput,
@@ -25,10 +26,39 @@ export { requestScopeLockAtomicInTx, type HubScopeLockRequestInput };
 
 export function buildHubEffectHandlers(
   hubStore: HubStoragePort,
+  limits: HubLimitsConfig,
   overrides: HubRuleEffectHandlers | undefined,
 ): HubRuleEffectHandlers {
   return {
     ...overrides,
+    rotateRoleSlotInTx:
+      overrides?.rotateRoleSlotInTx ??
+      ((input) => {
+        if (hubStore.getRole(input.roleSlotKey) === null) {
+          const timeoutAt = new Date(Date.parse(input.nowIso) + limits.roleTimeoutMs).toISOString();
+          hubStore.upsertRole({
+            roleSlotKey: input.roleSlotKey, projectId: input.projectId, workGroupId: input.workGroupId,
+            issueNumber: input.issueNumber, role: input.role, agentId: null, terminalId: null,
+            desiredState: input.desiredState, confirmedState: "stopped", startedAt: input.nowIso, timeoutAt,
+            wakeCount: 0, maxWakeCount: limits.maxWakesPerRole, bypassTurnCount: 0,
+            maxBypassTurnCount: limits.maxBypassTurnsPerRole, lastObservedTurn: 0, expectedHubTurns: 0,
+            activeHubTurn: false, trippedReason: null, trippedAt: null, actionRetryCount: 0,
+            nextActionRetryAt: null, updatedAt: input.nowIso,
+          });
+        }
+        const spawnReason =
+          input.spawnReason !== undefined && input.spawnReason !== "initial"
+            ? input.spawnReason
+            : "fresh_generation";
+        rotateRoleSlotGenerationInTx({
+          hubStore,
+          roleSlotKey: input.roleSlotKey,
+          spawnReason,
+          stopReason: spawnReason,
+          desiredState: input.desiredState,
+          nowIso: input.nowIso,
+        });
+      }),
     releaseScopeLockAndPromoteInTx:
       overrides?.releaseScopeLockAndPromoteInTx ??
       ((input) => { releaseScopeLockAndPromoteAtomicInTx(hubStore, input); }),

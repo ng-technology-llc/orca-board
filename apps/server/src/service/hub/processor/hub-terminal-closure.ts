@@ -83,7 +83,7 @@ function buildTerminalAlert(params: {
 function retireWorkGroupRolesAndCancelActiveAlarmsInTx(
   ctx: TerminalClosureContext,
   workGroupId: WorkGroupId,
-  stopReason: NonBreakerTerminalWorkGroupState,
+  stopReason: NonBreakerTerminalWorkGroupState | "disbanded",
 ): void {
   for (const role of ctx.hubStore.listRoles()) {
     if (role.workGroupId !== workGroupId) continue;
@@ -174,6 +174,29 @@ export function closeWorkGroupForNonBreakerTerminalInTx(
     workGroupId: params.workGroupId,
     nowIso: ctx.nowIso,
   };
+  if (ctx.effectHandlers?.releaseScopeLockAndPromoteInTx !== undefined) {
+    ctx.effectHandlers.releaseScopeLockAndPromoteInTx(releaseInput);
+  } else {
+    releaseScopeLockAndPromoteAtomicInTx(ctx.hubStore, releaseInput);
+  }
+}
+
+export function closeWorkGroupForDisbandedInTx(
+  ctx: TerminalClosureContext,
+  params: { readonly projectId: ProjectId; readonly workGroupId: WorkGroupId },
+): void {
+  retireWorkGroupRolesAndCancelActiveAlarmsInTx(ctx, params.workGroupId, "disbanded");
+  const dropped = ctx.hubStore.dropInboxForWorkGroup({
+    workGroupId: params.workGroupId,
+    dropReason: "disbanded",
+    droppedAtIso: ctx.nowIso,
+  });
+  for (const message of dropped) {
+    ctx.droppedInboxEntries?.push({
+      message, dropReason: "disbanded", expectedState: null, actualState: "disbanded",
+    });
+  }
+  const releaseInput = { projectId: params.projectId, workGroupId: params.workGroupId, nowIso: ctx.nowIso };
   if (ctx.effectHandlers?.releaseScopeLockAndPromoteInTx !== undefined) {
     ctx.effectHandlers.releaseScopeLockAndPromoteInTx(releaseInput);
   } else {

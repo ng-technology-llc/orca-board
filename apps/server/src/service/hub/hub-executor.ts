@@ -309,6 +309,7 @@ export class HubExecutor {
     await this.drainFollowUpWakes(wokenSlots);
     if (this.isStopped()) return { stoppedRoles, wokenSlots, probedAlarms };
     stoppedRoles.push(...(await this.runPendingStops()));
+    if (!this.isStopped()) await this.runPendingRetiringStops();
     if (!this.isStopped()) this.syncSingleTimer();
     return { stoppedRoles, wokenSlots, probedAlarms };
   }

@@ -53,6 +53,8 @@ export type HubRuleEffect =
 export interface HubRuleCounterGroupCapTransition {
   readonly toState: HubEntityState;
   readonly alsoTransitionWorkGroupTo?: WorkGroupState;
+  readonly targetRole?: RoleKind | null;
+  readonly promptTemplateKey?: CapabilityName | null;
   readonly effects?: readonly HubRuleEffect[];
 }
 
@@ -65,6 +67,10 @@ export interface HubRuleCounterGroup {
   readonly scope: "sub_task" | "work_group";
   readonly maxTriggers: number;
   readonly onCapReached: HubRuleCounterGroupOnCap;
+  readonly immediateCapPayloadValues?: {
+    readonly field: string;
+    readonly values: readonly string[];
+  };
 }
 
 /**
@@ -101,6 +107,7 @@ export interface HubRuleAppliedEvent {
   readonly fromState: HubEntityState;
   readonly toState: HubEntityState;
   readonly capReached: boolean;
+  readonly payload?: Readonly<Record<string, unknown>>;
 }
 
 export type HubRuleAppliedCallback = (event: HubRuleAppliedEvent) => void;

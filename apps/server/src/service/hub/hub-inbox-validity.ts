@@ -64,6 +64,22 @@ function readLayerStateForMessage(
   return liaison !== null ? { state: liaison.state, epoch: liaison.stateEpoch } : null;
 }
 
+function resolveExpectedStateForMessage(
+  rule: HubTransitionRule,
+  msg: HubInboxMessage,
+): string {
+  const onCap = rule.counterGroup?.onCapReached;
+  if (
+    onCap !== undefined &&
+    typeof onCap === "object" &&
+    onCap.targetRole === msg.targetRole &&
+    onCap.promptTemplateKey === msg.promptTemplateKey
+  ) {
+    return onCap.toState;
+  }
+  return rule.toState;
+}
+
 function evaluateInboxMessageValidity(params: {
   readonly hubStore: HubStoragePort;
   readonly rules: readonly HubTransitionRule[];
@@ -75,24 +91,25 @@ function evaluateInboxMessageValidity(params: {
   if (rule === undefined) {
     return { kind: "drop", dropReason: "rule_not_found", expectedState: null, actualState: null };
   }
-  const parentVerdict = evaluateWorkGroupParent(hubStore, msg, rule.toState, skipCircuitBreaker);
+  const expectedState = resolveExpectedStateForMessage(rule, msg);
+  const parentVerdict = evaluateWorkGroupParent(hubStore, msg, expectedState, skipCircuitBreaker);
   if (parentVerdict !== null) return parentVerdict;
 
   const actual = readLayerStateForMessage(hubStore, rule, msg);
   if (actual === null) {
-    return { kind: "drop", dropReason: "entity_missing", expectedState: rule.toState, actualState: null };
+    return { kind: "drop", dropReason: "entity_missing", expectedState, actualState: null };
   }
   if (actual.state === "halted") {
     return skipCircuitBreaker ? { kind: "valid" } : { kind: "park" };
   }
-  if (actual.state !== rule.toState) {
-    return { kind: "drop", dropReason: "entity_state_mismatch", expectedState: rule.toState, actualState: actual.state };
+  if (actual.state !== expectedState) {
+    return { kind: "drop", dropReason: "entity_state_mismatch", expectedState, actualState: actual.state };
   }
   if (actual.epoch !== msg.entityStateEpoch) {
     return {
       kind: "drop",
       dropReason: "entity_state_epoch_mismatch",
-      expectedState: `${rule.toState}@${String(msg.entityStateEpoch)}`,
+      expectedState: `${expectedState}@${String(msg.entityStateEpoch)}`,
       actualState: `${actual.state}@${String(actual.epoch)}`,
     };
   }

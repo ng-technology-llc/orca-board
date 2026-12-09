@@ -1,6 +1,15 @@
 import { isProtectedPath } from "@orca-board/leak-scan";
 
-type SealPreflightRejectCode = "too_many_files" | "protected_path";
+type SealPreflightRejectCode = "too_many_files" | "protected_path" | "not_a_test_file";
+
+const EXCLUDED_TEST_PATH_RE = /(?:^|\/)(?:node_modules|dist|\.git|coverage)\//u;
+const INCLUDED_TEST_PATH_RE =
+  /^(?:(?:apps|packages)\/.+\.test\.tsx?|tools\/.+\.test\.ts)$/u;
+
+export function isAllowedAcceptanceTestPath(normalizedPath: string): boolean {
+  if (EXCLUDED_TEST_PATH_RE.test(normalizedPath)) return false;
+  return INCLUDED_TEST_PATH_RE.test(normalizedPath);
+}
 
 export interface SealPreflightInput {
   readonly testPaths: readonly string[];
@@ -39,14 +48,31 @@ export function preflightSealedTests(
   input: SealPreflightInput,
 ): SealPreflightResult {
   const merged = new Set<string>();
-  const allPaths = [...input.testPaths, ...input.allowedPaths];
-  for (const rawPath of allPaths) {
-    const normalized = normalizeRepoPath(rawPath);
+  for (const rawTestPath of input.testPaths) {
+    const normalized = normalizeRepoPath(rawTestPath);
     if (normalized === null || isProtectedPath(normalized)) {
       return {
         ok: false,
         code: "protected_path",
-        detail: `Path "${rawPath}" is invalid or protected`,
+        detail: `Path "${rawTestPath}" is invalid or protected`,
+      };
+    }
+    if (!isAllowedAcceptanceTestPath(normalized)) {
+      return {
+        ok: false,
+        code: "not_a_test_file",
+        detail: `Path "${rawTestPath}" does not match test runner include rules`,
+      };
+    }
+    merged.add(normalized);
+  }
+  for (const rawAllowedPath of input.allowedPaths) {
+    const normalized = normalizeRepoPath(rawAllowedPath);
+    if (normalized === null || isProtectedPath(normalized)) {
+      return {
+        ok: false,
+        code: "protected_path",
+        detail: `Path "${rawAllowedPath}" is invalid or protected`,
       };
     }
     merged.add(normalized);

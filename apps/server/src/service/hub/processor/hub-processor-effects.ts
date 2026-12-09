@@ -1,4 +1,6 @@
-import type { RoleKind, WorkGroupId, WorkGroupState } from "@orca-board/contract";
+import { randomBytes } from "node:crypto";
+import type { ProjectId, RoleKind, WorkGroupId, WorkGroupState } from "@orca-board/contract";
+import type { StoredHubRole } from "../../../adapters/sqlite-hub-types.ts";
 import type {
   HubEntityState,
   HubRuleAppliedEvent,
@@ -8,11 +10,36 @@ import type {
 } from "../hub-types.ts";
 import { buildRoleSlotKey } from "../hub-wake-rules.ts";
 import {
+  readCurrentEntityStateEpoch,
   transitionWorkGroupStateInTx,
   writeEntityStateInTx,
   type BusinessTriggerParams,
   type SyncStepContext,
 } from "./hub-processor-state.ts";
+
+export function ensureRoleSlotInTx(
+  ctx: SyncStepContext,
+  params: {
+    readonly roleSlotKey: string;
+    readonly projectId: ProjectId;
+    readonly workGroupId: WorkGroupId | null;
+    readonly issueNumber: number | null;
+    readonly role: RoleKind;
+  },
+): StoredHubRole {
+  const existing = ctx.hubStore.getRole(params.roleSlotKey);
+  if (existing !== null) return existing;
+  const timeoutAt = new Date(Date.parse(ctx.nowIso) + ctx.limits.roleTimeoutMs).toISOString();
+  return ctx.hubStore.upsertRole({
+    roleSlotKey: params.roleSlotKey, projectId: params.projectId, workGroupId: params.workGroupId,
+    issueNumber: params.issueNumber, role: params.role, agentId: null, terminalId: null,
+    desiredState: "running", confirmedState: "stopped", startedAt: ctx.nowIso, timeoutAt,
+    wakeCount: 0, maxWakeCount: ctx.limits.maxWakesPerRole, bypassTurnCount: 0,
+    maxBypassTurnCount: ctx.limits.maxBypassTurnsPerRole, lastObservedTurn: 0, expectedHubTurns: 0,
+    activeHubTurn: false, trippedReason: null, trippedAt: null, actionRetryCount: 0,
+    nextActionRetryAt: null, updatedAt: ctx.nowIso,
+  });
+}
 
 function slotKeyForRole(params: BusinessTriggerParams, role: RoleKind): string {
   return buildRoleSlotKey({
@@ -160,19 +187,38 @@ export function applyCounterGroupCapTransitionInTx(params: {
   readonly cap: HubRuleCounterGroupCapTransition;
 }): HubEntityState {
   const { ctx, rule, trigger, fromState, lockKey, scopeKey, cap } = params;
+  const capTargetRole = cap.targetRole ?? null;
+  const capPromptKey = cap.promptTemplateKey ?? null;
+  const slotKey = capTargetRole !== null ? slotKeyForRole(trigger, capTargetRole) : `none:${scopeKey}`;
   ctx.hubStore.insertWakeLock({
     lockKey, ruleId: rule.ruleId, scopeKey, subjectKey: trigger.subjectKey,
-    roleSlotKey: `none:${scopeKey}`, createdAt: ctx.nowIso,
+    roleSlotKey: slotKey, createdAt: ctx.nowIso,
   });
   writeEntityStateInTx(ctx, trigger, cap.toState);
   if (trigger.layer === "sub_task") {
     applyAlsoTransitionWorkGroupInTx(ctx, trigger, cap.alsoTransitionWorkGroupTo);
   }
   applyRuleEffectsInTx(ctx, trigger, cap.effects);
+  if (capTargetRole !== null && capPromptKey !== null) {
+    const entityStateEpoch = readCurrentEntityStateEpoch(ctx.hubStore, trigger);
+    const role = ensureRoleSlotInTx(ctx, {
+      roleSlotKey: slotKey, projectId: trigger.projectId,
+      workGroupId: trigger.workGroupId, issueNumber: trigger.issueNumber, role: capTargetRole,
+    });
+    const status = role.trippedReason !== null ? "parked" : "pending";
+    ctx.hubStore.insertInboxMessage({
+      messageId: `msg:${randomBytes(9).toString("hex")}`,
+      lockKey, roleSlotKey: slotKey, projectId: trigger.projectId,
+      workGroupId: trigger.workGroupId, issueNumber: trigger.issueNumber,
+      targetRole: capTargetRole, ruleId: rule.ruleId, triggerEvent: rule.triggerEvent,
+      promptTemplateKey: capPromptKey, payload: trigger.payload, status,
+      entityStateEpoch, createdAt: ctx.nowIso,
+    });
+  }
   notifyRuleAppliedInTx(ctx, {
     rule, layer: trigger.layer, triggerEvent: trigger.triggerEvent, projectId: trigger.projectId,
     workGroupId: trigger.workGroupId, issueNumber: trigger.issueNumber, subjectKey: trigger.subjectKey,
-    fromState, toState: cap.toState, capReached: true,
+    fromState, toState: cap.toState, capReached: true, payload: trigger.payload,
   });
   return cap.toState;
 }

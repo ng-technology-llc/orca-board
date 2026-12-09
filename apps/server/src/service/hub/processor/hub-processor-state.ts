@@ -3,6 +3,7 @@ import type {
   HubAlert,
   HubTriggerEvent,
   ProjectId,
+  SubTaskState,
   WorkGroupId,
   WorkGroupTrack,
 } from "@orca-board/contract";
@@ -38,6 +39,7 @@ import type {
   HubTransitionRule,
 } from "../hub-types.ts";
 import {
+  closeWorkGroupForDisbandedInTx,
   closeWorkGroupForNonBreakerTerminalInTx,
   isNonBreakerTerminalWorkGroupState,
 } from "./hub-terminal-closure.ts";
@@ -52,6 +54,7 @@ export interface SyncStepContext {
   readonly droppedInboxEntries?: InboxDropAuditEntry[];
   readonly onRuleAppliedInTx?: HubRuleAppliedCallback;
   readonly effectHandlers?: HubRuleEffectHandlers;
+  readonly fastLaneAutoMergeEnabled?: boolean;
   readonly testSabotage?: HubTestSabotage;
 }
 
@@ -83,14 +86,36 @@ export function syncSubTaskRefInTx(ctx: SyncStepContext, params: BusinessTrigger
   }
 }
 
+function isFastLaneMergeEventValid(
+  st: NonNullable<ReturnType<HubStoragePort["getSubTask"]>>,
+  params: BusinessTriggerParams,
+  autoMergeEnabled: boolean | undefined,
+): boolean {
+  if (params.triggerEvent === "merge_gate_auto_approved") {
+    return autoMergeEnabled === true && st.state === "awaiting_merge" && params.payload["commitSha"] === st.headSha;
+  }
+  if (params.triggerEvent === "merge_gate_passed_awaiting_owner") {
+    return st.state === "awaiting_merge" && params.payload["commitSha"] === st.headSha;
+  }
+  if (params.triggerEvent === "owner_merge_approved" || params.triggerEvent === "owner_merge_rejected") {
+    return st.state === "awaiting_owner_merge_approval" && params.payload["expectedCommitSha"] === st.headSha;
+  }
+  return true;
+}
+
 export function isTriggerValidForEntity(
   hubStore: HubStoragePort,
   params: BusinessTriggerParams,
+  autoMergeEnabled?: boolean,
 ): boolean {
-  if (params.layer !== "sub_task" || !isCommitScopedFactEvent(params.triggerEvent)) return true;
-  if (params.workGroupId === null || params.issueNumber === null) return false;
+  if (params.layer !== "sub_task") return true;
+  if (params.workGroupId === null || params.issueNumber === null) {
+    return !isCommitScopedFactEvent(params.triggerEvent);
+  }
   const st = hubStore.getSubTask(params.workGroupId, params.issueNumber);
-  if (st === null) return false;
+  if (st === null) return !isCommitScopedFactEvent(params.triggerEvent);
+  if (!isFastLaneMergeEventValid(st, params, autoMergeEnabled)) return false;
+  if (!isCommitScopedFactEvent(params.triggerEvent)) return true;
   const eventSha = extractCommitShaForFact(params.triggerEvent, params.subjectKey, params.payload);
   return isCommitFactMatchingHeadSha(params.triggerEvent, eventSha, st.headSha);
 }
@@ -165,13 +190,31 @@ export function transitionWorkGroupStateInTx(
   const wg = ctx.hubStore.getWorkGroup(params.workGroupId);
   const parsed = WorkGroupStateSchema.safeParse(nextState);
   if (wg === null || !parsed.success || wg.state === parsed.data) return;
-  ctx.stateWriter.updateWorkGroup({ ...wg, state: parsed.data, stateEpoch: wg.stateEpoch + 1, updatedAt: ctx.nowIso });
+  const archivedAt = parsed.data === "disbanded" ? ctx.nowIso : wg.archivedAt;
+  ctx.stateWriter.updateWorkGroup({ ...wg, state: parsed.data, stateEpoch: wg.stateEpoch + 1, archivedAt, updatedAt: ctx.nowIso });
   if (isNonBreakerTerminalWorkGroupState(parsed.data)) {
     closeWorkGroupForNonBreakerTerminalInTx(ctx, {
       projectId: wg.projectId, workGroupId: wg.workGroupId, issueNumber: params.issueNumber,
       targetState: parsed.data, triggerEvent: params.triggerEvent,
     });
+  } else if (parsed.data === "disbanded" && wg.track === "fast_track") {
+    closeWorkGroupForDisbandedInTx(ctx, { projectId: wg.projectId, workGroupId: wg.workGroupId });
   }
+}
+
+function resolveNextApprovedCommitSha(
+  st: NonNullable<ReturnType<HubStoragePort["getSubTask"]>>,
+  params: BusinessTriggerParams,
+  nextState: SubTaskState,
+): string | null {
+  if (nextState === "merging") {
+    const raw = params.triggerEvent === "owner_merge_approved"
+      ? params.payload["expectedCommitSha"]
+      : params.payload["commitSha"];
+    return typeof raw === "string" && raw.length > 0 ? raw : st.headSha;
+  }
+  if (st.state === "merging" && nextState === "rework_required") return null;
+  return st.approvedCommitSha;
 }
 
 export function writeEntityStateInTx(
@@ -187,7 +230,10 @@ export function writeEntityStateInTx(
     const st = ctx.hubStore.getSubTask(params.workGroupId, params.issueNumber);
     const parsed = SubTaskStateSchema.safeParse(nextState);
     if (st !== null && parsed.success && st.state !== parsed.data) {
-      ctx.stateWriter.updateSubTask({ ...st, state: parsed.data, stateEpoch: st.stateEpoch + 1, updatedAt: ctx.nowIso });
+      const approvedCommitSha = resolveNextApprovedCommitSha(st, params, parsed.data);
+      ctx.stateWriter.updateSubTask({
+        ...st, state: parsed.data, stateEpoch: st.stateEpoch + 1, approvedCommitSha, updatedAt: ctx.nowIso,
+      });
     }
     return;
   }
