@@ -14,7 +14,7 @@ import {
   runRepoFullChecksInProcess,
   runSmallChecksInProcess,
   writeFiles,
-} from "../../layout/layout-acceptance.e2e-helper.ts";
+} from "../fixtures/layout-acceptance.e2e-helper.ts";
 import { OPENED_LAYOUT_BLOCKS } from "../../layout/opened-blocks.ts";
 
 const WORK_PREFIX = join(tmpdir(), "orca-acceptance-221-");
