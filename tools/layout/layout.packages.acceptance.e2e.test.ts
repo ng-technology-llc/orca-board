@@ -16,7 +16,6 @@ import {
   workspaceDirs,
   writeFiles,
 } from "../testing/fixtures/layout-acceptance.e2e-helper.ts";
-import { OPENED_LAYOUT_BLOCKS } from "./opened-blocks.ts";
 
 const WORK_PREFIX = join(tmpdir(), "orca-acceptance-210-");
 const MOD = "export const VALUE = 1;\n";
@@ -90,9 +89,7 @@ it("第 4 条：packages/ 下每个包都真的在查——各放一个 src/samp
 });
 
 it("第 4 条：packages/ 下所有包都打开时，整仓 check:layout 和 check:deps 零报错", async () => {
-  const packages = await workspaceDirs(["packages"]);
-  const openedBlocks = [...new Set([...OPENED_LAYOUT_BLOCKS, ...packages])];
-  const result = await runRepoFullChecksInProcess(openedBlocks);
+  const result = await runRepoFullChecksInProcess();
   expect(result.failed, result.output).toBe(false);
 });
 
