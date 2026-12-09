@@ -319,9 +319,6 @@ importers:
       '@orca-board/leak-scan':
         specifier: workspace:*
         version: link:packages/leak-scan
-      '@orca-board/outbound-args':
-        specifier: workspace:*
-        version: link:packages/outbound-args
       zod:
         specifier: 'catalog:'
         version: 4.6.7
@@ -332,6 +329,9 @@ importers:
       '@eslint/js':
         specifier: 'catalog:'
         version: 10.0.1(eslint@10.15.0(jiti@2.7.0)(supports-color@7.2.0))
+      '@orca-board/outbound-args':
+        specifier: workspace:*
+        version: link:packages/outbound-args
       '@orpc/openapi':
         specifier: 'catalog:'
         version: 1.16.4(ws@8.23.0)
@@ -453,9 +453,6 @@ importers:
       '@orca-board/i18n':
         specifier: workspace:*
         version: link:../../packages/i18n
-      '@orca-board/outbound-args':
-        specifier: workspace:*
-        version: link:../../packages/outbound-args
       '@orpc/client':
         specifier: 'catalog:'
         version: 1.16.4

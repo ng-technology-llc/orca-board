@@ -16,7 +16,7 @@ import { validateGitSubcommandArgs } from "./subcommand-args.ts";
 
 export interface ResolveGitCommandOptions {
   readonly env?: EnvRecord;
-  readonly mode?: "guard" | "ai-account";
+  readonly mode?: "guard";
   readonly aliases?: Readonly<Record<string, string>>;
   readonly lookupConfigAlias?: GitAliasLookupFn;
   readonly trustedGhPaths?: readonly string[];
@@ -56,8 +56,6 @@ interface ResolutionState {
   readonly accumulatedGlobalArgs: string[];
   readonly accumulatedChdirPaths: string[];
   readonly staticAliases: ReadonlyMap<string, string>;
-  readonly disallowedEnvVars: string[];
-  hasConfigFlag: boolean;
 }
 
 function createResolutionState(
@@ -69,8 +67,6 @@ function createResolutionState(
     accumulatedGlobalArgs: [],
     accumulatedChdirPaths: [],
     staticAliases: buildStaticAliasMap(aliases),
-    disallowedEnvVars: [],
-    hasConfigFlag: false,
   };
 }
 
@@ -83,8 +79,6 @@ function classifyBuiltInSubcommand(
     const repoPath = joinPosixPaths(state.accumulatedChdirPaths);
     return parseGitPushInvocation(state.accumulatedGlobalArgs, subcommandArgs, {
       ...(repoPath !== undefined ? { repoPath } : {}),
-      hasConfigFlag: state.hasConfigFlag,
-      disallowedEnvVars: state.disallowedEnvVars,
     });
   }
   if (GIT_REMOTE_WRITE_SUBCOMMANDS.has(subcommand)) {
@@ -106,10 +100,9 @@ type ParseStepOutcome =
 function stepBuiltInOrPrepareAlias(
   state: ResolutionState,
   env: EnvRecord | undefined,
-  mode: "guard" | "ai-account",
   trustedGhPaths: readonly string[] | undefined,
 ): ParseStepOutcome {
-  const parsed = parseGitGlobalArgs(state.currentArgs, env, mode, trustedGhPaths);
+  const parsed = parseGitGlobalArgs(state.currentArgs, env, trustedGhPaths);
   if (parsed.kind === "exit_flag" || parsed.kind === "no_subcommand") {
     return { kind: "done", decision: { kind: "passthrough" } };
   }
@@ -117,10 +110,6 @@ function stepBuiltInOrPrepareAlias(
 
   state.accumulatedGlobalArgs.push(...parsed.globalArgs);
   state.accumulatedChdirPaths.push(...parsed.chdirPaths);
-  if (parsed.hasConfigFlag) state.hasConfigFlag = true;
-  if (state.disallowedEnvVars.length === 0 && parsed.disallowedEnvVars.length > 0) {
-    state.disallowedEnvVars.push(...parsed.disallowedEnvVars);
-  }
 
   const builtIn = classifyBuiltInSubcommand(parsed.subcommand, parsed.subcommandArgs, state);
   if (builtIn !== null) return { kind: "done", decision: builtIn };
@@ -177,10 +166,9 @@ export function resolveGitCommandSync(
   rawArgs: readonly string[],
   options?: Omit<ResolveGitCommandOptions, "lookupConfigAlias">,
 ): GitCommandDecision {
-  const mode = options?.mode ?? "guard";
   const state = createResolutionState(rawArgs, options?.aliases);
   for (let depth = 0; depth <= MAX_GIT_ALIAS_DEPTH; depth += 1) {
-    const step = stepBuiltInOrPrepareAlias(state, options?.env, mode, options?.trustedGhPaths);
+    const step = stepBuiltInOrPrepareAlias(state, options?.env, options?.trustedGhPaths);
     if (step.kind === "done") return step.decision;
     const aliasValue = state.staticAliases.get(step.subcommand.toLowerCase());
     if (aliasValue === undefined) {
@@ -200,10 +188,9 @@ export async function resolveGitCommand(
   rawArgs: readonly string[],
   options?: ResolveGitCommandOptions,
 ): Promise<GitCommandDecision> {
-  const mode = options?.mode ?? "guard";
   const state = createResolutionState(rawArgs, options?.aliases);
   for (let depth = 0; depth <= MAX_GIT_ALIAS_DEPTH; depth += 1) {
-    const step = stepBuiltInOrPrepareAlias(state, options?.env, mode, options?.trustedGhPaths);
+    const step = stepBuiltInOrPrepareAlias(state, options?.env, options?.trustedGhPaths);
     if (step.kind === "done") return step.decision;
     const aliasRes = await lookupAliasAsync({
       subcommand: step.subcommand,

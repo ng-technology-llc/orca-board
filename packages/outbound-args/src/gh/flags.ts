@@ -6,27 +6,10 @@ export const GH_API_READ_METHODS: ReadonlySet<string> = new Set([
   "OPTIONS",
 ]);
 
-export const GH_AI_ACCOUNT_ALLOWLIST: ReadonlySet<string> = new Set([
-  "repo:view",
-  "issue:list",
-  "issue:view",
-  "issue:create",
-  "issue:comment",
-  "issue:edit",
-  "pr:list",
-  "pr:view",
-  "pr:checks",
-  "pr:diff",
-  "pr:create",
-  "pr:comment",
-  "pr:edit",
-  "pr:review",
-]);
-
 /**
  * Safe read-only and local-auth subcommands allowed in `guard` mode (derived
  * from the mechanically generated table `GENERATED_GH_READ_RULES`; remote write
- * commands are excluded, and `strict-allowlist` enforces `GH_AI_ACCOUNT_ALLOWLIST`).
+ * commands are excluded).
  */
 export const GH_SAFE_READ_SUBCOMMANDS: ReadonlySet<string> = new Set(
   Object.keys(GENERATED_GH_READ_RULES),

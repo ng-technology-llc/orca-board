@@ -148,13 +148,12 @@ export const GIT_REMOTE_WRITE_SUBCOMMANDS: ReadonlySet<string> = new Set([
  * - CLI global config/repo overrides (`-c`, `--config-env`, `--exec-path`,
  *   `--git-dir`, `--work-tree`, `--bare`) are denied outright.
  * - Non-whitelisted environment variables (`GIT_CONFIG*`, `GIT_DIR`,
- *   `GIT_COMMON_DIR`, `GIT_WORK_TREE`, `GIT_EXEC_PATH`, `GIT_SSH*`, `GIT_PAGER`,
- *   `GIT_EDITOR`, etc.) are stripped before invoking real `git` in guard mode
- *   and rejected outright in AI-account mode.
+ *   `GIT_COMMON_DIR`, `GIT_WORK_TREE`, `GIT_SSH*`, `GIT_PAGER`, unsafe
+ *   `GIT_EDITOR`, etc.) are explicitly rejected or stripped before invoking
+ *   real `git` in `guard` mode.
  * - On the owner's local account, invoking `/usr/bin/git` directly by absolute
  *   path or pre-existing malicious entries inside `.git/config` remain outside
- *   the PATH shim's boundary; AI-account isolation provides the stronger OS
- *   boundary when running under an isolated AI account.
+ *   the PATH shim's boundary.
  */
 export const GIT_ALLOWED_SUBCOMMANDS: ReadonlySet<string> = new Set(
   Object.keys(GENERATED_GIT_SUBCOMMAND_OPTIONS),
@@ -230,44 +229,4 @@ export const GIT_PUSH_BOOLEAN_LONG_FLAGS: ReadonlySet<string> = new Set([
   "--no-recurse-submodules",
   "--no-push-option",
   "--no-repo",
-]);
-
-export const DISALLOWED_AI_PUSH_LONG_FLAGS: ReadonlySet<string> = new Set([
-  "--force",
-  "--delete",
-  "--tags",
-  "--all",
-  "--branches",
-  "--mirror",
-  "--prune",
-  "--no-verify",
-  "--follow-tags",
-  "--signed",
-  "--receive-pack",
-  "--exec",
-  "--push-option",
-  "--recurse-submodules",
-  "--dry-run",
-]);
-
-export const SAFE_AI_PUSH_FLAGS: ReadonlySet<string> = new Set([
-  "-u",
-  "--set-upstream",
-  "--force-with-lease",
-  "--force-if-includes",
-  "-q",
-  "--quiet",
-  "-v",
-  "--verbose",
-  "--progress",
-  "--no-progress",
-  "--porcelain",
-  "--atomic",
-  "--no-atomic",
-  "--thin",
-  "--no-thin",
-  "-4",
-  "--ipv4",
-  "-6",
-  "--ipv6",
 ]);

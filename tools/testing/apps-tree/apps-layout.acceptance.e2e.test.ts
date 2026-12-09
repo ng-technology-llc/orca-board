@@ -19,14 +19,14 @@ const MOD = "export const VALUE = 1;\n";
 const OPENED_BLOCKS_FILE = "tools/layout/opened-blocks.ts";
 const BLOCKS = ["apps/board", "apps/cli"] as const;
 
-// 单子第 6 条点名的三种违反，两边各一次。x-utils.ts 放进单子定下的功能文件夹（看板 agents/、命令工具主干上已有的 ai-account/），
+// 单子第 6 条点名的三种违反，两边各一次。x-utils.ts 放进单子定下的功能文件夹（看板 agents/、命令工具现有的 agents/），
 // 免得被当成「根上没登记的文件」报出来而不是因为「说不清职责的词」。components/ 报的是文件夹本身。
 const VIOLATIONS = [
   { label: "看板放 components/ 文件夹", file: "apps/board/src/components/ExtraPanel.tsx", named: "apps/board/src/components" },
   { label: "看板功能文件夹里放 x-utils.ts", file: "apps/board/src/agents/x-utils.ts", named: "apps/board/src/agents/x-utils.ts" },
   { label: "看板 src/ 根上放没登记的文件", file: "apps/board/src/unregistered-entry.ts", named: "apps/board/src/unregistered-entry.ts" },
   { label: "命令工具放 components/ 文件夹", file: "apps/cli/src/components/extra-panel.ts", named: "apps/cli/src/components" },
-  { label: "命令工具功能文件夹里放 x-utils.ts", file: "apps/cli/src/ai-account/x-utils.ts", named: "apps/cli/src/ai-account/x-utils.ts" },
+  { label: "命令工具功能文件夹里放 x-utils.ts", file: "apps/cli/src/agents/x-utils.ts", named: "apps/cli/src/agents/x-utils.ts" },
   { label: "命令工具 src/ 根上放没登记的文件", file: "apps/cli/src/unregistered-entry.ts", named: "apps/cli/src/unregistered-entry.ts" },
 ] as const;
 const workDirs: string[] = [];

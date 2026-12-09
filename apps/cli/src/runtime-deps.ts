@@ -46,7 +46,6 @@ export interface CliRuntimeDeps {
   readonly pairingScreen: PairingScreenSession;
   readonly translator: CliTranslator;
   readonly cwd?: string;
-  readonly readStdin?: () => Promise<string>;
 }
 
 export function createDefaultCliDeps(overrides?: Partial<CliRuntimeDeps>): CliRuntimeDeps {
@@ -79,6 +78,5 @@ export function createDefaultCliDeps(overrides?: Partial<CliRuntimeDeps>): CliRu
       overrides?.pairingScreen ?? createDefaultPairingScreenSession(),
     translator: overrides?.translator ?? createI18nCliTranslator(resolveCliLocale(env)),
     ...(overrides?.cwd !== undefined ? { cwd: overrides.cwd } : {}),
-    ...(overrides?.readStdin !== undefined ? { readStdin: overrides.readStdin } : {}),
   };
 }

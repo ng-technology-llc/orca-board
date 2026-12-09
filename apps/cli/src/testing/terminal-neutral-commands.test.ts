@@ -11,7 +11,6 @@ import {
   contract,
   segment2Contract,
   segment5Contract,
-  segment6Contract,
 } from "@orca-board/contract";
 import { afterEach, expect, it } from "vitest";
 import {
@@ -117,9 +116,8 @@ function createOwnerProcedures() {
   };
 }
 
-function createLaunchAndIsolationProcedures() {
+function createLaunchProcedures() {
   const seg5 = implement(segment5Contract);
-  const seg6 = implement(segment6Contract);
   return {
     agents: {
       launch: seg5.agents.launch.handler(() => ({
@@ -130,20 +128,6 @@ function createLaunchAndIsolationProcedures() {
         provider: "claude_code" as const,
         hookInstalled: true,
         credentialExpiresAt: "2026-12-14T00:00:00.000Z",
-      })),
-    },
-    isolation: {
-      runCheck: seg6.isolation.runCheck.handler(() => ({
-        serverTime: "2026-12-08T12:01:00Z",
-        state: "isolated" as const,
-        aiAccountInstalled: true,
-        selfCheckPassed: true,
-        bannerRed: false,
-        machineCode: "m1",
-        machineLabel: null,
-        checkedAt: "2026-12-08T12:00:00Z",
-        failedCheckName: null,
-        checks: [],
       })),
     },
   };
@@ -157,7 +141,7 @@ interface RecordedRequest {
 function createInMemoryBackend() {
   const handler = new OpenAPIHandler({
     ...createOwnerProcedures(),
-    ...createLaunchAndIsolationProcedures(),
+    ...createLaunchProcedures(),
   });
   const requests: RecordedRequest[] = [];
   const fetchImpl = async (request: Request): Promise<Response> => {
@@ -281,10 +265,6 @@ const CREDENTIAL_COMMANDS: ReadonlyArray<{
   readonly label: string;
   readonly argv: (ws: OwnerWorkspace) => readonly string[];
 }> = [
-  {
-    label: "orca setup --check",
-    argv: (ws) => ["setup", "--check", "--owner-user", "owner1", "--output-dir", join(ws.workDir, "setup-out")],
-  },
   { label: "orca open", argv: () => ["open"] },
   { label: "orca pair", argv: () => ["pair"] },
   { label: "orca device list", argv: () => ["device", "list"] },

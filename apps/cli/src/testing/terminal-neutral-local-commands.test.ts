@@ -1,5 +1,5 @@
 // Acceptance tests for sub-ticket 176-1 (issue #176), criterion AC5, owner
-// commands that run locally (no backend call): `orca setup`, `orca serve`,
+// commands that run locally (no backend call): `orca serve`,
 // `orca service status`, `orca tailscale check`. Run from the CLI entry inside a
 // herdr-core terminal they behave exactly as outside one. Every terminal
 // variable value here is fake; nothing talks to herdr-core.
@@ -203,10 +203,6 @@ const LOCAL_COMMANDS: ReadonlyArray<{
   readonly label: string;
   readonly argv: (ws: OwnerWorkspace) => readonly string[];
 }> = [
-  {
-    label: "orca setup",
-    argv: (ws) => ["setup", "--ai-user", "orca-ai", "--owner-user", "owner1", "--output-dir", join(ws.workDir, "setup-out")],
-  },
   { label: "orca serve", argv: () => ["serve"] },
   { label: "orca service status", argv: () => ["service", "status"] },
   { label: "orca tailscale check", argv: () => ["tailscale", "check"] },

@@ -38,8 +38,6 @@ export interface GitPushFlagsSummary {
   readonly dryRun: boolean;
   readonly setUpstream: boolean;
   readonly pushOptions: readonly string[];
-  readonly disallowedAiFlags: readonly string[];
-  readonly unknownFlags: readonly string[];
 }
 
 export interface ParsedGitPushPlan {
@@ -50,8 +48,6 @@ export interface ParsedGitPushPlan {
   readonly remote?: string;
   readonly refspecs: readonly ParsedGitRefspec[];
   readonly flags: GitPushFlagsSummary;
-  readonly hasConfigFlag: boolean;
-  readonly disallowedEnvVars: readonly string[];
 }
 
 export type GitCommandDecision =
@@ -61,8 +57,6 @@ export type GitCommandDecision =
 
 export interface ParseGitPushContext {
   readonly repoPath?: string;
-  readonly hasConfigFlag?: boolean;
-  readonly disallowedEnvVars?: readonly string[];
 }
 
 function parseAllRefspecs(
@@ -120,8 +114,6 @@ function buildPushFlagsSummary(state: PushParseState): GitPushFlagsSummary {
     dryRun: state.dryRun,
     setUpstream: state.setUpstream,
     pushOptions: state.pushOptions,
-    disallowedAiFlags: state.disallowedAiFlags,
-    unknownFlags: state.unknownFlags,
   };
 }
 
@@ -157,8 +149,6 @@ export function parseGitPushInvocation(
     ...(context?.repoPath !== undefined ? { repoPath: context.repoPath } : {}),
     ...(remote !== undefined ? { remote } : {}),
     refspecs: parsedRefs.refspecs,
-    hasConfigFlag: context?.hasConfigFlag === true,
-    disallowedEnvVars: context?.disallowedEnvVars ?? [],
     flags: buildPushFlagsSummary(state),
   };
 }

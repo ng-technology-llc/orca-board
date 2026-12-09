@@ -1,17 +1,13 @@
 import {
-  DISALLOWED_AI_PUSH_LONG_FLAGS,
   GIT_PUSH_BOOLEAN_LONG_FLAGS,
   GIT_PUSH_DISALLOWED_LONG_FLAGS,
   GIT_PUSH_VALUE_FLAGS,
-  SAFE_AI_PUSH_FLAGS,
 } from "./constants.ts";
 
 export interface PushParseState {
   readonly sanitizedPushArgs: string[];
   readonly positionals: string[];
   readonly pushOptions: string[];
-  readonly disallowedAiFlags: string[];
-  readonly unknownFlags: string[];
   skipRepoHook: boolean;
   afterDoubleDash: boolean;
   repoFlagValue: string | undefined;
@@ -42,8 +38,6 @@ export function createInitialPushState(): PushParseState {
     sanitizedPushArgs: [],
     positionals: [],
     pushOptions: [],
-    disallowedAiFlags: [],
-    unknownFlags: [],
     skipRepoHook: false,
     afterDoubleDash: false,
     repoFlagValue: undefined,
@@ -70,7 +64,6 @@ function consumeShortPushOptionO(
   pos: number,
   state: PushParseState,
 ): PushStepResult {
-  state.disallowedAiFlags.push("-o");
   state.sanitizedPushArgs.push(arg);
   if (pos < arg.length - 1) {
     state.pushOptions.push(arg.slice(pos + 1));
@@ -88,17 +81,14 @@ function consumeShortPushOptionO(
 function recordShortPushChar(ch: string, state: PushParseState): boolean {
   if (ch === "f") {
     state.force = true;
-    state.disallowedAiFlags.push("-f");
     return true;
   }
   if (ch === "d") {
     state.delete = true;
-    state.disallowedAiFlags.push("-d");
     return true;
   }
   if (ch === "n") {
     state.dryRun = true;
-    state.disallowedAiFlags.push("-n");
     return true;
   }
   if (ch === "u") {
@@ -140,9 +130,6 @@ function recordLongBooleanPushFlag(arg: string, state: PushParseState): void {
   else if (arg === "--prune") state.prune = true;
   else if (arg === "--signed") state.signed = true;
   else if (arg === "--dry-run") state.dryRun = true;
-
-  if (DISALLOWED_AI_PUSH_LONG_FLAGS.has(arg)) state.disallowedAiFlags.push(arg);
-  else if (!SAFE_AI_PUSH_FLAGS.has(arg) && arg !== "--verify") state.unknownFlags.push(arg);
 }
 
 function stepLongEqualsPushFlag(arg: string, index: number, state: PushParseState): PushStepResult | null {
@@ -160,7 +147,6 @@ function stepLongEqualsPushFlag(arg: string, index: number, state: PushParseStat
   }
   if (name === "--push-option") {
     state.pushOptions.push(val);
-    state.disallowedAiFlags.push(arg);
     state.sanitizedPushArgs.push(arg);
     return { kind: "next", index: index + 1 };
   }
@@ -171,7 +157,6 @@ function stepLongEqualsPushFlag(arg: string, index: number, state: PushParseStat
   }
   if (name === "--signed" || name === "--recurse-submodules") {
     if (name === "--signed") state.signed = true;
-    state.disallowedAiFlags.push(arg);
     state.sanitizedPushArgs.push(arg);
     return { kind: "next", index: index + 1 };
   }
@@ -187,7 +172,6 @@ export function stepLongPushFlag(
   if (arg === "--help") return { kind: "help" };
   if (arg === "--no-verify") {
     state.skipRepoHook = true;
-    state.disallowedAiFlags.push(arg);
     return { kind: "next", index: index + 1 };
   }
   if (GIT_PUSH_DISALLOWED_LONG_FLAGS.has(arg)) {
@@ -197,7 +181,6 @@ export function stepLongPushFlag(
   if (eqRes !== null) return eqRes;
 
   if (GIT_PUSH_VALUE_FLAGS.has(arg)) {
-    if (arg !== "--repo") state.disallowedAiFlags.push(arg);
     state.sanitizedPushArgs.push(arg);
     const val = pushArgs[index + 1];
     if (val === undefined) return { kind: "next", index: index + 1 };
