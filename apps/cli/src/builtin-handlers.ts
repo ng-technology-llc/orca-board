@@ -1,12 +1,12 @@
 import type { AnyContractRouter, BearerToken } from "@orca-board/contract";
 import type { PortPurpose } from "@orca-board/host-runtime";
-import type { GlobalCliFlags } from "./arg-router.ts";
-import type { CliFetchFn } from "./client.ts";
+import type { GlobalCliFlags } from "./api-definition/arg-router.ts";
+import type { CliFetchFn } from "./shared/client.ts";
 import {
   DEFAULT_PORT,
   type ResolveCliConfigResult,
   type ResolvedCliConfig,
-} from "./config.ts";
+} from "./config/config.ts";
 import {
   executeDeviceListCommand,
   executeDeviceRevokeCommand,
@@ -14,44 +14,44 @@ import {
   formatDeviceLsHelp,
   formatDeviceRevokeHelp,
   parseDeviceCommandArgs,
-} from "./device-command.ts";
-import { CLI_EXIT_CODES, type CliExitCode } from "./exit-codes.ts";
-import type { CliFailure, CliTranslator } from "./messages.ts";
+} from "./pairing/device-command.ts";
+import { CLI_EXIT_CODES, type CliExitCode } from "./shared/exit-codes.ts";
+import type { CliFailure, CliTranslator } from "./shared/messages.ts";
 import {
   executeOpenCommand,
   formatOpenHelp,
   parseOpenCommandArgs,
   type BrowserOpener,
-} from "./open-command.ts";
+} from "./pairing/open-command.ts";
 import {
   checkPairTtyGuard,
   executePairCommand,
   formatPairHelp,
   parsePairCommandArgs,
-} from "./pair-command.ts";
-import type { PairingScreenSession } from "./qr.ts";
+} from "./pairing/pair-command.ts";
+import type { PairingScreenSession } from "./pairing/qr.ts";
 import {
   executeServeCommand,
   formatServeHelp,
   parseServeCommandArgs,
   type ServerLauncher,
-} from "./serve-command.ts";
+} from "./system-service/serve-command.ts";
 import {
   executeServiceCommand,
   formatServiceHelp,
   parseServiceCommandArgs,
-} from "./service-command.ts";
-import type { ServicePlatformAdapter } from "./service-platform.ts";
+} from "./system-service/service-command.ts";
+import type { ServicePlatformAdapter } from "./system-service/service-platform.ts";
 import {
   checkTailscaleSetup,
   toPublicTailscaleReport,
   type TailscaleCommandRunner,
-} from "./tailscale.ts";
+} from "./pairing/tailscale.ts";
 import {
   formatTailscaleCheckHelp,
   formatTailscaleHelp,
   parseTailscaleCommandArgs,
-} from "./tailscale-command.ts";
+} from "./pairing/tailscale-command.ts";
 
 interface BuiltinAuthenticatedOpts {
   readonly router: AnyContractRouter;

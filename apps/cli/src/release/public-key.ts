@@ -2,7 +2,7 @@ import { createHash, createPublicKey, type KeyObject } from "node:crypto";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { RELEASE_PUBLIC_KEY_REPO_PATH } from "@orca-board/contract";
-import { defaultReadFileOutcome } from "../fs-defaults.ts";
+import { defaultReadFileOutcome } from "../shared/fs-defaults.ts";
 
 export const PINNED_RELEASE_PUBLIC_KEY_FILENAME = "release-signing.pub.pem";
 export const PINNED_RELEASE_PUBLIC_KEY_PATH = join(

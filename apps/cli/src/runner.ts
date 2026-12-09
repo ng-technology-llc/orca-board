@@ -1,7 +1,7 @@
 import { CONTRACT_VERSION, computeContractVersion, contract, segment5Contract, segment6Contract, type AnyContractRouter, type BearerToken } from "@orca-board/contract";
-import { dispatchAiAccountBuiltin } from "./ai-account/handlers.ts";
-import { parseGeneratedCommandArgs } from "./arg-input.ts";
-import { invalidOptionFailure, routeCliArgv, type GlobalCliFlags } from "./arg-router.ts";
+import { dispatchAiAccountBuiltin } from "./ai-account/proxy/handlers.ts";
+import { parseGeneratedCommandArgs } from "./api-definition/arg-input.ts";
+import { invalidOptionFailure, routeCliArgv, type GlobalCliFlags } from "./api-definition/arg-router.ts";
 import {
   handleDeviceCommand,
   handleOpenCommand,
@@ -11,17 +11,17 @@ import {
   handleTailscaleCommand,
   type BuiltinHandlerContext,
 } from "./builtin-handlers.ts";
-import { callContractProcedure, resolveSegment5Router, resolveSegment6Router, type CliFetchFn } from "./client.ts";
-import { readNonEmptyEnv, resolveCliConfig, type ResolvedCliConfig } from "./config.ts";
-import { resolveCliCredential } from "./credentials.ts";
-import { CLI_EXIT_CODES, type CliExitCode } from "./exit-codes.ts";
-import { formatCommandHelp, formatRootHelp, generateCliCommands, type GeneratedCommandSpec } from "./generator.ts";
-import { buildCliFailure, type CliFailure, type CliTranslator } from "./messages.ts";
+import { callContractProcedure, resolveSegment5Router, resolveSegment6Router, type CliFetchFn } from "./shared/client.ts";
+import { readNonEmptyEnv, resolveCliConfig, type ResolvedCliConfig } from "./config/config.ts";
+import { resolveCliCredential } from "./credentials/credentials.ts";
+import { CLI_EXIT_CODES, type CliExitCode } from "./shared/exit-codes.ts";
+import { formatCommandHelp, formatRootHelp, generateCliCommands, type GeneratedCommandSpec } from "./api-definition/generator.ts";
+import { buildCliFailure, type CliFailure, type CliTranslator } from "./shared/messages.ts";
 import {
   OwnerCopyCollisionError,
   buildOwnerCopyGuardFailure,
-} from "./owner-copy-guard.ts";
-import { executeRunCommand, formatRunHelp, parseRunCommandArgs } from "./run-command.ts";
+} from "./shared/owner-copy-guard.ts";
+import { executeRunCommand, formatRunHelp, parseRunCommandArgs } from "./agents/run-command.ts";
 import { createDefaultCliDeps, type CliRuntimeDeps } from "./runtime-deps.ts";
 
 export { createDefaultCliDeps, type CliRuntimeDeps };

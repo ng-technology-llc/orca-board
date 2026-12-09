@@ -14,7 +14,7 @@ import {
   XDG_STATE_HOME_ENV,
   resolveXdgDataHome,
 } from "@orca-board/host-runtime";
-import { deriveIsolatedPort, readNonEmptyEnv } from "../paths.ts";
+import { deriveIsolatedPort, readNonEmptyEnv } from "../shared/paths.ts";
 import type { PracticeIsolationEnv } from "./types.ts";
 
 const DEFAULT_PRACTICE_DIR_NAME = "orca-board-practice";

@@ -1,6 +1,6 @@
 import { chmod, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { parseJson } from "@orca-board/contract";
-import { purgeRecordedClaudeProjects } from "./cleanup-helpers.ts";
+import { purgeRecordedClaudeProjects } from "./cleanup.ts";
 import { runSingleScenario } from "./driver-loop.ts";
 import { buildNotLaunchedSummary, buildObservedSummary } from "./evaluator.ts";
 import { createPracticeFixture } from "./fixture.ts";

@@ -1,6 +1,6 @@
 import { contract, type AnyContractRouter } from "@orca-board/contract";
 import { resolveEffectiveHomeDir } from "@orca-board/host-runtime";
-import type { CliFetchFn } from "./client.ts";
+import type { CliFetchFn } from "./shared/client.ts";
 import {
   defaultFileExists,
   defaultReadFileOutcome,
@@ -10,21 +10,21 @@ import {
   type ReadFileOutcome,
   type RealPathOutcome,
   type StatFileOutcome,
-} from "./fs-defaults.ts";
-import { DEFAULT_CLI_ALIASES } from "./generator.ts";
+} from "./shared/fs-defaults.ts";
+import { DEFAULT_CLI_ALIASES } from "./api-definition/generator.ts";
 import {
   createI18nCliTranslator,
   resolveCliLocale,
   type CliTranslator,
-} from "./messages.ts";
-import { createDefaultBrowserOpener, type BrowserOpener } from "./open-command.ts";
-import { createDefaultPairingScreenSession, type PairingScreenSession } from "./qr.ts";
-import { createDefaultServerLauncher, type ServerLauncher } from "./serve-command.ts";
+} from "./shared/messages.ts";
+import { createDefaultBrowserOpener, type BrowserOpener } from "./pairing/open-command.ts";
+import { createDefaultPairingScreenSession, type PairingScreenSession } from "./pairing/qr.ts";
+import { createDefaultServerLauncher, type ServerLauncher } from "./system-service/serve-command.ts";
 import {
   createDefaultServicePlatformAdapter,
   type ServicePlatformAdapter,
-} from "./service-platform.ts";
-import { createDefaultTailscaleRunner, type TailscaleCommandRunner } from "./tailscale.ts";
+} from "./system-service/service-platform.ts";
+import { createDefaultTailscaleRunner, type TailscaleCommandRunner } from "./pairing/tailscale.ts";
 
 export interface CliRuntimeDeps {
   readonly env: Readonly<Record<string, string | undefined>>;
