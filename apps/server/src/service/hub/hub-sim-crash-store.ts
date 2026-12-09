@@ -1,54 +1,13 @@
 import type { AgentId, ProjectId, WorkGroupId } from "@orca-board/contract";
 import type { HubStateWritePort } from "../../adapters/sqlite-hub-state-writer.ts";
 import type { HubRuleLayer, HubStoragePort, HubStoredTriggerEvent } from "../../adapters/sqlite-hub-types.ts";
+import {
+  CommitCrashController,
+  SharedTxCrashTracker,
+  SimulatedProcessKillError,
+} from "./crash-sim/shared-tx-crash-tracker.ts";
 
-export class SimulatedProcessKillError extends Error {
-  readonly commitNumber: number;
-
-  constructor(commitNumber: number, site: string) {
-    super(`Simulated SIGKILL after commit #${String(commitNumber)} (${site})`);
-    this.name = "SimulatedProcessKillError";
-    this.commitNumber = commitNumber;
-  }
-}
-
-export class CommitCrashController {
-  private armedAfterCommits: number | null = null;
-  private commitCounter = 0;
-  private lastKillError: SimulatedProcessKillError | null = null;
-  totalKillsTriggered = 0;
-
-  armAfterCommits(n: number): void {
-    this.commitCounter = 0;
-    this.lastKillError = null;
-    this.armedAfterCommits = Math.max(1, Math.floor(n));
-  }
-
-  disarm(): void {
-    this.armedAfterCommits = null;
-    this.commitCounter = 0;
-  }
-
-  consumeKillError(): SimulatedProcessKillError | null {
-    const err = this.lastKillError;
-    this.lastKillError = null;
-    return err;
-  }
-
-  onCommit(site: string): void {
-    if (this.armedAfterCommits === null) return;
-    this.commitCounter += 1;
-    if (this.commitCounter >= this.armedAfterCommits) {
-      const hit = this.commitCounter;
-      this.armedAfterCommits = null;
-      this.commitCounter = 0;
-      this.totalKillsTriggered += 1;
-      const err = new SimulatedProcessKillError(hit, site);
-      this.lastKillError = err;
-      throw err;
-    }
-  }
-}
+export { CommitCrashController, SharedTxCrashTracker, SimulatedProcessKillError };
 
 export interface CommittedAppendedEvent {
   readonly eventSeq: number; readonly eventId: string; readonly triggerEvent: HubStoredTriggerEvent;
@@ -78,9 +37,13 @@ export interface StoreCommitHooks {
   readonly onCommitKilled: (commitSeq: number) => void;
 }
 
-export interface CrashWrappedHubStorage {
+export interface HubStoreCrashBundle {
   readonly hubStore: HubStoragePort;
   readonly stateWriter: HubStateWritePort;
+}
+
+export interface CrashWrappedHubStorage extends HubStoreCrashBundle {
+  readonly tracker: SharedTxCrashTracker;
 }
 
 interface MutableTxBatch {
@@ -261,47 +224,36 @@ function buildStateWriterDelegates(
 }
 
 /**
- * Wraps both HubStoragePort and HubStateWritePort with a single shared txDepth counter
- * so SIGKILL lands between top-level commits across either port and notifies shadow hooks.
+ * Wraps both HubStoragePort and HubStateWritePort with a single SharedTxCrashTracker
+ * so SIGKILL lands between top-level commits across any attached port and notifies shadow hooks.
  */
 export function wrapHubStoreWithCrashHook(
-  bundle: CrashWrappedHubStorage,
+  bundle: HubStoreCrashBundle,
   controller: CommitCrashController,
   options?: { readonly omitStateWriterWrap?: boolean; readonly hooks?: StoreCommitHooks },
 ): CrashWrappedHubStorage {
-  let txDepth = 0;
   let activeBatch = createEmptyBatch();
   const getBatch = (): MutableTxBatch => activeBatch;
   const hooks = options?.hooks;
-  const finishTopLevelCommit = (site: string): void => {
-    const committed: TxCommitRecord = { site, ...activeBatch };
-    activeBatch = createEmptyBatch();
-    const commitSeq = hooks?.allocateCommitSeq() ?? 0;
-    hooks?.onCommitBatch(committed, commitSeq);
-    try {
-      controller.onCommit(site);
-    } catch (err: unknown) {
-      if (err instanceof SimulatedProcessKillError) hooks?.onCommitKilled(commitSeq);
-      throw err;
-    }
-  };
+  const tracker = new SharedTxCrashTracker(controller, {
+    onBeforeCommit: (site) => {
+      const committed: TxCommitRecord = { site, ...activeBatch };
+      activeBatch = createEmptyBatch();
+      const commitSeq = hooks?.allocateCommitSeq() ?? 0;
+      hooks?.onCommitBatch(committed, commitSeq);
+      return commitSeq;
+    },
+    onCommitKilled: (commitSeq) => {
+      hooks?.onCommitKilled(commitSeq);
+    },
+    onTopLevelRollback: () => {
+      activeBatch = createEmptyBatch();
+    },
+  });
   const maybeCommit = (site: string): void => {
-    if (txDepth === 0) finishTopLevelCommit(site);
+    tracker.recordWrite(site);
   };
-  const wrapTx = <T>(runner: (work: () => T) => T, work: () => T): T => {
-    txDepth += 1;
-    let result: T;
-    try {
-      result = runner(work);
-    } catch (err: unknown) {
-      if (txDepth === 1) activeBatch = createEmptyBatch();
-      throw err;
-    } finally {
-      txDepth -= 1;
-    }
-    if (txDepth === 0) finishTopLevelCommit("runSyncTx");
-    return result;
-  };
+  const wrapTx = <T>(runner: (work: () => T) => T, work: () => T): T => tracker.runSyncTx(runner, work);
   const hubStore: HubStoragePort = {
     runSyncTx: <T>(work: () => T): T => wrapTx((fn) => bundle.hubStore.runSyncTx(fn), work),
     ...buildEventAndStateDelegates(bundle.hubStore, getBatch, maybeCommit),
@@ -312,5 +264,5 @@ export function wrapHubStoreWithCrashHook(
     options?.omitStateWriterWrap === true
       ? bundle.stateWriter
       : buildStateWriterDelegates(bundle.stateWriter, wrapTx, maybeCommit);
-  return { hubStore, stateWriter };
+  return { hubStore, stateWriter, tracker };
 }

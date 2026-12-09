@@ -2,6 +2,11 @@ import type { AgentId, HubAlert } from "@orca-board/contract";
 import type { ServerLogger } from "../../adapters/logger.ts";
 import type { HubStoragePort, StoredHubAlarm, StoredHubRole } from "../../adapters/sqlite-hub-types.ts";
 import {
+  runDueActionProviders,
+  selectEarliestDueIso,
+  type HubExecutorActionProvider,
+} from "./executor/action-providers.ts";
+import {
   executeAlarmProbeAction,
   executeRespawnRoleAction,
   executeStopRoleAction,
@@ -37,6 +42,7 @@ export interface HubExecutorOptions {
   readonly logger: ServerLogger;
   readonly now: () => Date;
   readonly scheduler: HubTimerScheduler;
+  readonly actionProviders?: readonly HubExecutorActionProvider[];
   readonly boardPush?: HubBoardPushPort;
   readonly testSabotage?: HubTestSabotage;
   readonly isGateOpen: () => boolean;
@@ -67,14 +73,17 @@ function collectSettledKeys(
 
 export class HubExecutor {
   private readonly options: HubExecutorOptions;
+  private readonly actionProviders: readonly HubExecutorActionProvider[];
   private readonly inFlightSlots = new Set<string>();
   private readonly inFlightProbes = new Set<string>();
+  private readonly inFlightProviders = new Set<HubExecutorActionProvider>();
   private readonly activeTasks = new Set<Promise<unknown>>();
   private singleTimer: HubTimerHandle | null = null;
   private stopped = false;
 
   constructor(options: HubExecutorOptions) {
     this.options = options;
+    this.actionProviders = options.actionProviders ?? [];
   }
 
   private maxRetries(): number { return this.options.limits.maxActionRetries ?? DEFAULT_MAX_ACTION_RETRIES; }
@@ -116,7 +125,10 @@ export class HubExecutor {
   syncSingleTimer(): void {
     this.clearSingleTimer();
     if (this.stopped || !this.options.isGateOpen()) return;
-    const earliestIso = this.options.hubStore.getEarliestWakeupDueIso();
+    const earliestIso = selectEarliestDueIso(
+      this.options.hubStore.getEarliestWakeupDueIso(),
+      this.actionProviders,
+    );
     if (earliestIso === null) return;
     const delayMs = Math.max(0, Date.parse(earliestIso) - this.options.now().getTime());
     this.singleTimer = this.options.scheduler.scheduleOnce(delayMs, () => {
@@ -256,6 +268,18 @@ export class HubExecutor {
     return collectSettledKeys(settled);
   }
 
+  private runExternalActionProviders(nowMs: number): Promise<void> {
+    return runDueActionProviders({
+      providers: this.actionProviders,
+      inFlight: this.inFlightProviders,
+      nowMs,
+      isStopped: () => this.stopped,
+      isGateOpen: this.options.isGateOpen,
+      trackTask: (promise) => this.trackTask(promise),
+      logger: this.options.logger,
+    });
+  }
+
   private async drainFollowUpWakes(wokenSlots: string[]): Promise<void> {
     for (let round = 0; round < 6 && !this.isStopped() && this.options.isGateOpen(); round += 1) {
       if (this.options.hubStore.listPendingQueueKeys().length > 0) {
@@ -285,6 +309,10 @@ export class HubExecutor {
       this.runPendingWakes(),
     ]);
     wokenSlots.push(...confirmedWakes);
+    if (this.isStopped()) return { stoppedRoles, wokenSlots, probedAlarms };
+    if (this.actionProviders.length > 0) {
+      await this.runExternalActionProviders(this.options.now().getTime());
+    }
     if (this.isStopped()) return { stoppedRoles, wokenSlots, probedAlarms };
     await this.drainFollowUpWakes(wokenSlots);
     if (this.isStopped()) return { stoppedRoles, wokenSlots, probedAlarms };
