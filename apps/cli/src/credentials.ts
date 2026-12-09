@@ -118,12 +118,27 @@ function readFailureToCredentialResult(
     : unauthorizedFailure(missingKey, {}, translator);
 }
 
+function readExplicitRoleEnv(
+  env: Readonly<Record<string, string | undefined>>,
+  key: "ORCA_TOKEN" | "ORCA_TOKEN_FILE",
+): string | undefined {
+  const raw = env[key];
+  // Empty string ("") is treated as cleared/unset (used by SANITIZED_ROLE_ENV and
+  // SANITIZED_LAUNCH_ENV_OVERRIDES); any non-empty value, including whitespace-only,
+  // is an explicit role credential that must never fall back to owner credentials.
+  return raw !== undefined && raw.length > 0 ? raw : undefined;
+}
+
 async function resolveFromExplicitTokenFile(
   tokenFilePath: string,
   options: ResolveCredentialOptions,
 ): Promise<CredentialResolutionResult> {
+  const trimmedPath = tokenFilePath.trim();
+  if (trimmedPath.length === 0) {
+    return unauthorizedFailure(CLI_DETAIL_I18N_KEYS.CREDENTIAL_INVALID, {}, options.translator);
+  }
   const readFileOutcome = options.readFileOutcome ?? defaultReadFileOutcome;
-  const readRes = await readFileOutcome(resolve(tokenFilePath));
+  const readRes = await readFileOutcome(resolve(trimmedPath));
   if (!readRes.ok) {
     return readFailureToCredentialResult(
       readRes,
@@ -137,11 +152,11 @@ async function resolveFromExplicitTokenFile(
 export async function resolveCliCredential(
   options: ResolveCredentialOptions,
 ): Promise<CredentialResolutionResult> {
-  const envToken = readNonEmptyEnv(options.env, "ORCA_TOKEN");
+  const envToken = readExplicitRoleEnv(options.env, "ORCA_TOKEN");
   if (envToken !== undefined) {
     return validateRawBearerToken(envToken, "env", options.translator);
   }
-  const tokenFile = readNonEmptyEnv(options.env, "ORCA_TOKEN_FILE");
+  const tokenFile = readExplicitRoleEnv(options.env, "ORCA_TOKEN_FILE");
   if (tokenFile !== undefined) {
     return resolveFromExplicitTokenFile(tokenFile, options);
   }
