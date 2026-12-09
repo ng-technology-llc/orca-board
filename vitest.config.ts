@@ -61,7 +61,7 @@ export default defineConfig({
         "**/*.test.{ts,tsx}",
         "**/testing/**",
         "**/hub/sim/**",
-        "tools/eslint-rules/rule-tester.ts",
+        "tools/testing/rule-tester.ts",
       ],
       reporter: ["text", "json-summary"],
     },

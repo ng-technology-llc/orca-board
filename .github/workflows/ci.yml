@@ -85,9 +85,9 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/ms-playwright
-          key: ${{ runner.os }}-playwright-headless-shell-${{ hashFiles('pnpm-workspace.yaml', 'tools/install-chromium-headless-shell.sh') }}
+          key: ${{ runner.os }}-playwright-headless-shell-${{ hashFiles('pnpm-workspace.yaml', 'tools/testing/install-chromium-headless-shell.sh') }}
       - name: Install and verify pinned Playwright chromium-headless-shell
-        run: bash tools/install-chromium-headless-shell.sh
+        run: bash tools/testing/install-chromium-headless-shell.sh
       - name: Test
         env:
           ORCA_REQUIRE_PINNED_HEADLESS_SHELL: "1"
@@ -124,6 +124,6 @@ jobs:
           PR_MERGE_BASE_SHA: ${{ steps.pr_guard.outputs.merge_base_sha }}
           PR_HEAD_SHA: ${{ steps.pr_guard.outputs.head_sha }}
         run: |
-          node tools/run-with-ci-env.ts node tools/check-bug-regression.ts \
+          node tools/run-with-ci-env.ts node tools/ci-guards/bug-regression/check-bug-regression.ts \
             --merge-base "$PR_MERGE_BASE_SHA" \
             --head "$PR_HEAD_SHA"

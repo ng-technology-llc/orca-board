@@ -64,6 +64,6 @@ jobs:
           SIM_OUTCOME: ${{ steps.run_sim.outcome }}
         run: |
           set -euo pipefail
-          node tools/hub-sim-nightly-report.ts \
+          node tools/workflows/hub-sim-nightly-report.ts \
             --report-file "$RUNNER_TEMP/hub-sim-report.json" \
             --sim-outcome "$SIM_OUTCOME"

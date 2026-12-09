@@ -20,7 +20,7 @@ bash tools/install-actionlint.sh
 pnpm run check
 ```
 
-本地检查还要求 `PATH` 中有 `gitleaks`（Linux 可直接执行 `bash tools/install-gitleaks.sh` 安装；macOS 可通过 Homebrew 或官方发布包安装）。如果本机没有预装系统 Chrome/Chromium（或希望与 CI 使用同一固定版本的无头浏览器），先执行 `bash tools/install-chromium-headless-shell.sh` 安装经 SHA-256 校验的 Playwright headless shell，或将 `ORCA_PLAYWRIGHT_EXECUTABLE_PATH` 指向本机的 Chromium/Chrome 可执行文件。
+本地检查还要求 `PATH` 中有 `gitleaks`（Linux 可直接执行 `bash tools/install-gitleaks.sh` 安装；macOS 可通过 Homebrew 或官方发布包安装）。如果本机没有预装系统 Chrome/Chromium（或希望与 CI 使用同一固定版本的无头浏览器），先执行 `bash tools/testing/install-chromium-headless-shell.sh` 安装经 SHA-256 校验的 Playwright headless shell，或将 `ORCA_PLAYWRIGHT_EXECUTABLE_PATH` 指向本机的 Chromium/Chrome 可执行文件。
 
 ## 发版验签与公钥核对
 

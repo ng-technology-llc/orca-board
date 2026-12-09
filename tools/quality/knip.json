@@ -4,9 +4,9 @@
     ".": {
       "entry": [
         "tools/check-*.ts",
-        "tools/docs/check-decisions.ts",
         "tools/install-*.ts",
-        "tools/release-*.ts"
+        "tools/**/check-*.ts",
+        "tools/release/release-*.ts"
       ],
       "project": ["tools/**/*.ts"]
     },

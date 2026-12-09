@@ -137,7 +137,7 @@ async function runCli(): Promise<void> {
     await handleFingerprint(rest, DEFAULT_REPO_ROOT);
     return;
   }
-  throw new Error("用法：node tools/release-sign.ts <keygen|sign|fingerprint> [选项]");
+  throw new Error("用法：node tools/release/release-sign.ts <keygen|sign|fingerprint> [选项]");
 }
 
 runCliIfMain(import.meta.url, "交办人发版盖章", () =>

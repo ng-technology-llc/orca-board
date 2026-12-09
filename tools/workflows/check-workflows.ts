@@ -206,7 +206,7 @@ function parseCliArgs(argv: readonly string[]): {
       continue;
     }
     throw new Error(
-      `未知或重复参数 "${arg}"；用法：node tools/check-workflows.ts [--verify-github-policy]`,
+      `未知或重复参数 "${arg}"；用法：node tools/workflows/check-workflows.ts [--verify-github-policy]`,
     );
   }
   return { verifyGitHubPolicy };

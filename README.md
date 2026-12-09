@@ -20,7 +20,7 @@ bash tools/install-actionlint.sh
 pnpm run check
 ```
 
-Local checks also require `gitleaks` on `PATH` (on Linux, run `bash tools/install-gitleaks.sh`; on macOS, install `gitleaks` via Homebrew or the official release). If your machine has no system Chrome/Chromium (or to use the same pinned headless browser as CI), install the SHA-256-verified Playwright headless shell first with `bash tools/install-chromium-headless-shell.sh`, or point `ORCA_PLAYWRIGHT_EXECUTABLE_PATH` at a local Chromium/Chrome binary.
+Local checks also require `gitleaks` on `PATH` (on Linux, run `bash tools/install-gitleaks.sh`; on macOS, install `gitleaks` via Homebrew or the official release). If your machine has no system Chrome/Chromium (or to use the same pinned headless browser as CI), install the SHA-256-verified Playwright headless shell first with `bash tools/testing/install-chromium-headless-shell.sh`, or point `ORCA_PLAYWRIGHT_EXECUTABLE_PATH` at a local Chromium/Chrome binary.
 
 ## Release Verification and Key Rotation
 

@@ -38,7 +38,7 @@ function parseCliArgs(argv: readonly string[]): ReportCliArgs {
       continue;
     }
     throw new Error(
-      `未知参数 "${token}"；用法：node tools/hub-sim-nightly-report.ts --report-file <path> [--sim-outcome <outcome>]`,
+      `未知参数 "${token}"；用法：node tools/workflows/hub-sim-nightly-report.ts --report-file <path> [--sim-outcome <outcome>]`,
     );
   }
   if (reportFile.trim().length === 0) {

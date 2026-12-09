@@ -12,6 +12,7 @@ import {
   FEATURE_NAME_SET,
   SERVER_LAYER_DIRS,
   SPECIAL_SUBDIRS,
+  TOOLS_ROOT_ENTRY_DIR_SET,
   getAllowedEntryFilesForDir,
   isSingleFeaturePackage,
 } from "./vocabulary.ts";
@@ -111,7 +112,7 @@ function getVocabularyScopes(block: string): readonly VocabScope[] {
     return [
       {
         parentDir: "tools",
-        allowed: new Set([...CHECK_TOPIC_NAME_SET, ...SPECIAL_SUBDIRS]),
+        allowed: new Set([...CHECK_TOPIC_NAME_SET, ...SPECIAL_SUBDIRS, ...TOOLS_ROOT_ENTRY_DIR_SET]),
         kindLabel: "检查主题词表",
         placeholder: "tools/<检查主题>/",
       },

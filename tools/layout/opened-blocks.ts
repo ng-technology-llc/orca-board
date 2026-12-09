@@ -9,4 +9,5 @@ export const OPENED_LAYOUT_BLOCKS: readonly string[] = [
   "packages/i18n",
   "packages/leak-scan",
   "packages/outbound-args",
+  "tools",
 ];

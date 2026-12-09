@@ -157,7 +157,7 @@ function formatMissingBrowserError(expectedHint: string | null, strictCi: boolea
   const scope = strictCi
     ? `Pinned Playwright chrome-headless-shell is required in CI (${expectedHint ?? "unknown revision"}) and system Chrome fallback is disabled.`
     : "No Chromium/Chrome executable found for Playwright board e2e test.";
-  return `${scope} Run "bash tools/install-chromium-headless-shell.sh" or set ORCA_PLAYWRIGHT_EXECUTABLE_PATH to a valid Chromium/Chrome executable.`;
+  return `${scope} Run "bash tools/testing/install-chromium-headless-shell.sh" or set ORCA_PLAYWRIGHT_EXECUTABLE_PATH to a valid Chromium/Chrome executable.`;
 }
 
 export function resolveBoardBrowserExecutable(options: ResolveBrowserOptions): string {
