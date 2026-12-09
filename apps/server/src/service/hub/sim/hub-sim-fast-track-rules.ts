@@ -106,6 +106,7 @@ export const FT = {
   issue: 201,
   worker: AgentIdSchema.parse("m1:simftw1"),
   verifier: AgentIdSchema.parse("m1:simftv1"),
+  headSha: "ftsha001",
 } as const;
 
 export const FT_WORKER_SLOT = buildRoleSlotKey({
@@ -142,7 +143,7 @@ export function createFastTrackWorld(options: FastTrackWorldOptions = {}): FastT
     onRuleAppliedInTx: (info: HubRuleAppliedEvent): void => {
       holder.world?.db
         .prepare("INSERT INTO ft_business (rule_id, subject_key, work_group_id, issue_number, to_state, cap_reached) VALUES (?, ?, ?, ?, ?, ?)")
-        .run(info.rule.ruleId, info.subjectKey, info.workGroupId, info.issueNumber, String(info.toState), info.capReached === true ? 1 : 0);
+        .run(info.rule.ruleId, info.subjectKey, info.workGroupId, info.issueNumber, info.toState, info.capReached ? 1 : 0);
     },
   });
   holder.world = world;
@@ -156,7 +157,7 @@ export function createFastTrackWorld(options: FastTrackWorldOptions = {}): FastT
     });
     world.hub.initSubTask({
       workGroupId: FT.wg, issueNumber: FT.issue, projectId: SIM_IDS.projectId,
-      initialState: options.subTaskState ?? "awaiting_ci",
+      initialState: options.subTaskState ?? "awaiting_ci", initialHeadSha: FT.headSha,
     });
     world.hub.registerRole({
       agentId: FT.worker, terminalId: world.terminals.get(FT.worker)?.terminalId ?? null,
@@ -186,7 +187,7 @@ export function fireSubTaskEvent(
   return world.hub.handleEvent({
     eventId: `ev:${subjectKey}`, triggerEvent, projectId: SIM_IDS.projectId,
     workGroupId: target.workGroupId ?? FT.wg, issueNumber: target.issueNumber ?? FT.issue,
-    layer: "sub_task", subjectKey,
+    layer: "sub_task", subjectKey, payload: { headSha: FT.headSha },
   });
 }
 
