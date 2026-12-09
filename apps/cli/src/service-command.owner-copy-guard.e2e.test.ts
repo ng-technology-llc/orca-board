@@ -5,7 +5,8 @@
 // 每条都用 --port 指一个空闲端口、--timeout-ms 500，装完等健康检查也不会去连 47821；node 子进程另有「安全带」兜底。
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { createDefaultCliDeps, runOrcaCli } from "./index.ts";
 import { REFUSED_BEFORE_ACTING, refusalVerdict, runOrca } from "./owner-copy-guard.e2e-helper.ts";
 import {
   MARKER,
@@ -91,7 +92,19 @@ describe("#205 3 没设标记：orca service install 用默认名照常装，服
     const sb = await sandbox();
     expect(sb.env[MARKER]).toBeUndefined();
     const since = await seatbeltMark(sb);
-    await runService("install", [], { ...sb.env });
+    const port = await freePort();
+    vi.stubEnv(MARKER, undefined);
+    vi.stubEnv("PATH", sb.env["PATH"] ?? "");
+    try {
+      const deps = createDefaultCliDeps({
+        env: { ...sb.env },
+        writeStdout: () => undefined,
+        writeStderr: () => undefined,
+      });
+      await runOrcaCli(["service", "install", "--port", String(port), "--timeout-ms", "500"], deps);
+    } finally {
+      vi.unstubAllEnvs();
+    }
     expect((await managerCalls(sb)).join("\n")).toMatch(/orca-board\.service|io\.orca-board\.server/u);
     expect(await serviceFiles(sb)).toEqual(expect.arrayContaining([expect.stringMatching(/^(?:orca-board\.service|io\.orca-board\.server\.plist)$/u)]));
     const envText = await serviceEnvironmentText(sb);

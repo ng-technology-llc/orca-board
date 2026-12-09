@@ -119,7 +119,7 @@ describe("PR #105 review regressions: guards and exit codes", () => {
       assertPracticeRootOutsideRepo(dirname(homedir()), () => false);
     }).toThrow();
     expect(() => {
-      assertPracticeRootOutsideRepo(tmpdir(), () => false);
+      assertPracticeRootOutsideRepo(tmpdir(), { pathExists: () => false, homeDir: "/var/orca-practice-fake-home" });
     }).toThrow(/system temp root/u);
     expect(() => {
       assertPracticeRootOutsideRepo(process.cwd(), () => false);

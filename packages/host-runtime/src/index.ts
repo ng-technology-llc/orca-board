@@ -39,6 +39,21 @@ export {
 } from "./env/subprocess-env.ts";
 export { buildRealVerifyEnv } from "./env/real-verify-env.ts";
 export {
+  DBUS_SESSION_BUS_ADDRESS_ENV,
+  DEFAULT_ISOLATED_RUN_MARKER,
+  HOME_ENV,
+  TEST_ISOLATION_SCRUBBED_ENV_KEYS,
+  XDG_RUNTIME_DIR_ENV,
+  applyIsolatedTestEnvToProcess,
+  buildIsolatedTestEnv,
+  patchSubprocessIsolationEnv,
+  type AppliedIsolatedTestEnv,
+  type BuildIsolatedTestEnvOptions,
+  type BuiltIsolatedTestEnv,
+  type IsolatedTestEnvDirs,
+  type PatchSubprocessIsolationEnvOptions,
+} from "./env/test-isolation-env.ts";
+export {
   BACKUPS_DIR_NAME,
   CONFIG_FILE_NAME,
   DB_FILE_NAME,

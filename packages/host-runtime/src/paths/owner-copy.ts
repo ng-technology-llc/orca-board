@@ -79,7 +79,7 @@ function joinMissingTail(base: string, missingTail: readonly string[]): string {
   return stripTrailingSeparators(resolve(base, ...[...missingTail].reverse()));
 }
 
-function canonicalizePath(inputPath: string): string {
+export function canonicalizePath(inputPath: string): string {
   let current = stripTrailingSeparators(resolve(inputPath));
   const missingTail: string[] = [];
 
@@ -131,7 +131,7 @@ function isSameOrInside(candidate: string, ancestor: string): boolean {
   return candidate.startsWith(`${ancestor}${sep}`);
 }
 
-function pathsOverlap(a: string, b: string): boolean {
+export function pathsOverlap(a: string, b: string): boolean {
   return isSameOrInside(a, b) || isSameOrInside(b, a);
 }
 
