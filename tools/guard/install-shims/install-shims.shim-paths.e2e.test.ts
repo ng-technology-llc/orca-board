@@ -7,14 +7,14 @@ import {
   createIsolatedToolBin,
   spawnCommand,
   writeExecutableScript,
-} from "./guard-runner.ts";
+} from "../../testing/guard-runner.ts";
 import {
   CHECK_GIT_PUSH_SCRIPT,
   GIT_PUSH_SHIM_SCRIPT,
   createGitPushFixture,
   type GitPushFixture,
-} from "../guard/git-push/git-push-test-fixture.ts";
-import { OUTBOUND_GH_SCRIPT } from "../guard/outbound-github/outbound-gh-test-fixture.ts";
+} from "../git-push/git-push-test-fixture.ts";
+import { OUTBOUND_GH_SCRIPT } from "../outbound-github/outbound-gh-test-fixture.ts";
 
 let fx: GitPushFixture;
 
