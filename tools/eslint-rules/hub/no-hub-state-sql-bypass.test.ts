@@ -1,5 +1,5 @@
 import { noHubStateSqlBypassRule } from "./no-hub-state-sql-bypass.ts";
-import { createRuleTester } from "../../testing/rule-tester.ts";
+import { createRuleTester } from "../../testing/fixtures/rule-tester.ts";
 
 const ruleTester = createRuleTester();
 

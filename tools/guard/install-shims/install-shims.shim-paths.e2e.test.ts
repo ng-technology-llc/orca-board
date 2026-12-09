@@ -7,7 +7,7 @@ import {
   createIsolatedToolBin,
   spawnCommand,
   writeExecutableScript,
-} from "../../testing/guard-runner.ts";
+} from "../../testing/fixtures/guard-runner.ts";
 import {
   CHECK_GIT_PUSH_SCRIPT,
   GIT_PUSH_SHIM_SCRIPT,

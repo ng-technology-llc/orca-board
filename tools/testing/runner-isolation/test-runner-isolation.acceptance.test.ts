@@ -13,7 +13,7 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { createVitest } from "vitest/node";
 
-const REPO = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
+const REPO = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
 const OWNER_PORT = 47821;
 const MARKER = "ORCA_ISOLATED_RUN";
 const DIR_KEYS = ["HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME"] as const;

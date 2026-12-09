@@ -7,7 +7,7 @@ import {
   createIsolatedToolBin,
   runRealGit,
   spawnCommand,
-} from "../../testing/guard-runner.ts";
+} from "../../testing/fixtures/guard-runner.ts";
 
 const REPO_ROOT = resolve(import.meta.dirname, "..", "..", "..");
 const PRE_COMMIT_HOOK = join(REPO_ROOT, ".githooks", "pre-commit");

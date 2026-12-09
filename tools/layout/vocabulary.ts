@@ -85,6 +85,18 @@ export const CHECK_TOPIC_VOCABULARY: readonly VocabularyEntry[] = [
 ];
 
 /**
+ * 测试工具子目录词表：tools/testing/ 下第一层子目录名必须出自本表。
+ */
+export const TESTING_SUBDIR_VOCABULARY: readonly VocabularyEntry[] = [
+  { name: "boundary-rules", description: "跨包依赖边界与宿主运行时能力边界验收测试" },
+  { name: "fixtures", description: "跨主题共用的测试夹具、运行器与规则测试辅助" },
+  { name: "headless-browser", description: "无头浏览器固定版本安装脚本与校验测试" },
+  { name: "real-verify", description: "隔离真机验证入口（verify:real）、计划与验收测试" },
+  { name: "runner-isolation", description: "Vitest 测试运行器统一隔离配置、守卫与验收测试" },
+  { name: "tools-tree", description: "tools/ 目录结构、根入口名、工具路径与布局检查验收测试" },
+];
+
+/**
  * 禁止按技术分类命名的文件夹（ADR 0012）。
  */
 export const DISALLOWED_TECH_DIRS: ReadonlySet<string> = new Set([
@@ -183,6 +195,10 @@ export const EXTERNAL_SYSTEM_NAME_SET: ReadonlySet<string> = new Set(
 
 export const CHECK_TOPIC_NAME_SET: ReadonlySet<string> = new Set(
   CHECK_TOPIC_VOCABULARY.map((entry) => entry.name),
+);
+
+export const TESTING_SUBDIR_NAME_SET: ReadonlySet<string> = new Set(
+  TESTING_SUBDIR_VOCABULARY.map((entry) => entry.name),
 );
 
 const SINGLE_FEATURE_PACKAGE_SET: ReadonlySet<string> = new Set(

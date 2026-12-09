@@ -7,7 +7,7 @@ import {
   createWarningGitDir,
   spawnCommand,
   writeExecutableScript,
-} from "../../testing/guard-runner.ts";
+} from "../../testing/fixtures/guard-runner.ts";
 import {
   SECRETS_WORKFLOW,
   createHooksTestFixture,

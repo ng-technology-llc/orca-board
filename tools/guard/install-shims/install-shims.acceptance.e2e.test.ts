@@ -11,7 +11,7 @@ import {
   createInstallerFixture,
   type InstallerFixture,
 } from "./install-shims-test-fixture.ts";
-import { buildFakePrivateConfigToml, spawnCommand } from "../../testing/guard-runner.ts";
+import { buildFakePrivateConfigToml, spawnCommand } from "../../testing/fixtures/guard-runner.ts";
 
 // ---- 期望表开始（两边逐字相同） ----
 const PRIVATE_FILE = "gitleaks-private.toml";

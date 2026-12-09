@@ -18,7 +18,7 @@ import { parseJson } from "@orca-board/contract";
 import { afterEach, describe, expect, it } from "vitest";
 import { z } from "zod";
 
-const REPO = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
+const REPO = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
 const VITEST_CLI = join(REPO, "node_modules", "vitest", "vitest.mjs");
 const MARKER = "ORCA_ISOLATED_RUN";
 const DIR_KEYS = ["HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME"] as const;

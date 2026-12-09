@@ -12,6 +12,7 @@ import {
   FEATURE_NAME_SET,
   SERVER_LAYER_DIRS,
   SPECIAL_SUBDIRS,
+  TESTING_SUBDIR_NAME_SET,
   TOOLS_ROOT_ENTRY_DIR_SET,
   getAllowedEntryFilesForDir,
   isSingleFeaturePackage,
@@ -115,6 +116,12 @@ function getVocabularyScopes(block: string): readonly VocabScope[] {
         allowed: new Set([...CHECK_TOPIC_NAME_SET, ...SPECIAL_SUBDIRS, ...TOOLS_ROOT_ENTRY_DIR_SET]),
         kindLabel: "检查主题词表",
         placeholder: "tools/<检查主题>/",
+      },
+      {
+        parentDir: "tools/testing",
+        allowed: TESTING_SUBDIR_NAME_SET,
+        kindLabel: "测试工具子目录词表",
+        placeholder: "tools/testing/<测试工具子目录>/",
       },
     ];
   }

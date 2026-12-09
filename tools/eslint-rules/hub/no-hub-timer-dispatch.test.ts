@@ -1,5 +1,5 @@
 import { noHubTimerDispatchRule } from "./no-hub-timer-dispatch.ts";
-import { createRuleTester } from "../../testing/rule-tester.ts";
+import { createRuleTester } from "../../testing/fixtures/rule-tester.ts";
 
 const ruleTester = createRuleTester();
 

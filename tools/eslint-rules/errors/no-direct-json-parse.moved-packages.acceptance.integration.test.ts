@@ -5,7 +5,7 @@ import { readdirSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import type { ESLint } from "eslint";
 import { beforeAll, expect, it } from "vitest";
-import { REPO_ROOT, createSyntaxOnlyRepoEslint } from "../../testing/eslint-runner.ts";
+import { REPO_ROOT, createSyntaxOnlyRepoEslint } from "../../testing/fixtures/eslint-runner.ts";
 
 const SNIPPET = 'export const value: unknown = JSON.parse("{}");\n';
 

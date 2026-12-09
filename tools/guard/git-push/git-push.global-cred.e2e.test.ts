@@ -8,7 +8,7 @@ import {
   buildFakeGitHubToken,
   runRealGit,
   spawnCommand,
-} from "../../testing/guard-runner.ts";
+} from "../../testing/fixtures/guard-runner.ts";
 import {
   createInstallerFixture,
   type InstallerFixture,

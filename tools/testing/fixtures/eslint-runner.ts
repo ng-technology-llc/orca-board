@@ -5,7 +5,7 @@ import eslintReact from "@eslint-react/eslint-plugin";
 import { ESLint } from "eslint";
 import tseslint from "typescript-eslint";
 
-export const REPO_ROOT = resolve(import.meta.dirname, "../..");
+export const REPO_ROOT = resolve(import.meta.dirname, "../../..");
 
 export interface TypedJsxLintMessage {
   readonly ruleId: string;

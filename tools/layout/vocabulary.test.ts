@@ -7,6 +7,7 @@ import {
   FEATURE_VOCABULARY,
   LAYER_ENTRY_FILES,
   SINGLE_FEATURE_PACKAGES,
+  TESTING_SUBDIR_VOCABULARY,
   getAllowedEntryFilesForDir,
   isSingleFeaturePackage,
 } from "./vocabulary.ts";
@@ -14,7 +15,12 @@ import {
 const KEBAB_RE = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/u;
 
 it("三张词表全部为合法小写连字符词、无重名且不与禁止技术分类目录冲突", () => {
-  for (const list of [FEATURE_VOCABULARY, EXTERNAL_SYSTEM_VOCABULARY, CHECK_TOPIC_VOCABULARY]) {
+  for (const list of [
+    FEATURE_VOCABULARY,
+    EXTERNAL_SYSTEM_VOCABULARY,
+    CHECK_TOPIC_VOCABULARY,
+    TESTING_SUBDIR_VOCABULARY,
+  ]) {
     const seen = new Set<string>();
     for (const entry of list) {
       expect(KEBAB_RE.test(entry.name), entry.name).toBe(true);

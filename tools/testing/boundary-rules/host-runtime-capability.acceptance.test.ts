@@ -5,9 +5,9 @@ import { join, resolve } from "node:path";
 import { parseJson } from "@orca-board/contract";
 import { expect, it } from "vitest";
 import { z } from "zod";
-import { PRIMITIVE_AND_EXIT_RULES } from "../hub-boundary/depcruise-primitive-rules.ts";
+import { PRIMITIVE_AND_EXIT_RULES } from "../../hub-boundary/depcruise-primitive-rules.ts";
 
-const REPO_ROOT = resolve(import.meta.dirname, "../..");
+const REPO_ROOT = resolve(import.meta.dirname, "../../..");
 const HOST_RUNTIME_DIR = join(REPO_ROOT, "packages/host-runtime");
 const CAPABILITY_RULES = ["hub-boundary-child-process-allowlist", "hub-boundary-node-http-allowlist", "hub-boundary-sqlite-allowlist"];
 

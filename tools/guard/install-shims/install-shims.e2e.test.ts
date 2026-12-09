@@ -10,7 +10,7 @@ import {
   createInstallerFixture,
   type InstallerFixture,
 } from "./install-shims-test-fixture.ts";
-import { buildFakeGitHubToken, spawnCommand } from "../../testing/guard-runner.ts";
+import { buildFakeGitHubToken, spawnCommand } from "../../testing/fixtures/guard-runner.ts";
 
 let fx: InstallerFixture;
 

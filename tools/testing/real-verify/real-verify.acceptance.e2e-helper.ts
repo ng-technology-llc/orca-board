@@ -18,7 +18,7 @@ import { pathToFileURL } from "node:url";
 import { seatbeltPreload, seatbeltSelfTest } from "./real-verify.seatbelt.acceptance.e2e-helper.ts";
 
 export const OWNER_PORT = 47821;
-const REPO_ROOT = resolve(import.meta.dirname, "..", "..");
+const REPO_ROOT = resolve(import.meta.dirname, "..", "..", "..");
 const PREFIX = "orca-verify-215-";
 const RUN_TIMEOUT_MS = 15_000;
 const LISTENING_RE = /listening on http:\/\/127\.0\.0\.1:(\d+)\//u;

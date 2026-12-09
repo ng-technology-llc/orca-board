@@ -10,7 +10,7 @@ import {
   runRealGit,
   spawnCommand,
   writeExecutableScript,
-} from "../../testing/guard-runner.ts";
+} from "../../testing/fixtures/guard-runner.ts";
 import {
   OUTBOUND_GH_SCRIPT,
   createOutboundGhFixture,

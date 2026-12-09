@@ -85,9 +85,9 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/ms-playwright
-          key: ${{ runner.os }}-playwright-headless-shell-${{ hashFiles('pnpm-workspace.yaml', 'tools/testing/install-chromium-headless-shell.sh') }}
+          key: ${{ runner.os }}-playwright-headless-shell-${{ hashFiles('pnpm-workspace.yaml', 'tools/testing/headless-browser/install-chromium-headless-shell.sh') }}
       - name: Install and verify pinned Playwright chromium-headless-shell
-        run: bash tools/testing/install-chromium-headless-shell.sh
+        run: bash tools/testing/headless-browser/install-chromium-headless-shell.sh
       - name: Test
         env:
           ORCA_REQUIRE_PINNED_HEADLESS_SHELL: "1"

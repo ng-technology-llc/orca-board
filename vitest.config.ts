@@ -2,8 +2,8 @@ import { configDefaults, defineConfig } from "vitest/config";
 
 export default defineConfig({
   test: {
-    globalSetup: ["tools/testing/test-runner-isolation-global-setup.ts"],
-    setupFiles: ["tools/testing/test-runner-isolation-setup.ts"],
+    globalSetup: ["tools/testing/runner-isolation/test-runner-isolation-global-setup.ts"],
+    setupFiles: ["tools/testing/runner-isolation/test-runner-isolation-setup.ts"],
     retry: 0,
     allowOnly: false,
     slowTestThreshold: 300,
@@ -61,7 +61,7 @@ export default defineConfig({
         "**/*.test.{ts,tsx}",
         "**/testing/**",
         "**/hub/sim/**",
-        "tools/testing/rule-tester.ts",
+        "tools/testing/fixtures/rule-tester.ts",
       ],
       reporter: ["text", "json-summary"],
     },

@@ -1,7 +1,7 @@
 import { mkdir } from "node:fs/promises";
 import { delimiter, join } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
-import { buildFakeGitHubToken, spawnCommand } from "../../testing/guard-runner.ts";
+import { buildFakeGitHubToken, spawnCommand } from "../../testing/fixtures/guard-runner.ts";
 import {
   createInstallerFixture,
   type InstallerFixture,

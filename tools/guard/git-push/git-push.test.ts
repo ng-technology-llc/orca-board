@@ -9,7 +9,7 @@ import {
   runGitWrapper,
   stripInjectedHooksPathParam,
 } from "../../check-git-push.ts";
-import { writeExecutableScript } from "../../testing/executable-script.ts";
+import { writeExecutableScript } from "../../testing/fixtures/executable-script.ts";
 import {
   GIT_AI_ENV_WHITELIST,
   GIT_FAST_PATH_REV_PARSE_FLAGS,

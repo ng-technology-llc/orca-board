@@ -4,9 +4,9 @@ import { describe, expect, it } from "vitest";
 import { createVitest } from "vitest/node";
 import { checkVitestIsolationConfig } from "./test-runner-isolation-config.ts";
 
-const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
-const FAKE_GLOBAL_SETUP = join(REPO_ROOT, "tools", "testing", "test-runner-isolation-global-setup.ts");
-const FAKE_SETUP_FILE = join(REPO_ROOT, "tools", "testing", "test-runner-isolation-setup.ts");
+const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
+const FAKE_GLOBAL_SETUP = join(REPO_ROOT, "tools", "testing", "runner-isolation", "test-runner-isolation-global-setup.ts");
+const FAKE_SETUP_FILE = join(REPO_ROOT, "tools", "testing", "runner-isolation", "test-runner-isolation-setup.ts");
 
 describe("checkVitestIsolationConfig on real repository config", () => {
   it("passes when unit, integration, and e2e all inherit globalSetup and setupFiles", async () => {

@@ -12,7 +12,7 @@ import {
 import extractDepcruiseOptions from "dependency-cruiser/config-utl/extract-depcruise-options";
 import ts from "typescript";
 
-export const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
+export const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
 const DEPCRUISE_BIN = join(REPO_ROOT, "node_modules", ".bin", "depcruise");
 const DEPCRUISE_CONFIG = join(REPO_ROOT, ".dependency-cruiser.mjs");
 

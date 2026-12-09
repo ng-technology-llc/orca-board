@@ -1,5 +1,5 @@
 import { noTestTimeoutOverrideRule } from "./no-test-timeout-override.ts";
-import { createRuleTester } from "../../testing/rule-tester.ts";
+import { createRuleTester } from "../../testing/fixtures/rule-tester.ts";
 
 const ruleTester = createRuleTester();
 

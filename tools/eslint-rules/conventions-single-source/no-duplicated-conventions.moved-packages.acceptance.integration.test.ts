@@ -5,7 +5,7 @@
 import { readdirSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { beforeAll, expect, it } from "vitest";
-import { REPO_ROOT } from "../../testing/eslint-runner.ts";
+import { REPO_ROOT } from "../../testing/fixtures/eslint-runner.ts";
 import {
   PROBES,
   collectCaseOutcomes,

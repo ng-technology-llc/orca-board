@@ -1,5 +1,5 @@
 import { noFixedSleepInTestRule } from "./no-fixed-sleep-in-test.ts";
-import { createRuleTester } from "../../testing/rule-tester.ts";
+import { createRuleTester } from "../../testing/fixtures/rule-tester.ts";
 
 const ruleTester = createRuleTester();
 
