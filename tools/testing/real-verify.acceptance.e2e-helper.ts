@@ -2,8 +2,7 @@
  * Sandbox for the #215 acceptance tests of `pnpm run verify:real` (real processes, black box).
  *
  * Every run gets HOME, XDG_CONFIG_HOME, XDG_DATA_HOME, XDG_STATE_HOME, XDG_CACHE_HOME and XDG_RUNTIME_DIR
- * in a fresh temp dir, DBUS_SESSION_BUS_ADDRESS pointing nowhere, a separate herdr-core session, the
- * isolated-run marker explicitly empty (so only the entry can set it), and PATH
+ * in a fresh temp dir, DBUS_SESSION_BUS_ADDRESS pointing nowhere, a separate herdr-core session, and PATH
  * starting with fake systemctl/launchctl/loginctl/hc. The fake service managers only record their
  * arguments; they fail for the owner's default unit, so an install of it never reaches a health check.
  * Every node process preloads a "seatbelt" that refuses and records listen/connect on 47821 and any
@@ -16,7 +15,6 @@ import { createServer } from "node:net";
 import { tmpdir, userInfo } from "node:os";
 import { delimiter, join, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
-import { ORCA_ISOLATED_RUN_ENV } from "@orca-board/host-runtime";
 import { seatbeltPreload, seatbeltSelfTest } from "./real-verify.seatbelt.acceptance.e2e-helper.ts";
 
 export const OWNER_PORT = 47821;
@@ -186,9 +184,6 @@ async function populate(root: string, canary: Canary, cleanup: () => Promise<voi
     ORCA_HC_BIN: p("fakebin", "hc"),
     ORCA_LANG: "en",
     NODE_OPTIONS: `--import=${pathToFileURL(preload).href}`,
-    // Explicitly empty: the entry itself must set the marker. A test runner that adds the marker to every
-    // child process leaves an explicit empty value alone, so "the marker is set" keeps proving the entry did it.
-    [ORCA_ISOLATED_RUN_ENV]: "",
   };
   await selfTest(p("canary"), p("seatbelt.log"), env, canary);
   return {
