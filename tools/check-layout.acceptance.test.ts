@@ -64,7 +64,7 @@ it("criterion 2 + 3: the git index reader sees the real tracked tree (sanity che
   expect(paths.length).toBeGreaterThan(500);
   expect(paths).toContain("package.json");
   expect(paths).toContain("tools/check-layout.ts");
-  expect(paths).toContain("packages/leak-scan/src/protected-paths.ts");
+  expect(paths).toContain("packages/leak-scan/src/leak-guard/protected-paths.ts");
 });
 
 it.each(MOVES)("criterion 2: $from now sits next to $subject as $to (old path gone, new path tracked and protected)", ({ from, to, subject }) => {
