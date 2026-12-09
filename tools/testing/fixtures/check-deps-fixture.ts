@@ -53,53 +53,61 @@ export function runDepCruiseCli(
   });
 }
 
+const WORKSPACE_PACKAGES = [
+  ["apps/board", "@orca-board/board"],
+  ["apps/cli", "@orca-board/cli"],
+  ["apps/server", "@orca-board/server"],
+  ["packages/charters", "@orca-board/charters"],
+  ["packages/contract", "@orca-board/contract"],
+  ["packages/host-runtime", "@orca-board/host-runtime"],
+  ["packages/i18n", "@orca-board/i18n"],
+  ["packages/leak-scan", "@orca-board/leak-scan"],
+  ["packages/outbound-args", "@orca-board/outbound-args"],
+] as const;
+
 async function createTempWorkspace(
   files: Readonly<Record<string, string>>,
 ): Promise<string> {
   const tempDir = await mkdtemp(join(tmpdir(), "orca-deps-test-"));
-  const workspacePackages = [
-    ["apps/board", "@orca-board/board"],
-    ["apps/cli", "@orca-board/cli"],
-    ["apps/server", "@orca-board/server"],
-    ["packages/charters", "@orca-board/charters"],
-    ["packages/contract", "@orca-board/contract"],
-    ["packages/host-runtime", "@orca-board/host-runtime"],
-    ["packages/i18n", "@orca-board/i18n"],
-    ["packages/leak-scan", "@orca-board/leak-scan"],
-    ["packages/outbound-args", "@orca-board/outbound-args"],
-  ] as const;
+  const scopeDir = join(tempDir, "node_modules", "@orca-board");
+  await Promise.all([
+    mkdir(scopeDir, { recursive: true }),
+    mkdir(join(tempDir, "tools"), { recursive: true }),
+    writeFile(
+      join(tempDir, "package.json"),
+      JSON.stringify({ name: "fixture-root", private: true, type: "module" }),
+    ),
+    writeFile(
+      join(tempDir, "tsconfig.json"),
+      JSON.stringify({
+        compilerOptions: { module: "nodenext", target: "es2024", strict: true, noEmit: true },
+        include: ["apps/**/*.ts", "packages/**/*.ts", "tools/**/*.ts"],
+      }),
+    ),
+  ]);
 
-  await writeFile(
-    join(tempDir, "package.json"),
-    JSON.stringify({ name: "fixture-root", private: true, type: "module" }),
-  );
-  await writeFile(
-    join(tempDir, "tsconfig.json"),
-    JSON.stringify({
-      compilerOptions: { module: "nodenext", target: "es2024", strict: true, noEmit: true },
-      include: ["apps/**/*.ts", "packages/**/*.ts", "tools/**/*.ts"],
+  await Promise.all(
+    WORKSPACE_PACKAGES.map(async ([relDir, pkgName]) => {
+      const absPkgDir = join(tempDir, relDir);
+      await mkdir(join(absPkgDir, "src"), { recursive: true });
+      await Promise.all([
+        writeFile(
+          join(absPkgDir, "package.json"),
+          JSON.stringify({ name: pkgName, private: true, type: "module", exports: { ".": "./src/index.ts" } }),
+        ),
+        writeFile(join(absPkgDir, "src", "index.ts"), "export {};\n"),
+        symlink(absPkgDir, join(scopeDir, pkgName.slice("@orca-board/".length)), "dir"),
+      ]);
     }),
   );
 
-  const scopeDir = join(tempDir, "node_modules", "@orca-board");
-  await mkdir(scopeDir, { recursive: true });
-  for (const [relDir, pkgName] of workspacePackages) {
-    const absPkgDir = join(tempDir, relDir);
-    await mkdir(join(absPkgDir, "src"), { recursive: true });
-    await writeFile(
-      join(absPkgDir, "package.json"),
-      JSON.stringify({ name: pkgName, private: true, type: "module", exports: { ".": "./src/index.ts" } }),
-    );
-    await writeFile(join(absPkgDir, "src", "index.ts"), "export {};\n");
-    await symlink(absPkgDir, join(scopeDir, pkgName.slice("@orca-board/".length)), "dir");
-  }
-
-  await mkdir(join(tempDir, "tools"), { recursive: true });
-  for (const [relPath, content] of Object.entries(files)) {
-    const fullPath = join(tempDir, relPath);
-    await mkdir(dirname(fullPath), { recursive: true });
-    await writeFile(fullPath, content);
-  }
+  await Promise.all(
+    Object.entries(files).map(async ([relPath, content]) => {
+      const fullPath = join(tempDir, relPath);
+      await mkdir(dirname(fullPath), { recursive: true });
+      await writeFile(fullPath, content);
+    }),
+  );
   return tempDir;
 }
 
@@ -137,6 +145,8 @@ export async function cruiseTempWorkspace(
   }
 }
 
+const CACHED_NODE_MODULES_DTS = new Map<string, ts.SourceFile>();
+
 export function typecheckVirtualFiles(
   tsconfigPath: string,
   virtualFiles: ReadonlyMap<string, string>,
@@ -145,16 +155,32 @@ export function typecheckVirtualFiles(
   if (configFile.error !== undefined) {
     throw new Error(ts.flattenDiagnosticMessageText(configFile.error.messageText, "\n"));
   }
-  const parsed = ts.parseJsonConfigFileContent(configFile.config, ts.sys, dirname(tsconfigPath));
+  const parseHost: ts.ParseConfigHost = {
+    useCaseSensitiveFileNames: ts.sys.useCaseSensitiveFileNames,
+    readDirectory: () => [],
+    fileExists: (path) => ts.sys.fileExists(path),
+    readFile: (path) => ts.sys.readFile(path),
+  };
+  const parsed = ts.parseJsonConfigFileContent(configFile.config, parseHost, dirname(tsconfigPath));
   const host = ts.createCompilerHost(parsed.options);
   const originalGetSourceFile = host.getSourceFile.bind(host);
   const originalFileExists = host.fileExists.bind(host);
 
   host.getSourceFile = (fileName, languageVersion, ...rest) => {
     const content = virtualFiles.get(fileName);
-    return content !== undefined
-      ? ts.createSourceFile(fileName, content, languageVersion)
-      : originalGetSourceFile(fileName, languageVersion, ...rest);
+    if (content !== undefined) {
+      return ts.createSourceFile(fileName, content, languageVersion);
+    }
+    const isImmutableDts = fileName.includes("/node_modules/") && fileName.endsWith(".d.ts");
+    if (isImmutableDts) {
+      const cached = CACHED_NODE_MODULES_DTS.get(fileName);
+      if (cached !== undefined) return cached;
+    }
+    const loaded = originalGetSourceFile(fileName, languageVersion, ...rest);
+    if (isImmutableDts && loaded !== undefined) {
+      CACHED_NODE_MODULES_DTS.set(fileName, loaded);
+    }
+    return loaded;
   };
   host.fileExists = (fileName) => virtualFiles.has(fileName) || originalFileExists(fileName);
 

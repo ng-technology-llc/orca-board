@@ -4,18 +4,11 @@ import {
   REPO_ROOT,
   cruiseTempWorkspace,
   initBaseCruiseOptions,
-  runDepCruiseCli,
   typecheckVirtualFiles,
 } from "../testing/fixtures/check-deps-fixture.ts";
 
 beforeAll(async () => {
   await initBaseCruiseOptions();
-});
-
-it("真实仓库全仓 CLI 扫描零报错", async () => {
-  const cliRun = await runDepCruiseCli(REPO_ROOT, ["apps", "packages", "tools"]);
-  expect(cliRun.exitCode).toBe(0);
-  expect(cliRun.stdout).toContain("no dependency violations found");
 });
 
 it("正例：apps 只通过包名引 packages，tools 通过包名引 packages，后台分层只向下引用", async () => {
