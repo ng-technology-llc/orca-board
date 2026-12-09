@@ -1,10 +1,9 @@
 import { dirname, join, resolve } from "node:path";
-import { sha256Hex } from "@orca-board/contract";
 import {
   DEFAULT_DARWIN_LABEL, DEFAULT_SERVICE_NAME,
   ORCA_DATA_DIR_ENV, ORCA_HOME_ENV, ORCA_LOG_DIR_ENV, ORCA_PORT_ENV, ORCA_STATE_DIR_ENV,
   XDG_CONFIG_HOME_ENV, XDG_DATA_HOME_ENV, XDG_STATE_HOME_ENV,
-  normalizeOrcaHome, readAbsoluteEnvPath, readNonEmptyEnv, resolveEffectiveHomeDir, resolveXdgConfigHome,
+  deriveIsolatedServiceIdentity, normalizeOrcaHome, readAbsoluteEnvPath, readNonEmptyEnv, resolveEffectiveHomeDir, resolveXdgConfigHome,
 } from "@orca-board/host-runtime";
 
 export { DEFAULT_DARWIN_LABEL, DEFAULT_SERVICE_NAME };
@@ -83,11 +82,9 @@ export function resolveServiceIdentity(params: {
   }
   const normalizedHome = normalizeOptionalValue(params.orcaHome);
   if (params.isolated && normalizedHome !== undefined) {
-    const suffix = sha256Hex(`orca-home-service:${resolve(normalizedHome)}`).slice(0, 8);
-    const isolatedName = `${DEFAULT_SERVICE_NAME}-${suffix}`;
     return {
       ok: true,
-      identity: { serviceName: isolatedName, systemdUnit: `${isolatedName}.service`, darwinLabel: `io.orca-board.s-${suffix}` },
+      identity: deriveIsolatedServiceIdentity(normalizedHome),
     };
   }
   return {
