@@ -28,7 +28,7 @@ export const OWNER_ROLE_SPAWN_SERVICE_PATTERN =
 const OWNER_ROLE_SPAWN_ROUTE_PATTERN =
   "apps/server/src/api/owner-role-spawn-route\\.ts$";
 const FRONT_GATE_CHILD_PROCESS_ADAPTERS_PATTERN =
-  "apps/server/src/adapters/front-gate/(?:git-bare-repo-helpers|github-cli-adapter|gitleaks-adapter)\\.ts$";
+  "apps/server/src/adapters/front-gate/(?:front-gate-merge-port|git-bare-repo-helpers|github-cli-adapter|gitleaks-adapter)\\.ts$";
 const FRONT_GATE_HTTP_ADAPTER_PATTERN =
   "apps/server/src/adapters/front-gate/research-http-adapter\\.ts$";
 const LOCAL_QUOTA_ADAPTER_PATTERN = "apps/server/src/adapters/account-pool-quota\\.ts$";
@@ -44,7 +44,7 @@ export const PRIMITIVE_AND_EXIT_RULES: readonly IForbiddenRuleType[] = [
     name: "hub-boundary-child-process-allowlist",
     severity: "error",
     comment:
-      "能力边界违规（ADR 0022）：node:child_process 只许白名单内的底层适配文件（含前台 3 个子进程适配文件、packages/leak-scan 的 gitleaks-runner/git-command 与本机查额度窄适配）引用。请通过受控适配器或中枢能力口调用，不要在业务层、类型文件或路由层直接起子进程。",
+      "能力边界违规（ADR 0022）：node:child_process 只许白名单内的底层适配文件（含前台 4 个子进程适配文件、packages/leak-scan 的 gitleaks-runner/git-command 与本机查额度窄适配）引用。请通过受控适配器或中枢能力口调用，不要在业务层、类型文件或路由层直接起子进程。",
     from: {
       path: APP_OR_PKG,
       pathNot: anchoredAllowlist(

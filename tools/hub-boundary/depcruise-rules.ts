@@ -194,14 +194,28 @@ const HUB_AND_SURFACE_RULES: readonly IForbiddenRuleType[] = [
     },
   },
   {
-    name: "hub-boundary-front-gate-store-allowlist",
+    name: "hub-boundary-front-gate-merge-port-allowlist",
     severity: "error",
     comment:
-      "能力边界违规（ADR 0018 / 0022）：前台写库适配（apps/server/src/adapters/front-gate/sqlite-*.ts）只许迁移处（sqlite-migrations.ts）、受控存储包（sqlite-store-bundle.ts）、组合根（index.ts / *-assembly.ts）与测试引用，禁止挂入公共 sqlite-storage-core.ts / StoragePort 或被纯类型文件、业务层、路由层引用。",
+      "能力边界违规（ADR 0018 / 0022 / 0023）：前台窄合入能力口（apps/server/src/adapters/front-gate/front-gate-merge-port.ts）只许组合根（index.ts / *-assembly.ts）与测试引用，禁止挂入前台公共端口组装（create-front-gate-ports.ts）、前台路由（front-gate-route.ts）或任何业务层模块。",
     from: {
       path: APP_OR_PKG,
       pathNot: anchoredAllowlist(
-        [F.sqliteMigrations, F.sqliteStoreBundle, F.serverIndex],
+        [F.serverIndex],
+        [SERVER_ASSEMBLY_PATTERN, SERVER_TESTS],
+      ),
+    },
+    to: { path: anchoredExactFiles([F.frontGateMergePort]) },
+  },
+  {
+    name: "hub-boundary-front-gate-store-allowlist",
+    severity: "error",
+    comment:
+      "能力边界违规（ADR 0018 / 0022）：前台写库适配（apps/server/src/adapters/front-gate/sqlite-*.ts）只许迁移处（sqlite-migrations.ts / sqlite-migration-list.ts）、受控存储包（sqlite-store-bundle.ts）、组合根（index.ts / *-assembly.ts）与测试引用，禁止挂入公共 sqlite-storage-core.ts / StoragePort 或被纯类型文件、业务层、路由层引用。",
+    from: {
+      path: APP_OR_PKG,
+      pathNot: anchoredAllowlist(
+        [F.sqliteMigrations, F.sqliteMigrationList, F.sqliteStoreBundle, F.serverIndex],
         [SERVER_ASSEMBLY_PATTERN, SERVER_TESTS],
       ),
     },

@@ -20,6 +20,8 @@ import {
 import { z } from "zod";
 import type {
   FrontGateAuditEntry,
+  FrontGatePushedCommitRecord,
+  FrontGatePushedCommitsStoragePort,
   FrontGateStoragePort,
   SaveBlockedItemInput,
 } from "./outbound-types.ts";
@@ -195,9 +197,11 @@ const SELECT_PROJECT_REPO_SQL = "SELECT project_id, github_repo, remote_url FROM
 
 export class SqliteFrontGateRepo implements FrontGateStoragePort {
   private readonly db: DatabaseSync;
+  private readonly pushedCommits: FrontGatePushedCommitsStoragePort;
 
-  constructor(db: DatabaseSync) {
+  constructor(db: DatabaseSync, pushedCommits: FrontGatePushedCommitsStoragePort) {
     this.db = db;
+    this.pushedCommits = pushedCommits;
   }
 
   saveBlockedItem(input: SaveBlockedItemInput): FrontGateBlockedItem {
@@ -300,5 +304,23 @@ export class SqliteFrontGateRepo implements FrontGateStoragePort {
     if (row === undefined) return null;
     const parsed = ProjectRepoRowSchema.parse(row);
     return { projectId: parsed.project_id, githubRepo: parsed.github_repo, remoteUrl: parsed.remote_url };
+  }
+
+  recordPushedCommits(records: readonly FrontGatePushedCommitRecord[]): void {
+    this.pushedCommits.recordPushedCommits(records);
+  }
+
+  listPushedCommitsByShas(params: {
+    readonly projectId: ProjectId;
+    readonly commitShas: readonly string[];
+  }): readonly FrontGatePushedCommitRecord[] {
+    return this.pushedCommits.listPushedCommitsByShas(params);
+  }
+
+  listPushedCommitsByRepoAndShas(params: {
+    readonly githubRepo: GithubRepoSlug;
+    readonly commitShas: readonly string[];
+  }): readonly FrontGatePushedCommitRecord[] {
+    return this.pushedCommits.listPushedCommitsByRepoAndShas(params);
   }
 }

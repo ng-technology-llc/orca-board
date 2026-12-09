@@ -10,6 +10,7 @@ import type { AuthenticatedCredential } from "../auth-service.ts";
 import {
   computeCanonicalFingerprint,
   computeGitPushFingerprint,
+  formatActorLabel,
   normalizeSafeErrorCode,
   summarizePushTarget,
 } from "./front-gate-helpers.ts";
@@ -19,7 +20,7 @@ import type {
   FrontGateServiceOptions,
   PushCodeServiceResult,
 } from "./front-gate-types.ts";
-import { evaluateGitPushPolicy } from "./git-policy-checker.ts";
+import { evaluateGitPushPolicy, isCommitAllNoreply } from "./git-policy-checker.ts";
 import { deduplicateFindings } from "./leak-scanner.ts";
 
 function checkPushMachineAccess(
@@ -128,6 +129,32 @@ function buildBlockedPushOutput(params: {
   };
 }
 
+function recordPushedCommitsForPush(params: {
+  readonly options: FrontGateServiceOptions;
+  readonly caller: AuthenticatedCredential;
+  readonly input: PushCodeInput;
+  readonly githubRepo: GithubRepoSlug;
+  readonly prepared: PreparedBundleInspection;
+  readonly approvedBlockId: FrontGateBlockId | null;
+}): void {
+  const { options, caller, input, githubRepo, prepared, approvedBlockId } = params;
+  const pushedAt = (options.now ?? (() => new Date()))().toISOString();
+  const actorLabel = formatActorLabel(caller.identity);
+  options.store.recordPushedCommits(
+    prepared.commits.map((commit) => ({
+      projectId: input.projectId,
+      githubRepo,
+      commitSha: commit.sha.toLowerCase(),
+      branch: input.branch,
+      allNoreply: isCommitAllNoreply(commit, options.allowedGitAuthorEmail),
+      actorKind: caller.identity.kind,
+      actorLabel,
+      approvedBlockId,
+      pushedAt,
+    })),
+  );
+}
+
 async function finalizePreparedPush(params: {
   readonly options: FrontGateServiceOptions;
   readonly hooks: FrontGateInternalHooks;
@@ -166,6 +193,7 @@ async function finalizePreparedPush(params: {
       reason: normalizeSafeErrorCode(pushRes.reason, "git_push_failed"),
     };
   }
+  recordPushedCommitsForPush({ options, caller, input, githubRepo: params.githubRepo, prepared, approvedBlockId });
   hooks.recordAllowedAudit({
     caller, channel: "git_push", action: "push_branch", projectId: input.projectId,
     contentFingerprint: fp, findings: findingsRes.findings, approvedBlockId,

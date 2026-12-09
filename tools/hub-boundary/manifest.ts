@@ -79,6 +79,9 @@ export const HUB_BOUNDARY_FILES = {
   boardMessageComposer: "apps/board/src/conversation/composer/MessageComposer.tsx",
   boardUseComposer: "apps/board/src/conversation/composer/use-composer.ts",
 
+  // Front-gate privileged merge port (composition-root only)
+  frontGateMergePort: "apps/server/src/adapters/front-gate/front-gate-merge-port.ts",
+
   // Shared package concrete files referenced by eslint / depcruise allowlists
   contractParseJson: "packages/contract/src/api-definition/parse-json.ts",
   leakScanGitleaksRunner: "packages/leak-scan/src/leak-guard/gitleaks-runner.ts",
@@ -226,6 +229,10 @@ export const HUB_BOUNDARY_REQUIRED_EXPORTS: readonly RequiredFileExports[] = [
   {
     file: HUB_BOUNDARY_FILES.cliRunCommand,
     exports: ["executeRunCommand"],
+  },
+  {
+    file: HUB_BOUNDARY_FILES.frontGateMergePort,
+    exports: ["FrontGateMergePort", "createFrontGateMergePort"],
   },
 ];
 

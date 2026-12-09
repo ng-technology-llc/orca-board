@@ -19,6 +19,7 @@ import { createSqliteStoreBundle } from "../../adapters/sqlite-store-bundle.ts";
 import type { StoragePort } from "../../adapters/sqlite-store.ts";
 import type { AuthenticatedCredential } from "../auth-service.ts";
 import { createFrontGateService } from "./front-gate-service.ts";
+import { isCommitAllNoreply } from "./git-policy-checker.ts";
 import { createFiveCategoryLeakScanner } from "./leak-scanner.ts";
 import { createOwnerQuoteMatcher } from "./owner-quote-matcher.ts";
 
@@ -254,4 +255,31 @@ it("enforces case-insensitive protected branches, remote default branch, exact o
     ROLE_M2_A, { projectId: PROJECT_A, branch: "DEVELOP", source: { kind: "machine_repo", repoPath: "/srv" } },
   );
   expect(pDev).toMatchObject({ ok: true, output: { outcome: "blocked", allowable: false } });
+});
+
+it("computes per-commit noreply accurately and records all pushed commits only after push succeeds", async () => {
+  expect(isCommitAllNoreply(makeCommit(), VALID_NOREPLY)).toBe(true);
+  expect(isCommitAllNoreply(makeCommit({ authorEmail: "other@example.com" }), VALID_NOREPLY)).toBe(false);
+  expect(isCommitAllNoreply(makeCommit({ committerEmail: "99999+other@users.noreply.github.com" }), VALID_NOREPLY)).toBe(false);
+  expect(isCommitAllNoreply(makeCommit(), undefined)).toBe(false);
+
+  const sha1 = "a".repeat(40);
+  const sha2 = "b".repeat(40);
+  const blocked = createHarness([makeCommit({ sha: sha1, message: `secret ${FAKE_SECRET}` })]);
+  const blockedRes = await blocked.service.pushCode(ROLE_M2_A, {
+    projectId: PROJECT_A, branch: "feat/blocked", source: { kind: "machine_repo", repoPath: "/srv" },
+  });
+  expect(blockedRes).toMatchObject({ ok: true, output: { outcome: "blocked" } });
+  expect(blocked.frontGateStore.listPushedCommitsByShas({ projectId: PROJECT_A, commitShas: [sha1] })).toEqual([]);
+
+  const allowed = createHarness([makeCommit({ sha: sha1 }), makeCommit({ sha: sha2 })]);
+  const pushedRes = await allowed.service.pushCode(ROLE_M2_A, {
+    projectId: PROJECT_A, branch: "feat/two-commits", source: { kind: "machine_repo", repoPath: "/srv" },
+  });
+  expect(pushedRes).toMatchObject({ ok: true, output: { outcome: "pushed", pushedCommitCount: 2 } });
+  const recorded = allowed.frontGateStore.listPushedCommitsByShas({ projectId: PROJECT_A, commitShas: [sha1, sha2] });
+  expect(recorded.map((r) => [r.commitSha, r.allNoreply])).toEqual([
+    [sha1, true],
+    [sha2, true],
+  ]);
 });
