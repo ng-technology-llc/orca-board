@@ -1,4 +1,4 @@
-import type { AgentId, ProjectId, SubTaskState, WorkGroupId, WorkGroupState } from "@orca-board/contract";
+import type { AgentId, ProjectId, SubTaskState, WorkGroupId, WorkGroupState, WorkGroupTrack } from "@orca-board/contract";
 import { WorkGroupStateSchema } from "@orca-board/contract";
 import type { HubTestSabotage } from "./hub-service-types.ts";
 import type { CommittedAppendedEvent, CommittedBreakerAlert, TxCommitRecord } from "./hub-sim-crash-store.ts";
@@ -41,6 +41,13 @@ type RegisteredSeqOp =
   | { readonly kind: "event"; readonly input: HubEventInput }
   | ShadowPendingControlOp;
 
+function deleteScopePrefixKeys(counters: Map<string, number>, scope: string): void {
+  const prefix = `${scope}|`;
+  for (const key of [...counters.keys()]) {
+    if (key.startsWith(prefix)) counters.delete(key);
+  }
+}
+
 /**
  * Append-only versioned test-side shadow model.
  * Every state mutation appends a new immutable version (v0, v1, v2, ...);
@@ -62,6 +69,7 @@ export class SimShadowModel implements ShadowVerificationView, SimShadowHooks {
   private readonly roles = new Map<string, ShadowRoleState>();
   private readonly alarms = new Map<string, ShadowAlarmMeta>();
   private readonly ruleCounters = new Map<string, number>();
+  private readonly counterGroups = new Map<string, number>();
   private readonly wakeLocks = new Set<string>();
   private readonly knownFacts = new Map<string, Map<string, ShadowEvent>>();
   private readonly inputByEventId = new Map<string, HubEventInput>();
@@ -109,7 +117,7 @@ export class SimShadowModel implements ShadowVerificationView, SimShadowHooks {
     let projected: WorkGroupState = wg.state === "halted" ? (wg.preHaltState ?? wg.state) : wg.state;
     for (const op of this.registeredBySeq.values()) {
       if (op.kind !== "event" || op.input.workGroupId !== workGroupId || (op.input.layer ?? "work_group") !== "work_group") continue;
-      for (const rule of matchHubRules(this.rules, "work_group", projected, op.input.triggerEvent)) {
+      for (const rule of matchHubRules(this.rules, "work_group", projected, op.input.triggerEvent, wg.track)) {
         const parsed = WorkGroupStateSchema.safeParse(rule.toState);
         if (parsed.success && parsed.data !== projected) projected = parsed.data;
       }
@@ -117,13 +125,13 @@ export class SimShadowModel implements ShadowVerificationView, SimShadowHooks {
     return projected;
   }
 
-  recordInitWorkGroup(workGroupId: WorkGroupId, state: WorkGroupState): void {
-    this.workGroups.set(workGroupId, { state, epoch: 1, preHaltState: null, queueHalted: false, trippedSlots: new Set<string>() });
+  recordInitWorkGroup(workGroupId: WorkGroupId, state: WorkGroupState, track: WorkGroupTrack): void {
+    this.workGroups.set(workGroupId, { track, state, epoch: 1, preHaltState: null, queueHalted: false, trippedSlots: new Set<string>() });
     this.appendVersion();
   }
 
   recordInitSubTask(workGroupId: WorkGroupId, issueNumber: number, state: SubTaskState): void {
-    this.subTasks.set(shadowSubTaskKey(workGroupId, issueNumber), { state, epoch: 1, preHaltState: null, headSha: null });
+    this.subTasks.set(shadowSubTaskKey(workGroupId, issueNumber), { state, epoch: 1, preHaltState: null, headSha: null, desiredAction: null });
     this.appendVersion();
   }
 
@@ -179,9 +187,7 @@ export class SimShadowModel implements ShadowVerificationView, SimShadowHooks {
 
   applyCommittedBatch(batch: TxCommitRecord, commitSeq: number, nowMs: number): void {
     for (const ae of batch.appendedEvents) this.bindAppendedEvent(ae);
-    for (const armed of batch.armedAlarms) {
-      if (!this.alarms.has(armed.alarmKey)) this.alarms.set(armed.alarmKey, armed);
-    }
+    for (const alarm of batch.armedAlarms) this.alarms.set(alarm.alarmKey, alarm);
     this.applyWakeAndCounterUpdates(batch);
     let stateChanged = false;
     if (batch.completedReconcile) stateChanged = this.applyReconcileTurnAdvances() || stateChanged;
@@ -213,7 +219,10 @@ export class SimShadowModel implements ShadowVerificationView, SimShadowHooks {
   private applyWakeAndCounterUpdates(batch: TxCommitRecord): void {
     for (const w of batch.claimedWakes) { const r = this.roles.get(w.roleSlotKey); if (r !== undefined) { r.wakeCount += 1; r.expectedHubTurns += 1; } }
     for (const w of batch.rolledBackWakes) { const r = this.roles.get(w.roleSlotKey); if (r !== undefined) { r.wakeCount = Math.max(0, r.wakeCount - 1); r.expectedHubTurns = Math.max(0, r.expectedHubTurns - 1); } }
-    for (const scope of batch.resetRuleScopes) { for (const key of [...this.ruleCounters.keys()]) { if (key.startsWith(`${scope}|`)) this.ruleCounters.delete(key); } }
+    for (const scope of batch.resetRuleScopes) {
+      deleteScopePrefixKeys(this.ruleCounters, scope);
+      deleteScopePrefixKeys(this.counterGroups, scope);
+    }
   }
 
   private applyReconcileTurnAdvances(): boolean {
@@ -271,8 +280,8 @@ export class SimShadowModel implements ShadowVerificationView, SimShadowHooks {
   private evalBusinessEvent(ev: ShadowEvent): boolean {
     return applyShadowBusinessEvent({
       rules: this.rules, testSabotage: this.testSabotage, workGroups: this.workGroups, subTasks: this.subTasks,
-      liaisons: this.liaisons, roles: this.roles, ruleCounters: this.ruleCounters, wakeLocks: this.wakeLocks,
-      knownFacts: this.knownFacts, tripRoleInShadow: (role) => this.tripRoleInShadow(role),
+      liaisons: this.liaisons, roles: this.roles, ruleCounters: this.ruleCounters, counterGroups: this.counterGroups,
+      wakeLocks: this.wakeLocks, knownFacts: this.knownFacts, tripRoleInShadow: (role) => this.tripRoleInShadow(role),
     }, ev);
   }
 
@@ -308,6 +317,7 @@ export class SimShadowModel implements ShadowVerificationView, SimShadowHooks {
     role.wakeCount = 0; role.bypassTurnCount = 0; role.expectedHubTurns = 0; role.tripped = false;
     role.timeoutAtMs = nowMs + (op.extendTimeoutMs ?? this.limits.roleTimeoutMs);
     resetShadowRoleCounters(this.ruleCounters, role, op.resetRuleScopeKeys);
+    resetShadowRoleCounters(this.counterGroups, role, op.resetRuleScopeKeys);
     if (role.workGroupId === null) {
       const l = this.liaisons.get(role.projectId);
       if (l === undefined) return false;

@@ -182,10 +182,10 @@ function checkSubTasksAgainstShadow(
 ): void {
   for (const st of repo.listSubTasks(workGroupId)) {
     const expSt = snap.subTasks.get(shadowSubTaskKey(st.workGroupId, st.issueNumber));
-    if (expSt !== undefined && (st.state !== expSt.state || st.stateEpoch !== expSt.epoch)) {
+    if (expSt !== undefined && (st.state !== expSt.state || st.stateEpoch !== expSt.epoch || st.desiredAction !== expSt.desiredAction)) {
       violations.push({
         code: "INV3_STATE_WAKE_MISMATCH",
-        detail: `sub_task ${st.workGroupId}:${String(st.issueNumber)} diverged from shadow model (hub=${st.state}@${String(st.stateEpoch)}, shadow=${expSt.state}@${String(expSt.epoch)})`,
+        detail: `sub_task ${st.workGroupId}:${String(st.issueNumber)} diverged from shadow model (hub=${st.state}@${String(st.stateEpoch)}/${String(st.desiredAction)}, shadow=${expSt.state}@${String(expSt.epoch)}/${String(expSt.desiredAction)})`,
       });
     }
   }

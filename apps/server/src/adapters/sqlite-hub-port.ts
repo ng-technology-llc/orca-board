@@ -61,10 +61,13 @@ export interface HubStoragePort {
   ensureLiaison(liaison: UpsertLiaisonInput): StoredLiaison;
   getLiaison(projectId: ProjectId): StoredLiaison | null;
 
-  // Rule counters & wake locks
+  // Rule counters, counter groups & wake locks
   getRuleTriggerCount(scopeKey: string, ruleId: WakeRuleId): number;
   listRuleCounters(): readonly { readonly scopeKey: string; readonly ruleId: WakeRuleId; readonly triggerCount: number }[];
   incrementRuleTriggerCount(scopeKey: string, ruleId: WakeRuleId, nowIso: string): number;
+  getCounterGroupTriggerCount(scopeKey: string, groupKey: string): number;
+  listCounterGroupCounters(): readonly { readonly scopeKey: string; readonly groupKey: string; readonly triggerCount: number }[];
+  incrementCounterGroupTriggerCount(scopeKey: string, groupKey: string, nowIso: string): number;
   resetRuleTriggerCounts(scopeKey: string): void;
   hasWakeLock(lockKey: string): boolean;
   insertWakeLock(params: {

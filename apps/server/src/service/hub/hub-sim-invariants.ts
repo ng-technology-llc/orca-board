@@ -96,6 +96,28 @@ export function auditWakeImmediately(params: {
   }
 }
 
+function checkRuleAndGroupCounterCaps(
+  repo: HubStoragePort,
+  rules: readonly HubTransitionRule[],
+  violations: InvariantViolation[],
+): void {
+  for (const counter of repo.listRuleCounters()) {
+    const rule = rules.find((r) => r.ruleId === counter.ruleId);
+    if (rule !== undefined && rule.maxTriggerCount !== null && counter.triggerCount > rule.maxTriggerCount) {
+      violations.push({ code: "INV5_COUNTER_EXCEEDED_CAP", detail: `rule ${counter.ruleId} scope ${counter.scopeKey} count=${String(counter.triggerCount)} > ${String(rule.maxTriggerCount)}` });
+    }
+  }
+  for (const groupCounter of repo.listCounterGroupCounters()) {
+    const rule = rules.find((r) => r.counterGroup?.groupKey === groupCounter.groupKey);
+    if (rule?.counterGroup !== undefined && groupCounter.triggerCount > rule.counterGroup.maxTriggers) {
+      violations.push({
+        code: "INV5_COUNTER_EXCEEDED_CAP",
+        detail: `counterGroup ${groupCounter.groupKey} scope ${groupCounter.scopeKey} count=${String(groupCounter.triggerCount)} > ${String(rule.counterGroup.maxTriggers)}`,
+      });
+    }
+  }
+}
+
 /**
  * Checks INV-2, INV-3/4/6 consistency, and INV-5 after every simulation command.
  */
@@ -125,12 +147,7 @@ export function assertStepInvariants(params: {
       violations.push({ code: "INV5_COUNTER_EXCEEDED_CAP", detail: `role ${role.roleSlotKey} bypassTurnCount=${String(role.bypassTurnCount)} >= ${String(role.maxBypassTurnCount)} without trip` });
     }
   }
-  for (const counter of repo.listRuleCounters()) {
-    const rule = rules.find((r) => r.ruleId === counter.ruleId);
-    if (rule !== undefined && rule.maxTriggerCount !== null && counter.triggerCount > rule.maxTriggerCount) {
-      violations.push({ code: "INV5_COUNTER_EXCEEDED_CAP", detail: `rule ${counter.ruleId} scope ${counter.scopeKey} count=${String(counter.triggerCount)} > ${String(rule.maxTriggerCount)}` });
-    }
-  }
+  checkRuleAndGroupCounterCaps(repo, rules, violations);
   checkStepConsistency({ repo, rules, readLockKeys, wakeAudit, shadow, violations });
   if (violations.length > 0) {
     throw new Error(violations.map((v) => `${v.code}: ${v.detail}`).join("; "));

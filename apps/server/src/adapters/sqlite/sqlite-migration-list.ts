@@ -1,7 +1,7 @@
 import type { DatabaseSync } from "node:sqlite";
 import { applyMigrationV12FrontGatePushedCommits } from "../front-gate/sqlite-front-gate-pushed-commits.ts";
-// Reserved module for subsequent hub state DDL migrations (#237); kept wired until concrete migrations land.
-import "./sqlite-hub-state-migrations.ts";
+import { MIGRATION_V13_HUB_COUNTER_GROUPS_SQL } from "./sqlite-hub-counters-repo.ts";
+import { MIGRATION_V13_HUB_RULE_TRACKS_SQL } from "./sqlite-hub-state-migrations.ts";
 import { MIGRATION_V11_ROLE_SLOT_GENERATIONS_SQL } from "./sqlite-role-slot-retiring.ts";
 import { MIGRATION_V9_TASK_ACCOUNTING_SQL } from "./sqlite-task-accounting.ts";
 
@@ -71,5 +71,13 @@ export const SQLITE_FOLDER_MIGRATIONS: SqliteMigration[] = [
     version: 12,
     name: "segment_7_front_gate_pushed_commits",
     up: applyMigrationV12FrontGatePushedCommits,
+  },
+  {
+    version: 13,
+    name: "segment_7_hub_rule_tracks",
+    up(db: DatabaseSync): void {
+      db.exec(MIGRATION_V13_HUB_RULE_TRACKS_SQL);
+      db.exec(MIGRATION_V13_HUB_COUNTER_GROUPS_SQL);
+    },
   },
 ];

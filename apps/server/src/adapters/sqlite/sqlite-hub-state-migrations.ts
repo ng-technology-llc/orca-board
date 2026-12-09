@@ -7,4 +7,6 @@
  * for static `MIGRATION_V<n>_<NAME>_SQL` DDL constants (ADR 0022).
  * Runtime reads and writes remain confined to `sqlite-hub-state-writer.ts`.
  */
-export {};
+export const MIGRATION_V13_HUB_RULE_TRACKS_SQL = `
+  ALTER TABLE hub_sub_tasks ADD COLUMN desired_action TEXT;
+`;

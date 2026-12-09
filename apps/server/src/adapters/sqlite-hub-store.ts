@@ -3,13 +3,12 @@ import type { AgentId, HubAlert, HubAlertId, ProjectId, WakeRuleId, WorkGroupId 
 import { SqliteHubAlarmsRepo } from "./sqlite-hub-alarms-repo.ts";
 import { SqliteHubEventsRepo } from "./sqlite-hub-events-repo.ts";
 import {
-  FullRuleCounterRowSchema,
   HubAlertRowSchema,
   HubRoleRowSchema,
-  RuleCounterRowSchema,
   mapHubAlertRow,
   mapHubRoleRow,
 } from "./sqlite-hub-mappers.ts";
+import { SqliteHubCountersRepo } from "./sqlite/sqlite-hub-counters-repo.ts";
 import {
   SqliteHubStateReadCreateRepo,
   SqliteHubStateWriter,
@@ -67,17 +66,12 @@ ON CONFLICT(role_slot_key) DO UPDATE SET
   allow_unisolated_fallback = excluded.allow_unisolated_fallback, waiting_since = excluded.waiting_since,
   wait_warned_at = excluded.wait_warned_at, updated_at = excluded.updated_at`;
 
-const UPSERT_RULE_COUNTER_SQL = `INSERT INTO hub_rule_counters (scope_key, rule_id, trigger_count, updated_at)
-VALUES (?, ?, 1, ?)
-ON CONFLICT(scope_key, rule_id) DO UPDATE SET
-  trigger_count = hub_rule_counters.trigger_count + 1,
-  updated_at = excluded.updated_at`;
-
 export class SqliteHubRepo implements HubStoragePort {
   private readonly db: DatabaseSync;
   private readonly tx: SqliteHubTxRunner;
   private readonly events: SqliteHubEventsRepo;
   private readonly stateReadCreate: SqliteHubStateReadCreateRepo;
+  private readonly counters: SqliteHubCountersRepo;
   private readonly inbox: SqliteHubInboxRepo;
   private readonly alarms: SqliteHubAlarmsRepo;
   private readonly retiring: SqliteHubRetiringRepo;
@@ -87,6 +81,7 @@ export class SqliteHubRepo implements HubStoragePort {
     this.tx = sharedTx ?? new SqliteHubTxRunner(db);
     this.events = new SqliteHubEventsRepo(db);
     this.stateReadCreate = new SqliteHubStateReadCreateRepo(db);
+    this.counters = new SqliteHubCountersRepo(db);
     this.inbox = new SqliteHubInboxRepo(db, this.tx);
     this.alarms = new SqliteHubAlarmsRepo(db);
     this.retiring = new SqliteHubRetiringRepo(db);
@@ -122,29 +117,13 @@ export class SqliteHubRepo implements HubStoragePort {
   ensureLiaison(liaison: UpsertLiaisonInput): StoredLiaison { return this.stateReadCreate.ensureLiaison(liaison); }
   getLiaison(projectId: ProjectId): StoredLiaison | null { return this.stateReadCreate.getLiaison(projectId); }
 
-  getRuleTriggerCount(scopeKey: string, ruleId: WakeRuleId): number {
-    const row = this.db.prepare("SELECT trigger_count FROM hub_rule_counters WHERE scope_key = ? AND rule_id = ?").get(scopeKey, ruleId);
-    return row === undefined ? 0 : RuleCounterRowSchema.parse(row).trigger_count;
-  }
-
-  listRuleCounters(): readonly { readonly scopeKey: string; readonly ruleId: WakeRuleId; readonly triggerCount: number }[] {
-    return this.db
-      .prepare("SELECT scope_key, rule_id, trigger_count FROM hub_rule_counters ORDER BY scope_key ASC, rule_id ASC")
-      .all()
-      .map((raw) => {
-        const parsed = FullRuleCounterRowSchema.parse(raw);
-        return { scopeKey: parsed.scope_key, ruleId: parsed.rule_id, triggerCount: parsed.trigger_count };
-      });
-  }
-
-  incrementRuleTriggerCount(scopeKey: string, ruleId: WakeRuleId, nowIso: string): number {
-    this.db.prepare(UPSERT_RULE_COUNTER_SQL).run(scopeKey, ruleId, nowIso);
-    return this.getRuleTriggerCount(scopeKey, ruleId);
-  }
-
-  resetRuleTriggerCounts(scopeKey: string): void {
-    this.db.prepare("DELETE FROM hub_rule_counters WHERE scope_key = ?").run(scopeKey);
-  }
+  getRuleTriggerCount(scopeKey: string, ruleId: WakeRuleId): number { return this.counters.getRuleTriggerCount(scopeKey, ruleId); }
+  listRuleCounters(): readonly { readonly scopeKey: string; readonly ruleId: WakeRuleId; readonly triggerCount: number }[] { return this.counters.listRuleCounters(); }
+  incrementRuleTriggerCount(scopeKey: string, ruleId: WakeRuleId, nowIso: string): number { return this.counters.incrementRuleTriggerCount(scopeKey, ruleId, nowIso); }
+  getCounterGroupTriggerCount(scopeKey: string, groupKey: string): number { return this.counters.getCounterGroupTriggerCount(scopeKey, groupKey); }
+  listCounterGroupCounters(): readonly { readonly scopeKey: string; readonly groupKey: string; readonly triggerCount: number }[] { return this.counters.listCounterGroupCounters(); }
+  incrementCounterGroupTriggerCount(scopeKey: string, groupKey: string, nowIso: string): number { return this.counters.incrementCounterGroupTriggerCount(scopeKey, groupKey, nowIso); }
+  resetRuleTriggerCounts(scopeKey: string): void { this.counters.resetRuleTriggerCounts(scopeKey); }
 
   hasWakeLock(lockKey: string): boolean {
     return this.db.prepare("SELECT 1 AS hit FROM hub_wake_locks WHERE lock_key = ?").get(lockKey) !== undefined;

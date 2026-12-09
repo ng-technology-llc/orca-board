@@ -4,6 +4,7 @@ import type {
   HubTriggerEvent,
   ProjectId,
   WorkGroupId,
+  WorkGroupTrack,
 } from "@orca-board/contract";
 import {
   SubTaskStateSchema,
@@ -29,7 +30,13 @@ import {
 } from "../facts/hub-known-fact-rules.ts";
 import type { InboxDropAuditEntry } from "../hub-inbox-validity.ts";
 import type { HubTestSabotage } from "../hub-service-types.ts";
-import type { HubEntityState, HubLimitsConfig, HubTransitionRule } from "../hub-types.ts";
+import type {
+  HubEntityState,
+  HubLimitsConfig,
+  HubRuleAppliedCallback,
+  HubRuleEffectHandlers,
+  HubTransitionRule,
+} from "../hub-types.ts";
 
 export interface SyncStepContext {
   readonly hubStore: HubStoragePort;
@@ -39,6 +46,8 @@ export interface SyncStepContext {
   readonly nowIso: string;
   readonly emittedAlerts: HubAlert[];
   readonly droppedInboxEntries?: InboxDropAuditEntry[];
+  readonly onRuleAppliedInTx?: HubRuleAppliedCallback;
+  readonly effectHandlers?: HubRuleEffectHandlers;
   readonly testSabotage?: HubTestSabotage;
 }
 
@@ -92,6 +101,14 @@ export function isKnownFactValidForEntity(
   const st = hubStore.getSubTask(fact.workGroupId, fact.issueNumber);
   if (st === null) return false;
   return isCommitFactMatchingHeadSha(fact.factEvent, fact.commitSha, st.headSha);
+}
+
+export function readCurrentWorkGroupTrack(
+  hubStore: HubStoragePort,
+  params: Pick<BusinessTriggerParams, "layer" | "workGroupId">,
+): WorkGroupTrack | undefined {
+  if (params.layer === "liaison" || params.workGroupId === null) return undefined;
+  return hubStore.getWorkGroup(params.workGroupId)?.track;
 }
 
 export function readCurrentEntityState(

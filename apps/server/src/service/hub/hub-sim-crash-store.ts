@@ -19,6 +19,15 @@ export interface CommittedBreakerAlert {
   readonly projectId: ProjectId; readonly workGroupId: WorkGroupId | null; readonly agentId: AgentId | null; readonly reason: string;
 }
 
+interface CommittedArmedAlarm {
+  readonly alarmKey: string;
+  readonly layer: HubRuleLayer;
+  readonly projectId: ProjectId;
+  readonly workGroupId: WorkGroupId | null;
+  readonly issueNumber: number | null;
+  readonly roleSlotKey: string;
+}
+
 export interface TxCommitRecord {
   readonly site: string; readonly appendedEvents: readonly CommittedAppendedEvent[];
   readonly processedEventSeqs: readonly number[]; readonly haltedEventSeqs: readonly number[];
@@ -27,7 +36,7 @@ export interface TxCommitRecord {
   readonly claimedWakes: readonly { readonly roleSlotKey: string; readonly wakeId: string }[];
   readonly rolledBackWakes: readonly { readonly roleSlotKey: string; readonly wakeId: string }[];
   readonly droppedLockKeys: readonly string[]; readonly trippedAlerts: readonly CommittedBreakerAlert[];
-  readonly armedAlarms: readonly { readonly alarmKey: string; readonly layer: HubRuleLayer; readonly projectId: ProjectId; readonly workGroupId: WorkGroupId | null; readonly issueNumber: number | null; readonly roleSlotKey: string }[];
+  readonly armedAlarms: readonly CommittedArmedAlarm[];
   readonly firedAlarms: readonly { readonly alarmKey: string; readonly dueAt: string }[];
   readonly resetRuleScopes: readonly string[];
 }
@@ -57,7 +66,7 @@ interface MutableTxBatch {
   rolledBackWakes: { readonly roleSlotKey: string; readonly wakeId: string }[];
   droppedLockKeys: string[];
   trippedAlerts: CommittedBreakerAlert[];
-  armedAlarms: { readonly alarmKey: string; readonly layer: HubRuleLayer; readonly projectId: ProjectId; readonly workGroupId: WorkGroupId | null; readonly issueNumber: number | null; readonly roleSlotKey: string }[];
+  armedAlarms: CommittedArmedAlarm[];
   firedAlarms: { readonly alarmKey: string; readonly dueAt: string }[];
   resetRuleScopes: string[];
 }
@@ -143,6 +152,9 @@ function buildInboxDelegates(inner: HubStoragePort, batch: () => MutableTxBatch,
     getRuleTriggerCount: (s: string, r: Parameters<HubStoragePort["getRuleTriggerCount"]>[1]) => inner.getRuleTriggerCount(s, r),
     listRuleCounters: () => inner.listRuleCounters(),
     incrementRuleTriggerCount: (s: string, r: Parameters<HubStoragePort["incrementRuleTriggerCount"]>[1], iso: string) => { const n = inner.incrementRuleTriggerCount(s, r, iso); maybeCommit("incrementRuleTriggerCount"); return n; },
+    getCounterGroupTriggerCount: (s: string, g: string) => inner.getCounterGroupTriggerCount(s, g),
+    listCounterGroupCounters: () => inner.listCounterGroupCounters(),
+    incrementCounterGroupTriggerCount: (s: string, g: string, iso: string) => { const n = inner.incrementCounterGroupTriggerCount(s, g, iso); maybeCommit("incrementCounterGroupTriggerCount"); return n; },
     resetRuleTriggerCounts: (s: string) => { inner.resetRuleTriggerCounts(s); batch().resetRuleScopes.push(s); maybeCommit("resetRuleTriggerCounts"); },
     hasWakeLock: (k: string) => inner.hasWakeLock(k),
     insertWakeLock: (p: Parameters<HubStoragePort["insertWakeLock"]>[0]) => { const ok = inner.insertWakeLock(p); if (ok) maybeCommit("insertWakeLock"); return ok; },

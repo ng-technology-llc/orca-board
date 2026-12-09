@@ -17,7 +17,6 @@ import type {
 } from "@orca-board/contract";
 import type {
   HubInboxMessage,
-  HubLiaisonState,
   HubRoleSpawnReason,
   HubRuleLayer,
   StoredHubAlarm,
@@ -26,29 +25,22 @@ import type {
   StoredWorkGroup,
 } from "../../adapters/sqlite-hub-types.ts";
 
-export type HubCounterScope = "work_group" | "sub_task" | "role_slot" | "project";
-
-export type HubEntityState = WorkGroupState | SubTaskState | HubLiaisonState;
-
-/**
- * Unified state-machine and wake-rule entry (ADR 0021).
- * Combines waking transitions (`targetRole !== null`) and non-wake state
- * advancements (`targetRole === null`) in a single declarative table without
- * hand-written `emitsEvents`.
- */
-export interface HubTransitionRule {
-  readonly ruleId: WakeRuleId;
-  readonly layer: HubRuleLayer;
-  readonly fromState: HubEntityState;
-  readonly triggerEvent: HubTriggerEvent;
-  readonly toState: HubEntityState;
-  readonly targetRole: RoleKind | null;
-  readonly promptTemplateKey: CapabilityName | null;
-  readonly counterScope: HubCounterScope;
-  readonly maxTriggerCount: number | null;
-  readonly clearsCounterScopes?: readonly HubCounterScope[];
-  readonly recordAsKnownFact?: boolean;
-}
+export type { HubRoleSpawnReason };
+export type {
+  HubCounterScope,
+  HubEntityState,
+  HubReleaseScopeLockEffectInput,
+  HubRotateRoleSlotEffectInput,
+  HubRuleAppliedCallback,
+  HubRuleAppliedEvent,
+  HubRuleCounterGroup,
+  HubRuleCounterGroupCapTransition,
+  HubRuleCounterGroupOnCap,
+  HubRuleEffect,
+  HubRuleEffectHandlers,
+  HubRuleValidationOptions,
+  HubTransitionRule,
+} from "./rule-tracks/rule-track-types.ts";
 
 export interface HubLimitsConfig {
   readonly stuckAlarmMs: number;

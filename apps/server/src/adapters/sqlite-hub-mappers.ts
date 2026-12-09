@@ -28,6 +28,7 @@ import {
   HUB_ROLE_DESIRED_STATES,
   HUB_ROLE_SPAWN_REASONS,
   HUB_RULE_LAYERS,
+  HUB_SUB_TASK_DESIRED_ACTIONS,
   type HubInboxMessage,
   type StoredHubAlarm,
   type StoredHubEvent,
@@ -103,6 +104,7 @@ export const SubTaskRowSchema = z.object({
   work_group_id: WorkGroupIdSchema, issue_number: z.number().int().min(1), project_id: ProjectIdSchema,
   state: SubTaskStateSchema, state_epoch: z.number().int().min(1), pre_halt_state: SubTaskStateSchema.nullable(),
   pr_number: z.number().int().min(1).nullable(), head_sha: z.string().nullable(),
+  desired_action: z.enum(HUB_SUB_TASK_DESIRED_ACTIONS).nullable().default(null),
   halted_reason: z.string().nullable(), updated_at: IsoTimestampSchema,
 });
 
@@ -228,7 +230,8 @@ export function mapSubTaskRow(r: z.infer<typeof SubTaskRowSchema>): StoredSubTas
   return {
     workGroupId: r.work_group_id, issueNumber: r.issue_number, projectId: r.project_id,
     state: r.state, stateEpoch: r.state_epoch, preHaltState: r.pre_halt_state,
-    prNumber: r.pr_number, headSha: r.head_sha, haltedReason: r.halted_reason, updatedAt: r.updated_at,
+    prNumber: r.pr_number, headSha: r.head_sha, desiredAction: r.desired_action,
+    haltedReason: r.halted_reason, updatedAt: r.updated_at,
   };
 }
 

@@ -54,7 +54,7 @@ it("rejects removing maxTriggerCount from ANY business cycle in DEFAULT_HUB_RULE
 it("rejects uncapped waking cycles bridged by non-wake transitions, while allowing record-only self-loops", () => {
   const recordOnlySelfLoop: readonly HubTransitionRule[] = [
     {
-      ruleId: "wr:record-only", layer: "work_group",
+      ruleId: "wr:record-only", layer: "work_group", tracks: ["full"],
       fromState: "awaiting_divergence_decision", triggerEvent: "panel_synthesis_completed",
       toState: "awaiting_divergence_decision", targetRole: null, promptTemplateKey: null,
       counterScope: "work_group", maxTriggerCount: null,
@@ -64,13 +64,13 @@ it("rejects uncapped waking cycles bridged by non-wake transitions, while allowi
 
   const bridgedUncappedCycle: readonly HubTransitionRule[] = [
     {
-      ruleId: "wr:a-to-b", layer: "work_group",
+      ruleId: "wr:a-to-b", layer: "work_group", tracks: ["full"],
       fromState: "awaiting_plan", triggerEvent: "plan_submitted",
       toState: "awaiting_plan_briefing", targetRole: null, promptTemplateKey: null,
       counterScope: "work_group", maxTriggerCount: null,
     },
     {
-      ruleId: "wr:b-to-a", layer: "work_group",
+      ruleId: "wr:b-to-a", layer: "work_group", tracks: ["full"],
       fromState: "awaiting_plan_briefing", triggerEvent: "owner_plan_changes_requested",
       toState: "awaiting_plan", targetRole: "planner", promptTemplateKey: "wake_planner_revise",
       counterScope: "work_group", maxTriggerCount: null,
