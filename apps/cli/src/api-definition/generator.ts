@@ -12,23 +12,20 @@ import {
   defaultCliTranslator,
   type CliTranslator,
 } from "../shared/messages.ts";
+import {
+  camelToKebab,
+  extractOptionsFromInputSchema,
+  readRecordField,
+  type CliOptionKind,
+  type CliOptionSpec,
+} from "./schema-options.ts";
 
-export type CliOptionKind =
-  | "string"
-  | "number"
-  | "integer"
-  | "boolean"
-  | "array"
-  | "json";
-
-export interface CliOptionSpec {
-  readonly propName: string;
-  readonly flagName: string;
-  readonly kind: CliOptionKind;
-  readonly required: boolean;
-  readonly description?: string;
-  readonly enumValues?: readonly string[];
-}
+export {
+  camelToKebab,
+  extractOptionsFromInputSchema,
+  type CliOptionKind,
+  type CliOptionSpec,
+};
 
 export interface GeneratedCommandSpec {
   readonly keyPath: string;
@@ -54,106 +51,6 @@ export const DEFAULT_CLI_ALIASES: Readonly<
   "agents.list": [["ls"]],
 };
 
-export function camelToKebab(value: string): string {
-  return value
-    .replace(/([a-z0-9])([A-Z])/gu, "$1-$2")
-    .replace(/_/gu, "-")
-    .toLowerCase();
-}
-
-function readRecordField(value: unknown, key: string): unknown {
-  if (typeof value !== "object" || value === null) {
-    return undefined;
-  }
-  for (const [entryKey, entryVal] of Object.entries(value)) {
-    if (entryKey === key) {
-      return entryVal;
-    }
-  }
-  return undefined;
-}
-
-function readStringArray(value: unknown): readonly string[] | undefined {
-  if (!Array.isArray(value)) {
-    return undefined;
-  }
-  const items: string[] = [];
-  for (const entry of value) {
-    if (typeof entry !== "string") {
-      return undefined;
-    }
-    items.push(entry);
-  }
-  return items;
-}
-
-function unwrapNullableSchema(schema: unknown): unknown {
-  const anyOf = readRecordField(schema, "anyOf");
-  if (!Array.isArray(anyOf)) {
-    return schema;
-  }
-  const nonNull = anyOf.filter(
-    (branch) => readRecordField(branch, "type") !== "null",
-  );
-  return nonNull.length === 1 ? nonNull[0] : schema;
-}
-
-function inferOptionKind(propSchema: unknown): {
-  readonly kind: CliOptionKind;
-  readonly enumValues?: readonly string[];
-} {
-  const unwrapped = unwrapNullableSchema(propSchema);
-  const enumVals = readStringArray(readRecordField(unwrapped, "enum"));
-  if (enumVals !== undefined && enumVals.length > 0) {
-    return { kind: "string", enumValues: enumVals };
-  }
-  const typeVal = readRecordField(unwrapped, "type");
-  if (typeVal === "boolean") return { kind: "boolean" };
-  if (typeVal === "integer") return { kind: "integer" };
-  if (typeVal === "number") return { kind: "number" };
-  if (typeVal === "string") return { kind: "string" };
-  if (typeVal === "array") return { kind: "array" };
-  return { kind: "json" };
-}
-
-export function extractOptionsFromInputSchema(
-  schema: unknown,
-): readonly CliOptionSpec[] {
-  if (!(schema instanceof z.ZodType)) {
-    return [];
-  }
-  const jsonSchema = z.toJSONSchema(schema, { unrepresentable: "any" });
-  const properties = readRecordField(jsonSchema, "properties");
-  if (typeof properties !== "object" || properties === null) {
-    return [];
-  }
-  const requiredList = readStringArray(readRecordField(jsonSchema, "required"));
-  const requiredSet = new Set(requiredList ?? []);
-  const options: CliOptionSpec[] = [];
-  const entries = Object.entries(properties).sort(([a], [b]) =>
-    a < b ? -1 : a > b ? 1 : 0,
-  );
-  for (const [propName, propSchema] of entries) {
-    const inferred = inferOptionKind(propSchema);
-    const descriptionRaw = readRecordField(propSchema, "description");
-    const description =
-      typeof descriptionRaw === "string" && descriptionRaw.length > 0
-        ? descriptionRaw
-        : undefined;
-    options.push({
-      propName,
-      flagName: camelToKebab(propName),
-      kind: inferred.kind,
-      required: requiredSet.has(propName),
-      ...(description !== undefined ? { description } : {}),
-      ...(inferred.enumValues !== undefined
-        ? { enumValues: inferred.enumValues }
-        : {}),
-    });
-  }
-  return options;
-}
-
 function registerPathOrThrow(
   seenPaths: Set<string>,
   tokens: readonly string[],
@@ -164,6 +61,12 @@ function registerPathOrThrow(
     throw new Error(`Duplicate CLI command path "${joined}" for ${source}`);
   }
   seenPaths.add(joined);
+}
+
+function isOwnerOnlyIdentities(
+  allowedIdentities: readonly IdentityKind[],
+): boolean {
+  return allowedIdentities.length === 1 && allowedIdentities[0] === "owner";
 }
 
 export function generateCliCommands(
@@ -180,13 +83,20 @@ export function generateCliCommands(
     const def = entry.procedure["~orpc"];
     const meta: unknown = def.meta;
     const parsedCli = ProcedureCliSchema.safeParse(readRecordField(meta, "cli"));
-    if (!parsedCli.success || !parsedCli.data.exposeToAiCli) {
+    if (!parsedCli.success) {
       continue;
     }
     const parsedAccess = ProcedureAccessSchema.safeParse(
       readRecordField(meta, "access"),
     );
     if (!parsedAccess.success || parsedAccess.data.auth !== "bearer") {
+      continue;
+    }
+    const exposeAsAiCommand = parsedCli.data.exposeToAiCli;
+    const exposeAsOwnerCommand =
+      parsedCli.data.exposeToOwnerCli &&
+      isOwnerOnlyIdentities(parsedAccess.data.allowedIdentities);
+    if (!exposeAsAiCommand && !exposeAsOwnerCommand) {
       continue;
     }
     const pathSegments = entry.keyPath.split(".");

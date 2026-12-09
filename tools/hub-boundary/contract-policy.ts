@@ -55,14 +55,18 @@ export const REGISTERED_AI_CALLABLE_PROCEDURES: readonly string[] = [
 ];
 
 /**
- * Pre-approved ADR 0018 front-gate AI-callable procedures (#96 / PR #153).
- * Not required to exist before #96 merges; once present, validated under the
- * exact same AI-callable & exposeToAiCli invariant as active allowlist entries.
+ * Pre-approved AI-callable procedures reserved ahead of implementation:
+ * - ADR 0018 front-gate procedures (#96 / PR #153)
+ * - ADR 0023 fast-lane entry point (#237 / #258)
+ * Not required to exist before their implementing PRs merge; once present,
+ * validated under the exact same AI-callable & exposeToAiCli invariant as
+ * active allowlist entries.
  */
 export const RESERVED_AI_CALLABLE_PROCEDURES: readonly string[] = [
   "frontGate.githubProxy",
   "frontGate.pushCode",
   "frontGate.researchProxy",
+  "workGroups.startFastLane",
 ];
 
 const REGISTERED_ONE_TIME_CODE_PROCEDURES: ReadonlySet<string> = new Set([
@@ -126,6 +130,7 @@ function validateOneTimeCodeProcedure(params: {
   readonly loc: string;
   readonly keyPath: string;
   readonly exposeToAiCli: boolean;
+  readonly exposeToOwnerCli: boolean;
   readonly oneTimeCodeInRouter: string[];
   readonly violations: ContractPolicyViolation[];
 }): void {
@@ -142,6 +147,12 @@ function validateOneTimeCodeProcedure(params: {
       message: "一次性码换凭证接口禁止暴露到 AI 命令行（cli.exposeToAiCli 必须为 false）。",
     });
   }
+  if (params.exposeToOwnerCli) {
+    params.violations.push({
+      path: params.loc,
+      message: "一次性码换凭证接口禁止暴露到交办人命令行（cli.exposeToOwnerCli 必须为 false）。",
+    });
+  }
 }
 
 function validateBearerProcedure(params: {
@@ -149,6 +160,7 @@ function validateBearerProcedure(params: {
   readonly keyPath: string;
   readonly allowedIdentities: readonly string[];
   readonly exposeToAiCli: boolean;
+  readonly exposeToOwnerCli: boolean;
   readonly allowSet: ReadonlySet<string>;
   readonly seenAiCallable: Set<string>;
   readonly violations: ContractPolicyViolation[];
@@ -156,6 +168,16 @@ function validateBearerProcedure(params: {
   const allowsAiIdentity = params.allowedIdentities.some(
     (id) => id === "role" || id === "standalone_agent",
   );
+  const isOwnerOnly =
+    params.allowedIdentities.length === 1 && params.allowedIdentities[0] === "owner";
+
+  if (params.exposeToOwnerCli && !isOwnerOnly) {
+    params.violations.push({
+      path: params.loc,
+      message: `仅只许交办人调用的接口才允许暴露到交办人命令行（cli.exposeToOwnerCli=true，实际 allowedIdentities=${JSON.stringify(params.allowedIdentities)}，ADR 0022）。`,
+    });
+  }
+
   if (allowsAiIdentity || params.exposeToAiCli) {
     params.seenAiCallable.add(params.keyPath);
     if (!params.allowSet.has(params.keyPath)) {
@@ -172,8 +194,6 @@ function validateBearerProcedure(params: {
     }
     return;
   }
-  const isOwnerOnly =
-    params.allowedIdentities.length === 1 && params.allowedIdentities[0] === "owner";
   if (!isOwnerOnly) {
     params.violations.push({
       path: params.loc,
@@ -203,9 +223,16 @@ function validateProcedurePolicy(params: {
     });
     return;
   }
-  const exposeToAiCli = parsedCli.data.exposeToAiCli;
+  const { exposeToAiCli, exposeToOwnerCli } = parsedCli.data;
   if (parsedAccess.data.auth === "one_time_code") {
-    validateOneTimeCodeProcedure({ loc, keyPath: entry.keyPath, exposeToAiCli, oneTimeCodeInRouter, violations });
+    validateOneTimeCodeProcedure({
+      loc,
+      keyPath: entry.keyPath,
+      exposeToAiCli,
+      exposeToOwnerCli,
+      oneTimeCodeInRouter,
+      violations,
+    });
     return;
   }
   validateBearerProcedure({
@@ -213,6 +240,7 @@ function validateProcedurePolicy(params: {
     keyPath: entry.keyPath,
     allowedIdentities: parsedAccess.data.allowedIdentities,
     exposeToAiCli,
+    exposeToOwnerCli,
     allowSet,
     seenAiCallable,
     violations,

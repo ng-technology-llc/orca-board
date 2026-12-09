@@ -185,6 +185,52 @@ function validateProcedureAllowedStatuses(
   }
 }
 
+function validateProcedureCli(
+  keyPath: string,
+  meta: unknown,
+  access: z.infer<typeof ProcedureAccessSchema> | null,
+  violations: ContractMetadataViolation[],
+): void {
+  const parsedCli = ProcedureCliSchema.safeParse(
+    readRecordProperty(meta, "cli"),
+  );
+  if (!parsedCli.success) {
+    violations.push({
+      procedure: keyPath,
+      message: `Procedure "${keyPath}" is missing valid cli metadata; declare cli: { exposeToAiCli: boolean; exposeToOwnerCli?: boolean } via defineProcedure`,
+    });
+    return;
+  }
+  if (access === null) {
+    return;
+  }
+  if (parsedCli.data.exposeToAiCli) {
+    const allowsAi =
+      access.auth === "bearer" &&
+      access.allowedIdentities.some(
+        (id) => id === "role" || id === "standalone_agent",
+      );
+    if (!allowsAi) {
+      violations.push({
+        procedure: keyPath,
+        message: `Procedure "${keyPath}" sets cli.exposeToAiCli=true but access does not allow role or standalone_agent`,
+      });
+    }
+  }
+  if (parsedCli.data.exposeToOwnerCli) {
+    const isOwnerOnly =
+      access.auth === "bearer" &&
+      access.allowedIdentities.length === 1 &&
+      access.allowedIdentities[0] === "owner";
+    if (!isOwnerOnly) {
+      violations.push({
+        procedure: keyPath,
+        message: `Procedure "${keyPath}" sets cli.exposeToOwnerCli=true but access must be bearer owner-only`,
+      });
+    }
+  }
+}
+
 function validateSingleProcedure(
   entry: ContractProcedureEntry,
   violations: ContractMetadataViolation[],
@@ -203,27 +249,12 @@ function validateSingleProcedure(
   } else if (parsedAccess.data.auth !== "bearer") {
     unauthenticatedProcedures.push(entry.keyPath);
   }
-  const parsedCli = ProcedureCliSchema.safeParse(
-    readRecordProperty(meta, "cli"),
+  validateProcedureCli(
+    entry.keyPath,
+    meta,
+    parsedAccess.success ? parsedAccess.data : null,
+    violations,
   );
-  if (!parsedCli.success) {
-    violations.push({
-      procedure: entry.keyPath,
-      message: `Procedure "${entry.keyPath}" is missing valid cli metadata; declare cli: { exposeToAiCli: boolean } via defineProcedure`,
-    });
-  } else if (parsedCli.data.exposeToAiCli && parsedAccess.success) {
-    const allowsAi =
-      parsedAccess.data.auth === "bearer" &&
-      parsedAccess.data.allowedIdentities.some(
-        (id) => id === "role" || id === "standalone_agent",
-      );
-    if (!allowsAi) {
-      violations.push({
-        procedure: entry.keyPath,
-        message: `Procedure "${entry.keyPath}" sets cli.exposeToAiCli=true but access does not allow role or standalone_agent`,
-      });
-    }
-  }
   if (def.route.method === undefined || def.route.path === undefined) {
     violations.push({
       procedure: entry.keyPath,

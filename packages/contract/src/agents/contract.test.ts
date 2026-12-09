@@ -5,6 +5,7 @@ import {
   ERROR_CODES,
   PAIRING_EXCHANGE_RATE_LIMIT,
   ProcedureAccessSchema,
+  ProcedureCliSchema,
   RATE_LIMITED_ERROR,
   SEGMENT2_CONTRACT_VERSION,
   UNAUTHENTICATED_SURFACE_POLICY,
@@ -228,5 +229,64 @@ describe("Segment 2 sub-contract and metadata validation", () => {
       const violations = validateContractMetadata(entry.router);
       expect(violations.some((v) => v.message.includes(entry.expected))).toBe(true);
     }
+  });
+});
+
+describe("cli metadata exposeToOwnerCli validation", () => {
+  it("defaults exposeToOwnerCli to false and rejects malformed cli objects", () => {
+    expect(ProcedureCliSchema.parse({ exposeToAiCli: false })).toEqual({
+      exposeToAiCli: false,
+      exposeToOwnerCli: false,
+    });
+    expect(ProcedureCliSchema.safeParse({ exposeToAiCli: false, exposeToOwnerCli: "yes" }).success).toBe(false);
+    expect(ProcedureCliSchema.safeParse({ exposeToAiCli: false, extra: true }).success).toBe(false);
+  });
+
+  it("rejects exposeToOwnerCli on one_time_code, standalone_agent, and owner-only with exposeToAiCli", () => {
+    const oneTimeOwnerCli = {
+      exchange: defineProcedure({
+        method: "POST",
+        path: "/exchange",
+        summary: "Exchange",
+        description: "One-time code mistakenly exposed to owner CLI",
+        tags: ["pairing"],
+        access: { auth: "one_time_code" },
+        cli: { exposeToAiCli: false, exposeToOwnerCli: true },
+        rateLimit: PAIRING_EXCHANGE_RATE_LIMIT,
+      })
+        .errors(RATE_LIMITED_ERROR)
+        .output(z.strictObject({})),
+    };
+    const standaloneWithOwnerCli = {
+      action: defineProcedure({
+        method: "POST",
+        path: "/standalone-owner-cli",
+        summary: "Action",
+        description: "Standalone agent procedure mistakenly exposed to owner CLI",
+        tags: ["agents"],
+        access: { auth: "bearer", allowedIdentities: ["owner", "standalone_agent"] },
+        cli: { exposeToAiCli: false, exposeToOwnerCli: true },
+      }).output(z.strictObject({})),
+    };
+    const ownerOnlyBothFlags = {
+      action: defineProcedure({
+        method: "POST",
+        path: "/owner-both-flags",
+        summary: "Action",
+        description: "Owner-only procedure enabling both AI and owner CLI",
+        tags: ["agents"],
+        access: { auth: "bearer", allowedIdentities: ["owner"] },
+        cli: { exposeToAiCli: true, exposeToOwnerCli: true },
+      }).output(z.strictObject({})),
+    };
+    expect(
+      validateContractMetadata(oneTimeOwnerCli).some((v) => v.message.includes("cli.exposeToOwnerCli=true")),
+    ).toBe(true);
+    expect(
+      validateContractMetadata(standaloneWithOwnerCli).some((v) => v.message.includes("cli.exposeToOwnerCli=true")),
+    ).toBe(true);
+    expect(
+      validateContractMetadata(ownerOnlyBothFlags).some((v) => v.message.includes("cli.exposeToAiCli=true")),
+    ).toBe(true);
   });
 });
