@@ -240,3 +240,13 @@ it("反例：packages/outbound-args 引用任何 Node 内置模块（子进程/�
   );
   expect(violations.length).toBeGreaterThanOrEqual(2);
 });
+
+it("反例：apps/board 引用 @orca-board/host-runtime 会被 board-no-host-runtime 拦下", async () => {
+  const outcome = await cruiseTempWorkspace({
+    "apps/board/src/index.ts":
+      'import * as rt from "@orca-board/host-runtime";\nexport const bad = rt;\n',
+  });
+  expect(outcome.exitCode).not.toBe(0);
+  const rules = outcome.result.summary.violations.map((v) => v.rule.name);
+  expect(rules).toContain("board-no-host-runtime");
+});

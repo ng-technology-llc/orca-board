@@ -1,5 +1,6 @@
 import { z } from "zod";
 
+export const API_PREFIX = "/api";
 export const CONTRACT_VERSION_HEADER = "x-orca-contract-version";
 export const AUTHORIZATION_HEADER = "authorization";
 

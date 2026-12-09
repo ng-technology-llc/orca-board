@@ -1,5 +1,5 @@
-import { homedir } from "node:os";
 import { resolve } from "node:path";
+import { resolveEffectiveHomeDir as resolveHostHomeDir } from "@orca-board/host-runtime";
 import {
   createBoardStaticAssetReader,
   type BoardStaticAssetReader,
@@ -19,11 +19,9 @@ export interface StartupHelperOptions {
 }
 
 export function resolveEffectiveHomeDir(options?: StartupHelperOptions): string {
-  return (
-    options?.configOptions?.homeDir ??
-    options?.configOptions?.env?.["HOME"] ??
-    process.env["HOME"] ??
-    homedir()
+  return resolveHostHomeDir(
+    options?.configOptions?.env ?? process.env,
+    options?.configOptions?.homeDir,
   );
 }
 

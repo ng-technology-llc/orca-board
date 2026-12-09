@@ -1,4 +1,4 @@
-# Default configuration bundled with @orca-board/server.
+# Default configuration bundled with @orca-board/host-runtime.
 # Never edit this file in place; override values in ~/.config/orca-board/config.toml.
 
 [server]

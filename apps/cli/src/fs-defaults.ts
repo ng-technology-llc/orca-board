@@ -1,22 +1,7 @@
 import { access, readFile, realpath, stat } from "node:fs/promises";
-import { homedir, userInfo } from "node:os";
+import { resolveSystemHomeDir } from "@orca-board/host-runtime";
 
-/**
- * Returns the OS account home directory from passwd/userInfo, immune to
- * spoofed `HOME` environment variables (falls back to `homedir()` only when
- * `userInfo()` is unavailable, e.g. unmapped container UIDs).
- */
-export function resolveSystemHomeDir(): string {
-  try {
-    const dir = userInfo().homedir;
-    return dir.length > 0 ? dir : homedir();
-  } catch (err: unknown) {
-    if (err instanceof Error) {
-      return homedir();
-    }
-    throw err;
-  }
-}
+export { resolveSystemHomeDir };
 
 export interface FileIdentity {
   readonly dev: number | bigint;

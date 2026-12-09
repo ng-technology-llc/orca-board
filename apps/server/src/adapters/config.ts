@@ -1,6 +1,10 @@
 import { readFileSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { join } from "node:path";
+import {
+  DEFAULTS_TOML_PATH,
+  ORCA_PORT_ENV,
+  resolveRuntimePort,
+} from "@orca-board/host-runtime";
 import { parse as parseToml, TomlError } from "smol-toml";
 import type { z } from "zod";
 import {
@@ -71,9 +75,6 @@ export interface LoadConfigOptions {
   readonly readFileText?: (filePath: string) => string | null;
 }
 
-const ADAPTERS_DIR = dirname(fileURLToPath(import.meta.url));
-const DEFAULTS_TOML_PATH = join(ADAPTERS_DIR, "defaults.toml");
-
 function defaultReadFileOrNull(filePath: string): string | null {
   try {
     return readFileSync(filePath, "utf8");
@@ -118,7 +119,7 @@ function hintForZodIssue(issue: z.core.$ZodIssue): string {
     return 'Set server.host = "127.0.0.1" (binding to non-loopback interfaces is prohibited).';
   }
   if (pathText === "server.port") {
-    return "Set server.port to an integer between 0 and 65535 (or use ORCA_PORT).";
+    return `Set server.port to an integer between 0 and 65535 (or use ${ORCA_PORT_ENV}).`;
   }
   if (issue.code === "unrecognized_keys") {
     return `Remove unknown keys (${issue.keys.join(", ")}) or check spelling against defaults.toml.`;
@@ -147,41 +148,6 @@ function formatZodIssues(
   });
 }
 
-function parsePortEnv(
-  env: Readonly<Record<string, string | undefined>>,
-): number | null {
-  const raw = env["ORCA_PORT"];
-  if (raw === undefined || raw.trim().length === 0) {
-    return null;
-  }
-  if (!/^\d+$/u.test(raw.trim())) {
-    throw new ConfigValidationError([
-      {
-        source: "env:ORCA_PORT",
-        line: null,
-        column: null,
-        path: "server.port",
-        message: `Expected an integer port, got "${raw.trim()}"`,
-        hint: "Set ORCA_PORT to an integer between 0 and 65535.",
-      },
-    ]);
-  }
-  const parsed = Number.parseInt(raw.trim(), 10);
-  if (parsed < 0 || parsed > 65535) {
-    throw new ConfigValidationError([
-      {
-        source: "env:ORCA_PORT",
-        line: null,
-        column: null,
-        path: "server.port",
-        message: `Port ${String(parsed)} is out of range (0..65535)`,
-        hint: "Set ORCA_PORT to an integer between 0 and 65535.",
-      },
-    ]);
-  }
-  return parsed;
-}
-
 function extractFrontGateEnvOverrides(
   env: Readonly<Record<string, string | undefined>>,
 ): Record<string, unknown> {
@@ -207,7 +173,7 @@ function readOptionalEnv(
 
 function applyEnvironmentOverrides(
   merged: Record<string, unknown>,
-  overrideObject: Record<string, unknown>,
+  filePort: number | null,
   paths: ResolvedServerPaths,
   env: Readonly<Record<string, string | undefined>>,
 ): {
@@ -215,24 +181,29 @@ function applyEnvironmentOverrides(
   readonly ownerTokenOverride: string | null;
   readonly memosToken: string | null;
 } {
-  const serverOverride: Record<string, unknown> = {};
-  const overrideServerSection = overrideObject["server"];
-  const hasExplicitFilePort =
-    typeof overrideServerSection === "object" &&
-    overrideServerSection !== null &&
-    "port" in overrideServerSection;
-
-  const envPort = parsePortEnv(env);
-  if (envPort !== null) {
-    serverOverride["port"] = envPort;
-  } else if (paths.isolated && !hasExplicitFilePort) {
-    serverOverride["port"] = paths.defaultPort;
+  const portRes = resolveRuntimePort({
+    purpose: "listen",
+    env,
+    paths,
+    filePort,
+  });
+  if (!portRes.ok) {
+    throw new ConfigValidationError([
+      {
+        source: `env:${ORCA_PORT_ENV}`,
+        line: null,
+        column: null,
+        path: "server.port",
+        message: `Expected an integer port between 0 and 65535 without leading zeros, got "${portRes.rawValue}"`,
+        hint: `Set ${ORCA_PORT_ENV} to 0 or an integer between 1 and 65535 without leading zeros.`,
+      },
+    ]);
   }
 
+  const serverOverride: Record<string, unknown> = { port: portRes.port };
   const envHcBin = readOptionalEnv(env, "ORCA_HC_BIN");
   const frontGateOverride = extractFrontGateEnvOverrides(env);
-  const envLayer: Record<string, unknown> = {};
-  if (Object.keys(serverOverride).length > 0) envLayer["server"] = serverOverride;
+  const envLayer: Record<string, unknown> = { server: serverOverride };
   if (envHcBin !== null) envLayer["herdr"] = { bin: envHcBin };
   if (Object.keys(frontGateOverride).length > 0) envLayer["front_gate"] = frontGateOverride;
 
@@ -255,6 +226,7 @@ export function loadServerConfig(options?: LoadConfigOptions): ServerConfig {
   const defaultsObj = parseTomlDocument("defaults.toml", defaultsText);
   const overrideText = readText(paths.configFile);
   let overrideObj: Record<string, unknown> = {};
+  let filePort: number | null = null;
 
   if (overrideText !== null && overrideText.trim().length > 0) {
     overrideObj = parseTomlDocument(paths.configFile, overrideText);
@@ -264,12 +236,13 @@ export function loadServerConfig(options?: LoadConfigOptions): ServerConfig {
         formatZodIssues(paths.configFile, overrideText, partialResult.error.issues),
       );
     }
+    filePort = partialResult.data.server?.port ?? null;
   }
 
   const mergedWithFile = mergeRawConfigObjects(defaultsObj, overrideObj);
   const { nextConfig, ownerTokenOverride, memosToken } = applyEnvironmentOverrides(
     mergedWithFile,
-    overrideObj,
+    filePort,
     paths,
     env,
   );

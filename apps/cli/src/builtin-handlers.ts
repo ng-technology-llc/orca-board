@@ -1,4 +1,5 @@
 import type { AnyContractRouter, BearerToken } from "@orca-board/contract";
+import type { PortPurpose } from "@orca-board/host-runtime";
 import type { GlobalCliFlags } from "./arg-router.ts";
 import type { CliFetchFn } from "./client.ts";
 import {
@@ -79,6 +80,7 @@ export interface BuiltinHandlerContext {
     readonly orcaHomeOverride?: string;
     readonly urlOverride?: string;
     readonly portOverride?: string;
+    readonly portPurpose?: PortPurpose;
   }) => Promise<ResolveCliConfigResult>;
   readonly runAuthenticated: (
     globals: GlobalCliFlags,
@@ -133,6 +135,7 @@ export async function handleServeCommand(
   const resolved = await ctx.resolveConfig({
     ...(orcaHomeOverride !== undefined ? { orcaHomeOverride } : {}),
     ...(parsed.portOverride !== undefined ? { portOverride: parsed.portOverride } : {}),
+    portPurpose: "listen",
   });
   if (!resolved.ok) return ctx.emitFailure(resolved.failure);
   const out = await executeServeCommand({

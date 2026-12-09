@@ -1,0 +1,13 @@
+{
+  "name": "@orca-board/host-runtime",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@orca-board/contract": "workspace:*",
+    "zod": "catalog:"
+  }
+}

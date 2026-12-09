@@ -1,0 +1,91 @@
+import { AgentProviderSchema, RoleKindSchema } from "@orca-board/contract";
+import { z } from "zod";
+import { LOOPBACK_HOST } from "../paths/data-locations.ts";
+
+export const RoleEffortSchema = z.enum(["low", "medium", "high", "max"]);
+
+export const ModelAssignmentSchema = z.strictObject({
+  role: RoleKindSchema,
+  provider: z.string().min(1).max(80),
+  model: z.string().min(1).max(160),
+  effort: RoleEffortSchema.optional(),
+  command: z.array(z.string().min(1).max(200)).min(1).max(24).optional(),
+  max_concurrent: z.number().int().min(1).max(20).optional(),
+});
+export type ModelAssignmentConfig = z.infer<typeof ModelAssignmentSchema>;
+
+export const KnownCommandRuleSchema = z.strictObject({
+  provider: AgentProviderSchema,
+  names: z.array(z.string().min(1).max(120)).min(1),
+  argv_patterns: z.array(z.string().min(1).max(200)).optional(),
+});
+export type KnownCommandRule = z.infer<typeof KnownCommandRuleSchema>;
+
+export const ServerSectionSchema = z.strictObject({
+  host: z.literal(LOOPBACK_HOST),
+  port: z.number().int().min(0).max(65535),
+  one_time_code_ttl_seconds: z.number().int().min(1).max(300),
+  activity_throttle_ms: z.number().int().min(0).max(10000),
+  sse_heartbeat_seconds: z.number().int().min(1).max(120),
+  sse_retention_max_events: z.number().int().min(10).max(100000),
+  sse_retention_max_hours: z.number().int().min(1).max(168),
+  crashed_agent_retention_hours: z.number().int().min(1).max(168),
+  shutdown_grace_ms: z.number().int().min(100).max(30000),
+});
+
+export const HerdrSectionSchema = z.strictObject({
+  bin: z.string().min(1).max(512),
+  reconnect_initial_ms: z.number().int().min(50).max(60000),
+  reconnect_max_ms: z.number().int().min(100).max(300000),
+  heartbeat_timeout_ms: z.number().int().min(1000).max(300000),
+  machine_poll_interval_ms: z.number().int().min(200).max(300000),
+  remote_exec_timeout_seconds: z.number().int().min(1).max(60),
+  project_cache_ttl_ms: z.number().int().min(1000).max(3600000),
+});
+
+export const LoggingSectionSchema = z.strictObject({
+  max_diagnostic_file_bytes: z.number().int().min(4096).max(104857600),
+  max_diagnostic_files: z.number().int().min(1).max(50),
+  max_operation_file_bytes: z.number().int().min(4096).max(104857600),
+  max_operation_files: z.number().int().min(1).max(50),
+  max_usage_file_bytes: z.number().int().min(4096).max(104857600),
+  max_usage_files: z.number().int().min(1).max(50),
+  ring_buffer_size: z.number().int().min(10).max(5000),
+});
+
+export const AgentsSectionSchema = z.strictObject({
+  known_commands: z.array(KnownCommandRuleSchema).optional(),
+});
+
+export function refineSharedHerdrSection(
+  cfg: { readonly herdr: { readonly reconnect_initial_ms: number; readonly reconnect_max_ms: number } },
+  ctx: z.RefinementCtx,
+): void {
+  if (cfg.herdr.reconnect_max_ms < cfg.herdr.reconnect_initial_ms) {
+    ctx.addIssue({
+      code: "custom",
+      path: ["herdr", "reconnect_max_ms"],
+      message: "reconnect_max_ms must be >= reconnect_initial_ms",
+    });
+  }
+}
+
+export const SharedMergedConfigSchema = z
+  .looseObject({
+    server: ServerSectionSchema,
+    herdr: HerdrSectionSchema,
+    logging: LoggingSectionSchema,
+    models: z.array(ModelAssignmentSchema).optional(),
+    agents: AgentsSectionSchema.optional(),
+  })
+  .superRefine(refineSharedHerdrSection);
+
+export type SharedMergedConfig = z.infer<typeof SharedMergedConfigSchema>;
+
+export const SharedOverrideConfigSchema = z.looseObject({
+  server: ServerSectionSchema.partial().optional(),
+  herdr: HerdrSectionSchema.partial().optional(),
+  logging: LoggingSectionSchema.partial().optional(),
+  models: z.array(ModelAssignmentSchema).optional(),
+  agents: AgentsSectionSchema.partial().optional(),
+});

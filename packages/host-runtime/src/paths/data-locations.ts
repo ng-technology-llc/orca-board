@@ -1,0 +1,203 @@
+import { homedir, userInfo } from "node:os";
+import { isAbsolute, join, resolve } from "node:path";
+import { sha256Hex } from "@orca-board/contract";
+
+export const ORCA_HOME_ENV = "ORCA_HOME";
+export const ORCA_DATA_DIR_ENV = "ORCA_DATA_DIR";
+export const ORCA_STATE_DIR_ENV = "ORCA_STATE_DIR";
+export const ORCA_LOG_DIR_ENV = "ORCA_LOG_DIR";
+export const ORCA_PORT_ENV = "ORCA_PORT";
+
+export const LOOPBACK_HOST = "127.0.0.1";
+export const DEFAULT_SERVER_PORT = 47821;
+export const CONFIG_FILE_NAME = "config.toml";
+export const OWNER_CREDENTIAL_FILE_NAME = "owner-credential.json";
+export const DB_FILE_NAME = "orca-board.sqlite";
+export const BACKUPS_DIR_NAME = "backups";
+export const LOCK_FILE_NAME = "server.lock";
+
+const APP_DIR_NAME = "orca-board";
+const ISOLATED_PORT_BASE = 48000;
+const ISOLATED_PORT_RANGE = 15000;
+
+export interface ResolveRuntimePathsOptions {
+  readonly env?: Readonly<Record<string, string | undefined>>;
+  readonly homeDir?: string;
+  readonly orcaHomeOverride?: string;
+}
+
+export interface ResolveAccountConfigDirOptions {
+  readonly env?: Readonly<Record<string, string | undefined>>;
+  readonly homeDir?: string;
+}
+
+export interface ResolvedRuntimePaths {
+  readonly isolated: boolean;
+  readonly orcaHomeRoot: string | null;
+  readonly configDir: string;
+  readonly accountConfigDir: string;
+  readonly configFile: string;
+  readonly credentialsFile: string;
+  readonly dataDir: string;
+  readonly dbFile: string;
+  readonly backupsDir: string;
+  readonly stateDir: string;
+  readonly logDir: string;
+  readonly lockFile: string;
+  readonly defaultPort: number;
+}
+
+export function readNonEmptyEnv(
+  env: Readonly<Record<string, string | undefined>>,
+  key: string,
+): string | undefined {
+  const raw = env[key];
+  if (raw === undefined) {
+    return undefined;
+  }
+  const trimmed = raw.trim();
+  return trimmed.length > 0 ? trimmed : undefined;
+}
+
+export function readAbsoluteEnvPath(
+  env: Readonly<Record<string, string | undefined>>,
+  key: string,
+): string | undefined {
+  const value = readNonEmptyEnv(env, key);
+  return value !== undefined && isAbsolute(value) ? value : undefined;
+}
+
+/**
+ * Returns the OS account home directory from passwd/userInfo, immune to empty,
+ * whitespace, or relative `HOME` values (falling back to `homedir()` only when
+ * `userInfo()` is unavailable, e.g. unmapped container UIDs).
+ */
+export function resolveSystemHomeDir(): string {
+  try {
+    const dir = userInfo().homedir.trim();
+    if (dir.length > 0 && isAbsolute(dir)) {
+      return dir;
+    }
+  } catch (err: unknown) {
+    if (!(err instanceof Error)) {
+      throw err;
+    }
+  }
+  return homedir();
+}
+
+export function resolveEffectiveHomeDir(
+  env: Readonly<Record<string, string | undefined>>,
+  fallbackHomeDir?: string,
+): string {
+  const envHome = readAbsoluteEnvPath(env, "HOME");
+  if (envHome !== undefined) {
+    return envHome;
+  }
+  const trimmedFallback = fallbackHomeDir?.trim();
+  if (
+    trimmedFallback !== undefined &&
+    trimmedFallback.length > 0 &&
+    isAbsolute(trimmedFallback)
+  ) {
+    return trimmedFallback;
+  }
+  return resolveSystemHomeDir();
+}
+
+export function normalizeOrcaHome(
+  orcaHomeOverride?: string,
+  env: Readonly<Record<string, string | undefined>> = {},
+): string | undefined {
+  const overrideTrimmed = orcaHomeOverride?.trim();
+  if (overrideTrimmed !== undefined && overrideTrimmed.length > 0) {
+    return resolve(overrideTrimmed);
+  }
+  const envValue = readNonEmptyEnv(env, ORCA_HOME_ENV);
+  return envValue !== undefined ? resolve(envValue) : undefined;
+}
+
+export function deriveIsolatedPort(orcaHome: string): number {
+  const canonical = resolve(orcaHome.trim());
+  const hexPrefix = sha256Hex(`orca-home-port:${canonical}`).slice(0, 8);
+  const hashInt = Number.parseInt(hexPrefix, 16);
+  return ISOLATED_PORT_BASE + (hashInt % ISOLATED_PORT_RANGE);
+}
+
+/**
+ * Account-level config directory (never follows `ORCA_HOME`): honors
+ * `XDG_CONFIG_HOME` only when absolute per XDG Base Directory Spec 0.8,
+ * otherwise falls back to `<effectiveHome>/.config/orca-board`.
+ */
+export function resolveAccountConfigDir(
+  options?: ResolveAccountConfigDirOptions,
+): string {
+  const env = options?.env ?? process.env;
+  const effectiveHome = resolveEffectiveHomeDir(env, options?.homeDir);
+  const xdgConfig = readAbsoluteEnvPath(env, "XDG_CONFIG_HOME");
+  return join(xdgConfig ?? join(effectiveHome, ".config"), APP_DIR_NAME);
+}
+
+function resolveOptionalAbsDir(
+  env: Readonly<Record<string, string | undefined>>,
+  key: string,
+  fallback: string,
+): string {
+  const raw = readNonEmptyEnv(env, key);
+  return raw !== undefined ? resolve(raw) : fallback;
+}
+
+export function resolveRuntimePaths(
+  options?: ResolveRuntimePathsOptions,
+): ResolvedRuntimePaths {
+  const env = options?.env ?? process.env;
+  const effectiveHome = resolveEffectiveHomeDir(env, options?.homeDir);
+  const accountConfigDir = resolveAccountConfigDir({
+    env,
+    ...(options?.homeDir !== undefined ? { homeDir: options.homeDir } : {}),
+  });
+  const orcaHomeRoot = normalizeOrcaHome(options?.orcaHomeOverride, env) ?? null;
+  const isolated = orcaHomeRoot !== null;
+
+  const configDir =
+    orcaHomeRoot !== null ? join(orcaHomeRoot, "config") : accountConfigDir;
+  const baseDataDir =
+    orcaHomeRoot !== null
+      ? join(orcaHomeRoot, "data")
+      : join(
+          readAbsoluteEnvPath(env, "XDG_DATA_HOME") ??
+            join(effectiveHome, ".local", "share"),
+          APP_DIR_NAME,
+        );
+  const baseStateDir =
+    orcaHomeRoot !== null
+      ? join(orcaHomeRoot, "state")
+      : join(
+          readAbsoluteEnvPath(env, "XDG_STATE_HOME") ??
+            join(effectiveHome, ".local", "state"),
+          APP_DIR_NAME,
+        );
+
+  const dataDir = resolveOptionalAbsDir(env, ORCA_DATA_DIR_ENV, baseDataDir);
+  const stateDir = resolveOptionalAbsDir(env, ORCA_STATE_DIR_ENV, baseStateDir);
+  const logDir = resolveOptionalAbsDir(env, ORCA_LOG_DIR_ENV, join(stateDir, "logs"));
+
+  return {
+    isolated,
+    orcaHomeRoot,
+    configDir,
+    accountConfigDir,
+    configFile: join(configDir, CONFIG_FILE_NAME),
+    credentialsFile: join(configDir, OWNER_CREDENTIAL_FILE_NAME),
+    dataDir,
+    dbFile: join(dataDir, DB_FILE_NAME),
+    backupsDir: join(dataDir, BACKUPS_DIR_NAME),
+    stateDir,
+    logDir,
+    lockFile: join(stateDir, LOCK_FILE_NAME),
+    defaultPort:
+      orcaHomeRoot !== null
+        ? deriveIsolatedPort(orcaHomeRoot)
+        : DEFAULT_SERVER_PORT,
+  };
+}

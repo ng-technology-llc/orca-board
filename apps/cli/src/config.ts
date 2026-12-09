@@ -1,5 +1,10 @@
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { API_PREFIX } from "@orca-board/contract";
+import {
+  DEFAULTS_TOML_PATH,
+  ORCA_PORT_ENV,
+  resolveRuntimePort,
+  type PortPurpose,
+} from "@orca-board/host-runtime";
 import {
   defaultReadFileOutcome,
   type ReadFileOutcome,
@@ -26,6 +31,7 @@ import {
   CliMergedTomlSchema,
   CliOverrideTomlSchema,
   buildConfigFailure,
+  findTomlFieldLine,
   mergeConfigRecords,
   parseTomlLayer,
   validateTomlSchema,
@@ -42,9 +48,6 @@ export {
   resolveCliPaths,
   type CliPaths,
 };
-
-const CLI_SRC_DIR = dirname(fileURLToPath(import.meta.url));
-const DEFAULTS_TOML_PATH = join(CLI_SRC_DIR, "defaults.toml");
 
 export interface ResolvedCliConfig {
   readonly host: typeof LOOPBACK_HOST;
@@ -66,19 +69,9 @@ export interface ResolveCliConfigOptions {
   readonly orcaHomeOverride?: string;
   readonly urlOverride?: string;
   readonly portOverride?: string;
+  readonly portPurpose?: PortPurpose;
   readonly readFileOutcome?: (filePath: string) => Promise<ReadFileOutcome>;
   readonly translator?: CliTranslator;
-}
-
-function normalizeApiPrefix(prefix: string): string {
-  if (prefix === "/") return "";
-  return prefix.endsWith("/") ? prefix.slice(0, -1) : prefix;
-}
-
-function parsePortString(raw: string): number | null {
-  if (!/^[1-9][0-9]{0,4}$/u.test(raw)) return null;
-  const parsed = Number.parseInt(raw, 10);
-  return parsed >= 1 && parsed <= 65535 ? parsed : null;
 }
 
 function parseUrlString(raw: string): URL | null {
@@ -107,7 +100,12 @@ function unreadableConfigFailure(
 }
 
 type TomlOverrideResult =
-  | { readonly ok: true; readonly text: string | null; readonly data: Record<string, unknown> | null; readonly filePort: number | null }
+  | {
+      readonly ok: true;
+      readonly text: string | null;
+      readonly data: Record<string, unknown> | null;
+      readonly filePort: number | null;
+    }
   | { readonly ok: false; readonly failure: CliFailure };
 
 async function loadOverrideTomlLayer(
@@ -131,7 +129,12 @@ async function loadOverrideTomlLayer(
     options.translator,
   );
   if (!validated.ok) return validated;
-  return { ok: true, text: overrideRead.text, data: parsed.data, filePort: validated.data.server?.port ?? null };
+  return {
+    ok: true,
+    text: overrideRead.text,
+    data: parsed.data,
+    filePort: validated.data.server?.port ?? null,
+  };
 }
 
 async function loadLayeredTomlConfig(
@@ -139,7 +142,12 @@ async function loadLayeredTomlConfig(
   paths: CliPaths,
   readFileOutcome: (filePath: string) => Promise<ReadFileOutcome>,
 ): Promise<
-  | { readonly ok: true; readonly filePort: number | null; readonly defaultPort: number }
+  | {
+      readonly ok: true;
+      readonly filePort: number | null;
+      readonly defaultPort: number;
+      readonly overrideText: string | null;
+    }
   | { readonly ok: false; readonly failure: CliFailure }
 > {
   const defaultsRead = await defaultReadFileOutcome(DEFAULTS_TOML_PATH);
@@ -169,12 +177,12 @@ async function loadLayeredTomlConfig(
     ok: true,
     filePort: override.filePort,
     defaultPort: validatedMerged.data.server.port,
+    overrideText: override.text,
   };
 }
 
 function buildUrlConfig(
   explicitUrl: string,
-  apiPrefix: string,
   paths: CliPaths,
   translator?: CliTranslator,
 ): ResolveCliConfigResult {
@@ -205,9 +213,9 @@ function buildUrlConfig(
     config: {
       host: LOOPBACK_HOST,
       port,
-      apiPrefix,
+      apiPrefix: API_PREFIX,
       baseUrl,
-      apiBaseUrl: `${baseUrl}${apiPrefix}`,
+      apiBaseUrl: `${baseUrl}${API_PREFIX}`,
       paths,
     },
   };
@@ -216,85 +224,87 @@ function buildUrlConfig(
 function resolveConfiguredPort(
   options: ResolveCliConfigOptions,
   paths: CliPaths,
-  layered: { readonly filePort: number | null; readonly defaultPort: number },
+  layered: {
+    readonly filePort: number | null;
+    readonly defaultPort: number;
+    readonly overrideText: string | null;
+  },
 ):
   | { readonly ok: true; readonly port: number }
   | { readonly ok: false; readonly failure: CliFailure } {
   const translate = options.translator ?? defaultCliTranslator;
-  const rawPort = options.portOverride ?? readNonEmptyEnv(options.env, "ORCA_PORT");
-  if (rawPort !== undefined) {
-    const parsed = parsePortString(rawPort);
-    if (parsed === null) {
-      return {
-        ok: false,
-        failure: buildConfigFailure({
-          source: options.portOverride !== undefined ? "--port" : "ORCA_PORT",
-          line: null,
-          field: "server.port",
-          reason: translate(CLI_DETAIL_I18N_KEYS.CONFIG_REASON_INVALID_PORT_VALUE, {
-            value: rawPort,
-          }),
-          hint: translate(CLI_DETAIL_I18N_KEYS.CONFIG_HINT_SERVER_PORT),
-          ...(options.translator !== undefined ? { translator: options.translator } : {}),
-        }),
-      };
-    }
-    return { ok: true, port: parsed };
+  const portRes = resolveRuntimePort({
+    purpose: options.portPurpose ?? "connect",
+    env: options.env,
+    paths,
+    ...(options.portOverride !== undefined ? { portOverride: options.portOverride } : {}),
+    filePort: layered.filePort,
+    defaultPort: layered.defaultPort,
+  });
+  if (portRes.ok) {
+    return { ok: true, port: portRes.port };
   }
-  if (layered.filePort !== null) return { ok: true, port: layered.filePort };
-  if (paths.isolated) {
-    const root = options.orcaHomeOverride ?? readNonEmptyEnv(options.env, "ORCA_HOME") ?? "";
-    return { ok: true, port: deriveIsolatedPort(root) };
-  }
-  return { ok: true, port: layered.defaultPort };
+  const source =
+    portRes.source === "cli_flag"
+      ? "--port"
+      : portRes.source === "env"
+        ? ORCA_PORT_ENV
+        : CONFIG_FILE_NAME;
+  const line =
+    portRes.source === "config_file" && layered.overrideText !== null
+      ? findTomlFieldLine(layered.overrideText, ["server", "port"])
+      : null;
+  return {
+    ok: false,
+    failure: buildConfigFailure({
+      source,
+      line,
+      field: "server.port",
+      reason: translate(CLI_DETAIL_I18N_KEYS.CONFIG_REASON_INVALID_PORT_VALUE, {
+        value: portRes.rawValue,
+      }),
+      hint: translate(CLI_DETAIL_I18N_KEYS.CONFIG_HINT_SERVER_PORT),
+      ...(options.translator !== undefined ? { translator: options.translator } : {}),
+    }),
+  };
 }
 
-function buildLoopbackConfig(port: number, apiPrefix: string, paths: CliPaths): ResolveCliConfigResult {
+function buildLoopbackConfig(port: number, paths: CliPaths): ResolveCliConfigResult {
   const baseUrl = `http://${LOOPBACK_HOST}:${String(port)}`;
   return {
     ok: true,
-    config: { host: LOOPBACK_HOST, port, apiPrefix, baseUrl, apiBaseUrl: `${baseUrl}${apiPrefix}`, paths },
+    config: {
+      host: LOOPBACK_HOST,
+      port,
+      apiPrefix: API_PREFIX,
+      baseUrl,
+      apiBaseUrl: `${baseUrl}${API_PREFIX}`,
+      paths,
+    },
   };
 }
 
 export async function resolveCliConfig(
   options: ResolveCliConfigOptions,
 ): Promise<ResolveCliConfigResult> {
-  const translate = options.translator ?? defaultCliTranslator;
   const paths = resolveCliPaths(options.env, options.homeDir, options.orcaHomeOverride);
   const readFileOutcome = options.readFileOutcome ?? defaultReadFileOutcome;
   const layered = await loadLayeredTomlConfig(options, paths, readFileOutcome);
   if (!layered.ok) return layered;
 
-  const rawPrefix = readNonEmptyEnv(options.env, "ORCA_API_PREFIX") ?? DEFAULT_API_PREFIX;
-  if (!rawPrefix.startsWith("/")) {
-    return {
-      ok: false,
-      failure: buildConfigFailure({
-        source: "ORCA_API_PREFIX",
-        line: null,
-        field: "apiPrefix",
-        reason: translate(CLI_DETAIL_I18N_KEYS.CONFIG_REASON_INVALID_API_PREFIX),
-        hint: translate(CLI_DETAIL_I18N_KEYS.CONFIG_HINT_INVALID_API_PREFIX),
-        ...(options.translator !== undefined ? { translator: options.translator } : {}),
-      }),
-    };
-  }
-  const apiPrefix = normalizeApiPrefix(rawPrefix);
-
   if (options.portOverride !== undefined) {
     const explicitPort = resolveConfiguredPort(options, paths, layered);
     if (!explicitPort.ok) return explicitPort;
     if (options.urlOverride === undefined) {
-      return buildLoopbackConfig(explicitPort.port, apiPrefix, paths);
+      return buildLoopbackConfig(explicitPort.port, paths);
     }
   }
   const explicitUrl = options.urlOverride ?? readNonEmptyEnv(options.env, "ORCA_URL");
   if (explicitUrl !== undefined) {
-    return buildUrlConfig(explicitUrl, apiPrefix, paths, options.translator);
+    return buildUrlConfig(explicitUrl, paths, options.translator);
   }
   const portResult = resolveConfiguredPort(options, paths, layered);
   return portResult.ok
-    ? buildLoopbackConfig(portResult.port, apiPrefix, paths)
+    ? buildLoopbackConfig(portResult.port, paths)
     : portResult;
 }

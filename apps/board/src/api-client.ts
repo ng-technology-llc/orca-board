@@ -1,4 +1,5 @@
 import {
+  API_PREFIX,
   AUTHORIZATION_HEADER,
   CONTRACT_VERSION,
   CONTRACT_VERSION_HEADER,
@@ -107,7 +108,7 @@ export interface BoardApiClientBundle {
 
 export function normalizeBoardApiUrl(baseUrl: string): string {
   const trimmed = baseUrl.endsWith("/") ? baseUrl.slice(0, -1) : baseUrl;
-  return `${trimmed}/api`;
+  return `${trimmed}${API_PREFIX}`;
 }
 
 export function buildBoardApiHeaders(

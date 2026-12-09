@@ -110,6 +110,18 @@ export default {
       },
     },
     {
+      name: "board-no-host-runtime",
+      severity: "error",
+      comment:
+        "apps/board 运行在浏览器中，禁止引用 packages/host-runtime（@orca-board/host-runtime）。跨前后台共用的接口和纯算法请放进 packages/contract（见 docs/adr/0012-code-standards-layout-docs.md）。",
+      from: {
+        path: "^apps/board/",
+      },
+      to: {
+        path: "^(?:packages/host-runtime|@orca-board/host-runtime)(?:/|$)",
+      },
+    },
+    {
       name: "leak-scan-no-outbound-network",
       severity: "error",
       comment:

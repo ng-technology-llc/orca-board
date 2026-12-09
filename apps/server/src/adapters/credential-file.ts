@@ -1,11 +1,7 @@
 import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
-import { BearerTokenSchema, parseJson } from "@orca-board/contract";
-import { z } from "zod";
-
-const OwnerCredentialFileSchema = z.strictObject({
-  token: BearerTokenSchema,
-});
+import { parseJson } from "@orca-board/contract";
+import { OwnerCredentialFileSchema } from "@orca-board/host-runtime";
 
 type ReadOwnerCredentialOutcome =
   | { readonly ok: true; readonly token: string }

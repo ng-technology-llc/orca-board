@@ -1,7 +1,7 @@
 import { formatBuiltinCommandHelp, invalidOptionFailure, parseStrictStringFlags } from "./arg-router.ts";
 import type { ResolvedCliConfig } from "./config.ts";
 import { CLI_DETAIL_I18N_KEYS, buildCliFailure, defaultCliTranslator, type CliFailure, type CliTranslator } from "./messages.ts";
-import { readNonEmptyEnv } from "./paths.ts";
+import { DEFAULT_PORT, readNonEmptyEnv } from "./paths.ts";
 import { resolveServerEntryPath } from "./serve-command.ts";
 import { installDarwinService, restartDarwinService, statusDarwinService, uninstallDarwinService } from "./service-ops-darwin.ts";
 import { installLinuxService, restartLinuxService, statusLinuxService, uninstallLinuxService } from "./service-ops-linux.ts";
@@ -90,7 +90,7 @@ export function formatServiceHelp(
     CLI_DETAIL_I18N_KEYS.COMMAND_SERVICE_SUMMARY,
     [
       `  --name <name>       ${translator(CLI_DETAIL_I18N_KEYS.OPTION_SERVICE_NAME)}`,
-      `  --port <port>       ${translator(CLI_DETAIL_I18N_KEYS.OPTION_PORT, { port: 47821 })}`,
+      `  --port <port>       ${translator(CLI_DETAIL_I18N_KEYS.OPTION_PORT, { port: DEFAULT_PORT })}`,
       `  --orca-home <dir>   ${translator(CLI_DETAIL_I18N_KEYS.OPTION_ORCA_HOME)}`,
       `  --timeout-ms <ms>   ${translator(CLI_DETAIL_I18N_KEYS.OPTION_TIMEOUT_MS, { timeoutMs: DEFAULT_SERVICE_READY_TIMEOUT_MS })}`,
     ],

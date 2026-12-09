@@ -1,4 +1,5 @@
 import { contract, type AnyContractRouter } from "@orca-board/contract";
+import { resolveEffectiveHomeDir } from "@orca-board/host-runtime";
 import type { CliFetchFn } from "./client.ts";
 import {
   defaultFileExists,
@@ -53,7 +54,7 @@ export function createDefaultCliDeps(overrides?: Partial<CliRuntimeDeps>): CliRu
   const realHome = overrides?.realHomeDir ?? overrides?.homeDir ?? resolveSystemHomeDir();
   return {
     env,
-    homeDir: overrides?.homeDir ?? env["HOME"] ?? realHome,
+    homeDir: overrides?.homeDir ?? resolveEffectiveHomeDir(env, realHome),
     realHomeDir: realHome,
     router: overrides?.router ?? contract,
     aliases: overrides?.aliases ?? DEFAULT_CLI_ALIASES,

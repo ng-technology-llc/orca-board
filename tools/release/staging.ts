@@ -19,8 +19,10 @@ import {
   GitCommitShaSchema,
   RELEASE_PUBLIC_KEY_REPO_PATH,
 } from "@orca-board/contract";
+import { DEFAULTS_TOML_REPO_PATH } from "@orca-board/host-runtime";
 import react from "@vitejs/plugin-react";
 import { build as viteBuild } from "vite";
+import { resolveReleaseWorkspaceDirs } from "./workspace-closure.ts";
 
 const execFileAsync = promisify(execFile);
 
@@ -32,16 +34,6 @@ const EXCLUDED_DIR_NAMES: ReadonlySet<string> = new Set([
   "dist",
   "coverage",
 ]);
-
-const WORKSPACE_COPY_DIRS = [
-  "apps/cli",
-  "apps/server",
-  "packages/charters",
-  "packages/contract",
-  "packages/i18n",
-  "packages/leak-scan",
-  "packages/outbound-args",
-] as const;
 
 export function isExcludedFromReleaseCopy(relPath: string): boolean {
   const normalized = relPath.replaceAll("\\", "/");
@@ -92,7 +84,8 @@ async function copyWorkspaceProductionFiles(
     join(repoRoot, "apps/board/package.json"),
     join(stagingAppDir, "apps/board/package.json"),
   );
-  for (const relDir of WORKSPACE_COPY_DIRS) {
+  const copyDirs = await resolveReleaseWorkspaceDirs(repoRoot);
+  for (const relDir of copyDirs) {
     const srcRoot = join(repoRoot, relDir);
     const destRoot = join(stagingAppDir, relDir);
     await cp(srcRoot, destRoot, {
@@ -201,10 +194,9 @@ async function validateStagedAppTree(stagingAppDir: string): Promise<void> {
   }
   const requiredFiles = [
     "apps/cli/src/bin.ts",
-    "apps/cli/src/defaults.toml",
+    DEFAULTS_TOML_REPO_PATH,
     RELEASE_PUBLIC_KEY_REPO_PATH,
     "apps/server/src/index.ts",
-    "apps/server/src/adapters/defaults.toml",
     "apps/board/dist/index.html",
   ];
   for (const rel of requiredFiles) {

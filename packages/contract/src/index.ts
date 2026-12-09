@@ -137,6 +137,7 @@ export {
   type SubscribeEventsInput,
 } from "./events.ts";
 export {
+  API_PREFIX,
   AUTHORIZATION_HEADER,
   AgentIdSchema,
   BearerTokenSchema,
