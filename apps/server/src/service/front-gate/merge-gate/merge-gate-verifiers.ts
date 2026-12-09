@@ -48,45 +48,72 @@ function areUniqueStringSetsEqual(
   return true;
 }
 
+async function verifySingleSealedTest(params: {
+  readonly runApi: MergeGateRunApi;
+  readonly repo: string;
+  readonly sealed: SealedTestSpec;
+  readonly treeEntries: ReadonlyMap<string, GitTreeEntry>;
+}): Promise<InspectMergeGateResult> {
+  const { sealed } = params;
+  const entry = params.treeEntries.get(sealed.path);
+  if (entry === undefined || entry.type !== "blob") {
+    return rejectEvidence("sealed_test_mismatch", `Sealed test missing from commit tree: ${sealed.path}`);
+  }
+  if (entry.mode !== sealed.mode) {
+    return rejectEvidence(
+      "sealed_test_mismatch",
+      `Sealed test mode mismatch for ${sealed.path}: expected ${sealed.mode}, got ${entry.mode}`,
+    );
+  }
+  if (entry.sha !== sealed.blobOid) {
+    return rejectEvidence("sealed_test_mismatch", `Sealed test blob OID mismatch for ${sealed.path}`);
+  }
+  const blobRes = await readGitBlob(params.runApi, params.repo, entry.sha);
+  if (!blobRes.ok) {
+    return blobRes;
+  }
+  if (blobRes.data.sha !== sealed.blobOid || blobRes.data.encoding !== "base64") {
+    return rejectEvidence("sealed_test_mismatch", `Unexpected blob metadata for ${sealed.path}`);
+  }
+  const rawBytes = Buffer.from(blobRes.data.content.replace(/\s+/gu, ""), "base64");
+  if (computeSha256Hex(rawBytes) !== sealed.sha256) {
+    return rejectEvidence("sealed_test_mismatch", `Sealed test SHA-256 mismatch for ${sealed.path}`);
+  }
+  if (computeGitBlobOid(rawBytes) !== sealed.blobOid) {
+    return rejectEvidence("sealed_test_mismatch", `Sealed test computed git blob OID mismatch for ${sealed.path}`);
+  }
+  return { ok: true };
+}
+
 export async function verifySealedTestsInTree(params: {
   readonly runApi: MergeGateRunApi;
   readonly repo: string;
   readonly sealedTests: readonly SealedTestSpec[];
   readonly treeEntries: ReadonlyMap<string, GitTreeEntry>;
 }): Promise<InspectMergeGateResult> {
+  if (params.sealedTests.length === 0) {
+    return rejectEvidence("sealed_test_mismatch", "Sealed tests list must not be empty");
+  }
   for (const sealed of params.sealedTests) {
-    const entry = params.treeEntries.get(sealed.path);
-    if (entry === undefined || entry.type !== "blob") {
-      return rejectEvidence("sealed_test_mismatch", `Sealed test missing from commit tree: ${sealed.path}`);
-    }
-    if (entry.mode !== sealed.mode) {
-      return rejectEvidence(
-        "sealed_test_mismatch",
-        `Sealed test mode mismatch for ${sealed.path}: expected ${sealed.mode}, got ${entry.mode}`,
-      );
-    }
-    if (entry.sha !== sealed.blobOid) {
-      return rejectEvidence(
-        "sealed_test_mismatch",
-        `Sealed test blob OID mismatch for ${sealed.path}`,
-      );
-    }
-    const blobRes = await readGitBlob(params.runApi, params.repo, entry.sha);
-    if (!blobRes.ok) {
-      return blobRes;
-    }
-    if (blobRes.data.sha !== sealed.blobOid || blobRes.data.encoding !== "base64") {
-      return rejectEvidence("sealed_test_mismatch", `Unexpected blob metadata for ${sealed.path}`);
-    }
-    const rawBytes = Buffer.from(blobRes.data.content.replace(/\s+/gu, ""), "base64");
-    if (computeSha256Hex(rawBytes) !== sealed.sha256) {
-      return rejectEvidence("sealed_test_mismatch", `Sealed test SHA-256 mismatch for ${sealed.path}`);
-    }
-    if (computeGitBlobOid(rawBytes) !== sealed.blobOid) {
-      return rejectEvidence("sealed_test_mismatch", `Sealed test computed git blob OID mismatch for ${sealed.path}`);
-    }
+    const check = await verifySingleSealedTest({
+      runApi: params.runApi,
+      repo: params.repo,
+      sealed,
+      treeEntries: params.treeEntries,
+    });
+    if (!check.ok) return check;
   }
   return { ok: true };
+}
+
+function fileCompareKey(file: PrFileSummary): string {
+  return `${file.filename}\0${file.previous_filename ?? ""}`;
+}
+
+function hasMissingRenameSource(files: readonly PrFileSummary[]): boolean {
+  return files.some(
+    (file) => file.status === "renamed" && file.previous_filename === undefined,
+  );
 }
 
 export function verifyCompareMatchesPr(params: {
@@ -106,11 +133,30 @@ export function verifyCompareMatchesPr(params: {
   if (!areUniqueStringSetsEqual(prShas, compareShas)) {
     return rejectEvidence("evidence_inconsistent", "PR commits do not match compare commits");
   }
-  const prFilenames = params.prFiles.map((file) => file.filename);
-  const compareFilenames = params.compareFiles.map((file) => file.filename);
-  if (!areUniqueStringSetsEqual(prFilenames, compareFilenames)) {
+  if (hasMissingRenameSource(params.prFiles) || hasMissingRenameSource(params.compareFiles)) {
+    return rejectEvidence("evidence_inconsistent", "Renamed file entry is missing previous_filename");
+  }
+  const prFileKeys = params.prFiles.map(fileCompareKey);
+  const compareFileKeys = params.compareFiles.map(fileCompareKey);
+  if (!areUniqueStringSetsEqual(prFileKeys, compareFileKeys)) {
     return rejectEvidence("evidence_inconsistent", "PR files do not match compare files");
   }
+  return { ok: true };
+}
+
+function inspectSingleTouchedPath(
+  rawPath: string,
+  allowedSet: ReadonlySet<string>,
+  touchedPaths: Set<string>,
+): InspectMergeGateResult {
+  const normalized = normalizeRepoPath(rawPath);
+  if (normalized === null || isProtectedPath(normalized)) {
+    return rejectEvidence("protected_path", `Changed file touches invalid or protected path: ${rawPath}`);
+  }
+  if (!allowedSet.has(normalized)) {
+    return rejectEvidence("out_of_scope_file", `File outside allowedPaths: ${rawPath}`);
+  }
+  touchedPaths.add(normalized);
   return { ok: true };
 }
 
@@ -119,6 +165,12 @@ export function verifyPrFilesInScope(params: {
   readonly allowedPaths: readonly string[];
   readonly maxFiles: number;
 }): InspectMergeGateResult {
+  if (!Number.isSafeInteger(params.maxFiles) || params.maxFiles < 1) {
+    return rejectEvidence(
+      "too_many_files",
+      `Invalid maxFiles limit: ${String(params.maxFiles)}`,
+    );
+  }
   const allowedSet = new Set<string>();
   for (const rawAllowed of params.allowedPaths) {
     const normalized = normalizeRepoPath(rawAllowed);
@@ -126,19 +178,19 @@ export function verifyPrFilesInScope(params: {
       allowedSet.add(normalized);
     }
   }
+  const touchedPaths = new Set<string>();
   for (const file of params.prFiles) {
-    const normalized = normalizeRepoPath(file.filename);
-    if (normalized === null || !allowedSet.has(normalized)) {
-      return rejectEvidence("out_of_scope_file", `File outside allowedPaths: ${file.filename}`);
-    }
-    if (isProtectedPath(normalized)) {
-      return rejectEvidence("protected_path", `Changed file touches protected path: ${file.filename}`);
+    const newCheck = inspectSingleTouchedPath(file.filename, allowedSet, touchedPaths);
+    if (!newCheck.ok) return newCheck;
+    if (file.previous_filename !== undefined) {
+      const prevCheck = inspectSingleTouchedPath(file.previous_filename, allowedSet, touchedPaths);
+      if (!prevCheck.ok) return prevCheck;
     }
   }
-  if (params.prFiles.length > params.maxFiles) {
+  if (touchedPaths.size > params.maxFiles) {
     return rejectEvidence(
       "too_many_files",
-      `Changed file count ${String(params.prFiles.length)} exceeds maxFiles ${String(params.maxFiles)}`,
+      `Changed file count ${String(touchedPaths.size)} exceeds maxFiles ${String(params.maxFiles)}`,
     );
   }
   return { ok: true };

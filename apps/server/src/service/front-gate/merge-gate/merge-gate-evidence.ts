@@ -89,6 +89,15 @@ async function verifyPrEvidenceBody(
 export async function inspectMergeGate(
   input: InspectMergeGateInput,
 ): Promise<InspectMergeGateResult> {
+  if (!Number.isSafeInteger(input.maxFiles) || input.maxFiles < 1) {
+    return rejectEvidence(
+      "too_many_files",
+      `Invalid maxFiles limit: ${String(input.maxFiles)}`,
+    );
+  }
+  if (input.sealedTests.length === 0) {
+    return rejectEvidence("sealed_test_mismatch", "Sealed tests list must not be empty");
+  }
   const prBeforeRes = await readPullSummary(input.runApi, input.repo, input.prNumber);
   if (!prBeforeRes.ok) return prBeforeRes;
   if (prBeforeRes.data.head.sha !== input.expectedCommitSha) {

@@ -15,6 +15,8 @@ export const CommitListSchema = z.array(CommitItemSchema);
 
 const PrFileItemSchema = z.object({
   filename: z.string().min(1),
+  status: z.string().min(1).optional(),
+  previous_filename: z.string().min(1).optional(),
 });
 
 export const PrFileListSchema = z.array(PrFileItemSchema);

@@ -133,3 +133,27 @@ it("rejects too_many_files when changed PR files exceed maxFiles", async () => {
   scenario.maxFiles = 1;
   await expect(runGate(scenario)).resolves.toMatchObject(rejected("too_many_files"));
 });
+
+it.each([0, -1, 1.5, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY])(
+  "rejects non-positive or non-integer maxFiles %s",
+  async (badMaxFiles) => {
+    const scenario = baselineScenario();
+    scenario.maxFiles = badMaxFiles;
+    await expect(runGate(scenario)).resolves.toMatchObject(rejected("too_many_files"));
+  },
+);
+
+it("rejects renamed file missing previous_filename with evidence_inconsistent", async () => {
+  const scenario = baselineScenario();
+  const result = await runWithWrapper(scenario, (base) => async (request) => {
+    const response = await base(request);
+    if (response.kind === "response" && /\/pulls\/\d+\/files/u.test(request.path) && Array.isArray(response.body)) {
+      const updated = response.body.map((item: unknown) =>
+        typeof item === "object" && item !== null ? { ...item, status: "renamed" } : item,
+      );
+      return { ...response, body: updated };
+    }
+    return response;
+  });
+  expect(result).toMatchObject(rejected("evidence_inconsistent"));
+});
