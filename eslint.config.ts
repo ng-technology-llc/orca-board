@@ -6,6 +6,7 @@ import reactHooks from "eslint-plugin-react-hooks";
 import sonarjs from "eslint-plugin-sonarjs";
 import tseslint from "typescript-eslint";
 import { orcaPlugin } from "./tools/eslint-rules/index.ts";
+import { HUB_BOUNDARY_FILES } from "./tools/hub-boundary/manifest.ts";
 
 const reactRecommended = eslintReact.configs["recommended-type-checked"];
 const RESTRICTED_NETWORK_GLOBALS = ["fetch", "WebSocket"] as const;
@@ -142,7 +143,7 @@ export default defineConfig(
     },
   },
   {
-    files: ["packages/contract/src/parse-json.ts"],
+    files: [HUB_BOUNDARY_FILES.contractParseJson],
     rules: {
       "orca/no-direct-json-parse": "off",
     },
