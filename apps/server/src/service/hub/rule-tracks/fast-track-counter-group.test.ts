@@ -3,7 +3,7 @@ import {
   FT, FT_GROUP_RULES, FT_ST_AFTER_CAP, FT_WG_AFTER_CAP, FT_WG_AFTER_FIRST_HIT, FT_WORKER_SLOT,
   createFastTrackWorld, fireSubTaskEvent, inboxRowsForSubject, pathBackTo,
   type FastTrackWorld,
-} from "./fast-track-rules-test-helper.ts";
+} from "../hub-sim-fast-track-rules.ts";
 
 function armedWorkerAlarms(env: FastTrackWorld): number {
   return env.world.repo.listAlarmsForSlot(FT_WORKER_SLOT).filter((a) => a.state === "armed").length;

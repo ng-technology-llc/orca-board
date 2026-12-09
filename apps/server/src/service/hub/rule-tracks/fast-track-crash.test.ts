@@ -4,7 +4,7 @@ import { SimulatedProcessKillError } from "../hub-sim-crash-store.ts";
 import {
   FT, FT_ST_AFTER_CAP, FT_WG_AFTER_CAP, FT_WG_AFTER_FIRST_HIT, FT_WORKER_SLOT,
   createFastTrackWorld, fireSubTaskEvent, inboxRowsForSubject, type FastTrackWorld,
-} from "./fast-track-rules-test-helper.ts";
+} from "../hub-sim-fast-track-rules.ts";
 
 interface Scenario {
   readonly name: string;

@@ -1,7 +1,7 @@
 import { expect, it } from "vitest";
 import type { HubTransitionRule } from "../hub-types.ts";
 import { DEFAULT_HUB_RULES, validateHubRuleTable } from "../hub-wake-rules.ts";
-import { COMBINED_RULES, FAST_TRACK_FIXTURE_RULES, FT_GROUP_RULES } from "./fast-track-rules-test-helper.ts";
+import { COMBINED_RULES, FAST_TRACK_FIXTURE_RULES, FT_GROUP_RULES } from "../hub-sim-fast-track-rules.ts";
 
 const NON_LIAISON_DEFAULTS = DEFAULT_HUB_RULES.filter((r) => r.layer !== "liaison");
 
