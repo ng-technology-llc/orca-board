@@ -9,7 +9,7 @@ import { parseJson } from "@orca-board/contract";
 import { afterEach, expect, it } from "vitest";
 import { z } from "zod";
 
-const BIN_PATH = resolve(dirname(fileURLToPath(import.meta.url)), "..", "bin.ts");
+const BIN_PATH = resolve(dirname(fileURLToPath(import.meta.url)), "bin.ts");
 const ISO_B_PORT = 58743;
 const cleanups: Array<() => Promise<void>> = [];
 
