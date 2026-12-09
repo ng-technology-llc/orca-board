@@ -51,11 +51,11 @@ export function preflightSealedTests(
     }
     merged.add(normalized);
   }
-  if (!Number.isInteger(input.maxFiles) || input.maxFiles < 0 || merged.size > input.maxFiles) {
+  if (!Number.isSafeInteger(input.maxFiles) || input.maxFiles < 1 || merged.size > input.maxFiles) {
     return {
       ok: false,
       code: "too_many_files",
-      detail: `Merged path count ${String(merged.size)} exceeds maxFiles ${String(input.maxFiles)}`,
+      detail: `Merged path count ${String(merged.size)} exceeds valid maxFiles ${String(input.maxFiles)}`,
     };
   }
   return { ok: true, mergedPaths: [...merged] };
