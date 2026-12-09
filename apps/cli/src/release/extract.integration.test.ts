@@ -7,12 +7,12 @@ import {
   RELEASE_METADATA_FILENAME,
   RELEASE_TARGETS,
   buildReleaseSigningPayload,
-  encodeTarArchiveBuffer,
   formatReleaseArchiveFilename,
   serializeReleaseManifest,
   serializeReleaseSignatureFile,
   type ReleaseManifest,
 } from "@orca-board/contract";
+import { encodeTarArchiveBuffer } from "@orca-board/host-runtime";
 import { afterEach, expect, it } from "vitest";
 import {
   computePublicKeyFingerprintHex,

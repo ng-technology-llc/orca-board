@@ -10,13 +10,15 @@ import {
   RELEASE_MANIFEST_FILENAME,
   RELEASE_METADATA_FILENAME,
   RELEASE_TARGETS,
-  encodeTarArchiveBuffer,
   formatReleaseArchiveFilename,
   formatReleaseChecksums,
   serializeReleaseManifest,
   type ReleaseManifest,
-  type TarWriteBufferEntry,
 } from "@orca-board/contract";
+import {
+  encodeTarArchiveBuffer,
+  type TarWriteBufferEntry,
+} from "@orca-board/host-runtime";
 import { afterEach, expect, it } from "vitest";
 import { runReleaseSignGitHubTag } from "./sign-github.ts";
 import { runReleaseKeygen, runReleaseSignDirectory } from "./sign-ops.ts";

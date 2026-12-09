@@ -8,7 +8,6 @@ import {
   verify,
   type KeyObject,
 } from "node:crypto";
-import { createReadStream } from "node:fs";
 import { lstat, readFile, realpath } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import {
@@ -248,17 +247,4 @@ export function signCanonicalManifestWithEncryptedKey(params: {
     signature,
     signatureText: serializeReleaseSignatureFile(signature),
   };
-}
-
-export async function computeFileSha256AndSize(
-  filePath: string,
-): Promise<{ readonly sha256: string; readonly sizeBytes: number }> {
-  const digest = createHash("sha256");
-  let totalBytes = 0;
-  for await (const piece of createReadStream(filePath)) {
-    const chunk = Buffer.isBuffer(piece) ? piece : Buffer.from(String(piece), "utf8");
-    totalBytes += chunk.byteLength;
-    digest.update(chunk);
-  }
-  return { sha256: digest.digest("hex"), sizeBytes: totalBytes };
 }

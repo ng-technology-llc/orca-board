@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, readFile, readlink, rm, stat, symlink, writeFile } from
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { gzipSync } from "node:zlib";
-import { encodeTarArchiveBuffer } from "@orca-board/contract";
+import { encodeTarArchiveBuffer } from "@orca-board/host-runtime";
 import { afterEach, expect, it } from "vitest";
 import {
   extractStrictTarGz,

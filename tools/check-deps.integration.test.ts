@@ -250,3 +250,26 @@ it("反例：apps/board 引用 @orca-board/host-runtime 会被 board-no-host-run
   const rules = outcome.result.summary.violations.map((v) => v.rule.name);
   expect(rules).toContain("board-no-host-runtime");
 });
+
+it("反例：packages/contract 正式代码引用 node:*（含 import type / 动态 import）或 host-runtime 会被拦，测试文件放行", async () => {
+  const outcome = await cruiseTempWorkspace({
+    "packages/contract/src/bad-static.ts":
+      'import { readFileSync } from "node:fs";\nexport const read = readFileSync;\n',
+    "packages/contract/src/bad-type.ts":
+      'import type { Stats } from "node:fs";\nexport type StatType = Stats;\n',
+    "packages/contract/src/bad-dynamic.ts":
+      'export async function load(): Promise<unknown> { return await import("node:fs"); }\n',
+    "packages/contract/src/bad-runtime.ts":
+      'import * as rt from "@orca-board/host-runtime";\nexport const leaked = rt;\n',
+    "packages/contract/src/allowed.test.ts":
+      'import { readFileSync } from "node:fs";\nexport const ok = readFileSync;\n',
+  });
+  expect(outcome.exitCode).not.toBe(0);
+  const violations = outcome.result.summary.violations;
+  expect(violations.some((v) => v.from === "packages/contract/src/bad-static.ts" && v.rule.name === "contract-no-node-core")).toBe(true);
+  expect(violations.some((v) => v.from === "packages/contract/src/bad-type.ts" && v.rule.name === "contract-no-node-core")).toBe(true);
+  expect(violations.some((v) => v.from === "packages/contract/src/bad-dynamic.ts" && v.rule.name === "contract-no-node-core")).toBe(true);
+  expect(violations.some((v) => v.from === "packages/contract/src/bad-runtime.ts" && v.rule.name === "contract-no-host-runtime")).toBe(true);
+  expect(violations.some((v) => v.from === "packages/contract/src/allowed.test.ts")).toBe(false);
+  expect(outcome.errLongOutput).toContain("packages/host-runtime");
+});

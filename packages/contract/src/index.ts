@@ -264,6 +264,3 @@ export * from "./segment5-index.ts";
 export * from "./segment6-index.ts";
 export * from "./segment7-index.ts";
 export * from "./release.ts";
-export * from "./tar-inspect.ts";
-export * from "./tar-extract.ts";
-export * from "./tar-write.ts";
