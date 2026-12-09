@@ -3,7 +3,9 @@ import { extractStaticString, getStaticMemberName } from "../core/ast-nodes.ts";
 import { createOrcaRule } from "../core/rule-creator.ts";
 import {
   HUB_STATE_TABLES,
-  isAllowedHubStateMigrationSql,
+  MIGRATION_CONST_NAME_RE,
+  collectHubStateMigrationFindings,
+  type TextRange,
 } from "./hub-state-migration-sql.ts";
 
 type MessageId =
@@ -24,7 +26,6 @@ const HUB_STATE_MIGRATIONS_FILE_RE =
 const ROOT_MIGRATION_IMPORT_SOURCE_RE =
   /^\.\/(?:front-gate\/|sqlite\/)?sqlite-[^/]+\.ts$/u;
 const FOLDER_MIGRATION_IMPORT_SOURCE_RE = /^\.\/sqlite-[^/]+\.ts$/u;
-const MIGRATION_CONST_NAME_RE = /^MIGRATION_V\d+_[A-Z0-9_]+_SQL$/u;
 
 function getMigrationImportSourcePattern(normalizedPath: string): RegExp | null {
   if (ROOT_MIGRATIONS_FILE_RE.test(normalizedPath)) return ROOT_MIGRATION_IMPORT_SOURCE_RE;
@@ -110,54 +111,9 @@ function collectAllowedMigrationSqlLocalNames(
   return names;
 }
 
-function recordMigrationNode(
-  init: TSESTree.Expression,
-  targetSet: Set<TSESTree.Node>,
-): void {
-  targetSet.add(init);
-  if (init.type !== AST_NODE_TYPES.TemplateLiteral) return;
-  const quasi = init.quasis[0];
-  if (quasi !== undefined) targetSet.add(quasi);
-}
-
-function getExportedConstDeclarations(
-  stmt: TSESTree.ProgramStatement,
-): readonly TSESTree.VariableDeclarator[] {
-  if (
-    stmt.type !== AST_NODE_TYPES.ExportNamedDeclaration ||
-    stmt.declaration?.type !== AST_NODE_TYPES.VariableDeclaration ||
-    stmt.declaration.kind !== "const"
-  ) {
-    return [];
-  }
-  return stmt.declaration.declarations;
-}
-
-function collectHubStateMigrationNodes(program: TSESTree.Program): {
-  readonly allowedNodes: ReadonlySet<TSESTree.Node>;
-  readonly invalidLiteralNodes: ReadonlySet<TSESTree.Node>;
-  readonly invalidHits: readonly TSESTree.Node[];
-} {
-  const allowedNodes = new Set<TSESTree.Node>();
-  const invalidLiteralNodes = new Set<TSESTree.Node>();
-  const invalidHits: TSESTree.Node[] = [];
-
-  for (const stmt of program.body) {
-    for (const item of getExportedConstDeclarations(stmt)) {
-      if (item.id.type !== AST_NODE_TYPES.Identifier || item.init === null) continue;
-      if (!MIGRATION_CONST_NAME_RE.test(item.id.name)) continue;
-      const sql = extractStaticString(item.init);
-      if (sql === null) continue;
-      if (isAllowedHubStateMigrationSql(sql)) {
-        recordMigrationNode(item.init, allowedNodes);
-        continue;
-      }
-      recordMigrationNode(item.init, invalidLiteralNodes);
-      invalidHits.push(item.init);
-    }
-  }
-
-  return { allowedNodes, invalidLiteralNodes, invalidHits };
+function isNodeInRanges(node: TSESTree.Node, ranges: readonly TextRange[]): boolean {
+  const [start, end] = node.range;
+  return ranges.some(([rStart, rEnd]) => start >= rStart && end <= rEnd);
 }
 
 function isRegexExecReceiver(node: TSESTree.Expression): boolean {
@@ -247,13 +203,13 @@ export const noHubStateSqlBypassRule = createOrcaRule<[], MessageId>({
     const migrationImportPattern = getMigrationImportSourcePattern(normalizedPath);
     let localConstStrings: ReadonlySet<string> = new Set();
     let migrationSqlLocalNames: ReadonlySet<string> = new Set();
-    let skippedTableTextNodes: ReadonlySet<TSESTree.Node> = new Set();
+    let skippedTableRanges: readonly TextRange[] = [];
     const disallowedMigrationNodes: TSESTree.Node[] = [];
     const tableHits: Array<{ readonly node: TSESTree.Node; readonly table: string }> = [];
     const sqlHits: Array<{ readonly node: TSESTree.Node; readonly method: "prepare" | "exec" }> = [];
 
     const checkTextForStateTable = (node: TSESTree.Node, text: string): void => {
-      if (skippedTableTextNodes.has(node)) return;
+      if (isNodeInRanges(node, skippedTableRanges)) return;
       const match = STATE_TABLE_RE.exec(text);
       if (match !== null) tableHits.push({ node, table: match[0] });
     };
@@ -263,8 +219,8 @@ export const noHubStateSqlBypassRule = createOrcaRule<[], MessageId>({
         localConstStrings = collectTopLevelStaticStrings(node);
         migrationSqlLocalNames = collectAllowedMigrationSqlLocalNames(node, migrationImportPattern);
         if (!isHubStateMigrationsFile) return;
-        const collected = collectHubStateMigrationNodes(node);
-        skippedTableTextNodes = new Set([...collected.allowedNodes, ...collected.invalidLiteralNodes]);
+        const collected = collectHubStateMigrationFindings(node);
+        skippedTableRanges = collected.skippedRanges;
         disallowedMigrationNodes.push(...collected.invalidHits);
       },
       ImportDeclaration(node) {

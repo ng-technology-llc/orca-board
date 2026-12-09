@@ -186,7 +186,33 @@ ruleTester.run("no-hub-state-sql-bypass", noHubStateSqlBypassRule, {
     {
       filename: "apps/server/src/adapters/sqlite/sqlite-hub-state-migrations.ts",
       code: 'const HIDDEN_SQL = "ALTER TABLE hub_sub_tasks ADD COLUMN x TEXT"; export const MIGRATION_V9_X_SQL = HIDDEN_SQL;',
-      errors: [{ messageId: "noStateTableName" }],
+      errors: [
+        { messageId: "noStateTableName" },
+        { messageId: "disallowedStateMigrationSql" },
+      ],
+    },
+    {
+      filename: "apps/server/src/adapters/sqlite/sqlite-hub-state-migrations.ts",
+      code: 'const T = "UPDATE " + "hub_sub_tasks SET state = \'closed\'"; export { T as MIGRATION_V9_X_SQL };',
+      errors: [
+        { messageId: "noStateTableName" },
+        { messageId: "disallowedStateMigrationSql" },
+      ],
+    },
+    {
+      filename: "apps/server/src/adapters/sqlite/sqlite-hub-state-migrations.ts",
+      code: 'export const WRONG_NAME = "ALTER TABLE hub_sub_tasks ADD COLUMN x TEXT";',
+      errors: [{ messageId: "disallowedStateMigrationSql" }],
+    },
+    {
+      filename: "apps/server/src/adapters/sqlite/sqlite-hub-state-migrations.ts",
+      code: 'export function buildSql(): string { return "UPDATE hub_" + "sub_tasks"; }',
+      errors: [{ messageId: "disallowedStateMigrationSql" }],
+    },
+    {
+      filename: "apps/server/src/adapters/sqlite/sqlite-hub-state-migrations.ts",
+      code: 'export default "UPDATE hub_" + "sub_tasks";',
+      errors: [{ messageId: "disallowedStateMigrationSql" }],
     },
     {
       filename: "apps/server/src/adapters/sqlite/sqlite-hub-state-migrations.ts",
