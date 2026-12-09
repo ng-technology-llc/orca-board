@@ -19,27 +19,28 @@ import type {
 import type { SqliteHubTxRunner } from "./sqlite-hub-tx.ts";
 
 const INSERT_WG_IGNORE_SQL = `INSERT OR IGNORE INTO hub_work_groups (
-  work_group_id, project_id, issue_number, track, state, state_epoch, pre_halt_state, queue_halted, halted_reason, archived_at, updated_at
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`;
+  work_group_id, project_id, issue_number, track, state, state_epoch, pre_halt_state, queue_halted, halted_reason, archived_at, budget_limit_tokens, updated_at
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`;
 
 const UPDATE_WG_SQL = `INSERT INTO hub_work_groups (
-  work_group_id, project_id, issue_number, track, state, state_epoch, pre_halt_state, queue_halted, halted_reason, archived_at, updated_at
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  work_group_id, project_id, issue_number, track, state, state_epoch, pre_halt_state, queue_halted, halted_reason, archived_at, budget_limit_tokens, updated_at
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT(work_group_id) DO UPDATE SET
   track = excluded.track, state = excluded.state, state_epoch = excluded.state_epoch, pre_halt_state = excluded.pre_halt_state,
   queue_halted = excluded.queue_halted, halted_reason = excluded.halted_reason,
-  archived_at = excluded.archived_at, updated_at = excluded.updated_at`;
+  archived_at = excluded.archived_at, budget_limit_tokens = excluded.budget_limit_tokens, updated_at = excluded.updated_at`;
 
 const INSERT_ST_IGNORE_SQL = `INSERT OR IGNORE INTO hub_sub_tasks (
-  work_group_id, issue_number, project_id, state, state_epoch, pre_halt_state, pr_number, head_sha, desired_action, halted_reason, updated_at
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`;
+  work_group_id, issue_number, project_id, state, state_epoch, pre_halt_state, pr_number, head_sha, desired_action, approved_commit_sha, halted_reason, updated_at
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`;
 
 const UPDATE_ST_SQL = `INSERT INTO hub_sub_tasks (
-  work_group_id, issue_number, project_id, state, state_epoch, pre_halt_state, pr_number, head_sha, desired_action, halted_reason, updated_at
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  work_group_id, issue_number, project_id, state, state_epoch, pre_halt_state, pr_number, head_sha, desired_action, approved_commit_sha, halted_reason, updated_at
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT(work_group_id, issue_number) DO UPDATE SET
   state = excluded.state, state_epoch = excluded.state_epoch, pre_halt_state = excluded.pre_halt_state, pr_number = excluded.pr_number,
-  head_sha = excluded.head_sha, desired_action = excluded.desired_action, halted_reason = excluded.halted_reason, updated_at = excluded.updated_at`;
+  head_sha = excluded.head_sha, desired_action = excluded.desired_action, approved_commit_sha = excluded.approved_commit_sha,
+  halted_reason = excluded.halted_reason, updated_at = excluded.updated_at`;
 
 const INSERT_LIAISON_IGNORE_SQL = `INSERT OR IGNORE INTO hub_liaisons (
   project_id, state, state_epoch, pre_halt_state, queue_halted, halted_reason, updated_at
@@ -95,16 +96,27 @@ function readLiaisonRequired(db: DatabaseSync, projectId: ProjectId): StoredLiai
   return mapLiaisonRow(LiaisonRowSchema.parse(db.prepare("SELECT * FROM hub_liaisons WHERE project_id = ?").get(projectId)));
 }
 
-function wgSqlArgs(wg: UpsertWorkGroupInput, epoch: number): readonly (string | number | null)[] {
-  return [wg.workGroupId, wg.projectId, wg.issueNumber, wg.track, wg.state, epoch, wg.preHaltState, wg.queueHalted ? 1 : 0, wg.haltedReason, wg.archivedAt, wg.updatedAt];
+function wgSqlArgs(
+  wg: UpsertWorkGroupInput,
+  epoch: number,
+  budgetLimitTokens: number | null,
+): readonly (string | number | null)[] {
+  return [
+    wg.workGroupId, wg.projectId, wg.issueNumber, wg.track, wg.state, epoch,
+    wg.preHaltState, wg.queueHalted ? 1 : 0, wg.haltedReason, wg.archivedAt, budgetLimitTokens, wg.updatedAt,
+  ];
 }
 
 function stSqlArgs(
   st: UpsertSubTaskInput,
   epoch: number,
   desiredAction: StoredSubTask["desiredAction"],
+  approvedCommitSha: string | null,
 ): readonly (string | number | null)[] {
-  return [st.workGroupId, st.issueNumber, st.projectId, st.state, epoch, st.preHaltState, st.prNumber, st.headSha, desiredAction, st.haltedReason, st.updatedAt];
+  return [
+    st.workGroupId, st.issueNumber, st.projectId, st.state, epoch, st.preHaltState,
+    st.prNumber, st.headSha, desiredAction, approvedCommitSha, st.haltedReason, st.updatedAt,
+  ];
 }
 
 function liaisonSqlArgs(liaison: UpsertLiaisonInput, epoch: number): readonly (string | number | null)[] {
@@ -119,7 +131,7 @@ export class SqliteHubStateReadCreateRepo {
   }
 
   createWorkGroup(wg: UpsertWorkGroupInput): StoredWorkGroup {
-    const res = this.db.prepare(INSERT_WG_IGNORE_SQL).run(...wgSqlArgs(wg, wg.stateEpoch ?? 1));
+    const res = this.db.prepare(INSERT_WG_IGNORE_SQL).run(...wgSqlArgs(wg, wg.stateEpoch ?? 1, wg.budgetLimitTokens ?? null));
     if (Number(res.changes) !== 1) throw new HubEntityAlreadyExistsError("work_group", wg.workGroupId);
     return readWorkGroupRequired(this.db, wg.workGroupId);
   }
@@ -134,7 +146,7 @@ export class SqliteHubStateReadCreateRepo {
   }
 
   createSubTask(st: UpsertSubTaskInput): StoredSubTask {
-    const res = this.db.prepare(INSERT_ST_IGNORE_SQL).run(...stSqlArgs(st, st.stateEpoch ?? 1, st.desiredAction ?? null));
+    const res = this.db.prepare(INSERT_ST_IGNORE_SQL).run(...stSqlArgs(st, st.stateEpoch ?? 1, st.desiredAction ?? null, st.approvedCommitSha ?? null));
     if (Number(res.changes) !== 1) throw new HubEntityAlreadyExistsError("sub_task", `${st.workGroupId}#${String(st.issueNumber)}`);
     return readSubTaskRequired(this.db, st.workGroupId, st.issueNumber);
   }
@@ -174,8 +186,10 @@ export class SqliteHubStateWriter implements HubStateWritePort {
 
   updateWorkGroup(wg: UpsertWorkGroupInput): StoredWorkGroup {
     const existing = this.db.prepare("SELECT * FROM hub_work_groups WHERE work_group_id = ?").get(wg.workGroupId);
-    const epoch = wg.stateEpoch ?? (existing === undefined ? 1 : mapWorkGroupRow(WorkGroupRowSchema.parse(existing)).stateEpoch);
-    this.db.prepare(UPDATE_WG_SQL).run(...wgSqlArgs(wg, epoch));
+    const prev = existing === undefined ? null : mapWorkGroupRow(WorkGroupRowSchema.parse(existing));
+    const epoch = wg.stateEpoch ?? (prev === null ? 1 : prev.stateEpoch);
+    const budgetLimitTokens = wg.budgetLimitTokens !== undefined ? wg.budgetLimitTokens : (prev === null ? null : prev.budgetLimitTokens);
+    this.db.prepare(UPDATE_WG_SQL).run(...wgSqlArgs(wg, epoch, budgetLimitTokens));
     return readWorkGroupRequired(this.db, wg.workGroupId);
   }
 
@@ -188,7 +202,8 @@ export class SqliteHubStateWriter implements HubStateWritePort {
     const prev = existing === undefined ? null : mapSubTaskRow(SubTaskRowSchema.parse(existing));
     const epoch = st.stateEpoch ?? (prev === null ? 1 : prev.stateEpoch);
     const desiredAction = st.desiredAction !== undefined ? st.desiredAction : (prev === null ? null : prev.desiredAction);
-    this.db.prepare(UPDATE_ST_SQL).run(...stSqlArgs(st, epoch, desiredAction));
+    const approvedCommitSha = st.approvedCommitSha !== undefined ? st.approvedCommitSha : (prev === null ? null : prev.approvedCommitSha);
+    this.db.prepare(UPDATE_ST_SQL).run(...stSqlArgs(st, epoch, desiredAction, approvedCommitSha));
     return readSubTaskRequired(this.db, st.workGroupId, st.issueNumber);
   }
 

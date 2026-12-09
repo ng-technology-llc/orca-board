@@ -1,6 +1,7 @@
 import type { AgentId, ProjectId, WorkGroupId } from "@orca-board/contract";
 import type { HubStateWritePort } from "../../adapters/sqlite-hub-state-writer.ts";
 import type { HubRuleLayer, HubStoragePort, HubStoredTriggerEvent } from "../../adapters/sqlite-hub-types.ts";
+import { buildFastLaneCrashDelegates } from "./crash-sim/crash-store-fast-lane-delegates.ts";
 import {
   CommitCrashController,
   SharedTxCrashTracker,
@@ -287,6 +288,7 @@ export function wrapHubStoreWithCrashHook(
     ...buildEventAndStateDelegates(bundle.hubStore, getBatch, maybeCommit),
     ...buildInboxDelegates(bundle.hubStore, getBatch, maybeCommit),
     ...buildRoleAlarmDelegates(bundle.hubStore, getBatch, maybeCommit),
+    ...buildFastLaneCrashDelegates(bundle.hubStore, maybeCommit),
   };
   const stateWriter: HubStateWritePort =
     options?.omitStateWriterWrap === true

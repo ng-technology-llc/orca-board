@@ -38,6 +38,15 @@ export const MIGRATION_V11_ROLE_SLOT_GENERATIONS_SQL = `
     ON hub_retiring_role_instances(stop_completed, next_retry_at);
 `;
 
+export const MIGRATION_V15_RETIRING_TRANSCRIPT_SQL = `
+  ALTER TABLE hub_retiring_role_instances ADD COLUMN transcript_file_path TEXT;
+  ALTER TABLE hub_retiring_role_instances ADD COLUMN token_sync_retry_count INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE hub_retiring_role_instances ADD COLUMN token_sync_next_retry_at TEXT;
+
+  CREATE INDEX idx_hub_retiring_token_sync
+    ON hub_retiring_role_instances(stop_completed, token_sync_done, token_sync_next_retry_at);
+`;
+
 export interface InsertRetiringRoleInstanceInput {
   readonly roleInstanceId: string;
   readonly agentId: AgentId | null;
@@ -64,6 +73,9 @@ export interface StoredRetiringRoleInstance {
   readonly tokenSyncDone: boolean;
   readonly retryCount: number;
   readonly nextRetryAt: string | null;
+  readonly transcriptFilePath: string | null;
+  readonly tokenSyncRetryCount: number;
+  readonly tokenSyncNextRetryAt: string | null;
   readonly createdAt: string;
   readonly updatedAt: string;
 }
@@ -79,6 +91,9 @@ const RetiringRowSchema = z.object({
   token_sync_done: z.number().int().min(0).max(1),
   retry_count: z.number().int().nonnegative(),
   next_retry_at: IsoTimestampSchema.nullable(),
+  transcript_file_path: z.string().nullable().default(null),
+  token_sync_retry_count: z.number().int().nonnegative().default(0),
+  token_sync_next_retry_at: IsoTimestampSchema.nullable().default(null),
   created_at: IsoTimestampSchema,
   updated_at: IsoTimestampSchema,
 });
@@ -103,6 +118,9 @@ function mapRetiringRow(r: z.infer<typeof RetiringRowSchema>): StoredRetiringRol
     tokenSyncDone: r.token_sync_done === 1,
     retryCount: r.retry_count,
     nextRetryAt: r.next_retry_at,
+    transcriptFilePath: r.transcript_file_path,
+    tokenSyncRetryCount: r.token_sync_retry_count,
+    tokenSyncNextRetryAt: r.token_sync_next_retry_at,
     createdAt: r.created_at,
     updatedAt: r.updated_at,
   };
@@ -182,11 +200,55 @@ export class SqliteHubRetiringRepo {
     return Number(res.changes) === 1;
   }
 
+  setRetiringTranscriptFilePath(
+    roleInstanceId: string,
+    transcriptFilePath: string,
+    nowIso: string,
+  ): boolean {
+    const res = this.db
+      .prepare("UPDATE hub_retiring_role_instances SET transcript_file_path = ?, updated_at = ? WHERE role_instance_id = ?")
+      .run(transcriptFilePath, nowIso, roleInstanceId);
+    return Number(res.changes) === 1;
+  }
+
+  listRetiringNeedingTokenSync(): readonly StoredRetiringRoleInstance[] {
+    return this.db
+      .prepare("SELECT * FROM hub_retiring_role_instances WHERE stop_completed = 1 AND token_sync_done = 0 ORDER BY created_at ASC, role_instance_id ASC")
+      .all()
+      .map((raw) => mapRetiringRow(RetiringRowSchema.parse(raw)));
+  }
+
+  markRetiringTokenSyncDone(roleInstanceId: string, nowIso: string): boolean {
+    const res = this.db
+      .prepare("UPDATE hub_retiring_role_instances SET token_sync_done = 1, token_sync_next_retry_at = NULL, updated_at = ? WHERE role_instance_id = ? AND token_sync_done = 0")
+      .run(nowIso, roleInstanceId);
+    return Number(res.changes) === 1;
+  }
+
+  recordRetiringTokenSyncRetry(
+    roleInstanceId: string,
+    retryCount: number,
+    nextRetryAt: string | null,
+    nowIso: string,
+  ): boolean {
+    const res = this.db
+      .prepare("UPDATE hub_retiring_role_instances SET token_sync_retry_count = ?, token_sync_next_retry_at = ?, updated_at = ? WHERE role_instance_id = ? AND token_sync_done = 0")
+      .run(retryCount, nextRetryAt, nowIso, roleInstanceId);
+    return Number(res.changes) === 1;
+  }
+
   getEarliestPendingRetryIso(): string | null {
-    const row = this.db
+    const stopRow = this.db
       .prepare("SELECT MIN(next_retry_at) AS due_at FROM hub_retiring_role_instances WHERE stop_completed = 0 AND next_retry_at IS NOT NULL")
       .get();
-    return row === undefined ? null : EarliestRetryRowSchema.parse(row).due_at;
+    const syncRow = this.db
+      .prepare("SELECT MIN(token_sync_next_retry_at) AS due_at FROM hub_retiring_role_instances WHERE stop_completed = 1 AND token_sync_done = 0 AND token_sync_next_retry_at IS NOT NULL")
+      .get();
+    const stopDue = stopRow === undefined ? null : EarliestRetryRowSchema.parse(stopRow).due_at;
+    const syncDue = syncRow === undefined ? null : EarliestRetryRowSchema.parse(syncRow).due_at;
+    if (stopDue === null) return syncDue;
+    if (syncDue === null) return stopDue;
+    return Date.parse(syncDue) < Date.parse(stopDue) ? syncDue : stopDue;
   }
 
   findRoleInstanceIdByAgentId(agentId: AgentId): string | null {

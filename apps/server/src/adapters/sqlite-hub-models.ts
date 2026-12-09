@@ -130,11 +130,13 @@ export interface StoredWorkGroup {
   readonly queueHalted: boolean;
   readonly haltedReason: string | null;
   readonly archivedAt: string | null;
+  readonly budgetLimitTokens: number | null;
   readonly updatedAt: string;
 }
 
-export type UpsertWorkGroupInput = Omit<StoredWorkGroup, "stateEpoch"> & {
+export type UpsertWorkGroupInput = Omit<StoredWorkGroup, "stateEpoch" | "budgetLimitTokens"> & {
   readonly stateEpoch?: number;
+  readonly budgetLimitTokens?: number | null;
 };
 
 export interface StoredSubTask {
@@ -147,13 +149,15 @@ export interface StoredSubTask {
   readonly prNumber: number | null;
   readonly headSha: string | null;
   readonly desiredAction: HubSubTaskDesiredAction | null;
+  readonly approvedCommitSha: string | null;
   readonly haltedReason: string | null;
   readonly updatedAt: string;
 }
 
-export type UpsertSubTaskInput = Omit<StoredSubTask, "stateEpoch" | "desiredAction"> & {
+export type UpsertSubTaskInput = Omit<StoredSubTask, "stateEpoch" | "desiredAction" | "approvedCommitSha"> & {
   readonly stateEpoch?: number;
   readonly desiredAction?: HubSubTaskDesiredAction | null;
+  readonly approvedCommitSha?: string | null;
 };
 
 export interface StoredLiaison {
@@ -236,15 +240,13 @@ export interface StoredHubRole extends UpsertHubRoleInput {
   readonly waitWarnedAt: string | null;
 }
 
+export type { InsertRetiringRoleInstanceInput, StoredRetiringRoleInstance } from "./sqlite/sqlite-role-slot-retiring.ts";
+export type { RequestScopeLockRecordInput, RequestScopeLockRecordResult, StoredHubScopeLock } from "./sqlite/sqlite-hub-scope-locks-repo.ts";
 export type {
-  InsertRetiringRoleInstanceInput,
-  StoredRetiringRoleInstance,
-} from "./sqlite/sqlite-role-slot-retiring.ts";
-export type {
-  RequestScopeLockRecordInput,
-  RequestScopeLockRecordResult,
-  StoredHubScopeLock,
-} from "./sqlite/sqlite-hub-scope-locks-repo.ts";
+  InsertFastLaneDecisionInput, ReplaceSealedTestsInput, SealedAcceptanceTestEntry,
+  StoredFastLaneDecision, StoredFastLaneTask, StoredSealedAcceptanceTest,
+  UpdateFastLaneTaskMetaInput, UpsertFastLaneTaskInput,
+} from "./sqlite/sqlite-fast-lane-repo.ts";
 
 export interface UpsertHubAlarmInput {
   readonly alarmKey: string;

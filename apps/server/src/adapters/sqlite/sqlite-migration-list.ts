@@ -1,9 +1,16 @@
 import type { DatabaseSync } from "node:sqlite";
 import { applyMigrationV12FrontGatePushedCommits } from "../front-gate/sqlite-front-gate-pushed-commits.ts";
+import { MIGRATION_V15_FAST_LANE_TABLES_SQL } from "./sqlite-fast-lane-repo.ts";
 import { MIGRATION_V13_HUB_COUNTER_GROUPS_SQL } from "./sqlite-hub-counters-repo.ts";
 import { MIGRATION_V14_HUB_SCOPE_LOCKS_SQL } from "./sqlite-hub-scope-locks-repo.ts";
-import { MIGRATION_V13_HUB_RULE_TRACKS_SQL } from "./sqlite-hub-state-migrations.ts";
-import { MIGRATION_V11_ROLE_SLOT_GENERATIONS_SQL } from "./sqlite-role-slot-retiring.ts";
+import {
+  MIGRATION_V13_HUB_RULE_TRACKS_SQL,
+  MIGRATION_V15_HUB_STATE_FAST_LANE_SQL,
+} from "./sqlite-hub-state-migrations.ts";
+import {
+  MIGRATION_V11_ROLE_SLOT_GENERATIONS_SQL,
+  MIGRATION_V15_RETIRING_TRANSCRIPT_SQL,
+} from "./sqlite-role-slot-retiring.ts";
 import { MIGRATION_V9_TASK_ACCOUNTING_SQL } from "./sqlite-task-accounting.ts";
 
 export interface SqliteMigration {
@@ -86,6 +93,15 @@ export const SQLITE_FOLDER_MIGRATIONS: SqliteMigration[] = [
     name: "segment_7_fast_lane_states_and_scope_locks",
     up(db: DatabaseSync): void {
       db.exec(MIGRATION_V14_HUB_SCOPE_LOCKS_SQL);
+    },
+  },
+  {
+    version: 15,
+    name: "segment_7_fast_lane_wiring",
+    up(db: DatabaseSync): void {
+      db.exec(MIGRATION_V15_HUB_STATE_FAST_LANE_SQL);
+      db.exec(MIGRATION_V15_RETIRING_TRANSCRIPT_SQL);
+      db.exec(MIGRATION_V15_FAST_LANE_TABLES_SQL);
     },
   },
 ];

@@ -5,10 +5,14 @@ import type {
   HubEventStatus,
   HubInboxMessage,
   HubInboxStatus,
+  InsertFastLaneDecisionInput,
   InsertRetiringRoleInstanceInput,
   ListHubAlertsFilter,
+  ReplaceSealedTestsInput,
   RequestScopeLockRecordInput,
   RequestScopeLockRecordResult,
+  StoredFastLaneDecision,
+  StoredFastLaneTask,
   StoredHubAlarm,
   StoredHubEvent,
   StoredHubRole,
@@ -17,10 +21,13 @@ import type {
   StoredLiaison,
   StoredReconcileMeta,
   StoredRetiringRoleInstance,
+  StoredSealedAcceptanceTest,
   StoredSubTask,
   StoredTerminalWatermark,
   StoredWorkGroup,
   UpdateAlarmStateCasInput,
+  UpdateFastLaneTaskMetaInput,
+  UpsertFastLaneTaskInput,
   UpsertHubAlarmInput,
   UpsertHubRoleInput,
   UpsertLiaisonInput,
@@ -137,6 +144,10 @@ export interface HubStoragePort {
   listRetiringRoleInstancesForSlot(roleSlotKey: string): readonly StoredRetiringRoleInstance[];
   markRetiringStopCompleted(roleInstanceId: string, nowIso: string): boolean;
   recordRetiringStopRetry(roleInstanceId: string, retryCount: number, nextRetryAt: string | null, nowIso: string): boolean;
+  setRetiringTranscriptFilePath(roleInstanceId: string, transcriptFilePath: string, nowIso: string): boolean;
+  listRetiringNeedingTokenSync(): readonly StoredRetiringRoleInstance[];
+  markRetiringTokenSyncDone(roleInstanceId: string, nowIso: string): boolean;
+  recordRetiringTokenSyncRetry(roleInstanceId: string, retryCount: number, nextRetryAt: string | null, nowIso: string): boolean;
   findRoleInstanceIdByAgentId(agentId: AgentId): string | null;
 
   // Alarms
@@ -172,4 +183,15 @@ export interface HubStoragePort {
     readonly nowIso: string;
   }): readonly StoredHubScopeLock[];
   listScopeLocks(projectId?: ProjectId): readonly StoredHubScopeLock[];
+
+  // Fast lane tasks, sealed acceptance tests & decisions
+  upsertFastLaneTask(input: UpsertFastLaneTaskInput): StoredFastLaneTask;
+  getFastLaneTask(workGroupId: WorkGroupId, issueNumber: number): StoredFastLaneTask | null;
+  listFastLaneTasks(): readonly StoredFastLaneTask[];
+  updateFastLaneTaskMeta(input: UpdateFastLaneTaskMetaInput): StoredFastLaneTask | null;
+  replaceSealedAcceptanceTests(input: ReplaceSealedTestsInput): readonly StoredSealedAcceptanceTest[];
+  listSealedAcceptanceTests(workGroupId: WorkGroupId, issueNumber: number): readonly StoredSealedAcceptanceTest[];
+  insertFastLaneDecision(input: InsertFastLaneDecisionInput): StoredFastLaneDecision;
+  listFastLaneDecisions(workGroupId: WorkGroupId): readonly StoredFastLaneDecision[];
+  getWorkGroupTotalTokens(workGroupId: WorkGroupId): number;
 }

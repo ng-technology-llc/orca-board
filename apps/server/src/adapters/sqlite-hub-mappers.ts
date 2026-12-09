@@ -97,7 +97,8 @@ export const WorkGroupRowSchema = z.object({
   track: WorkGroupTrackSchema, state: WorkGroupStateSchema, state_epoch: z.number().int().min(1),
   pre_halt_state: WorkGroupStateSchema.nullable(),
   queue_halted: z.number().int().min(0).max(1), halted_reason: z.string().nullable(),
-  archived_at: IsoTimestampSchema.nullable(), updated_at: IsoTimestampSchema,
+  archived_at: IsoTimestampSchema.nullable(), budget_limit_tokens: z.number().int().positive().nullable().default(null),
+  updated_at: IsoTimestampSchema,
 });
 
 export const SubTaskRowSchema = z.object({
@@ -105,6 +106,7 @@ export const SubTaskRowSchema = z.object({
   state: SubTaskStateSchema, state_epoch: z.number().int().min(1), pre_halt_state: SubTaskStateSchema.nullable(),
   pr_number: z.number().int().min(1).nullable(), head_sha: z.string().nullable(),
   desired_action: z.enum(HUB_SUB_TASK_DESIRED_ACTIONS).nullable().default(null),
+  approved_commit_sha: z.string().nullable().default(null),
   halted_reason: z.string().nullable(), updated_at: IsoTimestampSchema,
 });
 
@@ -222,7 +224,8 @@ export function mapWorkGroupRow(r: z.infer<typeof WorkGroupRowSchema>): StoredWo
   return {
     workGroupId: r.work_group_id, projectId: r.project_id, issueNumber: r.issue_number,
     track: r.track, state: r.state, stateEpoch: r.state_epoch, preHaltState: r.pre_halt_state,
-    queueHalted: r.queue_halted === 1, haltedReason: r.halted_reason, archivedAt: r.archived_at, updatedAt: r.updated_at,
+    queueHalted: r.queue_halted === 1, haltedReason: r.halted_reason, archivedAt: r.archived_at,
+    budgetLimitTokens: r.budget_limit_tokens, updatedAt: r.updated_at,
   };
 }
 
@@ -231,7 +234,7 @@ export function mapSubTaskRow(r: z.infer<typeof SubTaskRowSchema>): StoredSubTas
     workGroupId: r.work_group_id, issueNumber: r.issue_number, projectId: r.project_id,
     state: r.state, stateEpoch: r.state_epoch, preHaltState: r.pre_halt_state,
     prNumber: r.pr_number, headSha: r.head_sha, desiredAction: r.desired_action,
-    haltedReason: r.halted_reason, updatedAt: r.updated_at,
+    approvedCommitSha: r.approved_commit_sha, haltedReason: r.halted_reason, updatedAt: r.updated_at,
   };
 }
 

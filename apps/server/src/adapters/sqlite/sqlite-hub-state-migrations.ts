@@ -10,3 +10,8 @@
 export const MIGRATION_V13_HUB_RULE_TRACKS_SQL = `
   ALTER TABLE hub_sub_tasks ADD COLUMN desired_action TEXT;
 `;
+
+export const MIGRATION_V15_HUB_STATE_FAST_LANE_SQL = `
+  ALTER TABLE hub_work_groups ADD COLUMN budget_limit_tokens INTEGER;
+  ALTER TABLE hub_sub_tasks ADD COLUMN approved_commit_sha TEXT;
+`;
