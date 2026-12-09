@@ -6,7 +6,7 @@ import { expect, it } from "vitest";
 import { z } from "zod";
 import { SQLITE_MIGRATIONS, runSqliteMigrations } from "../sqlite-migrations.ts";
 
-const MAIN_LAST_VERSION = 8;
+const MAIN_LAST_VERSION = 9;
 
 const TableNameRowSchema = z.object({ name: z.string() });
 const CountRowSchema = z.object({ n: z.number().int() });
