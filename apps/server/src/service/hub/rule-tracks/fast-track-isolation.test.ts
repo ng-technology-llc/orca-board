@@ -9,7 +9,7 @@ import { SIM_IDS } from "../hub-sim-env.ts";
 import { DEFAULT_HUB_RULES, buildRuleScopeKey, buildWakeLockKey } from "../hub-wake-rules.ts";
 import {
   COMBINED_RULES, FAST_TRACK_FIXTURE_RULES, FT_FIXTURE_RULE_IDS, FULL_RULE_IDS, createFastTrackWorld, inboxRowsForSubject,
-} from "./fast-track-rules-test-helper.ts";
+} from "../hub-sim-fast-track-rules.ts";
 
 interface Probe {
   readonly layer: HubRuleLayer;

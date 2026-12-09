@@ -7,8 +7,8 @@ import { DatabaseSync } from "node:sqlite";
 import { afterAll, expect, it } from "vitest";
 import { WorkGroupIdSchema } from "@orca-board/contract";
 import { z } from "zod";
-import { createSqliteHubBundle } from "../sqlite-hub-store.ts";
 import { SQLITE_MIGRATIONS, runSqliteMigrations } from "../sqlite-migrations.ts";
+import { createSqliteStore } from "../sqlite-store.ts";
 
 const MAIN_LAST_VERSION = 8;
 const T0 = "2026-12-01T00:00:00.000Z";
@@ -85,13 +85,17 @@ it("#260 通用② 用主干现有迁移造的旧库放中枢样例行，升级�
   expect(result.fromVersion).toBe(MAIN_LAST_VERSION);
   expect(readKeyRows(upgraded)).toEqual(before);
 
-  const hub = createSqliteHubBundle(upgraded).hubStore;
+  upgraded.close();
+
+  // 经正式存储入口重新打开（迁移已是最新，不会再跑），中枢读取走存储自带的 hub 端口。
+  const store = createSqliteStore({ dbFile, backupsDir });
+  const hub = store.hub;
   const st = hub.getSubTask(WorkGroupIdSchema.parse(WG_FAST), 201);
   expect(st?.state).toBe("awaiting_ci");
   expect(st?.headSha).toBe("aaaa111");
   expect(st?.desiredAction ?? null).toBeNull();
   expect(hub.listSubTasks(WorkGroupIdSchema.parse(WG_FAST))).toHaveLength(2);
-  upgraded.close();
+  store.close();
 
   const again = new DatabaseSync(dbFile);
   expect(runSqliteMigrations({ db: again, dbFile, backupsDir }).appliedVersions, "再次启动不应重跑").toEqual([]);
