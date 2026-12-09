@@ -6,18 +6,20 @@
 import { spawn } from "node:child_process";
 import { generateKeyPairSync } from "node:crypto";
 import { existsSync } from "node:fs";
-import { copyFile, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join, relative, resolve } from "node:path";
 import { parseJson } from "@orca-board/contract";
 import { afterEach, expect, it } from "vitest";
 import { z } from "zod";
 import { prepareStagedReleaseApp } from "../release/packaging/staging.ts";
+import {
+  createSmallLayoutRepo,
+  runSmallChecksInProcess,
+} from "./layout-acceptance.e2e-helper.ts";
 
 const REPO_ROOT = resolve(import.meta.dirname, "../..");
 const WORK_PREFIX = join(tmpdir(), "orca-acceptance-195-");
-const CHECK_SCRIPTS = ["check:layout", "check:deps"] as const;
-const PackageScriptsSchema = z.object({ scripts: z.record(z.string(), z.string()) });
 const workDirs: string[] = [];
 
 afterEach(async () => {
@@ -70,24 +72,6 @@ async function workspaceDirs(): Promise<string[]> {
   return groups.flat().filter((dir) => existsSync(join(REPO_ROOT, dir, "package.json")));
 }
 
-// 小仓库：根上登记过的配置文件、tools/、真的 packages/host-runtime；其余工作区包只留 package.json 和空入口。
-async function makeSmallRepo(): Promise<{ repo: string; sandbox: string }> {
-  const work = await mkdtemp(WORK_PREFIX);
-  workDirs.push(work);
-  const repo = join(work, "repo");
-  const rootFiles = (await trackedFiles(".")).filter((rel) => !rel.includes("/"));
-  await copyFromRepo(repo, [...rootFiles, ...(await trackedFiles("tools")), ...(await trackedFiles("packages/host-runtime"))]);
-  for (const dir of await workspaceDirs()) {
-    if (dir === "packages/host-runtime") continue;
-    await copyFromRepo(repo, [`${dir}/package.json`]);
-    await writeFiles(repo, { [`${dir}/src/index.ts`]: "export {};\n" });
-  }
-  await symlink(join(REPO_ROOT, "node_modules"), join(repo, "node_modules"));
-  await runCommand("git", ["init", "-q"], repo, process.env);
-  await writeFiles(repo, { ".git/info/exclude": "node_modules\n" });
-  return { repo, sandbox: join(work, "sandbox") };
-}
-
 function checkEnv(cwd: string, sandbox: string): NodeJS.ProcessEnv {
   const inherited = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("VITEST")));
   return {
@@ -99,24 +83,6 @@ function checkEnv(cwd: string, sandbox: string): NodeJS.ProcessEnv {
     XDG_DATA_HOME: join(sandbox, "xdg", "data"),
     XDG_STATE_HOME: join(sandbox, "xdg", "state"),
   };
-}
-
-// 不经 pnpm：在临时仓库里跑 pnpm 会自动装依赖、顺着 node_modules 软链改坏本仓库的链接。
-async function runChecks(repo: string, sandbox: string, names: readonly string[] = CHECK_SCRIPTS): Promise<{ failed: boolean; output: string }> {
-  await runCommand("git", ["add", "-A"], repo, process.env);
-  const { scripts } = parseJson(await readFile(join(repo, "package.json"), "utf8"), PackageScriptsSchema);
-  let failed = false;
-  let output = "";
-  for (const name of names) {
-    const script = scripts[name];
-    if (script === undefined || /\bpnpm\b/u.test(script)) {
-      throw new Error(`package.json 的 ${name} 必须存在且不再调用 pnpm（验收测试直接执行这一行）：${String(script)}`);
-    }
-    const result = await runCommand("sh", ["-c", script], repo, checkEnv(repo, sandbox));
-    failed = failed || result.code !== 0;
-    output += `\n[${name} exit ${String(result.code)}]\n${result.output}`;
-  }
-  return { failed, output };
 }
 
 const SRC = "packages/host-runtime/src";
@@ -161,12 +127,13 @@ const TEST_DIR_CASES: readonly TestDirCase[] = [
 ];
 
 it.each(TEST_DIR_CASES)("第 4 条：正式代码引 $dir 里的文件，依赖检查变红（测试文件引它照样绿）", async (c) => {
-  const { repo, sandbox } = await makeSmallRepo();
-  await writeFiles(repo, { [c.fixture.path]: c.fixture.text, [c.testImporter.path]: c.testImporter.text });
-  const testOnly = await runChecks(repo, sandbox, ["check:deps"]);
+  const small = await createSmallLayoutRepo({ prefix: WORK_PREFIX, includeHostRuntime: false });
+  workDirs.push(small.work);
+  await writeFiles(small.repo, { [c.fixture.path]: c.fixture.text, [c.testImporter.path]: c.testImporter.text });
+  const testOnly = await runSmallChecksInProcess(small, ["check:deps"]);
   expect(testOnly.failed, testOnly.output).toBe(false);
-  await writeFiles(repo, { [c.prodImporter.path]: c.prodImporter.text });
-  const withProd = await runChecks(repo, sandbox, ["check:deps"]);
+  await writeFiles(small.repo, { [c.prodImporter.path]: c.prodImporter.text });
+  const withProd = await runSmallChecksInProcess(small, ["check:deps"]);
   expect(withProd.failed, withProd.output).toBe(true);
   expect(withProd.output).toContain(c.prodImporter.path);
 });
