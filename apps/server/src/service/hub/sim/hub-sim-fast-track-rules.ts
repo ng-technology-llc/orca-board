@@ -10,10 +10,10 @@ import {
   type WorkGroupId,
   type WorkGroupState,
 } from "@orca-board/contract";
-import { HubSimWorld } from "./hub-sim-driver.ts";
-import { SIM_IDS, makeTerminalState } from "./hub-sim-env.ts";
-import type { HubRuleAppliedEvent, HubTransitionRule } from "./hub-types.ts";
-import { DEFAULT_HUB_RULES, buildRoleSlotKey } from "./hub-wake-rules.ts";
+import { HubSimWorld } from "../hub-sim-driver.ts";
+import { SIM_IDS, makeTerminalState } from "../hub-sim-env.ts";
+import type { HubRuleAppliedEvent, HubTransitionRule } from "../hub-types.ts";
+import { DEFAULT_HUB_RULES, buildRoleSlotKey } from "../hub-wake-rules.ts";
 
 const FT_RULE = {
   ciFailed: "wr:ft-st-ci-failed",
