@@ -82,16 +82,24 @@ export async function lintAt(eslint: ESLint, code: string, path: string): Promis
   return results.flatMap((r) => r.messages);
 }
 
+const CHECK_ONLY_ESLINT_CACHE = new Map<string, ESLint>();
+
 export function createCheckOnlyEslint(ruleIds: ReadonlySet<string>): ESLint {
-  return new ESLint({
+  const cacheKey = [...ruleIds].sort().join("\0");
+  const cached = CHECK_ONLY_ESLINT_CACHE.get(cacheKey);
+  if (cached !== undefined) return cached;
+  const frozenIds = new Set(ruleIds);
+  const eslint = new ESLint({
     cwd: REPO_ROOT,
-    ruleFilter: ({ ruleId }) => ruleIds.has(ruleId),
+    ruleFilter: ({ ruleId }) => frozenIds.has(ruleId),
     overrideConfig: [
       tseslint.configs.disableTypeChecked,
       { files: ["apps/**/*.{ts,tsx}", "packages/**/*.{ts,tsx}"], rules: { "orca/no-hardcoded-jsx-text": "off" } },
       { files: ["apps/board/**/*.{ts,tsx}"], ...eslintReact.configs["disable-type-checked"] },
     ],
   });
+  CHECK_ONLY_ESLINT_CACHE.set(cacheKey, eslint);
+  return eslint;
 }
 
 export interface CaseOutcomes {
