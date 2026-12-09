@@ -16,7 +16,8 @@ permissions:
 jobs:
   check:
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    # 快机整段约 7 分钟、慢机约 10–11 分钟，设为 20 分钟防卡死并留足余量（见 #233）
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
