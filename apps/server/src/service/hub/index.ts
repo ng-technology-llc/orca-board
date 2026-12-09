@@ -26,6 +26,7 @@ export type {
   UpsertHubRoleInput,
   UpsertTerminalWatermarkInput,
 } from "../../adapters/sqlite-hub-types.ts";
+export type { HubExecutorActionProvider } from "./executor/action-providers.ts";
 export { evaluateStuckFacts } from "./hub-alarm-eval.ts";
 export {
   createHubService,

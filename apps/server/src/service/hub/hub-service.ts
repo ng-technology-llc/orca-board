@@ -4,6 +4,7 @@ import type {
   HubInboxMessage, HubStoragePort, ListHubAlertsFilter, StoredHubAlarm,
   StoredHubEvent, StoredHubRole, StoredLiaison, StoredSubTask, StoredWorkGroup,
 } from "../../adapters/sqlite-hub-types.ts";
+import type { HubExecutorActionProvider } from "./executor/action-providers.ts";
 import { HubExecutor } from "./hub-executor.ts";
 import { emitDroppedInboxAuditLogs } from "./hub-inbox-validity.ts";
 import {
@@ -37,6 +38,7 @@ export interface CreateHubServiceOptions {
   readonly rules?: readonly HubTransitionRule[];
   readonly now?: () => Date;
   readonly scheduler?: HubTimerScheduler;
+  readonly actionProviders?: readonly HubExecutorActionProvider[];
   readonly boardPush?: HubBoardPushPort;
   readonly testSabotage?: HubTestSabotage;
   readonly subscribeLiveSources?: (handlers: {
@@ -73,6 +75,7 @@ class HubServiceImpl implements HubService {
       hubStore: options.hubStore, runtime: options.runtime, factProbe: options.factProbe,
       limits: options.limits, rules: this.rules, logger: options.logger, now: this.now,
       scheduler: options.scheduler ?? createNodeTimerScheduler(),
+      ...(options.actionProviders !== undefined ? { actionProviders: options.actionProviders } : {}),
       ...(options.boardPush !== undefined ? { boardPush: options.boardPush } : {}),
       ...(options.testSabotage !== undefined ? { testSabotage: options.testSabotage } : {}),
       isGateOpen: () => this.isGateOpen(),
