@@ -159,3 +159,21 @@ it("拦下 packages/i18n/ 下未登记文件或子目录、index.ts 直接声明
   expect(report).toContain("只允许展开已导入的功能词典模块");
   expect(report).toContain("非功能模块标识符");
 });
+
+it("含 Unicode 转义的键引用不被快筛漏认，且多文件并发读取统计与结果稳定", async () => {
+  const result = await checkI18n(
+    createMemoryI18nSource({
+      "packages/i18n/zh-CN/common.ts": 'export const zhCnCommon = { "common.ok": "确定", "common.unused": "闲置" } as const;\n',
+      "packages/i18n/en/common.ts": 'export const enCommon = { "common.ok": "OK", "common.unused": "Unused" } as const;\n',
+      "packages/i18n/zh-CN/index.ts": 'import { zhCnCommon } from "./common.ts";\nexport const zhCnMessages = { ...zhCnCommon } as const;\n',
+      "packages/i18n/en/index.ts": 'import { enCommon } from "./common.ts";\nexport const enMessages = { ...enCommon } as const;\n',
+      "apps/board/src/clean.ts": 'export const label = "no-keys-here";\n',
+      "apps/board/src/escaped.ts": 'export const k = "\\u0063ommon.ok";\n',
+    }),
+  );
+  expect(result.ok).toBe(false);
+  expect(result.scannedSourceFiles).toBe(2);
+  expect(result.violations.map((v) => v.message)).toEqual([
+    expect.stringContaining('"common.unused"'),
+  ]);
+});

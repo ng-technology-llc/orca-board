@@ -8,10 +8,8 @@ import {
   runCliIfMain,
 } from "../quality/check-shared.ts";
 import {
-  collectReferencedStringLiterals,
   extractLocaleFeatures,
   formatPlaceholders,
-  isProductSourceForKeyScan,
   parseIndexModule,
   type I18nViolation,
   type ParsedMessageEntry,
@@ -20,6 +18,7 @@ import {
   checkDisallowedTestSuffixViolation,
   checkI18nSubtreeViolation,
 } from "../layout/layout-rules.ts";
+import { checkUnusedI18nKeys } from "./key-scan.ts";
 import { parseDictionaryModule } from "./parser.ts";
 
 export { GitTrackedFilesSchema, RepoRelativePathSchema, type I18nViolation };
@@ -160,33 +159,6 @@ async function checkPairedFeatureModule(
   }
 }
 
-async function checkUnusedKeys(
-  sortedFiles: readonly string[],
-  allZhKeys: ReadonlyMap<string, ParsedMessageEntry>,
-  source: I18nCheckSource,
-  violations: I18nViolation[],
-): Promise<number> {
-  const productFiles = sortedFiles.filter(isProductSourceForKeyScan);
-  const referenced = new Set<string>();
-  for (const filePath of productFiles) {
-    const raw = await source.readTrackedFileText(filePath);
-    if (raw === null) continue;
-    for (const literal of collectReferencedStringLiterals(filePath, FileTextSchema.parse(raw))) {
-      referenced.add(literal);
-    }
-  }
-  for (const [key, entry] of allZhKeys.entries()) {
-    if (!referenced.has(key)) {
-      violations.push({
-        file: entry.file,
-        line: entry.line,
-        message: `词典键 "${key}" 未在 apps/ 或 packages/ 产品源码中使用；请从 zh-CN 与 en 同步删除未用键，或在产品代码中引用它。`,
-      });
-    }
-  }
-  return productFiles.length;
-}
-
 function pairFeatureNames(
   zhFeatures: ReadonlyMap<string, string>,
   enFeatures: ReadonlyMap<string, string>,
@@ -259,7 +231,12 @@ export async function checkI18n(source: I18nCheckSource): Promise<I18nCheckResul
     }
   }
 
-  const scannedSourceFiles = await checkUnusedKeys(sortedFiles, allZhKeys, source, violations);
+  const scannedSourceFiles = await checkUnusedI18nKeys(
+    sortedFiles,
+    allZhKeys,
+    (filePath) => source.readTrackedFileText(filePath),
+    violations,
+  );
   violations.sort((a, b) =>
     a.file !== b.file ? compareCodeUnitOrder(a.file, b.file) : a.line - b.line,
   );
