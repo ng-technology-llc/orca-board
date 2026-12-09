@@ -21,6 +21,7 @@ const RULES_WITH_MERGE_REWORK: readonly HubTransitionRule[] = [
   {
     ruleId: "wr:fx-st-merge-rework",
     layer: "sub_task",
+    tracks: ["full"],
     fromState: "awaiting_merge",
     triggerEvent: "verification_rejected",
     toState: "rework_required",
