@@ -61,6 +61,13 @@ export type HubRoleSpawnReason = (typeof HUB_ROLE_SPAWN_REASONS)[number];
 export const HUB_ALARM_STATES = ["armed", "paused_waiting", "fired", "cancelled"] as const;
 export type HubAlarmState = (typeof HUB_ALARM_STATES)[number];
 
+export const HUB_SUB_TASK_DESIRED_ACTIONS = [
+  "poll_ci",
+  "inspect_for_merge",
+  "execute_rebase_merge",
+] as const;
+export type HubSubTaskDesiredAction = (typeof HUB_SUB_TASK_DESIRED_ACTIONS)[number];
+
 export interface AppendHubEventInput {
   readonly eventId: string;
   readonly sourceKey: string | null;
@@ -139,12 +146,14 @@ export interface StoredSubTask {
   readonly preHaltState: SubTaskState | null;
   readonly prNumber: number | null;
   readonly headSha: string | null;
+  readonly desiredAction: HubSubTaskDesiredAction | null;
   readonly haltedReason: string | null;
   readonly updatedAt: string;
 }
 
-export type UpsertSubTaskInput = Omit<StoredSubTask, "stateEpoch"> & {
+export type UpsertSubTaskInput = Omit<StoredSubTask, "stateEpoch" | "desiredAction"> & {
   readonly stateEpoch?: number;
+  readonly desiredAction?: HubSubTaskDesiredAction | null;
 };
 
 export interface StoredLiaison {

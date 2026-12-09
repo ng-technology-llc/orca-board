@@ -9,24 +9,17 @@ import {
   SimulatedProcessKillError,
   wrapHubStoreWithCrashHook,
 } from "./hub-sim-crash-store.ts";
-import {
-  SIM_IDS, SimClock, cloneDbAcrossCrash, createClonedMigratedDb, createDefaultFaultState,
-  makeTerminalState, seedSimHubEntities, toFactSnapshot, toHerdrSnapshot,
-  type FakeGitHubWorkItem, type FakeTerminalState, type SimFaultState,
-} from "./hub-sim-env.ts";
+import { SIM_IDS, SimClock, cloneDbAcrossCrash, createClonedMigratedDb, createDefaultFaultState, makeTerminalState, seedSimHubEntities, toFactSnapshot, toHerdrSnapshot, type FakeGitHubWorkItem, type FakeTerminalState, type SimFaultState } from "./hub-sim-env.ts";
 import { checkHubMatchesShadowState } from "./hub-sim-drop-check.ts";
-import {
-  createShadowAuditingLogger,
-  wrapHubWithShadow,
-  type SimDropAudit,
-} from "./hub-sim-shadow-helpers.ts";
+import { createShadowAuditingLogger, wrapHubWithShadow, type SimDropAudit } from "./hub-sim-shadow-helpers.ts";
 import {
   assertFinalLivenessInvariants, assertStepInvariants, auditWakeImmediately,
   type ExpectedMatchedEvent, type InvariantViolation, type SimWakeAudit,
 } from "./hub-sim-invariants.ts";
 import { SimShadowModel } from "./hub-sim-shadow.ts";
 import type {
-  HubEventInput, HubHerdrLiveSignal, HubLimitsConfig, HubRoleRuntimePort, HubTransitionRule,
+  HubEventInput, HubHerdrLiveSignal, HubLimitsConfig, HubRoleRuntimePort,
+  HubRuleAppliedCallback, HubRuleEffectHandlers, HubTransitionRule,
 } from "./hub-types.ts";
 import { DEFAULT_HUB_RULES, buildRoleSlotKey } from "./hub-wake-rules.ts";
 
@@ -49,6 +42,8 @@ export const SIM_SLOTS = {
 
 export interface HubSimWorldOptions {
   readonly rules?: readonly HubTransitionRule[];
+  readonly onRuleAppliedInTx?: HubRuleAppliedCallback;
+  readonly effectHandlers?: HubRuleEffectHandlers;
   readonly testSabotage?: HubTestSabotage;
   readonly omitStateWriterWrap?: boolean;
 }
@@ -85,20 +80,20 @@ export class HubSimWorld {
   } | null = null;
   private readonly deadDbs: DatabaseSync[] = [];
   private readonly rules: readonly HubTransitionRule[];
+  private readonly onRuleAppliedInTx: HubRuleAppliedCallback | undefined;
+  private readonly effectHandlers: HubRuleEffectHandlers | undefined;
   private readonly testSabotage: HubTestSabotage | undefined;
   private readonly omitStateWriterWrap: boolean;
 
   constructor(options: HubSimWorldOptions = {}) {
-    this.rules = options.rules ?? DEFAULT_HUB_RULES;
-    this.testSabotage = options.testSabotage;
+    this.rules = options.rules ?? DEFAULT_HUB_RULES; this.onRuleAppliedInTx = options.onRuleAppliedInTx;
+    this.effectHandlers = options.effectHandlers; this.testSabotage = options.testSabotage;
     this.omitStateWriterWrap = options.omitStateWriterWrap === true;
     this.shadow = new SimShadowModel(this.rules, SIM_LIMITS, this.testSabotage);
     this.db = createClonedMigratedDb();
     const wrapped = this.createBundleWithHooks(this.db);
-    this.repo = wrapped.hubStore;
-    this.stateWriter = wrapped.stateWriter;
-    this.seedTerminalsAndGitHub();
-    this.hub = this.buildHub();
+    this.repo = wrapped.hubStore; this.stateWriter = wrapped.stateWriter;
+    this.seedTerminalsAndGitHub(); this.hub = this.buildHub();
     seedSimHubEntities(this.hub, this.terminals);
   }
 
@@ -207,6 +202,8 @@ export class HubSimWorld {
       logger: createShadowAuditingLogger(this.shadow, () => this.clock.nowMsValue()),
       rules: this.rules, now: () => this.clock.now(), scheduler: this.clock,
       boardPush: { onAlert: (alert) => { this.boardAlerts.push(alert); } },
+      ...(this.onRuleAppliedInTx !== undefined ? { onRuleAppliedInTx: this.onRuleAppliedInTx } : {}),
+      ...(this.effectHandlers !== undefined ? { effectHandlers: this.effectHandlers } : {}),
       ...(this.testSabotage !== undefined ? { testSabotage: this.testSabotage } : {}),
       factProbe: {
         probeAgentFacts: async (params) => {
@@ -311,7 +308,6 @@ export class HubSimWorld {
 
   close(): void {
     this.crashController.disarm(); this.clock.clearAll(); this.db.close();
-    for (const dead of this.deadDbs) dead.close();
-    this.deadDbs.length = 0;
+    for (const dead of this.deadDbs) dead.close(); this.deadDbs.length = 0;
   }
 }

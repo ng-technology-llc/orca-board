@@ -6,12 +6,14 @@ import type {
   SubTaskState,
   WorkGroupId,
   WorkGroupState,
+  WorkGroupTrack,
 } from "@orca-board/contract";
 import type { ServerLogger } from "../../adapters/logger.ts";
 import {
   HUB_LIAISON_STATES,
   type HubLiaisonState,
   type HubRuleLayer,
+  type HubSubTaskDesiredAction,
 } from "../../adapters/sqlite-hub-types.ts";
 import type { HubService } from "./hub-service-types.ts";
 import { createSilentSimLogger } from "./hub-sim-env.ts";
@@ -44,9 +46,13 @@ export interface ShadowEntityVersion<S extends string> {
   readonly epoch: number;
 }
 
+interface ShadowSubTaskVersion extends ShadowEntityVersion<SubTaskState> {
+  readonly desiredAction: HubSubTaskDesiredAction | null;
+}
+
 export interface SimShadowSnapshot {
   readonly workGroups: ReadonlyMap<WorkGroupId, ShadowEntityVersion<WorkGroupState>>;
-  readonly subTasks: ReadonlyMap<string, ShadowEntityVersion<SubTaskState>>;
+  readonly subTasks: ReadonlyMap<string, ShadowSubTaskVersion>;
   readonly liaisons: ReadonlyMap<ProjectId, ShadowEntityVersion<HubLiaisonState>>;
 }
 
@@ -87,6 +93,7 @@ export interface ShadowAlarmMeta {
 }
 
 export interface ShadowWorkGroup {
+  readonly track: WorkGroupTrack;
   state: WorkGroupState;
   epoch: number;
   preHaltState: WorkGroupState | null;
@@ -99,6 +106,7 @@ export interface ShadowSubTask {
   epoch: number;
   preHaltState: SubTaskState | null;
   headSha: string | null;
+  desiredAction: HubSubTaskDesiredAction | null;
 }
 
 export interface ShadowLiaison {
@@ -119,7 +127,7 @@ export type ShadowPendingControlOp =
     };
 
 export interface SimShadowHooks {
-  recordInitWorkGroup(workGroupId: WorkGroupId, state: WorkGroupState): void;
+  recordInitWorkGroup(workGroupId: WorkGroupId, state: WorkGroupState, track: WorkGroupTrack): void;
   recordInitSubTask(workGroupId: WorkGroupId, issueNumber: number, state: SubTaskState): void;
   recordInitLiaison(projectId: ProjectId): void;
   recordRegisterRole(input: HubRoleRegistrationInput, limits: HubLimitsConfig, nowMs: number): void;
@@ -227,8 +235,8 @@ export function buildShadowSnapshot(
 ): SimShadowSnapshot {
   const wgs = new Map<WorkGroupId, ShadowEntityVersion<WorkGroupState>>();
   for (const [id, wg] of workGroups) wgs.set(id, { state: wg.state, epoch: wg.epoch });
-  const sts = new Map<string, ShadowEntityVersion<SubTaskState>>();
-  for (const [key, st] of subTasks) sts.set(key, { state: st.state, epoch: st.epoch });
+  const sts = new Map<string, ShadowSubTaskVersion>();
+  for (const [key, st] of subTasks) sts.set(key, { state: st.state, epoch: st.epoch, desiredAction: st.desiredAction });
   const ls = new Map<ProjectId, ShadowEntityVersion<HubLiaisonState>>();
   for (const [id, l] of liaisons) ls.set(id, { state: l.state, epoch: l.epoch });
   return { workGroups: wgs, subTasks: sts, liaisons: ls };
@@ -276,7 +284,7 @@ export function wrapHubWithShadow(params: {
     reconcileAfterReconnect: () => inner.reconcileAfterReconnect(),
     stop: () => inner.stop(),
     isReconciling: () => inner.isReconciling(),
-    initWorkGroup: (i) => { shadow.recordInitWorkGroup(i.workGroupId, i.initialState ?? "awaiting_plan"); return inner.initWorkGroup(i); },
+    initWorkGroup: (i) => { shadow.recordInitWorkGroup(i.workGroupId, i.initialState ?? "awaiting_plan", i.track); return inner.initWorkGroup(i); },
     getWorkGroup: (id) => inner.getWorkGroup(id),
     initSubTask: (i) => { shadow.recordInitSubTask(i.workGroupId, i.issueNumber, i.initialState ?? "queued"); return inner.initSubTask(i); },
     getSubTask: (wg, issue) => inner.getSubTask(wg, issue),

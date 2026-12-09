@@ -6,6 +6,7 @@ import {
   type ProjectId,
   type RoleKind,
   type WorkGroupId,
+  type WorkGroupTrack,
 } from "@orca-board/contract";
 import type { HubRuleLayer, StoredHubRole } from "../../../adapters/sqlite-hub-types.ts";
 import {
@@ -16,6 +17,12 @@ import { transitionRolePhaseInTx } from "../hub-role-state.ts";
 import type { HubEntityState, HubTransitionRule } from "../hub-types.ts";
 import { buildRoleSlotKey, buildRuleScopeKey, buildWakeLockKey, matchHubRules } from "../hub-wake-rules.ts";
 import {
+  applyAlsoTransitionWorkGroupInTx,
+  applyCounterGroupCapTransitionInTx,
+  applyRuleEffectsInTx,
+  notifyRuleAppliedInTx,
+} from "./hub-processor-effects.ts";
+import {
   buildFactScopeKey,
   factCategoryForEvent,
   haltEntitiesForTrippedRoleInTx,
@@ -23,6 +30,7 @@ import {
   isTriggerValidForEntity,
   readCurrentEntityState,
   readCurrentEntityStateEpoch,
+  readCurrentWorkGroupTrack,
   syncSubTaskRefInTx,
   writeEntityStateInTx,
   type BusinessTriggerParams,
@@ -125,9 +133,52 @@ function tripCapForRuleInTx(
   }
 }
 
+function checkAndIncrementCountersInTx(params: {
+  readonly ctx: SyncStepContext;
+  readonly rule: HubTransitionRule;
+  readonly trigger: BusinessTriggerParams;
+  readonly fromState: HubEntityState;
+  readonly lockKey: string;
+  readonly scopeKey: string;
+}): { readonly kind: "proceed" } | { readonly kind: "done"; readonly nextState: HubEntityState | null } {
+  const { ctx, rule, trigger, fromState, lockKey, scopeKey } = params;
+  const skipBreaker = ctx.testSabotage?.skipCircuitBreaker === true;
+  if (rule.counterGroup !== undefined) {
+    const cg = rule.counterGroup;
+    const groupScopeKey = buildRuleScopeKey({
+      scope: cg.scope, projectId: trigger.projectId, workGroupId: trigger.workGroupId,
+      issueNumber: trigger.issueNumber, targetRole: rule.targetRole,
+    });
+    const groupCount = ctx.hubStore.getCounterGroupTriggerCount(groupScopeKey, cg.groupKey);
+    if (!skipBreaker && groupCount >= cg.maxTriggers) {
+      if (cg.onCapReached === "trip_breaker") {
+        tripCapForRuleInTx(ctx, rule, trigger, groupCount, cg.maxTriggers);
+        return { kind: "done", nextState: null };
+      }
+      return {
+        kind: "done",
+        nextState: applyCounterGroupCapTransitionInTx({
+          ctx, rule, trigger, fromState, lockKey, scopeKey, cap: cg.onCapReached,
+        }),
+      };
+    }
+    ctx.hubStore.incrementCounterGroupTriggerCount(groupScopeKey, cg.groupKey, ctx.nowIso);
+  }
+  if (rule.maxTriggerCount !== null) {
+    const currentCount = ctx.hubStore.getRuleTriggerCount(scopeKey, rule.ruleId);
+    if (!skipBreaker && currentCount >= rule.maxTriggerCount) {
+      tripCapForRuleInTx(ctx, rule, trigger, currentCount, rule.maxTriggerCount);
+      return { kind: "done", nextState: null };
+    }
+    ctx.hubStore.incrementRuleTriggerCount(scopeKey, rule.ruleId, ctx.nowIso);
+  }
+  return { kind: "proceed" };
+}
+
 function applySingleMatchedRuleInTx(
   ctx: SyncStepContext,
   rule: HubTransitionRule,
+  fromState: HubEntityState,
   params: BusinessTriggerParams,
 ): HubEntityState | null {
   const scopeKey = buildRuleScopeKey({
@@ -137,14 +188,8 @@ function applySingleMatchedRuleInTx(
   const lockKey = buildWakeLockKey({ ruleId: rule.ruleId, scopeKey, subjectKey: params.subjectKey });
   if (ctx.hubStore.hasWakeLock(lockKey)) return null;
 
-  if (rule.maxTriggerCount !== null) {
-    const currentCount = ctx.hubStore.getRuleTriggerCount(scopeKey, rule.ruleId);
-    if (ctx.testSabotage?.skipCircuitBreaker !== true && currentCount >= rule.maxTriggerCount) {
-      tripCapForRuleInTx(ctx, rule, params, currentCount, rule.maxTriggerCount);
-      return null;
-    }
-    ctx.hubStore.incrementRuleTriggerCount(scopeKey, rule.ruleId, ctx.nowIso);
-  }
+  const counterResult = checkAndIncrementCountersInTx({ ctx, rule, trigger: params, fromState, lockKey, scopeKey });
+  if (counterResult.kind === "done") return counterResult.nextState;
 
   const slotKey = rule.targetRole !== null
     ? buildRoleSlotKey({
@@ -158,6 +203,10 @@ function applySingleMatchedRuleInTx(
   });
 
   writeEntityStateInTx(ctx, params, rule.toState);
+  if (params.layer === "sub_task") {
+    applyAlsoTransitionWorkGroupInTx(ctx, params.workGroupId, rule.alsoTransitionWorkGroupTo);
+  }
+  applyRuleEffectsInTx(ctx, params, rule.effects);
   const entityStateEpoch = readCurrentEntityStateEpoch(ctx.hubStore, params);
 
   if (rule.targetRole !== null && rule.promptTemplateKey !== null) {
@@ -175,6 +224,11 @@ function applySingleMatchedRuleInTx(
       entityStateEpoch, createdAt: ctx.nowIso,
     });
   }
+  notifyRuleAppliedInTx(ctx, {
+    rule, layer: params.layer, triggerEvent: params.triggerEvent, projectId: params.projectId,
+    workGroupId: params.workGroupId, issueNumber: params.issueNumber, subjectKey: params.subjectKey,
+    fromState, toState: rule.toState, capReached: false,
+  });
   return rule.toState;
 }
 
@@ -184,10 +238,11 @@ function applyMatchedListInTx(
   ctx: SyncStepContext,
   state: HubEntityState,
   params: BusinessTriggerParams,
+  track: WorkGroupTrack | undefined,
 ): HubEntityState {
   let nextState = state;
-  for (const rule of matchHubRules(ctx.rules, params.layer, state, params.triggerEvent)) {
-    const transitioned = applySingleMatchedRuleInTx(ctx, rule, params);
+  for (const rule of matchHubRules(ctx.rules, params.layer, state, params.triggerEvent, track)) {
+    const transitioned = applySingleMatchedRuleInTx(ctx, rule, state, params);
     if (transitioned !== null && transitioned !== state) nextState = transitioned;
   }
   return nextState;
@@ -198,16 +253,17 @@ function replayKnownFactsOnceInTx(
   layer: HubRuleLayer,
   state: HubEntityState,
   factScope: string,
+  track: WorkGroupTrack | undefined,
 ): HubEntityState {
   let currentState = state;
   for (const fact of ctx.hubStore.listKnownFactsByScope(factScope)) {
-    if (!shouldRecordKnownFact(ctx.rules, layer, fact.factEvent)) continue;
+    if (!shouldRecordKnownFact(ctx.rules, layer, fact.factEvent, track)) continue;
     if (!isKnownFactValidForEntity(ctx.hubStore, layer, fact)) continue;
     const transitioned = applyMatchedListInTx(ctx, currentState, {
       layer, triggerEvent: fact.factEvent, projectId: fact.projectId,
       workGroupId: fact.workGroupId, issueNumber: fact.issueNumber,
       subjectKey: fact.subjectKey, payload: fact.payload,
-    });
+    }, track);
     if (transitioned !== currentState) currentState = transitioned;
   }
   return currentState;
@@ -219,8 +275,9 @@ export function applyBusinessTriggerInTx(
   overrideInitialState?: HubEntityState,
 ): void {
   syncSubTaskRefInTx(ctx, params);
+  const track = readCurrentWorkGroupTrack(ctx.hubStore, params);
   const factScope = buildFactScopeKey(params);
-  if (shouldRecordKnownFact(ctx.rules, params.layer, params.triggerEvent)) {
+  if (shouldRecordKnownFact(ctx.rules, params.layer, params.triggerEvent, track)) {
     ctx.hubStore.upsertKnownFact({
       scopeKey: factScope,
       factCategory: factCategoryForEvent(params.triggerEvent),
@@ -237,10 +294,10 @@ export function applyBusinessTriggerInTx(
   if (state === null) return;
 
   let nextState = isTriggerValidForEntity(ctx.hubStore, params)
-    ? applyMatchedListInTx(ctx, state, params)
+    ? applyMatchedListInTx(ctx, state, params, track)
     : state;
   for (let hop = 0; hop < MAX_KNOWN_FACT_CHAIN_HOPS && nextState !== state; hop += 1) {
     state = nextState;
-    nextState = replayKnownFactsOnceInTx(ctx, params.layer, state, factScope);
+    nextState = replayKnownFactsOnceInTx(ctx, params.layer, state, factScope, track);
   }
 }

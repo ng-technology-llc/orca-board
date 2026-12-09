@@ -5,9 +5,23 @@ import {
   type RoleKind,
   type WakeRuleViolation,
   type WorkGroupId,
+  type WorkGroupTrack,
 } from "@orca-board/contract";
 import { HUB_RULE_LAYERS, type HubRuleLayer } from "../../adapters/sqlite-hub-types.ts";
-import type { HubCounterScope, HubEntityState, HubTransitionRule } from "./hub-types.ts";
+import type {
+  HubCounterScope,
+  HubEntityState,
+  HubRuleValidationOptions,
+  HubTransitionRule,
+} from "./hub-types.ts";
+import { ruleMatchesTrack } from "./rule-tracks/rule-track-types.ts";
+import {
+  isRuleCapped,
+  partitionLayerRulesByTrack,
+  validateTrackRuleInvariants,
+} from "./rule-tracks/rule-tracks-validation.ts";
+
+export type { HubRuleValidationOptions };
 
 export { DEFAULT_HUB_RULES } from "./hub-default-rules.ts";
 
@@ -95,66 +109,54 @@ function buildStateAdjacency(rules: readonly HubTransitionRule[]): ReadonlyMap<s
   return adj;
 }
 
-function validateBasicRuleInvariants(rules: readonly HubTransitionRule[]): WakeRuleViolation[] {
-  const violations: WakeRuleViolation[] = [];
-  const seenIds = new Set<string>();
-  const seenDispatch = new Map<string, string>();
+function buildFullStateAdjacency(rules: readonly HubTransitionRule[]): ReadonlyMap<string, readonly string[]> {
+  const adj = new Map<string, string[]>();
+  const addEdge = (from: string, to: string): void => {
+    if (!adj.has(from)) adj.set(from, []);
+    if (!adj.has(to)) adj.set(to, []);
+    const out = adj.get(from);
+    if (out !== undefined && !out.includes(to)) out.push(to);
+  };
   for (const r of rules) {
-    if (seenIds.has(r.ruleId)) {
-      violations.push({ ruleIds: [r.ruleId], message: `duplicate ruleId "${r.ruleId}"` });
-    }
-    seenIds.add(r.ruleId);
-    if (!HubTriggerEventSchema.safeParse(r.triggerEvent).success) {
-      violations.push({ ruleIds: [r.ruleId], message: `unregistered triggerEvent "${r.triggerEvent}"` });
-    }
-    if ((r.targetRole === null) !== (r.promptTemplateKey === null)) {
-      violations.push({ ruleIds: [r.ruleId], message: `rule "${r.ruleId}" must set both targetRole and promptTemplateKey or neither` });
-    }
-    if (r.maxTriggerCount !== null && (!Number.isInteger(r.maxTriggerCount) || r.maxTriggerCount < 1)) {
-      violations.push({ ruleIds: [r.ruleId], message: `rule "${r.ruleId}" maxTriggerCount must be a positive integer or null` });
-    }
-    const dispatchKey = `${r.layer}|${r.triggerEvent}|${r.fromState}|${r.targetRole ?? "__none__"}`;
-    const dup = seenDispatch.get(dispatchKey);
-    if (dup !== undefined) {
-      violations.push({ ruleIds: [dup, r.ruleId], message: `duplicate dispatch key (${dispatchKey})` });
-    } else {
-      seenDispatch.set(dispatchKey, r.ruleId);
+    addEdge(r.fromState, r.toState);
+    if (r.counterGroup !== undefined && typeof r.counterGroup.onCapReached === "object") {
+      addEdge(r.fromState, r.counterGroup.onCapReached.toState);
     }
   }
-  return violations;
+  return adj;
 }
 
 function checkCycleCounterClears(
-  layer: HubRuleLayer,
-  layerRules: readonly HubTransitionRule[],
+  label: string,
+  partitionRules: readonly HubTransitionRule[],
   fullSccs: readonly (readonly string[])[],
   violations: WakeRuleViolation[],
 ): void {
   for (const scc of fullSccs) {
     const members = new Set(scc);
-    for (const r of layerRules) {
+    for (const r of partitionRules) {
       const inCycle = members.has(r.fromState) && members.has(r.toState) && (scc.length >= 2 || r.fromState === r.toState);
       if (inCycle && r.clearsCounterScopes !== undefined && r.clearsCounterScopes.length > 0) {
         violations.push({
           ruleIds: [r.ruleId],
-          message: `rule "${r.ruleId}" on a cycle in layer "${layer}" must not clear counter scopes [${r.clearsCounterScopes.join(", ")}]`,
+          message: `rule "${r.ruleId}" on a cycle in layer "${label}" must not clear counter scopes [${r.clearsCounterScopes.join(", ")}]`,
         });
       }
     }
   }
 }
 
-function validateLayerUncappedSccs(
-  layer: HubRuleLayer,
-  layerRules: readonly HubTransitionRule[],
+function validatePartitionUncappedSccs(
+  label: string,
+  partitionRules: readonly HubTransitionRule[],
   violations: WakeRuleViolation[],
 ): readonly (readonly string[])[] {
-  const uncapped = layerRules.filter((r) => r.maxTriggerCount === null || r.maxTriggerCount < 1);
+  const uncapped = partitionRules.filter((r) => !isRuleCapped(r));
   for (const r of uncapped) {
     if (r.fromState === r.toState && r.targetRole !== null) {
       violations.push({
         ruleIds: [r.ruleId],
-        message: `uncapped waking self-loop in layer "${layer}" (${r.ruleId}: ${r.fromState} -> ${r.toState})`,
+        message: `uncapped waking self-loop in layer "${label}" (${r.ruleId}: ${r.fromState} -> ${r.toState})`,
       });
     }
   }
@@ -166,17 +168,20 @@ function validateLayerUncappedSccs(
     if (internalRules.some((r) => r.targetRole !== null)) {
       violations.push({
         ruleIds: internalRules.map((r) => r.ruleId),
-        message: `uncapped waking cycle in layer "${layer}" over states [${scc.join(", ")}]`,
+        message: `uncapped waking cycle in layer "${label}" over states [${scc.join(", ")}]`,
       });
     }
   }
-  const fullSccs = findStronglyConnectedComponents(buildStateAdjacency(layerRules));
-  checkCycleCounterClears(layer, layerRules, fullSccs, violations);
+  const fullSccs = findStronglyConnectedComponents(buildFullStateAdjacency(partitionRules));
+  checkCycleCounterClears(label, partitionRules, fullSccs, violations);
   return fullSccs;
 }
 
-export function validateHubRuleTable(rules: readonly HubTransitionRule[]): HubRuleTableValidationResult {
-  const violations = validateBasicRuleInvariants(rules);
+export function validateHubRuleTable(
+  rules: readonly HubTransitionRule[],
+  options?: HubRuleValidationOptions,
+): HubRuleTableValidationResult {
+  const violations = validateTrackRuleInvariants(rules, options);
   const sccsByLayer: Record<HubRuleLayer, readonly (readonly string[])[]> = {
     work_group: [],
     sub_task: [],
@@ -184,13 +189,20 @@ export function validateHubRuleTable(rules: readonly HubTransitionRule[]): HubRu
   };
   for (const layer of HUB_RULE_LAYERS) {
     const layerRules = rules.filter((r) => r.layer === layer);
-    sccsByLayer[layer] = validateLayerUncappedSccs(layer, layerRules, violations);
+    const allLayerSccs: (readonly string[])[] = [];
+    for (const partition of partitionLayerRulesByTrack(layer, layerRules)) {
+      allLayerSccs.push(...validatePartitionUncappedSccs(partition.label, partition.rules, violations));
+    }
+    sccsByLayer[layer] = allLayerSccs;
   }
   return { ok: violations.length === 0, graph: { rules, sccsByLayer }, violations };
 }
 
-export function assertValidHubRules(rules: readonly HubTransitionRule[]): HubRuleSccGraph {
-  const result = validateHubRuleTable(rules);
+export function assertValidHubRules(
+  rules: readonly HubTransitionRule[],
+  options?: HubRuleValidationOptions,
+): HubRuleSccGraph {
+  const result = validateHubRuleTable(rules, options);
   if (!result.ok) throw new InvalidWakeRuleTableError(result.violations);
   return result.graph;
 }
@@ -204,9 +216,14 @@ export function matchHubRules(
   layer: HubRuleLayer,
   fromState: HubEntityState,
   triggerEvent: HubTriggerEvent,
+  track?: WorkGroupTrack,
 ): readonly HubTransitionRule[] {
   return rules.filter(
-    (r) => r.layer === layer && r.fromState === fromState && r.triggerEvent === triggerEvent,
+    (r) =>
+      r.layer === layer &&
+      ruleMatchesTrack(r, track) &&
+      r.fromState === fromState &&
+      r.triggerEvent === triggerEvent,
   );
 }
 

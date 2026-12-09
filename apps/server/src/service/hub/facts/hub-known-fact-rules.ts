@@ -1,6 +1,7 @@
-import type { HubTriggerEvent, SubTaskState } from "@orca-board/contract";
+import type { HubTriggerEvent, SubTaskState, WorkGroupTrack } from "@orca-board/contract";
 import type { HubRuleLayer } from "../../../adapters/sqlite-hub-types.ts";
 import type { HubTransitionRule } from "../hub-types.ts";
+import { ruleMatchesTrack } from "../rule-tracks/rule-track-types.ts";
 
 const WORKER_COMPLETABLE_SUB_TASK_STATES: ReadonlySet<SubTaskState> = new Set([
   "working",
@@ -74,8 +75,14 @@ export function shouldRecordKnownFact(
   rules: readonly HubTransitionRule[],
   layer: HubRuleLayer,
   triggerEvent: HubTriggerEvent,
+  track?: WorkGroupTrack,
 ): boolean {
-  const matching = rules.filter((r) => r.layer === layer && r.triggerEvent === triggerEvent);
+  const matching = rules.filter(
+    (r) =>
+      r.layer === layer &&
+      r.triggerEvent === triggerEvent &&
+      (track === undefined || ruleMatchesTrack(r, track)),
+  );
   if (matching.length === 0) return false;
   if (matching.some((r) => r.recordAsKnownFact === false)) return false;
   return matching.some((r) => r.recordAsKnownFact === true);

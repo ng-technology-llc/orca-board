@@ -48,7 +48,8 @@ function recordExpectedEventMatches(params: {
   if (params.w.shadow.isWorkGroupQueueHaltedOrDisbanded(params.wgId)) return;
   const effectiveState = params.w.shadow.getProjectedWorkGroupState(params.wgId);
   if (effectiveState === null) return;
-  for (const rule of matchHubRules(DEFAULT_HUB_RULES, "work_group", effectiveState, params.trigger)) {
+  const wgTrack = params.w.repo.getWorkGroup(params.wgId)?.track;
+  for (const rule of matchHubRules(DEFAULT_HUB_RULES, "work_group", effectiveState, params.trigger, wgTrack)) {
     if (rule.targetRole === null) continue;
     const scopeKey = buildRuleScopeKey({
       scope: rule.counterScope, projectId: SIM_IDS.projectId,

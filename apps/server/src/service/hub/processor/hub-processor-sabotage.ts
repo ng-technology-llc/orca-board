@@ -5,7 +5,12 @@ import { evaluateStuckFacts } from "../hub-alarm-eval.ts";
 import type { HubTestSabotage } from "../hub-service-types.ts";
 import { buildRuleScopeKey, buildWakeLockKey, isRegisteredHubTriggerEvent, matchHubRules } from "../hub-wake-rules.ts";
 import { applyBusinessTriggerInTx, type BusinessTriggerParams, type SyncStepContext } from "./hub-processor-rules.ts";
-import { readCurrentEntityState, restoreHaltedEntitiesAfterResetInTx, writeEntityStateInTx } from "./hub-processor-state.ts";
+import {
+  readCurrentEntityState,
+  readCurrentWorkGroupTrack,
+  restoreHaltedEntitiesAfterResetInTx,
+  writeEntityStateInTx,
+} from "./hub-processor-state.ts";
 
 export const AlarmProbePayloadSchema = z.object({
   alarmKey: z.string().min(1),
@@ -98,7 +103,8 @@ function runSplitStateWriteTx(
   const preState = readCurrentEntityState(hubStore, triggerParams);
   if (preState === null) return false;
   const ctx = makeCtx();
-  const stateChangingRule = matchHubRules(ctx.rules, triggerParams.layer, preState, triggerParams.triggerEvent)
+  const track = readCurrentWorkGroupTrack(hubStore, triggerParams);
+  const stateChangingRule = matchHubRules(ctx.rules, triggerParams.layer, preState, triggerParams.triggerEvent, track)
     .find((rule) => {
       if (rule.toState === preState || rule.targetRole === null || rule.promptTemplateKey === null) return false;
       const scopeKey = buildRuleScopeKey({

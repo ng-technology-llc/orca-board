@@ -1,114 +1,116 @@
 import type { RoleKind, WorkGroupState } from "@orca-board/contract";
 import type { HubTransitionRule } from "./hub-types.ts";
 
+const FULL_TRACKS = ["full"] as const;
+
 const WORK_GROUP_CORE_RULES: readonly HubTransitionRule[] = [
   {
-    ruleId: "wr:issue-plan", layer: "work_group", fromState: "awaiting_plan",
+    ruleId: "wr:issue-plan", layer: "work_group", tracks: FULL_TRACKS, fromState: "awaiting_plan",
     triggerEvent: "issue_created", toState: "awaiting_plan", targetRole: "planner",
     promptTemplateKey: "wake_planner_initial", counterScope: "work_group", maxTriggerCount: 5,
   },
   {
-    ruleId: "wr:plan-blind-review", layer: "work_group", fromState: "awaiting_plan",
+    ruleId: "wr:plan-blind-review", layer: "work_group", tracks: FULL_TRACKS, fromState: "awaiting_plan",
     triggerEvent: "plan_submitted", toState: "awaiting_blind_review", targetRole: "plan_reviewer",
     promptTemplateKey: "wake_plan_reviewer", counterScope: "work_group", maxTriggerCount: null,
   },
   {
-    ruleId: "wr:blind-review-revise", layer: "work_group", fromState: "awaiting_blind_review",
+    ruleId: "wr:blind-review-revise", layer: "work_group", tracks: FULL_TRACKS, fromState: "awaiting_blind_review",
     triggerEvent: "blind_review_changes_requested", toState: "awaiting_plan", targetRole: "planner",
     promptTemplateKey: "wake_planner_revise", counterScope: "work_group", maxTriggerCount: 3,
   },
   {
-    ruleId: "wr:blind-review-briefing", layer: "work_group", fromState: "awaiting_blind_review",
+    ruleId: "wr:blind-review-briefing", layer: "work_group", tracks: FULL_TRACKS, fromState: "awaiting_blind_review",
     triggerEvent: "blind_review_passed", toState: "awaiting_plan_briefing", targetRole: "liaison",
     promptTemplateKey: "wake_liaison_briefing", counterScope: "work_group", maxTriggerCount: null,
   },
   {
-    ruleId: "wr:briefing-submitted", layer: "work_group", fromState: "awaiting_plan_briefing",
+    ruleId: "wr:briefing-submitted", layer: "work_group", tracks: FULL_TRACKS, fromState: "awaiting_plan_briefing",
     triggerEvent: "plan_briefing_submitted", toState: "awaiting_owner_approval", targetRole: null,
     promptTemplateKey: null, counterScope: "work_group", maxTriggerCount: null,
   },
   {
-    ruleId: "wr:owner-plan-approved", layer: "work_group", fromState: "awaiting_owner_approval",
+    ruleId: "wr:owner-plan-approved", layer: "work_group", tracks: FULL_TRACKS, fromState: "awaiting_owner_approval",
     triggerEvent: "owner_plan_approved", toState: "awaiting_scope_lock", targetRole: null,
     promptTemplateKey: null, counterScope: "work_group", maxTriggerCount: null, recordAsKnownFact: true,
   },
   {
-    ruleId: "wr:owner-plan-revise", layer: "work_group", fromState: "awaiting_owner_approval",
+    ruleId: "wr:owner-plan-revise", layer: "work_group", tracks: FULL_TRACKS, fromState: "awaiting_owner_approval",
     triggerEvent: "owner_plan_changes_requested", toState: "awaiting_plan", targetRole: "planner",
     promptTemplateKey: "wake_planner_owner_revise", counterScope: "work_group", maxTriggerCount: 3,
   },
   {
-    ruleId: "wr:scope-acquired-tests", layer: "work_group", fromState: "awaiting_scope_lock",
+    ruleId: "wr:scope-acquired-tests", layer: "work_group", tracks: FULL_TRACKS, fromState: "awaiting_scope_lock",
     triggerEvent: "scope_lock_acquired", toState: "executing", targetRole: "verifier",
     promptTemplateKey: "wake_verifier_stage_tests", counterScope: "sub_task", maxTriggerCount: null, recordAsKnownFact: true,
   },
   {
-    ruleId: "wr:tests-staged-worker", layer: "work_group", fromState: "executing",
+    ruleId: "wr:tests-staged-worker", layer: "work_group", tracks: FULL_TRACKS, fromState: "executing",
     triggerEvent: "acceptance_tests_staged", toState: "executing", targetRole: "worker",
     promptTemplateKey: "wake_worker_start", counterScope: "sub_task", maxTriggerCount: 10, recordAsKnownFact: true,
   },
   {
-    ruleId: "wr:ci-failed-worker", layer: "work_group", fromState: "executing",
+    ruleId: "wr:ci-failed-worker", layer: "work_group", tracks: FULL_TRACKS, fromState: "executing",
     triggerEvent: "ci_failed", toState: "executing", targetRole: "worker",
     promptTemplateKey: "wake_worker_fix_ci", counterScope: "sub_task", maxTriggerCount: 2, recordAsKnownFact: true,
   },
   {
-    ruleId: "wr:ci-passed-verify", layer: "work_group", fromState: "executing",
+    ruleId: "wr:ci-passed-verify", layer: "work_group", tracks: FULL_TRACKS, fromState: "executing",
     triggerEvent: "ci_passed", toState: "executing", targetRole: "verifier",
     promptTemplateKey: "wake_verifier_judge", counterScope: "sub_task", maxTriggerCount: 10, recordAsKnownFact: true,
   },
   {
-    ruleId: "wr:verify-rejected-worker", layer: "work_group", fromState: "executing",
+    ruleId: "wr:verify-rejected-worker", layer: "work_group", tracks: FULL_TRACKS, fromState: "executing",
     triggerEvent: "verification_rejected", toState: "executing", targetRole: "worker",
     promptTemplateKey: "wake_worker_rework", counterScope: "sub_task", maxTriggerCount: 2,
   },
   {
-    ruleId: "wr:merged-audit", layer: "work_group", fromState: "executing",
+    ruleId: "wr:merged-audit", layer: "work_group", tracks: FULL_TRACKS, fromState: "executing",
     triggerEvent: "pr_merged", toState: "awaiting_audit", targetRole: "auditor",
     promptTemplateKey: "wake_auditor", counterScope: "work_group", maxTriggerCount: null, recordAsKnownFact: true,
   },
   {
-    ruleId: "wr:audit-code-rework", layer: "work_group", fromState: "awaiting_audit",
+    ruleId: "wr:audit-code-rework", layer: "work_group", tracks: FULL_TRACKS, fromState: "awaiting_audit",
     triggerEvent: "audit_failed_code", toState: "executing", targetRole: "worker",
     promptTemplateKey: "wake_worker_audit_rework", counterScope: "sub_task", maxTriggerCount: 2,
   },
   {
-    ruleId: "wr:audit-plan-panel", layer: "work_group", fromState: "awaiting_audit",
+    ruleId: "wr:audit-plan-panel", layer: "work_group", tracks: FULL_TRACKS, fromState: "awaiting_audit",
     triggerEvent: "audit_failed_plan_or_issue", toState: "awaiting_panel_review", targetRole: "panel_reviewer",
     promptTemplateKey: "wake_panel_reviewers", counterScope: "work_group", maxTriggerCount: 1,
   },
   {
-    ruleId: "wr:panel-synthesize", layer: "work_group", fromState: "awaiting_panel_review",
+    ruleId: "wr:panel-synthesize", layer: "work_group", tracks: FULL_TRACKS, fromState: "awaiting_panel_review",
     triggerEvent: "panel_review_submitted", toState: "awaiting_divergence_decision", targetRole: "panel_synthesizer",
     promptTemplateKey: "wake_panel_synthesizer", counterScope: "work_group", maxTriggerCount: 1,
   },
   {
-    ruleId: "wr:panel-synthesis-ready", layer: "work_group", fromState: "awaiting_divergence_decision",
+    ruleId: "wr:panel-synthesis-ready", layer: "work_group", tracks: FULL_TRACKS, fromState: "awaiting_divergence_decision",
     triggerEvent: "panel_synthesis_completed", toState: "awaiting_divergence_decision", targetRole: null,
     promptTemplateKey: null, counterScope: "work_group", maxTriggerCount: null,
   },
   {
-    ruleId: "wr:divergence-decided-replan", layer: "work_group", fromState: "awaiting_divergence_decision",
+    ruleId: "wr:divergence-decided-replan", layer: "work_group", tracks: FULL_TRACKS, fromState: "awaiting_divergence_decision",
     triggerEvent: "owner_divergence_decided", toState: "awaiting_plan", targetRole: "planner",
     promptTemplateKey: "wake_planner_after_panel", counterScope: "work_group", maxTriggerCount: 1,
   },
   {
-    ruleId: "wr:audit-passed-report", layer: "work_group", fromState: "awaiting_audit",
+    ruleId: "wr:audit-passed-report", layer: "work_group", tracks: FULL_TRACKS, fromState: "awaiting_audit",
     triggerEvent: "audit_passed", toState: "awaiting_final_report", targetRole: "liaison",
     promptTemplateKey: "wake_liaison_final_report", counterScope: "work_group", maxTriggerCount: null,
   },
   {
-    ruleId: "wr:role-question-planner", layer: "work_group", fromState: "executing",
+    ruleId: "wr:role-question-planner", layer: "work_group", tracks: FULL_TRACKS, fromState: "executing",
     triggerEvent: "role_question_asked", toState: "executing", targetRole: "planner",
     promptTemplateKey: "wake_planner_answer_question", counterScope: "work_group", maxTriggerCount: 10,
   },
   {
-    ruleId: "wr:owner-answer-resume", layer: "work_group", fromState: "executing",
+    ruleId: "wr:owner-answer-resume", layer: "work_group", tracks: FULL_TRACKS, fromState: "executing",
     triggerEvent: "owner_question_answered", toState: "executing", targetRole: "worker",
     promptTemplateKey: "wake_worker_resume_answer", counterScope: "sub_task", maxTriggerCount: 10,
   },
   {
-    ruleId: "wr:owner-answer-planner", layer: "work_group", fromState: "awaiting_plan",
+    ruleId: "wr:owner-answer-planner", layer: "work_group", tracks: FULL_TRACKS, fromState: "awaiting_plan",
     triggerEvent: "owner_question_answered", toState: "awaiting_plan", targetRole: "planner",
     promptTemplateKey: "wake_planner_resume_answer", counterScope: "work_group", maxTriggerCount: 10,
   },
@@ -116,57 +118,57 @@ const WORK_GROUP_CORE_RULES: readonly HubTransitionRule[] = [
 
 const SUB_TASK_RULES: readonly HubTransitionRule[] = [
   {
-    ruleId: "wr:st-scope-tests", layer: "sub_task", fromState: "queued",
+    ruleId: "wr:st-scope-tests", layer: "sub_task", tracks: FULL_TRACKS, fromState: "queued",
     triggerEvent: "scope_lock_acquired", toState: "awaiting_acceptance_tests", targetRole: "verifier",
     promptTemplateKey: "wake_verifier_stage_tests", counterScope: "sub_task", maxTriggerCount: null, recordAsKnownFact: true,
   },
   {
-    ruleId: "wr:st-tests-worker", layer: "sub_task", fromState: "awaiting_acceptance_tests",
+    ruleId: "wr:st-tests-worker", layer: "sub_task", tracks: FULL_TRACKS, fromState: "awaiting_acceptance_tests",
     triggerEvent: "acceptance_tests_staged", toState: "working", targetRole: "worker",
     promptTemplateKey: "wake_worker_start", counterScope: "sub_task", maxTriggerCount: 10, recordAsKnownFact: true,
   },
   {
-    ruleId: "wr:st-worker-done", layer: "sub_task", fromState: "working",
+    ruleId: "wr:st-worker-done", layer: "sub_task", tracks: FULL_TRACKS, fromState: "working",
     triggerEvent: "worker_completed", toState: "awaiting_ci", targetRole: null,
     promptTemplateKey: null, counterScope: "sub_task", maxTriggerCount: null,
   },
   {
-    ruleId: "wr:st-ci-failed", layer: "sub_task", fromState: "awaiting_ci",
+    ruleId: "wr:st-ci-failed", layer: "sub_task", tracks: FULL_TRACKS, fromState: "awaiting_ci",
     triggerEvent: "ci_failed", toState: "rework_required", targetRole: "worker",
     promptTemplateKey: "wake_worker_fix_ci", counterScope: "sub_task", maxTriggerCount: 2, recordAsKnownFact: true,
   },
   {
-    ruleId: "wr:st-rework-done", layer: "sub_task", fromState: "rework_required",
+    ruleId: "wr:st-rework-done", layer: "sub_task", tracks: FULL_TRACKS, fromState: "rework_required",
     triggerEvent: "worker_completed", toState: "awaiting_ci", targetRole: null,
     promptTemplateKey: null, counterScope: "sub_task", maxTriggerCount: null,
   },
   {
-    ruleId: "wr:st-ci-passed", layer: "sub_task", fromState: "awaiting_ci",
+    ruleId: "wr:st-ci-passed", layer: "sub_task", tracks: FULL_TRACKS, fromState: "awaiting_ci",
     triggerEvent: "ci_passed", toState: "awaiting_verification", targetRole: "verifier",
     promptTemplateKey: "wake_verifier_judge", counterScope: "sub_task", maxTriggerCount: 10, recordAsKnownFact: true,
   },
   {
-    ruleId: "wr:st-verify-passed", layer: "sub_task", fromState: "awaiting_verification",
+    ruleId: "wr:st-verify-passed", layer: "sub_task", tracks: FULL_TRACKS, fromState: "awaiting_verification",
     triggerEvent: "verification_passed", toState: "awaiting_merge", targetRole: null,
     promptTemplateKey: null, counterScope: "sub_task", maxTriggerCount: null, recordAsKnownFact: true,
   },
   {
-    ruleId: "wr:st-verify-rejected", layer: "sub_task", fromState: "awaiting_verification",
+    ruleId: "wr:st-verify-rejected", layer: "sub_task", tracks: FULL_TRACKS, fromState: "awaiting_verification",
     triggerEvent: "verification_rejected", toState: "rework_required", targetRole: "worker",
     promptTemplateKey: "wake_worker_rework", counterScope: "sub_task", maxTriggerCount: 2,
   },
   {
-    ruleId: "wr:st-pr-merged", layer: "sub_task", fromState: "awaiting_merge",
+    ruleId: "wr:st-pr-merged", layer: "sub_task", tracks: FULL_TRACKS, fromState: "awaiting_merge",
     triggerEvent: "pr_merged", toState: "merged", targetRole: null,
     promptTemplateKey: null, counterScope: "sub_task", maxTriggerCount: null, recordAsKnownFact: true,
   },
   {
-    ruleId: "wr:st-stuck-diagnose", layer: "sub_task", fromState: "working",
+    ruleId: "wr:st-stuck-diagnose", layer: "sub_task", tracks: FULL_TRACKS, fromState: "working",
     triggerEvent: "alarm_fact_check_stuck", toState: "diagnosing", targetRole: "diagnostician",
     promptTemplateKey: "wake_diagnostician_stuck", counterScope: "sub_task", maxTriggerCount: 2,
   },
   {
-    ruleId: "wr:st-diag-resume", layer: "sub_task", fromState: "diagnosing",
+    ruleId: "wr:st-diag-resume", layer: "sub_task", tracks: FULL_TRACKS, fromState: "diagnosing",
     triggerEvent: "diagnosis_completed", toState: "working", targetRole: "worker",
     promptTemplateKey: "wake_worker_rework", counterScope: "sub_task", maxTriggerCount: 2,
   },
@@ -213,7 +215,7 @@ function buildCrossStageRecoveryRules(): readonly HubTransitionRule[] {
     rules.push(
       {
         ruleId: isExec ? "wr:stuck-diagnose" : `wr:stuck-diagnose-${slug}`,
-        layer: "work_group",
+        layer: "work_group", tracks: FULL_TRACKS,
         fromState: state,
         triggerEvent: "alarm_fact_check_stuck",
         toState: state,
@@ -224,7 +226,7 @@ function buildCrossStageRecoveryRules(): readonly HubTransitionRule[] {
       },
       {
         ruleId: isExec ? "wr:quota-failover" : `wr:quota-failover-${slug}`,
-        layer: "work_group",
+        layer: "work_group", tracks: FULL_TRACKS,
         fromState: state,
         triggerEvent: "quota_exhausted_failover",
         toState: state,
@@ -235,7 +237,7 @@ function buildCrossStageRecoveryRules(): readonly HubTransitionRule[] {
       },
       {
         ruleId: isExec ? "wr:model-mismatch-retry" : `wr:model-mismatch-retry-${slug}`,
-        layer: "work_group",
+        layer: "work_group", tracks: FULL_TRACKS,
         fromState: state,
         triggerEvent: "model_mismatch_retry",
         toState: state,

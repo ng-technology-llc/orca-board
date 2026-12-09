@@ -20,7 +20,8 @@ import {
   createNodeTimerScheduler, type HubArmAlarmInput, type HubBoardPushPort, type HubEventInput,
   type HubExternalSnapshotPort, type HubFactProbePort, type HubHerdrLiveSignal,
   type HubLimitsConfig, type HubReconcileReport, type HubRoleRegistrationInput,
-  type HubRoleRuntimePort, type HubSubTaskInitInput, type HubTimerScheduler,
+  type HubRoleRuntimePort, type HubRuleAppliedCallback, type HubRuleEffectHandlers,
+  type HubSubTaskInitInput, type HubTimerScheduler,
   type HubTransitionRule, type HubWorkGroupInitInput,
 } from "./hub-types.ts";
 import { DEFAULT_HUB_RULES, assertValidHubRules, type HubRuleSccGraph } from "./hub-wake-rules.ts";
@@ -40,6 +41,8 @@ export interface CreateHubServiceOptions {
   readonly now?: () => Date;
   readonly scheduler?: HubTimerScheduler;
   readonly actionProviders?: readonly HubExecutorActionProvider[];
+  readonly onRuleAppliedInTx?: HubRuleAppliedCallback;
+  readonly effectHandlers?: HubRuleEffectHandlers;
   readonly boardPush?: HubBoardPushPort;
   readonly testSabotage?: HubTestSabotage;
   readonly subscribeLiveSources?: (handlers: {
@@ -66,7 +69,10 @@ class HubServiceImpl implements HubService {
     this.options = options;
     this.now = options.now ?? (() => new Date());
     this.rules = options.rules ?? DEFAULT_HUB_RULES;
-    this.ruleGraph = assertValidHubRules(this.rules);
+    this.ruleGraph = assertValidHubRules(
+      this.rules,
+      options.effectHandlers !== undefined ? { effectHandlers: options.effectHandlers } : undefined,
+    );
 
     const meta = options.hubStore.getReconcileMeta();
     this.desiredRound = meta.desiredRound;
@@ -126,6 +132,8 @@ class HubServiceImpl implements HubService {
     const res = runHubProcessingLoopSync({
       hubStore: this.options.hubStore, stateWriter: this.options.stateWriter, rules: this.rules,
       limits: this.options.limits, nowIso,
+      ...(this.options.onRuleAppliedInTx !== undefined ? { onRuleAppliedInTx: this.options.onRuleAppliedInTx } : {}),
+      ...(this.options.effectHandlers !== undefined ? { effectHandlers: this.options.effectHandlers } : {}),
       ...(this.options.testSabotage !== undefined ? { testSabotage: this.options.testSabotage } : {}),
     });
     if (res.droppedInboxEntries.length > 0) {
@@ -251,7 +259,7 @@ class HubServiceImpl implements HubService {
     return this.options.hubStore.createSubTask({
       workGroupId: input.workGroupId, issueNumber: input.issueNumber, projectId: input.projectId,
       state: input.initialState ?? "queued", preHaltState: null, prNumber: null, headSha: null,
-      haltedReason: null, updatedAt: this.now().toISOString(),
+      desiredAction: null, haltedReason: null, updatedAt: this.now().toISOString(),
     });
   }
 

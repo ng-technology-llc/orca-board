@@ -6,7 +6,7 @@ import { evaluateStuckFacts } from "../hub-alarm-eval.ts";
 import type { InboxDropAuditEntry } from "../hub-inbox-validity.ts";
 import { appendManagedRoleLostEventInTx, defaultResetScopesForRole, transitionRolePhaseInTx } from "../hub-role-state.ts";
 import type { HubTestSabotage } from "../hub-service-types.ts";
-import type { HubLimitsConfig, HubTransitionRule } from "../hub-types.ts";
+import type { HubLimitsConfig, HubRuleAppliedCallback, HubRuleEffectHandlers, HubTransitionRule } from "../hub-types.ts";
 import { isRegisteredHubTriggerEvent } from "../hub-wake-rules.ts";
 import { applyBusinessTriggerInTx, createHubAlertId, type SyncStepContext } from "./hub-processor-rules.ts";
 import { AlarmProbePayloadSchema, BreakerResetPayloadSchema, runSabotagedEventTxIfMatched } from "./hub-processor-sabotage.ts";
@@ -190,11 +190,7 @@ function pickNextRunnableEvent(hubStore: HubStoragePort, queueKey: string): Stor
 }
 
 function haltQueueAfterSyncError(
-  hubStore: HubStoragePort,
-  stateWriter: HubStateWritePort,
-  event: StoredHubEvent,
-  errorCode: string,
-  nowIso: string,
+  hubStore: HubStoragePort, stateWriter: HubStateWritePort, event: StoredHubEvent, errorCode: string, nowIso: string,
 ): HubAlert {
   const alert: HubAlert = {
     alertId: createHubAlertId(), kind: "circuit_breaker_tripped", severity: "critical",
@@ -289,6 +285,8 @@ export function runHubProcessingLoopSync(params: {
   readonly rules: readonly HubTransitionRule[];
   readonly limits: HubLimitsConfig;
   readonly nowIso: string;
+  readonly onRuleAppliedInTx?: HubRuleAppliedCallback;
+  readonly effectHandlers?: HubRuleEffectHandlers;
   readonly testSabotage?: HubTestSabotage;
 }): ProcessLoopResult {
   const emittedAlerts: HubAlert[] = [];
@@ -296,6 +294,8 @@ export function runHubProcessingLoopSync(params: {
   const makeCtx = (): SyncStepContext => ({
     hubStore: params.hubStore, stateWriter: params.stateWriter, rules: params.rules, limits: params.limits,
     nowIso: params.nowIso, emittedAlerts, droppedInboxEntries,
+    ...(params.onRuleAppliedInTx !== undefined ? { onRuleAppliedInTx: params.onRuleAppliedInTx } : {}),
+    ...(params.effectHandlers !== undefined ? { effectHandlers: params.effectHandlers } : {}),
     ...(params.testSabotage !== undefined ? { testSabotage: params.testSabotage } : {}),
   });
   const processedWatermarks = processUnprocessedWatermarksSync(params.hubStore, makeCtx);
