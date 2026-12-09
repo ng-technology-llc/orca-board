@@ -1,4 +1,4 @@
-import { relative } from "node:path";
+import { relative, resolve } from "node:path";
 import { API_PREFIX } from "@orca-board/contract";
 import {
   CONFIG_FILE_NAME,
@@ -110,15 +110,9 @@ export function resolveSkippedOwner(
   filename: string,
   cwd: string,
 ): OwnerPackage | null {
-  const normalizedFile = filename.replaceAll("\\", "/");
-  const normalizedRel = relative(cwd, filename).replaceAll("\\", "/");
+  const normalizedRel = relative(cwd, resolve(cwd, filename)).replaceAll("\\", "/");
   for (const owner of ["host-runtime", "contract", "leak-scan"] as const) {
-    const prefix = OWNER_PACKAGE_PREFIXES[owner];
-    if (
-      normalizedRel.startsWith(prefix) ||
-      normalizedFile.startsWith(prefix) ||
-      normalizedFile.includes(`/${prefix}`)
-    ) {
+    if (normalizedRel.startsWith(OWNER_PACKAGE_PREFIXES[owner])) {
       return owner;
     }
   }
