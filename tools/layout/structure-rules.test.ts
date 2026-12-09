@@ -8,6 +8,8 @@ it("合规的功能分目录、后台三层与单功能包均零报错", () => {
       "packages/contract/src/index.ts",
       "packages/contract/src/config/port.ts",
       "packages/contract/src/config/port.test.ts",
+      "packages/contract/src/tar/archive.ts",
+      "packages/contract/src/files/atomic-write.ts",
     ]),
   ).toEqual([]);
 
@@ -95,4 +97,22 @@ it("拦下超过平铺上限的目录（13 非测试文件、25 总文件、13 �
   expect(subdirViolations.some((v) => v.path === "packages/contract/src/config" && v.message.includes("12"))).toBe(
     true,
   );
+});
+
+it("拦下任意嵌套层级的 acceptance/ 文件夹，并指明移到被测文件旁与改名规则", () => {
+  const violations = checkBlockStructureAndNaming("packages/contract", [
+    "packages/contract/src/index.ts",
+    "packages/contract/src/env/subprocess-env.ts",
+    "packages/contract/src/env/acceptance/env.e2e.test.ts",
+    "packages/contract/src/paths/sub/acceptance/deep.e2e.test.ts",
+  ]);
+  const byPath = new Map(violations.map((v) => [v.path, v.message]));
+  const envMsg = byPath.get("packages/contract/src/env/acceptance");
+  expect(envMsg).toContain("移到被测文件旁");
+  expect(envMsg).toContain(".acceptance.<种类>.test.ts");
+  expect(envMsg).toContain("packages/contract/src/env/");
+
+  const deepMsg = byPath.get("packages/contract/src/paths/sub/acceptance");
+  expect(deepMsg).toContain("移到被测文件旁");
+  expect(deepMsg).toContain(".acceptance.<种类>.test.ts");
 });
