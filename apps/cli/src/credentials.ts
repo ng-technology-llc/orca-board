@@ -15,6 +15,7 @@ import {
   type CliFailure,
   type CliTranslator,
 } from "./messages.ts";
+import { readFileOutcomeWithGuard } from "./owner-copy-guard.ts";
 
 export { OwnerCredentialFileSchema, RestrictedCredentialFileSchema };
 
@@ -138,7 +139,13 @@ async function resolveFromExplicitTokenFile(
     return unauthorizedFailure(CLI_DETAIL_I18N_KEYS.CREDENTIAL_INVALID, {}, options.translator);
   }
   const readFileOutcome = options.readFileOutcome ?? defaultReadFileOutcome;
-  const readRes = await readFileOutcome(resolve(trimmedPath));
+  const guarded = await readFileOutcomeWithGuard(
+    resolve(trimmedPath),
+    readFileOutcome,
+    options.translator,
+  );
+  if (!guarded.ok) return guarded;
+  const readRes = guarded.outcome;
   if (!readRes.ok) {
     return readFailureToCredentialResult(
       readRes,
@@ -166,7 +173,13 @@ export async function resolveCliCredential(
   }
 
   const readFileOutcome = options.readFileOutcome ?? defaultReadFileOutcome;
-  const ownerRead = await readFileOutcome(options.ownerTokenPath);
+  const guarded = await readFileOutcomeWithGuard(
+    options.ownerTokenPath,
+    readFileOutcome,
+    options.translator,
+  );
+  if (!guarded.ok) return guarded;
+  const ownerRead = guarded.outcome;
   if (!ownerRead.ok) {
     return readFailureToCredentialResult(
       ownerRead,

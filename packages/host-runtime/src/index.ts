@@ -75,6 +75,20 @@ export {
   type RuntimeDirKind,
 } from "./paths/data-locations.ts";
 export {
+  DEFAULT_DARWIN_LABEL,
+  DEFAULT_SERVICE_NAME,
+  ORCA_ISOLATED_RUN_ENV,
+  OwnerCopyCollisionError,
+  assertNotOwnerCopyInIsolatedRun,
+  extractPortFromUrl,
+  findOwnerCopyCollisions,
+  formatOwnerCopyCollisionMessage,
+  isIsolatedRun,
+  type OwnerCopyCheckInput,
+  type OwnerCopyCollision,
+  type OwnerCopyCollisionCode,
+} from "./paths/owner-copy.ts";
+export {
   computeFileSha256AndSize,
   type FileSha256AndSize,
 } from "./files/file-hash.ts";

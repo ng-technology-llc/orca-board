@@ -5,10 +5,13 @@ import {
   BASE_SUBPROCESS_ENV_KEYS,
   ORCA_DATA_DIR_ENV,
   ORCA_HOME_ENV,
+  ORCA_ISOLATED_RUN_ENV,
   ORCA_LOG_DIR_ENV,
   ORCA_PORT_ENV,
   ORCA_STATE_DIR_ENV,
   filterAllowedEnv,
+  isIsolatedRun,
+  resolveRuntimePaths,
 } from "@orca-board/host-runtime";
 import {
   formatBuiltinCommandHelp,
@@ -28,6 +31,11 @@ import {
   type CliFailure,
   type CliTranslator,
 } from "./messages.ts";
+import {
+  OwnerCopyCollisionError,
+  assertOwnerCopyAllowed,
+  buildOwnerCopyGuardFailure,
+} from "./owner-copy-guard.ts";
 
 export interface ServerLaunchSpec {
   readonly entryPath: string;
@@ -105,11 +113,31 @@ export async function resolveServerEntryPath(
 }
 
 export function createDefaultServerLauncher(): ServerLauncher {
-  return (spec: ServerLaunchSpec) =>
-    new Promise<number>((resolvePromise, rejectPromise) => {
+  return (spec: ServerLaunchSpec) => {
+    const launchPaths = resolveRuntimePaths({ env: spec.env });
+    assertOwnerCopyAllowed({
+      dirs: [
+        launchPaths.configDir,
+        launchPaths.dataDir,
+        launchPaths.stateDir,
+        launchPaths.logDir,
+      ],
+      files: [
+        launchPaths.configFile,
+        launchPaths.credentialsFile,
+        launchPaths.dbFile,
+        launchPaths.lockFile,
+      ],
+      ports: [spec.port],
+    });
+    const childEnv: Record<string, string | undefined> = { ...spec.env };
+    if (isIsolatedRun() && (childEnv[ORCA_ISOLATED_RUN_ENV]?.trim().length ?? 0) === 0) {
+      childEnv[ORCA_ISOLATED_RUN_ENV] = process.env[ORCA_ISOLATED_RUN_ENV];
+    }
+    return new Promise<number>((resolvePromise, rejectPromise) => {
       const child = spawn(process.execPath, [spec.entryPath], {
         stdio: "inherit",
-        env: { ...spec.env },
+        env: childEnv,
       });
       const forwardSigint = (): void => {
         child.kill("SIGINT");
@@ -132,6 +160,7 @@ export function createDefaultServerLauncher(): ServerLauncher {
         resolvePromise(signal !== null ? 128 : (code ?? 0));
       });
     });
+  };
 }
 
 function normalizeServerExitCode(code: number): CliExitCode {
@@ -214,6 +243,12 @@ export async function executeServeCommand(
     });
     return { ok: true, exitCode: normalizeServerExitCode(rawCode) };
   } catch (err: unknown) {
+    if (err instanceof OwnerCopyCollisionError) {
+      return {
+        ok: false,
+        failure: buildOwnerCopyGuardFailure(err.collisions, options.translator),
+      };
+    }
     const reason = err instanceof Error ? err.message : String(err);
     return {
       ok: false,

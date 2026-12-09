@@ -28,6 +28,7 @@ import { assembleIsolationService, type IsolationService } from "./isolation-ass
 import type { OwnerHostInspectorDeps } from "./service/isolation/owner-host-inspector.ts";
 import { assembleRoleRuntime, type AssembledRoleRuntime } from "./role-runtime-assembly.ts";
 import { attachPreStartupErrorHandlers, attachProcessLifecycleHandlers, closeHttpServerGracefully, isServiceModeEnv, listenHttpServer, recordStartupFailure, type EphemeralLoopbackProbeServer } from "./server-lifecycle.ts";
+import { assertServerRuntimeNotOwnerCopy, assertServerStartupEnvNotOwnerCopy } from "./server-owner-copy-guard.ts";
 import { createDefaultLoggerAndLock, resolveBoardStaticReader, resolveEffectiveHomeDir, resolveHerdrEnv } from "./server-bootstrap.ts";
 import { createAgentActionService, type AgentActionService } from "./service/agent-action-service.ts";
 import type { AgentLaunchService } from "./service/agent-launch-service.ts";
@@ -227,7 +228,9 @@ function createRunningServerHandle(params: {
 }
 
 export async function startServer(options?: StartServerOptions): Promise<RunningServer> {
+  if (options?.config === undefined) assertServerStartupEnvNotOwnerCopy(options?.configOptions);
   const config = options?.config ?? loadServerConfig(options?.configOptions);
+  assertServerRuntimeNotOwnerCopy(config.paths, config.server.port);
   const { logger, lock } = createDefaultLoggerAndLock(config, options);
   const startedAt = (options?.now ?? (() => new Date()))().toISOString();
   const shutdownState = { shuttingDown: false };

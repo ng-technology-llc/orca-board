@@ -6,6 +6,7 @@ import { parseJson } from "@orca-board/contract";
 import { z } from "zod";
 import type { CliFetchFn } from "./client.ts";
 import { defaultFileExists } from "./fs-defaults.ts";
+import { OwnerCopyCollisionError, assertOwnerCopyAllowed, defaultCliFetch } from "./owner-copy-guard.ts";
 
 export interface CommandExecResult {
   readonly exitCode: number | null;
@@ -120,6 +121,7 @@ async function defaultWriteFileAtomic(
   content: string,
   mode: number,
 ): Promise<void> {
+  assertOwnerCopyAllowed({ files: [filePath], serviceFiles: [filePath] });
   await mkdir(dirname(filePath), { recursive: true, mode: 0o700 });
   const tmpPath = `${filePath}.${randomBytes(6).toString("hex")}.tmp`;
   try {
@@ -139,26 +141,32 @@ async function defaultWriteFileAtomic(
 }
 
 async function defaultReadFileIfExists(filePath: string): Promise<string | null> {
+  assertOwnerCopyAllowed({ files: [filePath], serviceFiles: [filePath] });
   try {
     return await readFile(filePath, "utf8");
   } catch (err: unknown) {
-    if (err instanceof Error && "code" in err && err.code === "ENOENT") {
-      return null;
-    }
+    if (err instanceof Error && "code" in err && err.code === "ENOENT") return null;
     throw err;
   }
 }
 
 async function defaultRemoveFileIfExists(filePath: string): Promise<boolean> {
+  assertOwnerCopyAllowed({ files: [filePath], serviceFiles: [filePath] });
   try {
     await unlink(filePath);
     return true;
   } catch (err: unknown) {
-    if (err instanceof Error && "code" in err && err.code === "ENOENT") {
-      return false;
-    }
+    if (err instanceof Error && "code" in err && err.code === "ENOENT") return false;
     throw err;
   }
+}
+
+export function usesRealServicePlatformIo(adapter: ServicePlatformAdapter): boolean {
+  return (
+    adapter.runCommand === defaultRunCommand ||
+    adapter.writeFileAtomic === defaultWriteFileAtomic ||
+    adapter.removeFileIfExists === defaultRemoveFileIfExists
+  );
 }
 
 export function createDefaultServicePlatformAdapter(
@@ -175,7 +183,7 @@ export function createDefaultServicePlatformAdapter(
     readFileIfExists: overrides?.readFileIfExists ?? defaultReadFileIfExists,
     removeFileIfExists: overrides?.removeFileIfExists ?? defaultRemoveFileIfExists,
     fileExists: overrides?.fileExists ?? defaultFileExists,
-    fetchImpl: overrides?.fetchImpl ?? fetch,
+    fetchImpl: overrides?.fetchImpl ?? defaultCliFetch,
     sleep:
       overrides?.sleep ??
       ((ms: number) =>
@@ -215,6 +223,7 @@ export async function probeServerHealth(
       };
     }
   } catch (err: unknown) {
+    if (err instanceof OwnerCopyCollisionError) throw err;
     return {
       reachable: false, ok: false, shuttingDown: false, pid: null,
       startedAt: null, contractVersion: null,

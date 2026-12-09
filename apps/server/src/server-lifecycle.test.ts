@@ -1,18 +1,22 @@
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DEFAULT_SERVER_PORT, ORCA_ISOLATED_RUN_ENV, OwnerCopyCollisionError } from "@orca-board/host-runtime";
 import { afterEach, expect, it, vi } from "vitest";
 import { createNoopLogger } from "./adapters/logger.ts";
 import {
   attachProcessLifecycleHandlers,
   isServiceModeEnv,
+  listenHttpServer,
   recordStartupFailure,
   sanitizeCliErrorMessage,
 } from "./server-lifecycle.ts";
+import { acquireNonOwnerEphemeralHandle } from "./server-owner-copy-guard.ts";
 
 const tempDirs: string[] = [];
 
 afterEach(() => {
+  vi.unstubAllEnvs();
   while (tempDirs.length > 0) {
     const dir = tempDirs.pop();
     if (dir !== undefined) rmSync(dir, { recursive: true, force: true });
@@ -116,4 +120,33 @@ it("keeps exception handlers active during shutdown drain and forces exit on cra
     vi.useRealTimers();
     process.exitCode = undefined;
   }
+});
+
+it("retries ephemeral port acquisition when port 0 happens to land on the owner port during isolated runs", async () => {
+  vi.stubEnv(ORCA_ISOLATED_RUN_ENV, "1");
+  const sequence = [DEFAULT_SERVER_PORT, 51234];
+  const released: number[] = [];
+  let idx = 0;
+
+  const acquired = await acquireNonOwnerEphemeralHandle(
+    () => {
+      const port = sequence[idx] ?? 51235;
+      idx += 1;
+      return Promise.resolve({ port });
+    },
+    (handle) => {
+      released.push(handle.port);
+      return Promise.resolve();
+    },
+  );
+
+  expect(acquired.port).toBe(51234);
+  expect(released).toEqual([DEFAULT_SERVER_PORT]);
+});
+
+it("refuses explicit owner port in listenHttpServer during isolated runs before binding", async () => {
+  vi.stubEnv(ORCA_ISOLATED_RUN_ENV, "1");
+  await expect(
+    listenHttpServer(() => new Response("ok"), "127.0.0.1", DEFAULT_SERVER_PORT),
+  ).rejects.toBeInstanceOf(OwnerCopyCollisionError);
 });

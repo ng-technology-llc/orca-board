@@ -4,8 +4,10 @@ import {
   parseSystemctlShowOutput,
   type ParsedSystemdShow,
 } from "./service-parsers.ts";
+import { assertServiceOpAllowed, withIsolatedRunServiceEnv } from "./owner-copy-guard.ts";
 import {
   probeServerHealth,
+  usesRealServicePlatformIo,
   waitForServiceReady,
   type CommandExecResult,
   type ManagerRuntimeSnapshot,
@@ -103,7 +105,7 @@ async function writeLinuxUnitFiles(ctx: ServiceOpContext): Promise<void> {
   if (ctx.spec.paths.envFile !== null) {
     await ctx.adapter.writeFileAtomic(
       ctx.spec.paths.envFile,
-      renderSystemdEnvFile(ctx.spec.environment),
+      renderSystemdEnvFile(withIsolatedRunServiceEnv(ctx.spec.environment)),
       0o600,
     );
   }
@@ -117,6 +119,7 @@ async function writeLinuxUnitFiles(ctx: ServiceOpContext): Promise<void> {
 export async function installLinuxService(
   ctx: ServiceOpContext,
 ): Promise<ServiceOpResult<ServiceMutationOutput>> {
+  assertServiceOpAllowed(ctx, usesRealServicePlatformIo(ctx.adapter), { checkPort: true });
   const unit = ctx.spec.identity.systemdUnit;
   const beforeState = await queryLinuxUnitState(ctx);
   if (beforeState.showResult.spawnErrorCode === "ENOENT") {
@@ -175,6 +178,7 @@ export async function installLinuxService(
 export async function uninstallLinuxService(
   ctx: ServiceOpContext,
 ): Promise<ServiceOpResult<ServiceMutationOutput>> {
+  assertServiceOpAllowed(ctx, usesRealServicePlatformIo(ctx.adapter));
   const unit = ctx.spec.identity.systemdUnit;
   const runtime = await inspectInstalledServiceRuntime(ctx);
   const beforeState = await queryLinuxUnitState(ctx);
@@ -206,6 +210,7 @@ export async function uninstallLinuxService(
 export async function statusLinuxService(
   ctx: ServiceOpContext,
 ): Promise<ServiceOpResult<ServiceStatusOutput>> {
+  assertServiceOpAllowed(ctx, usesRealServicePlatformIo(ctx.adapter));
   const runtime = await inspectInstalledServiceRuntime(ctx);
   const stateRes = await queryLinuxUnitState(ctx);
   if (stateRes.showResult.spawnErrorCode === "ENOENT") {
@@ -245,6 +250,7 @@ export async function statusLinuxService(
 export async function restartLinuxService(
   ctx: ServiceOpContext,
 ): Promise<ServiceOpResult<ServiceMutationOutput>> {
+  assertServiceOpAllowed(ctx, usesRealServicePlatformIo(ctx.adapter));
   const runtime = await inspectInstalledServiceRuntime(ctx);
   if (!runtime.installed) {
     return { ok: false, errorKind: "not_installed", command: "orca service restart", detail: `service unit not found at ${ctx.spec.paths.serviceFile}`, exitCode: null };

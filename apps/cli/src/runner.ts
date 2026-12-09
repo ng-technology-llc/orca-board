@@ -17,6 +17,10 @@ import { resolveCliCredential } from "./credentials.ts";
 import { CLI_EXIT_CODES, type CliExitCode } from "./exit-codes.ts";
 import { formatCommandHelp, formatRootHelp, generateCliCommands, type GeneratedCommandSpec } from "./generator.ts";
 import { buildCliFailure, type CliFailure, type CliTranslator } from "./messages.ts";
+import {
+  OwnerCopyCollisionError,
+  buildOwnerCopyGuardFailure,
+} from "./owner-copy-guard.ts";
 import { executeRunCommand, formatRunHelp, parseRunCommandArgs } from "./run-command.ts";
 import { createDefaultCliDeps, type CliRuntimeDeps } from "./runtime-deps.ts";
 
@@ -263,6 +267,9 @@ export async function runOrcaCli(
   try {
     return await dispatchCli(argv, deps);
   } catch (err: unknown) {
+    if (err instanceof OwnerCopyCollisionError) {
+      return emitFailure(deps, buildOwnerCopyGuardFailure(err.collisions, deps.translator));
+    }
     const reason = err instanceof Error ? err.message : String(err);
     return emitFailure(
       deps,
