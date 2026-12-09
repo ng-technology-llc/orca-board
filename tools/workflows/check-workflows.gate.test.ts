@@ -28,7 +28,7 @@ it("复现 #91 门禁缺失：根 package.json 与 ci.yml 必须纳入 check:wor
 
 it("固定版本 actionlint 安装脚本与工作流检查入口均已就位，且不污染家目录全局路径", async () => {
   const installerPath = join(REPO_ROOT, "tools", "install-actionlint.sh");
-  const checkerPath = join(REPO_ROOT, "tools", "check-workflows.ts");
+  const checkerPath = join(REPO_ROOT, "tools", "workflows", "check-workflows.ts");
   await expect(access(installerPath)).resolves.toBeUndefined();
   await expect(access(checkerPath)).resolves.toBeUndefined();
 
