@@ -2,6 +2,7 @@
 // 期望值是开工前在主干上用同样的调用和替身 herdr 客户端截下的 node -e 脚本原样存下的；不连真机器。
 import { RoleInstanceIdSchema } from "@orca-board/contract";
 import { expect, it } from "vitest";
+import { fakeHcExecResult } from "../../../adapters/herdr-exec-test-fixture.ts";
 import type { HerdrClientPort, RemoteExecParams } from "../../../adapters/herdr-types.ts";
 import { stageRoleAssets } from "./role-staging.ts";
 
@@ -38,14 +39,7 @@ function createRecordingHerdrClient(calls: RemoteExecParams[]): HerdrClientPort 
     listMachines: () => Promise.reject(new Error("unused")),
     execOnMachine: (params) => {
       calls.push(params);
-      return Promise.resolve({
-        code: 0,
-        stdout: Buffer.from(initOutput, "utf8"),
-        stderr: Buffer.alloc(0),
-        truncated: false,
-        timed_out: false,
-        ms: 1,
-      });
+      return Promise.resolve(fakeHcExecResult({ stdout: initOutput }));
     },
   };
 }
