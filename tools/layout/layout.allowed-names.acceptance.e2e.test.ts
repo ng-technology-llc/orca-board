@@ -5,7 +5,7 @@ import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { copyFile, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { delimiter, dirname, join, relative, resolve, sep } from "node:path";
+import { delimiter, dirname, join, relative, resolve } from "node:path";
 import { parseJson } from "@orca-board/contract";
 import { afterEach, expect, it } from "vitest";
 import { z } from "zod";
@@ -115,7 +115,8 @@ async function runChecks(repo: string, sandbox: string): Promise<{ failed: boole
   return { failed, output };
 }
 
-// 「已打开的块」清单：tools/layout/ 下（不算测试和夹具）唯一一行写着 "packages/host-runtime" 的非注释行。
+// 「已打开的块」清单：tools/layout/opened-blocks.ts 里唯一一行写着 "packages/host-runtime" 的非注释行。
+// （#221 起只认这个文件：check-layout.ts、layout-rules.ts 挪进 tools/layout/ 后，它们的报错文字和工作区包清单里也写着 packages/host-runtime。）
 // 打开新块 = 照这一行、把路径换成新块、在它前面加一行（第 5 条：只要在一处清单加一行）。
 const LIST_ANCHOR = "packages/host-runtime";
 
@@ -130,19 +131,15 @@ function blockToken(block: string): RegExp {
   return new RegExp(`(?<![\\w./-])${block.replaceAll("/", "\\/")}(?![\\w/-])`, "u");
 }
 
-async function layoutSourceFiles(repo: string): Promise<string[]> {
-  const root = join(repo, "tools", "layout");
-  if (!existsSync(root)) throw new Error("tools/layout/ 不存在：目录检查和已打开块的清单还没做");
-  const entries = await readdir(root, { recursive: true, withFileTypes: true });
-  return entries
-    .filter((entry) => entry.isFile() && !/\.test\.tsx?$|-test-fixture\.ts$/u.test(entry.name))
-    .map((entry) => join(entry.parentPath, entry.name))
-    .filter((file) => !file.includes(`${sep}testing${sep}`));
+function layoutSourceFiles(repo: string): string[] {
+  const listFile = join(repo, "tools", "layout", "opened-blocks.ts");
+  if (!existsSync(listFile)) throw new Error("tools/layout/opened-blocks.ts 不存在：已打开块的清单还没做");
+  return [listFile];
 }
 
 async function findListAnchor(repo: string): Promise<ListLine> {
   const hits: ListLine[] = [];
-  for (const file of await layoutSourceFiles(repo)) {
+  for (const file of layoutSourceFiles(repo)) {
     const lines = (await readFile(file, "utf8")).split("\n");
     lines.forEach((line, index) => {
       const match = blockToken(LIST_ANCHOR).exec(line);
