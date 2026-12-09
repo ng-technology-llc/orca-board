@@ -258,7 +258,7 @@ class HubServiceImpl implements HubService {
   initSubTask(input: HubSubTaskInitInput): StoredSubTask {
     return this.options.hubStore.createSubTask({
       workGroupId: input.workGroupId, issueNumber: input.issueNumber, projectId: input.projectId,
-      state: input.initialState ?? "queued", preHaltState: null, prNumber: null, headSha: null,
+      state: input.initialState ?? "queued", preHaltState: null, prNumber: null, headSha: input.initialHeadSha ?? null,
       desiredAction: null, haltedReason: null, updatedAt: this.now().toISOString(),
     });
   }

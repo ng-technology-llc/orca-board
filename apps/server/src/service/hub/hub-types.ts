@@ -239,6 +239,7 @@ export interface HubSubTaskInitInput {
   readonly issueNumber: number;
   readonly projectId: ProjectId;
   readonly initialState?: SubTaskState;
+  readonly initialHeadSha?: string | null;
 }
 
 export interface HubRoleRegistrationInput {
