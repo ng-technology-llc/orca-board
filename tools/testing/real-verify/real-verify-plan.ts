@@ -130,8 +130,10 @@ function checkUrlRefusal(label: string, rawUrl: string): string | null {
   return port !== null ? firstCollisionRefusal(`${label} (${rawUrl})`, { ports: [port] }) : null;
 }
 
-function instanceOnlyRefusal(source: string): string {
-  return `Refused: ${source} is not allowed in verify:real; use --instance <name> instead.`;
+function instanceOnlyRefusal(source: string, collision: string | null): string {
+  return collision !== null
+    ? `${collision} ${source} is not allowed in verify:real; use --instance <name> instead.`
+    : `Refused: ${source} is not allowed in verify:real; use --instance <name> instead.`;
 }
 
 function checkExternalEnvRefusals(
@@ -151,7 +153,7 @@ function checkExternalEnvRefusals(
   if (portRefusal !== null) return portRefusal;
   const rawUrl = readNonEmptyEnv(env, ORCA_URL_ENV);
   return rawUrl !== undefined
-    ? (checkUrlRefusal(ORCA_URL_ENV, rawUrl) ?? instanceOnlyRefusal(ORCA_URL_ENV))
+    ? instanceOnlyRefusal(ORCA_URL_ENV, checkUrlRefusal(ORCA_URL_ENV, rawUrl))
     : null;
 }
 
@@ -181,17 +183,23 @@ function matchInspectedFlag(args: readonly string[], idx: number): MatchedFlag |
 function checkSingleFlagValue(flag: InspectedFlag, value: string | undefined): string | null {
   switch (flag) {
     case "--orca-home":
-      return (value !== undefined && value.trim().length > 0
-        ? firstCollisionRefusal("--orca-home", { dirs: [value] })
-        : null) ?? instanceOnlyRefusal("--orca-home");
+      return instanceOnlyRefusal(
+        "--orca-home",
+        value !== undefined && value.trim().length > 0
+          ? firstCollisionRefusal("--orca-home", { dirs: [value] })
+          : null,
+      );
     case "--port":
       return value !== undefined ? checkPortRefusal("--port", value) : null;
     case "--url":
-      return (value !== undefined ? checkUrlRefusal("--url", value) : null) ?? instanceOnlyRefusal("--url");
+      return instanceOnlyRefusal("--url", value !== undefined ? checkUrlRefusal("--url", value) : null);
     case "--name":
-      return (value !== undefined
-        ? firstCollisionRefusal(`--name "${value}"`, { serviceNames: [value] })
-        : null) ?? instanceOnlyRefusal("--name");
+      return instanceOnlyRefusal(
+        "--name",
+        value !== undefined
+          ? firstCollisionRefusal(`--name "${value}"`, { serviceNames: [value] })
+          : null,
+      );
   }
 }
 
