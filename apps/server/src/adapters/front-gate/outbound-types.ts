@@ -207,6 +207,10 @@ export type FrontGateMergeApiResponse =
   | {
       readonly kind: "network_error";
       readonly reason: string;
+    }
+  | {
+      readonly kind: "client_error";
+      readonly reason: string;
     };
 
 export type FrontGateMergeApiRunner = (
@@ -220,7 +224,7 @@ export interface RebaseMergeInput {
 }
 
 export type RebaseMergeOutcome =
-  | { readonly kind: "merged"; readonly mergedSha: string | null }
+  | { readonly kind: "merged"; readonly mergedSha: string }
   | { readonly kind: "already_merged"; readonly headSha: string }
   | { readonly kind: "conflict_rework"; readonly reason: string; readonly status: number }
   | { readonly kind: "hard_reject"; readonly reason: string; readonly status: number | null }
