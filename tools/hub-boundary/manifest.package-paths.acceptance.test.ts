@@ -25,7 +25,7 @@ function listSources(dir: string): string[] {
 const SCANNED: readonly string[] = [
   "eslint.config.ts",
   ".dependency-cruiser.mjs",
-  "tools/check-hub-boundary.ts",
+  "tools/hub-boundary/check-hub-boundary.ts",
   "tools/layout/depcruise-rules.ts",
   ...listSources("tools/hub-boundary"),
   ...listSources("tools/eslint-rules"),

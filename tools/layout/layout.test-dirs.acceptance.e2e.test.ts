@@ -12,7 +12,7 @@ import { delimiter, dirname, join, relative, resolve } from "node:path";
 import { parseJson } from "@orca-board/contract";
 import { afterEach, expect, it } from "vitest";
 import { z } from "zod";
-import { prepareStagedReleaseApp } from "../release/staging.ts";
+import { prepareStagedReleaseApp } from "../release/packaging/staging.ts";
 
 const REPO_ROOT = resolve(import.meta.dirname, "../..");
 const WORK_PREFIX = join(tmpdir(), "orca-acceptance-195-");

@@ -10,7 +10,7 @@ const REPO_ROOT = resolve(import.meta.dirname, "../..");
 
 const MOVES = [
   { from: "apps/cli/src/acceptance/serve.e2e.test.ts", to: "apps/cli/src/serve-command.acceptance.e2e.test.ts", subject: "apps/cli/src/serve-command.ts", cases: 3, expects: 8 },
-  { from: "tools/release/acceptance/staging.e2e.test.ts", to: "tools/release/staging.acceptance.e2e.test.ts", subject: "tools/release/staging.ts", cases: 3, expects: 5 },
+  { from: "tools/release/acceptance/staging.e2e.test.ts", to: "tools/release/packaging/staging.acceptance.e2e.test.ts", subject: "tools/release/packaging/staging.ts", cases: 3, expects: 5 },
 ] as const;
 
 function gitDir(): string {
@@ -63,7 +63,7 @@ it("criterion 2 + 3: the git index reader sees the real tracked tree (sanity che
   const paths = trackedPaths();
   expect(paths.length).toBeGreaterThan(500);
   expect(paths).toContain("package.json");
-  expect(paths).toContain("tools/check-layout.ts");
+  expect(paths).toContain("tools/layout/check-layout.ts");
   expect(paths).toContain("packages/leak-scan/src/leak-guard/protected-paths.ts");
 });
 
