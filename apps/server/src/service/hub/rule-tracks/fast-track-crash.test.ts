@@ -154,7 +154,9 @@ for (const scenario of SCENARIOS) {
       rounds.push(...(out.round === null ? [] : [out.round]));
     }
     expect(uncrashedRun, "提交点数应当有限且被全部走完（最后一轮没再被杀到）").toEqual(after);
-    expect(rounds.length, "至少要在几个不同的提交点真的杀到过").toBeGreaterThanOrEqual(3);
+    // 提交点：① 外部输入落库 ② 一个同步事务推一步；有收件箱消息时还有 ③ 执行器投递。没有消息的场景只有 ①②。
+    const minCommitPoints = scenario.expectedInboxForTarget === 0 ? 2 : 3;
+    expect(rounds.length, "至少要在几个不同的提交点真的杀到过").toBeGreaterThanOrEqual(minCommitPoints);
     expect(rounds.every((r, i) => r.k === i + 1), "从第 1 个提交点起连续杀过，不跳点").toBe(true);
     for (const r of rounds) {
       expect(r.mid.inbox, `提交点 ${String(r.k)} 崩溃后同事件收件箱消息数`).toBeLessThanOrEqual(1);
