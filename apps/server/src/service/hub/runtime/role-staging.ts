@@ -205,9 +205,7 @@ async function stageRoleAssetsRemote(params: StageRoleAssetsParams): Promise<Sta
   if (probe.code !== 0 || probe.timed_out) {
     throw new Error(`remote_role_stage_init_failed:${String(probe.code ?? "timeout")}`);
   }
-  const initMeta: unknown = await new Response(
-    Buffer.from(probe.stdout, "base64").toString("utf8"),
-  ).json();
+  const initMeta: unknown = await new Response(probe.stdout.toString("utf8")).json();
   if (
     typeof initMeta !== "object" || initMeta === null ||
     !("dir" in initMeta) || !("nodeExec" in initMeta) ||

@@ -1,6 +1,7 @@
 import { join } from "node:path";
 import { LOCAL_MACHINE_CODE, MachineCodeSchema } from "@orca-board/contract";
 import { expect, it, vi } from "vitest";
+import { fakeHcExecResult } from "./herdr-exec-test-fixture.ts";
 import type { HerdrClientPort } from "./herdr-types.ts";
 import {
   collectDescendantProcessNodes,
@@ -261,9 +262,9 @@ it("remote file slice reader handles >64 MiB files by byte offset, MISSING, and 
   const payload = Buffer.from(`OK 1:99 ${String(largeSize)} 1700000000000 ${String(offset)}\n{"line":"tail"}\n`);
   const execMock = vi
     .fn()
-    .mockResolvedValueOnce({ code: 0, timed_out: false, stdout: payload.toString("base64"), stderr: "" })
-    .mockResolvedValueOnce({ code: 0, timed_out: false, stdout: Buffer.from("MISSING\n").toString("base64"), stderr: "" })
-    .mockResolvedValueOnce({ code: 1, timed_out: false, stdout: "", stderr: "unreachable" });
+    .mockResolvedValueOnce(fakeHcExecResult({ stdout: payload }))
+    .mockResolvedValueOnce(fakeHcExecResult({ stdout: "MISSING\n" }))
+    .mockResolvedValueOnce(fakeHcExecResult({ code: 1, stderr: "unreachable" }));
 
   const reader = createRemoteFileSliceReader({
     herdrClient: makeFakeHerdrClient({ execOnMachine: execMock }),

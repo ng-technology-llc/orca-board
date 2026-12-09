@@ -12,6 +12,7 @@ import {
 import { expect, it, vi } from "vitest";
 import { HerdrRpcError } from "../adapters/herdr-connection.ts";
 import type { HerdrDispatchPort } from "../adapters/herdr-dispatch.ts";
+import { fakeHcExecResult } from "../adapters/herdr-exec-test-fixture.ts";
 import type { HerdrClientPort, HerdrSendParams, HerdrTerminal } from "../adapters/herdr-types.ts";
 import { createNoopLogger } from "../adapters/logger.ts";
 import { createAgentActionService } from "./agent-action-service.ts";
@@ -101,9 +102,7 @@ function makeActionHarness(params?: {
   const interruptMock = vi.fn(
     params?.interruptTerminal ?? (() => Promise.resolve({ outcome: "stopped", key: "ctrl-c" })),
   );
-  const execMock = vi.fn(() =>
-    Promise.resolve({ code: 0, timed_out: false, stdout: "", stderr: "", truncated: false, ms: 5 }),
-  );
+  const execMock = vi.fn(() => Promise.resolve(fakeHcExecResult({ ms: 5 })));
   const herdrClient: HerdrClientPort = {
     start: vi.fn(), listMachines: vi.fn(), listTerminals: vi.fn(), readTerminalScreen: vi.fn(),
     putTerminalFile: putMock, interruptTerminal: interruptMock,

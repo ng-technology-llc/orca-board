@@ -12,6 +12,7 @@ import {
 } from "@orca-board/contract";
 import { afterEach, expect, it, vi } from "vitest";
 import { z } from "zod";
+import { fakeHcExecResult } from "./adapters/herdr-exec-test-fixture.ts";
 import type { HerdrClientPort } from "./adapters/herdr-types.ts";
 import { stageHookAssetsLocal } from "./adapters/hook-assets.ts";
 import { API_PREFIX, startServer, type RunningServer } from "./index.ts";
@@ -30,7 +31,7 @@ function createStubHerdrClient(): HerdrClientPort {
     start: async (h) => { await h.onSnapshot({ source: "initial", seq: 1, terminals: [], machines: [] }); },
     listTerminals: () => Promise.resolve({ terminals: [], hidden_finished: 0, machines: [] }),
     listMachines: () => Promise.resolve([]),
-    execOnMachine: () => Promise.resolve({ code: 0, signal: null, stdout: "", stderr: "", truncated: false, timed_out: false, ms: 1 }),
+    execOnMachine: () => Promise.resolve(fakeHcExecResult()),
     isConnected: () => true,
     close: () => Promise.resolve(),
   };

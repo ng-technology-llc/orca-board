@@ -9,6 +9,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AccountPoolQuotaPort } from "../../../adapters/account-pool-quota.ts";
 import { loadServerConfig } from "../../../adapters/config.ts";
 import type { HerdrDispatchPort } from "../../../adapters/herdr-dispatch.ts";
+import { fakeHcExecResult } from "../../../adapters/herdr-exec-test-fixture.ts";
 import type { HerdrClientPort, HerdrTerminal } from "../../../adapters/herdr-types.ts";
 import type { ServerLogger } from "../../../adapters/logger.ts";
 import { createSqliteStore, type StoragePort } from "../../../adapters/sqlite-store.ts";
@@ -102,7 +103,7 @@ function createFailoverHarness(
     listMachines: vi.fn(() => Promise.resolve([])),
     readTerminalScreen: vi.fn(() => Promise.resolve({ text: "", complete: true, how: "pty" })),
     putTerminalFile: vi.fn(() => Promise.resolve({ path: "", bytes: 0 })),
-    execOnMachine: vi.fn(() => Promise.resolve({ code: 0, stdout: "", stderr: "", truncated: false, timed_out: false, ms: 1 })),
+    execOnMachine: vi.fn(() => Promise.resolve(fakeHcExecResult())),
     interruptTerminal: vi.fn(() => Promise.resolve({ outcome: "exited", key: "ctrl_c" })),
   };
   const store = createSqliteStore({ dbFile: ":memory:", backupsDir: "" });

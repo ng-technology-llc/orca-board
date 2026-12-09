@@ -1,4 +1,5 @@
 import { expect, it } from "vitest";
+import { fakeHcExecResult } from "../adapters/herdr-exec-test-fixture.ts";
 import type { HerdrClientPort } from "../adapters/herdr-types.ts";
 import { createNoopLogger } from "../adapters/logger.ts";
 import {
@@ -44,15 +45,7 @@ it("skips remote machine.exec when machine is disconnected and caches successful
       execCalls += 1;
       const isCommonDir = params.argv.includes("--git-common-dir");
       const out = isCommonDir ? "/remote/repo/.git" : "https://github.com/org/repo.git";
-      return Promise.resolve({
-        code: 0,
-        signal: null,
-        stdout: Buffer.from(out).toString("base64"),
-        stderr: "",
-        truncated: false,
-        timed_out: false,
-        ms: 10,
-      });
+      return Promise.resolve(fakeHcExecResult({ stdout: out, ms: 10 }));
     },
     isConnected: () => true,
     close: () => Promise.resolve(),
@@ -106,15 +99,7 @@ it("does not cache fallback local project when remote machine.exec throws RPC er
       }
       const isCommonDir = params.argv.includes("--git-common-dir");
       const out = isCommonDir ? "/remote/repo/.git" : "git@github.com:org/repo.git";
-      return Promise.resolve({
-        code: 0,
-        signal: null,
-        stdout: Buffer.from(out).toString("base64"),
-        stderr: "",
-        truncated: false,
-        timed_out: false,
-        ms: 12,
-      });
+      return Promise.resolve(fakeHcExecResult({ stdout: out, ms: 12 }));
     },
     isConnected: () => true,
     close: () => Promise.resolve(),

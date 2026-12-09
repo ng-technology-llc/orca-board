@@ -1,7 +1,10 @@
+import { ISOLATION_CHECK_NAMES, type IsolationCheckItem, type Segment6BoardEvent } from "@orca-board/contract";
 import { expect, it } from "vitest";
-import { ISOLATION_CHECK_NAMES, parseJson, type IsolationCheckItem, type Segment6BoardEvent } from "@orca-board/contract";
-import { fakeHcExecResult } from "../../adapters/herdr-exec-test-fixture.ts";
-import { HerdrExecResultSchema, type HerdrClientPort, type RemoteExecParams } from "../../adapters/herdr-types.ts";
+import type { z } from "zod";
+import { createHerdrClient } from "../../adapters/herdr-client.ts";
+import type { HerdrConnection } from "../../adapters/herdr-connection.ts";
+import { fakeHcExecResult, fakeHcExecWireResult } from "../../adapters/herdr-exec-test-fixture.ts";
+import type { HerdrClientPort, RemoteExecParams } from "../../adapters/herdr-types.ts";
 import { createNoopLogger } from "../../adapters/logger.ts";
 import type { MachineRuntimeInfo } from "../board-machine-registry.ts";
 import type { BoardService } from "../board-service.ts";
@@ -46,7 +49,7 @@ function makeBoardServiceStub(machines: readonly MachineRuntimeInfo[]): BoardSer
 }
 
 function makeHerdrStub(
-  handler: (params: RemoteExecParams) => Promise<{ code: number; stdout: string; timed_out?: boolean }>,
+  handler: (params: RemoteExecParams) => Promise<{ code: number; stdout: string; timedOut?: boolean }>,
 ): HerdrClientPort {
   return {
     start: () => Promise.resolve(),
@@ -54,7 +57,7 @@ function makeHerdrStub(
     listMachines: () => Promise.resolve([]),
     execOnMachine: async (params) => {
       const res = await handler(params);
-      return fakeHcExecResult({ code: res.code, stdout: res.stdout, timedOut: res.timed_out === true, ms: 4 });
+      return fakeHcExecResult({ code: res.code, stdout: res.stdout, timedOut: res.timedOut === true, ms: 4 });
     },
     isConnected: () => true,
     close: () => Promise.resolve(),
@@ -175,30 +178,31 @@ it("passes startup self-check when all 12 required probes pass and closes epheme
 
 it("judges isolated when the probe report arrives base64-encoded, exactly as real herdr-core machine.exec returns stdout", async () => {
   const report = JSON.stringify({ aiUid: 1001, checks: makeAllPassRemoteChecks() });
-  // Byte-for-byte the shape hc 0.1.23 `hc exec --json` prints: stdout/stderr are base64, never the program's raw text.
-  const wire = `{"code":0,"ms":56,"signal":null,"stderr":"","stdout":"${Buffer.from(report, "utf8").toString("base64")}","timed_out":false,"truncated":false}`;
-  const herdrClient: HerdrClientPort = {
-    start: () => Promise.resolve(),
-    listTerminals: () => Promise.resolve({ terminals: [], hidden_finished: 0, machines: [] }),
-    listMachines: () => Promise.resolve([]),
-    execOnMachine: () => Promise.resolve(parseJson(wire, HerdrExecResultSchema)),
-    isConnected: () => true,
-    close: () => Promise.resolve(),
-  };
-  const svc = createIsolationService({
-    boardService: makeBoardServiceStub([LOCAL_AI_MACHINE]),
-    herdrClient,
-    logger: createNoopLogger(), homeDir: "/srv/fake-owner",
-    privateGitleaksConfigPath: "/srv/fake-owner/.config/orca-board/gitleaks-private.toml",
-    getBackendPort: () => 47821, remoteExecTimeoutSeconds: 5,
-    openLoopbackProbeServer: () => Promise.resolve({ host: "127.0.0.1", port: 49997, close: () => Promise.resolve() }),
-    hostInspectorDeps: CLEAN_HOST_DEPS,
+  // Byte-for-byte the wire shape hc 0.1.23 `hc exec --json` prints: stdout/stderr are base64, decoded inside HerdrClient.
+  const herdrClient = createHerdrClient({
+    bin: "fake-hc", reconnectInitialMs: 50, reconnectMaxMs: 200, heartbeatTimeoutMs: 10_000, logger: createNoopLogger(),
+    openConnection: (): HerdrConnection => ({
+      call<T>(...[, , schema]: [string, Record<string, unknown>, z.ZodType<T>]): Promise<T> {
+        return Promise.resolve(schema.parse(fakeHcExecWireResult({ stdout: report, ms: 56 })));
+      },
+      isClosed: () => false, close: () => Promise.resolve(),
+    }),
   });
-  const status = await svc.runStartupCheck();
-  expect(status.checks.filter((c) => c.status !== "pass")).toEqual([]);
-  expect(status.state).toBe("isolated");
-  expect(status.selfCheckPassed).toBe(true);
-  expect(status.bannerRed).toBe(false);
+  try {
+    const svc = createIsolationService({
+      boardService: makeBoardServiceStub([LOCAL_AI_MACHINE]), herdrClient, logger: createNoopLogger(),
+      homeDir: "/srv/fake-owner", privateGitleaksConfigPath: "/srv/fake-owner/.config/orca-board/gitleaks-private.toml",
+      getBackendPort: () => 47821, remoteExecTimeoutSeconds: 5, hostInspectorDeps: CLEAN_HOST_DEPS,
+      openLoopbackProbeServer: () => Promise.resolve({ host: "127.0.0.1", port: 49997, close: () => Promise.resolve() }),
+    });
+    const status = await svc.runStartupCheck();
+    expect(status.checks.filter((c) => c.status !== "pass")).toEqual([]);
+    expect(status.state).toBe("isolated");
+    expect(status.selfCheckPassed).toBe(true);
+    expect(status.bannerRed).toBe(false);
+  } finally {
+    await herdrClient.close();
+  }
 });
 
 it("fails closed and turns banner red when any ADR 0018 check fails", async () => {

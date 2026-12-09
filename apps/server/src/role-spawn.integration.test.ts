@@ -8,6 +8,7 @@ import {
 } from "@orca-board/contract";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { HerdrDispatchPort } from "./adapters/herdr-dispatch.ts";
+import { fakeHcExecResult } from "./adapters/herdr-exec-test-fixture.ts";
 import type { HerdrClientPort, HerdrTerminal } from "./adapters/herdr-types.ts";
 import { startServer, type RunningServer } from "./index.ts";
 
@@ -66,7 +67,7 @@ function buildFakeHerdr(projectDir: string) {
     listMachines: () => Promise.resolve([]),
     readTerminalScreen: () => Promise.resolve({ text: "", complete: true, how: "pty" }),
     putTerminalFile: () => Promise.resolve({ path: "", bytes: 0 }),
-    execOnMachine: () => Promise.resolve({ code: 0, stdout: "", stderr: "", truncated: false, timed_out: false, ms: 1 }),
+    execOnMachine: () => Promise.resolve(fakeHcExecResult()),
     interruptTerminal: (params) => {
       const cur = liveTerminals.get(params.terminal);
       if (cur !== undefined) liveTerminals.set(params.terminal, { ...cur, state: "finished", exit_code: 0 });

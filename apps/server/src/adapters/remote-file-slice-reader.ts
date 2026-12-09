@@ -217,7 +217,7 @@ async function execRemoteSlice(
         `remote slice exec failed (code=${String(res.code ?? "null")} timedOut=${String(res.timed_out)})`,
       );
     }
-    return parseRemoteStdoutBuffer(Buffer.from(res.stdout, "base64"));
+    return parseRemoteStdoutBuffer(res.stdout);
   });
 }
 

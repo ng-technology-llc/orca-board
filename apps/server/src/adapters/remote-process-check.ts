@@ -208,7 +208,7 @@ export function createRemoteProcessInspector(params: {
           timeoutSeconds: params.timeoutSeconds,
         });
         if (res.timed_out || res.code !== 0) return { kind: "unreachable" };
-        return parseRemoteProcessCheckBuffer(Buffer.from(res.stdout, "base64"));
+        return parseRemoteProcessCheckBuffer(res.stdout);
       } catch (err: unknown) {
         return err instanceof Error ? { kind: "unreachable" } : { kind: "unreachable" };
       }

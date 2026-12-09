@@ -9,6 +9,7 @@ import {
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { SessionLocatorPort } from "./adapters/conversation-types.ts";
 import type { HerdrDispatchPort } from "./adapters/herdr-dispatch.ts";
+import { fakeHcExecResult } from "./adapters/herdr-exec-test-fixture.ts";
 import type { HerdrClientPort, HerdrFactEvent, HerdrTerminal } from "./adapters/herdr-types.ts";
 import { startServer, type RunningServer } from "./index.ts";
 import { loadActiveCrashEntries } from "./service/board-machine-registry.ts";
@@ -73,7 +74,7 @@ function makeEventfulHerdr(projectDir: string, initialTerminals: readonly HerdrT
     listMachines: () => Promise.resolve([]),
     readTerminalScreen: () => Promise.resolve({ text: "", complete: true, how: "pty" }),
     putTerminalFile: () => Promise.resolve({ path: "", bytes: 0 }),
-    execOnMachine: () => Promise.resolve({ code: 0, stdout: "", stderr: "", truncated: false, timed_out: false, ms: 1 }),
+    execOnMachine: () => Promise.resolve(fakeHcExecResult()),
     interruptTerminal: (p) => {
       const cur = terminals.get(p.terminal);
       if (cur !== undefined) terminals.set(p.terminal, { ...cur, state: "finished", exit_code: 0 });

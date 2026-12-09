@@ -6,6 +6,7 @@ import {
 } from "@orca-board/contract";
 import { expect, it } from "vitest";
 import { z } from "zod";
+import { fakeHcExecResult } from "../adapters/herdr-exec-test-fixture.ts";
 import type {
   HerdrClientHandlers,
   HerdrClientPort,
@@ -33,7 +34,7 @@ class StaticHerdrClient implements HerdrClientPort {
     return Promise.resolve([]);
   }
   execOnMachine() {
-    return Promise.resolve({ code: 0, signal: null, stdout: "", stderr: "", truncated: false, timed_out: false, ms: 1 });
+    return Promise.resolve(fakeHcExecResult());
   }
   isConnected(): boolean {
     return true;

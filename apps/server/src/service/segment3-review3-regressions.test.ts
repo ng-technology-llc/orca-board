@@ -16,6 +16,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import type { SessionLocateResult } from "../adapters/conversation-types.ts";
 import { HerdrRpcError } from "../adapters/herdr-connection.ts";
 import type { HerdrDispatchPort } from "../adapters/herdr-dispatch.ts";
+import { fakeHcExecResult } from "../adapters/herdr-exec-test-fixture.ts";
 import type { HerdrClientPort, HerdrTerminal } from "../adapters/herdr-types.ts";
 import { createNoopLogger } from "../adapters/logger.ts";
 import { PerMachineSerialQueue } from "../adapters/remote-file-slice-reader.ts";
@@ -78,7 +79,7 @@ function makeFullHarness(params: {
     params.sendToTerminal ?? (() => Promise.resolve({ started: true, status: "working", turn: 2 })),
   );
   const execMock = vi.fn(
-    params.execOnMachine ?? (() => Promise.resolve({ code: 127, timed_out: false, stdout: "", stderr: "no python3", truncated: false, ms: 5 })),
+    params.execOnMachine ?? (() => Promise.resolve(fakeHcExecResult({ code: 127, stderr: "no python3", ms: 5 }))),
   );
   const herdrClient: HerdrClientPort = {
     start: vi.fn(), listMachines: vi.fn(), listTerminals: vi.fn(), readTerminalScreen: vi.fn(),
@@ -253,9 +254,7 @@ it("Review3 #3: blocks remote codex with dead PID and fails-closed when remote p
   const hCodex = makeFullHarness({
     runtime: makeRuntime({ agentId: REMOTE_AGENT, provider: "codex", status: "new_reply", herdrState: "done", fgPid: 4242 }),
     locate: () => Promise.resolve({ kind: "unsupported" }),
-    execOnMachine: () => Promise.resolve({
-      code: 0, timed_out: false, stdout: Buffer.from("DEAD\n", "utf8").toString("base64"), stderr: "", truncated: false, ms: 5,
-    }),
+    execOnMachine: () => Promise.resolve(fakeHcExecResult({ stdout: "DEAD\n", ms: 5 })),
   });
   const r1 = await hCodex.ownerSendService.sendMessage({ agentId: REMOTE_AGENT, expectedStatus: "new_reply", text: "ls" });
   expect(r1).toMatchObject({ ok: false, code: "AGENT_STATUS_NOT_SENDABLE" });
@@ -266,7 +265,7 @@ it("Review3 #3: blocks remote codex with dead PID and fails-closed when remote p
   const hUnreach = makeFullHarness({
     runtime: makeRuntime({ agentId: REMOTE_AGENT, provider: "claude_code", status: "new_reply", herdrState: "done", fgPid: 4242 }),
     locate: () => Promise.resolve({ kind: "unreachable" }),
-    execOnMachine: () => Promise.resolve({ code: 127, timed_out: false, stdout: "", stderr: "exec failed", truncated: false, ms: 5 }),
+    execOnMachine: () => Promise.resolve(fakeHcExecResult({ code: 127, stderr: "exec failed", ms: 5 })),
   });
   const r2 = await hUnreach.ownerSendService.sendMessage({ agentId: REMOTE_AGENT, expectedStatus: "new_reply", text: "ls" });
   expect(r2).toMatchObject({ ok: false, code: "MACHINE_UNREACHABLE" });

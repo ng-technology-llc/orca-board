@@ -17,6 +17,7 @@ import { afterEach, expect, it } from "vitest";
 import { z } from "zod";
 import { createGithubCliAdapter } from "./adapters/front-gate/github-cli-adapter.ts";
 import { createResearchHttpAdapter } from "./adapters/front-gate/research-http-adapter.ts";
+import { fakeHcExecResult } from "./adapters/herdr-exec-test-fixture.ts";
 import type { HerdrClientPort } from "./adapters/herdr-types.ts";
 import { startServer, type RunningServer } from "./index.ts";
 
@@ -48,11 +49,11 @@ function createStubHerdrClient(options?: { readonly includeLiveM2Agent?: boolean
       if (options?.execLocally === true && argv.length > 0) {
         const [bin, ...rest] = argv;
         if (bin !== undefined) {
-          const out = execFileSync(bin, rest).toString("base64");
-          return Promise.resolve({ code: 0, stdout: out, stderr: "", truncated: false, timed_out: false, ms: 1 });
+          const out = execFileSync(bin, rest);
+          return Promise.resolve(fakeHcExecResult({ stdout: out }));
         }
       }
-      return Promise.resolve({ code: 0, stdout: "", stderr: "", truncated: false, timed_out: false, ms: 1 });
+      return Promise.resolve(fakeHcExecResult());
     },
   };
 }

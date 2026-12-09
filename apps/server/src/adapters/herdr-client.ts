@@ -1,7 +1,7 @@
-import { assertRemoteExecCommandAllowed, callInterruptTerminal, callPutTerminalFile, callReadTerminalScreen } from "./herdr-actions.ts";
+import { assertRemoteExecCommandAllowed, callExecOnMachine, callInterruptTerminal, callPutTerminalFile, callReadTerminalScreen } from "./herdr-actions.ts";
 import { openHerdrConnection, type HerdrConnection, type HerdrConnectionOptions, type HerdrNotification } from "./herdr-connection.ts";
 import {
-  HerdrEventNotificationParamsSchema, HerdrExecResultSchema, HerdrHeartbeatNotificationParamsSchema,
+  HerdrEventNotificationParamsSchema, HerdrHeartbeatNotificationParamsSchema,
   HerdrListResultSchema, HerdrMachineListResultSchema, HerdrMissedNotificationParamsSchema, HerdrSubscribeResultSchema,
   type HerdrClientHandlers, type HerdrClientPort, type HerdrExecResult, type HerdrFactEvent,
   type HerdrInterruptParams, type HerdrInterruptResult, type HerdrListResult, type HerdrMachineView,
@@ -285,12 +285,7 @@ class HerdrClientImpl implements HerdrClientPort {
     assertRemoteExecCommandAllowed(params.argv);
     const conn = this.ensureRemoteExecConnection(params.machineName, params.machineCode);
     try {
-      return await conn.call(
-        "machine.exec",
-        { on: params.machineName, argv: [...params.argv], timeout: params.timeoutSeconds, ...(params.cwd !== undefined ? { cwd: params.cwd } : {}), ...(params.inputBase64 !== undefined ? { input: params.inputBase64 } : {}) },
-        HerdrExecResultSchema,
-        (params.timeoutSeconds + 3) * 1000,
-      );
+      return await callExecOnMachine(conn, params);
     } catch (err: unknown) {
       if (this.remoteExecConns.get(params.machineName) === conn) {
         this.remoteExecConns.delete(params.machineName);

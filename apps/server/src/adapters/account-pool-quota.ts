@@ -149,7 +149,7 @@ async function runQuotaProbeCommand(params: {
       });
       return {
         code: remoteRes.code ?? null,
-        stdout: remoteRes.stdout,
+        stdout: remoteRes.stdout.toString("utf8"),
         timedOut: remoteRes.timed_out,
         notFound: remoteRes.code === 127,
       };

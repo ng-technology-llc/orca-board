@@ -301,7 +301,7 @@ export function createGitBareRepoAdapter(options: CreateGitBareRepoAdapterOption
         });
         if (res.timed_out) return { ok: false, kind: "unreachable", reason: "remote_bundle_timeout" };
         if (res.code !== 0) return { ok: false, kind: "failed", reason: `remote_bundle_exit_${String(res.code)}` };
-        return { ok: true, bundleBytes: Buffer.from(res.stdout, "base64") };
+        return { ok: true, bundleBytes: res.stdout };
       } catch (err: unknown) {
         return { ok: false, kind: "unreachable", reason: err instanceof Error && err.name === "AbortError" ? "remote_bundle_timeout" : "remote_bundle_unreachable" };
       }

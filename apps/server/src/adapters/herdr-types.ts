@@ -81,16 +81,15 @@ export const HerdrSubscribeResultSchema = z.object({
   channel: z.number().int().nonnegative().nullable().optional(),
 });
 
-export const HerdrExecResultSchema = z.object({
-  code: z.number().int().nullable().optional(),
-  signal: z.number().int().nullable().optional(),
-  stdout: z.string(),
-  stderr: z.string(),
-  truncated: z.boolean(),
-  timed_out: z.boolean(),
-  ms: z.number().int().nonnegative(),
-});
-export type HerdrExecResult = z.infer<typeof HerdrExecResultSchema>;
+export interface HerdrExecResult {
+  readonly code?: number | null | undefined;
+  readonly signal?: number | null | undefined;
+  readonly stdout: Buffer;
+  readonly stderr: Buffer;
+  readonly truncated: boolean;
+  readonly timed_out: boolean;
+  readonly ms: number;
+}
 
 export const HerdrReadResultSchema = z.object({
   text: z.string(),
