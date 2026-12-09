@@ -152,7 +152,7 @@ export async function locateRemoteSession(params: {
     if (res.timed_out || res.code !== 0) {
       return { kind: "unreachable" };
     }
-    const stdout = Buffer.from(res.stdout, "base64").toString("utf8").trim();
+    const stdout = res.stdout.toString("utf8").trim();
     if (stdout.length === 0) {
       return { kind: "empty" };
     }

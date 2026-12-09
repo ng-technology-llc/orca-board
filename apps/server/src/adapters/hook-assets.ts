@@ -171,9 +171,7 @@ export async function stageHookAssetsRemote(options: {
   if (res.code !== 0 || res.timed_out) {
     throw new Error(`remote_hook_stage_failed:${String(res.code ?? "timeout")}`);
   }
-  const parsed: unknown = await new Response(
-    Buffer.from(res.stdout, "base64").toString("utf8"),
-  ).json();
+  const parsed: unknown = await new Response(res.stdout.toString("utf8")).json();
   if (
     typeof parsed !== "object" ||
     parsed === null ||

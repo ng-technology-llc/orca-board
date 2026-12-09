@@ -5,12 +5,14 @@ import {
   HerdrInterruptResultSchema,
   HerdrPutResultSchema,
   HerdrReadResultSchema,
+  type HerdrExecResult,
   type HerdrInterruptParams,
   type HerdrInterruptResult,
   type HerdrPutParams,
   type HerdrPutResult,
   type HerdrReadParams,
   type HerdrReadResult,
+  type RemoteExecParams,
 } from "./herdr-types.ts";
 import { z as zod } from "zod";
 
@@ -20,6 +22,18 @@ const INTERRUPT_CALL_TIMEOUT_MS = 20_000;
 
 const HerdrRpcErrorDataSchema = zod.object({
   kind: zod.string().min(1),
+});
+
+// Wire shape of herdr-core `machine.exec`: stdout and stderr travel as base64 strings.
+// Kept private inside HerdrClient's action helper so callers only ever receive decoded Buffers.
+const HerdrExecWireResultSchema = zod.object({
+  code: zod.number().int().nullable().optional(),
+  signal: zod.number().int().nullable().optional(),
+  stdout: zod.string(),
+  stderr: zod.string(),
+  truncated: zod.boolean(),
+  timed_out: zod.boolean(),
+  ms: zod.number().int().nonnegative(),
 });
 
 const FORBIDDEN_REMOTE_EXEC_BINS = new Set<string>([
@@ -181,6 +195,29 @@ export async function callOnDedicatedConnection<T>(
   } finally {
     await conn.close();
   }
+}
+
+export async function callExecOnMachine(
+  conn: HerdrConnection,
+  params: RemoteExecParams,
+): Promise<HerdrExecResult> {
+  const wire = await conn.call(
+    "machine.exec",
+    {
+      on: params.machineName,
+      argv: [...params.argv],
+      timeout: params.timeoutSeconds,
+      ...(params.cwd !== undefined ? { cwd: params.cwd } : {}),
+      ...(params.inputBase64 !== undefined ? { input: params.inputBase64 } : {}),
+    },
+    HerdrExecWireResultSchema,
+    (params.timeoutSeconds + 3) * 1000,
+  );
+  return {
+    ...wire,
+    stdout: Buffer.from(wire.stdout, "base64"),
+    stderr: Buffer.from(wire.stderr, "base64"),
+  };
 }
 
 export function callReadTerminalScreen(

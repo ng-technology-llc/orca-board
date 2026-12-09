@@ -7,6 +7,7 @@ import {
   type Segment6BoardEvent,
 } from "@orca-board/contract";
 import { expect, it, vi } from "vitest";
+import { fakeHcExecResult } from "../adapters/herdr-exec-test-fixture.ts";
 import type {
   HerdrClientHandlers,
   HerdrClientPort,
@@ -41,7 +42,7 @@ class FakeHerdrClient implements HerdrClientPort {
     return Promise.resolve(this.machines);
   }
   execOnMachine() {
-    return Promise.resolve({ code: 0, signal: null, stdout: "", stderr: "", truncated: false, timed_out: false, ms: 5 });
+    return Promise.resolve(fakeHcExecResult({ ms: 5 }));
   }
   isConnected(): boolean {
     return this.connected;

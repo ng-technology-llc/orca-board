@@ -234,7 +234,7 @@ it("isolates slow remote machine.exec from main RPC channel and reconnects with 
 
     expect(listRes.machines).toHaveLength(1);
     expect(mainRpcFinishedFirst).toBe(true);
-    expect(Buffer.from(execRes.stdout, "base64").toString("utf8")).toBe("ok");
+    expect(execRes.stdout.toString("utf8")).toBe("ok");
   } finally {
     await client.close();
     await bridge.close();

@@ -142,7 +142,7 @@ class IsolationServiceImpl implements IsolationService {
       return this.recordFailedProbe(params.machineCode, params.hcMachineName, params.tmpItem, "probe_exec_failed");
     }
     const parsed = parseJson(
-      Buffer.from(execRes.stdout, "base64").toString("utf8"),
+      execRes.stdout.toString("utf8"),
       RemoteIsolationProbeOutputSchema,
     );
     const checks = await this.resolveFirewallChecks({

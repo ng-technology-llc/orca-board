@@ -15,6 +15,7 @@ import {
   createDeniedHerdrDispatch,
   createHerdrDispatch,
 } from "./herdr-dispatch.ts";
+import { fakeHcExecWireResult } from "./herdr-exec-test-fixture.ts";
 import { createNoopLogger } from "./logger.ts";
 
 function makeFakeConnection(
@@ -124,9 +125,7 @@ it("blocks AI launchers, herdr binaries, and account-pool spawn subcommands whil
 
 it("enforces remote exec command policy inside HerdrClient.execOnMachine before opening a connection", async () => {
   const openSpy = vi.fn(() =>
-    makeFakeConnection(() => ({
-      code: 0, signal: null, stdout: "{}", stderr: "", truncated: false, timed_out: false, ms: 2,
-    })).conn,
+    makeFakeConnection(() => fakeHcExecWireResult({ stdout: "{}", ms: 2 })).conn,
   );
   const client = createHerdrClient({
     bin: "fake-hc",

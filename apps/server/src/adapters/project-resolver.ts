@@ -128,10 +128,6 @@ async function defaultResolveLocalRealpath(cwd: string): Promise<string> {
   }
 }
 
-function decodeBase64Utf8(encoded: string): string {
-  return Buffer.from(encoded, "base64").toString("utf8").trim();
-}
-
 const COMMON_DIR_ARGS: readonly string[] = [
   "rev-parse",
   "--path-format=absolute",
@@ -177,7 +173,7 @@ class ProjectResolverImpl implements ProjectResolverPort {
       if (result.code !== 0) {
         return { ok: false, kind: "git_exit", reason: `remote_git_exit_${String(result.code)}` };
       }
-      return { ok: true, stdout: decodeBase64Utf8(result.stdout) };
+      return { ok: true, stdout: result.stdout.toString("utf8").trim() };
     } catch (err: unknown) {
       const reason = err instanceof Error ? err.message : String(err);
       this.options.logger.debug("remote_git_exec_failed", { machineCode, error: err });
