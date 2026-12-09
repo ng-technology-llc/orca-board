@@ -17,10 +17,10 @@ export const HUB_BOUNDARY_FILES = {
   herdrConnection: "apps/server/src/adapters/herdr-connection.ts",
   processTree: "apps/server/src/adapters/process-tree.ts",
   projectResolver: "apps/server/src/adapters/project-resolver.ts",
-  cliOpenCommand: "apps/cli/src/open-command.ts",
-  cliServeCommand: "apps/cli/src/serve-command.ts",
-  cliServicePlatform: "apps/cli/src/service-platform.ts",
-  cliTailscaleSchemas: "apps/cli/src/tailscale-schemas.ts",
+  cliOpenCommand: "apps/cli/src/pairing/open-command.ts",
+  cliServeCommand: "apps/cli/src/system-service/serve-command.ts",
+  cliServicePlatform: "apps/cli/src/system-service/service-platform.ts",
+  cliTailscaleSchemas: "apps/cli/src/pairing/tailscale-schemas.ts",
   cliPracticeFixture: "apps/cli/src/practice/fixture.ts",
   cliPracticeHcDriver: "apps/cli/src/practice/hc-driver.ts",
   cliPracticeBin: "apps/cli/src/practice-bin.ts",
@@ -28,7 +28,7 @@ export const HUB_BOUNDARY_FILES = {
   // CLI owner launch exit & entry
   cliIndex: "apps/cli/src/index.ts",
   cliRunner: "apps/cli/src/runner.ts",
-  cliRunCommand: "apps/cli/src/run-command.ts",
+  cliRunCommand: "apps/cli/src/agents/run-command.ts",
 
   // node:sqlite & storage assembly (existing concrete files)
   sqliteAuthEvents: "apps/server/src/adapters/sqlite-auth-events.ts",
@@ -70,13 +70,13 @@ export const HUB_BOUNDARY_FILES = {
 
   // Board clients & owner-send pass-through chain
   boardIndex: "apps/board/src/index.ts",
-  boardApiClient: "apps/board/src/api-client.ts",
-  boardOwnerSendClient: "apps/board/src/owner-send-client.ts",
+  boardApiClient: "apps/board/src/shared/api-client.ts",
+  boardOwnerSendClient: "apps/board/src/conversation/composer/owner-send-client.ts",
   boardUseSession: "apps/board/src/use-board-session.ts",
-  boardMainView: "apps/board/src/components/BoardMainView.tsx",
-  boardConversationView: "apps/board/src/components/ConversationView.tsx",
-  boardMessageComposer: "apps/board/src/components/MessageComposer.tsx",
-  boardUseComposer: "apps/board/src/use-composer.ts",
+  boardMainView: "apps/board/src/BoardMainView.tsx",
+  boardConversationView: "apps/board/src/conversation/messages/ConversationView.tsx",
+  boardMessageComposer: "apps/board/src/conversation/composer/MessageComposer.tsx",
+  boardUseComposer: "apps/board/src/conversation/composer/use-composer.ts",
 
   // Shared package concrete files referenced by eslint / depcruise allowlists
   contractParseJson: "packages/contract/src/api-definition/parse-json.ts",

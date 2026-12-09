@@ -180,40 +180,40 @@ export const HUB_CLI_BOARD_AND_FRONT_GATE_CASES: readonly DepInjectionCase[] = [
     rule: "hub-boundary-cli-no-practice-import",
     files: {
       [F.cliPracticeHcDriver]: "export const createDefaultHcDriver = 1;\n",
-      "apps/cli/src/run-command.ts":
-        'import { createDefaultHcDriver } from "./practice/hc-driver.ts"; export const x = createDefaultHcDriver;\n',
+      "apps/cli/src/agents/run-command.ts":
+        'import { createDefaultHcDriver } from "../practice/hc-driver.ts"; export const x = createDefaultHcDriver;\n',
     },
   },
   {
     rule: "hub-boundary-cli-run-exit-allowlist",
     files: {
       [F.cliRunCommand]: "export const executeRunCommand = 1;\n",
-      "apps/cli/src/device-command.ts":
-        'import { executeRunCommand } from "./run-command.ts"; export const x = executeRunCommand;\n',
+      "apps/cli/src/pairing/device-command.ts":
+        'import { executeRunCommand } from "../agents/run-command.ts"; export const x = executeRunCommand;\n',
     },
   },
   {
     rule: "hub-boundary-cli-no-internal-index-import",
     files: {
       [F.cliIndex]: "export const executeRunCommand = 1;\n",
-      "apps/cli/src/device-command.ts":
-        'import { executeRunCommand } from "./index.ts"; export const x = executeRunCommand;\n',
+      "apps/cli/src/pairing/device-command.ts":
+        'import { executeRunCommand } from "../index.ts"; export const x = executeRunCommand;\n',
     },
   },
   {
     rule: "hub-boundary-board-owner-send-allowlist",
     files: {
       [F.boardOwnerSendClient]: "export const createOwnerSendClient = 1;\n",
-      "apps/board/src/use-questions.ts":
-        'import { createOwnerSendClient } from "./owner-send-client.ts"; export const x = createOwnerSendClient;\n',
+      "apps/board/src/questions/use-questions.ts":
+        'import { createOwnerSendClient } from "../conversation/composer/owner-send-client.ts"; export const x = createOwnerSendClient;\n',
     },
   },
   {
     rule: "hub-boundary-board-no-internal-index-import",
     files: {
       [F.boardIndex]: "export const createOwnerSendClient = 1;\n",
-      "apps/board/src/use-questions.ts":
-        'import { createOwnerSendClient } from "./index.ts"; export const x = createOwnerSendClient;\n',
+      "apps/board/src/questions/use-questions.ts":
+        'import { createOwnerSendClient } from "../index.ts"; export const x = createOwnerSendClient;\n',
     },
   },
   {

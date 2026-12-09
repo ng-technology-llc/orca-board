@@ -118,7 +118,7 @@ const HUB_AND_SURFACE_RULES: readonly IForbiddenRuleType[] = [
     name: "hub-boundary-cli-run-exit-allowlist",
     severity: "error",
     comment:
-      "能力边界违规（ADR 0022）：命令行起 AI 出口（apps/cli/src/run-command.ts）只许命令分发入口 runner.ts、包入口 index.ts 与测试引用，禁止其他子命令模块直接引入。",
+      "能力边界违规（ADR 0022）：命令行起 AI 出口（apps/cli/src/agents/run-command.ts）只许命令分发入口 runner.ts、包入口 index.ts 与测试引用，禁止其他子命令模块直接引入。",
     from: {
       path: APP_OR_PKG,
       pathNot: anchoredAllowlist(
@@ -143,7 +143,7 @@ const HUB_AND_SURFACE_RULES: readonly IForbiddenRuleType[] = [
     name: "hub-boundary-board-owner-send-allowlist",
     severity: "error",
     comment:
-      "能力边界违规（ADR 0022）：看板发话出口（apps/board/src/owner-send-client.ts）只许包入口 index.ts、会话组装与发话输入框链路（use-board-session / BoardMainView / ConversationView / MessageComposer / use-composer）及测试引用，禁止通用客户端或其他看板模块引用。",
+      "能力边界违规（ADR 0022）：看板发话出口（apps/board/src/conversation/composer/owner-send-client.ts）只许包入口 index.ts、会话组装与发话输入框链路（use-board-session / BoardMainView / ConversationView / MessageComposer / use-composer）及测试引用，禁止通用客户端或其他看板模块引用。",
     from: {
       path: APP_OR_PKG,
       pathNot: anchoredAllowlist(
