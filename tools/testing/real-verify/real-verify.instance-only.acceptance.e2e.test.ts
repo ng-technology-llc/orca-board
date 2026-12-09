@@ -10,8 +10,13 @@
 import { readdir } from "node:fs/promises";
 import { join, sep } from "node:path";
 import { expect, it } from "vitest";
-import { freePort, recordMark, runEntry } from "./real-verify.acceptance.e2e-helper.ts";
-import { REFUSED_BEFORE_ACTING, refusalVerdict, type RefusalVerdict } from "./real-verify.checks.acceptance.e2e-helper.ts";
+import { OWNER_PORT, freePort, ownerCopy, recordMark, runEntry } from "./real-verify.acceptance.e2e-helper.ts";
+import {
+  REFUSED_BEFORE_ACTING,
+  refusalVerdict,
+  requireEntryGuard,
+  type RefusalVerdict,
+} from "./real-verify.checks.acceptance.e2e-helper.ts";
 import {
   createHcSandbox,
   hcCalls,
@@ -118,6 +123,25 @@ it.concurrent.each(CRITERION_ONE)("#224 1 外面传 $way：退出码非 0，报�
 });
 
 it.concurrent.each(CRITERION_TWO)("#224 2 同类参数里查出同样问题的 $way（打印的端口跟实际连的不一样）：退出码非 0，报错说明改用 --instance，不装服务、不建目录、不起进程", async (c) => {
+  const { verdict, output } = await judgeInSandbox(c);
+  expect(verdict, output).toEqual(REFUSED_WITHOUT_ACTING);
+});
+
+// 验收打回：工单写的是「--orca-home <任意值> 或 --name <任意值>」「不管撞没撞交办人那份」都要报错说明改用 --instance。
+// 撞上交办人那份的值照旧被拒（#215 的拒跑测试管原因里点名撞了什么，本条不管），但报错里也得写明改用 --instance；
+// 第 2 条查出的 --url、ORCA_URL 同理。指进交办人那份目录、指到 47821 的几条，先用安全探针确认拒跑已生效（requireEntryGuard）。
+const OWNER = ownerCopy();
+const OWNER_URL = `http://127.0.0.1:${String(OWNER_PORT)}`;
+
+const OWNER_VALUES: readonly Case[] = [
+  { way: "--orca-home <交办人那份的配置目录>", build: () => ({ args: [...INSTALL, "--orca-home", OWNER.configDir] }) },
+  { way: "--name orca-board（交办人那份的服务名）", build: () => ({ args: [...INSTALL, "--name", "orca-board"] }) },
+  { way: "--url 指到 47821", build: () => ({ args: ["--url", OWNER_URL, ...INSTALL] }) },
+  { way: "ORCA_URL 指到 47821", build: () => ({ args: INSTALL, env: { ORCA_URL: OWNER_URL } }) },
+];
+
+it.concurrent.each(OWNER_VALUES)("#224 1、2 外面传的 $way 撞上交办人那份：照旧拒跑，报错也说明改用 --instance，不装服务、不建目录、不起进程", async (c) => {
+  await requireEntryGuard();
   const { verdict, output } = await judgeInSandbox(c);
   expect(verdict, output).toEqual(REFUSED_WITHOUT_ACTING);
 });
