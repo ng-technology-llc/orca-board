@@ -1,5 +1,7 @@
 import type { DatabaseSync } from "node:sqlite";
 import { applyMigrationV12FrontGatePushedCommits } from "../front-gate/sqlite-front-gate-pushed-commits.ts";
+// Reserved module for subsequent hub state DDL migrations (#237); kept wired until concrete migrations land.
+import "./sqlite-hub-state-migrations.ts";
 import { MIGRATION_V11_ROLE_SLOT_GENERATIONS_SQL } from "./sqlite-role-slot-retiring.ts";
 import { MIGRATION_V9_TASK_ACCOUNTING_SQL } from "./sqlite-task-accounting.ts";
 

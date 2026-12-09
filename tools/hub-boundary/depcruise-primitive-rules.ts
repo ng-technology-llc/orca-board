@@ -133,6 +133,17 @@ export const PRIMITIVE_AND_EXIT_RULES: readonly IForbiddenRuleType[] = [
     to: { path: anchoredExactFiles([F.sqliteHubSchema]) },
   },
   {
+    name: "hub-boundary-sqlite-hub-state-migrations-allowlist",
+    severity: "error",
+    comment:
+      "能力边界违规（ADR 0022）：sqlite-hub-state-migrations.ts 仅存放中枢状态表结构迁移 DDL，只许 sqlite-migration-list.ts 引用。",
+    from: {
+      path: APP_OR_PKG,
+      pathNot: anchoredExactFiles([F.sqliteMigrationList]),
+    },
+    to: { path: anchoredExactFiles([F.sqliteHubStateMigrations]) },
+  },
+  {
     name: "hub-boundary-herdr-connection-allowlist",
     severity: "error",
     comment:
