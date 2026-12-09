@@ -28,7 +28,7 @@ interface LayerEntryRegistration {
 export const FEATURE_VOCABULARY: readonly FeatureTerm[] = [
   { name: "agents", glossaryTerm: null, description: "AI 实例清单、运行状态与动作控制" },
   { name: "ai-account", glossaryTerm: "AI 账号", description: "隔离给 AI 使用的系统账号与代理" },
-  { name: "api-definition", glossaryTerm: null, description: "跨端接口清单、契约定义与错误码" },
+  { name: "api-definition", glossaryTerm: null, description: "跨端接口清单、契约定义与错误码；命令工具里：按接口定义生成命令行参数" },
   { name: "config", glossaryTerm: null, description: "共享配置文件合并与端口解析" },
   { name: "conversation", glossaryTerm: "对话", description: "交办人与 AI 之间的对话流与展示" },
   { name: "credentials", glossaryTerm: null, description: "本机凭证文件格式与读写校验" },
@@ -131,13 +131,21 @@ export const SINGLE_FEATURE_PACKAGES: readonly SingleFeaturePackageEntry[] = [
  */
 export const LAYER_ENTRY_FILES: Readonly<Record<string, readonly LayerEntryRegistration[]>> = {
   "apps/board/src": [
-    { file: "index.ts", usedBy: 'apps/board/package.json exports["."]' },
-    { file: "mount.tsx", usedBy: "apps/board/index.html" },
-    { file: "styles.css", usedBy: "apps/board/src/mount.tsx" },
+    { file: "index.ts", usedBy: 'apps/board/package.json exports["."] 与 apps/board/index.html' },
+    { file: "mount.tsx", usedBy: "apps/board/src/index.ts" },
+    { file: "styles.css", usedBy: "apps/board/index.html" },
+    { file: "BoardApp.tsx", usedBy: "apps/board/src/mount.tsx 与 apps/board/src/index.ts" },
+    { file: "BoardMainView.tsx", usedBy: "apps/board/src/BoardApp.tsx" },
+    { file: "use-board-session.ts", usedBy: "apps/board/src/BoardApp.tsx" },
+    { file: "use-board-effects.ts", usedBy: "apps/board/src/BoardApp.tsx" },
   ],
   "apps/cli/src": [
     { file: "index.ts", usedBy: 'apps/cli/package.json exports["."]' },
     { file: "bin.ts", usedBy: "apps/cli/package.json bin 与 tools/release/packaging/staging.ts" },
+    { file: "practice-bin.ts", usedBy: "apps/cli/package.json bin（orca-practice）" },
+    { file: "runner.ts", usedBy: "apps/cli/src/bin.ts 与 apps/cli/src/index.ts" },
+    { file: "runtime-deps.ts", usedBy: "apps/cli/src/runner.ts" },
+    { file: "builtin-handlers.ts", usedBy: "apps/cli/src/runner.ts" },
   ],
   "apps/server/src": [
     { file: "index.ts", usedBy: 'apps/server/package.json exports["."]' },

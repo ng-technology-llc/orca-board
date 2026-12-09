@@ -178,7 +178,7 @@ export const BOARD_PROBES: readonly ProbeCase[] = [
     expectCompile: "fail",
     expectedCodes: PROPERTY_MISSING_CODES,
     description: "看板通用客户端 BoardApiClientBundle 上禁止存在 client.agents.sendMessage",
-    code: 'import type { BoardApiClientBundle } from "./api-client.ts";\nexport function bad(b: BoardApiClientBundle): unknown { return b.client.agents.sendMessage; }\n',
+    code: 'import type { BoardApiClientBundle } from "./shared/api-client.ts";\nexport function bad(b: BoardApiClientBundle): unknown { return b.client.agents.sendMessage; }\n',
   },
   {
     id: "board-client-no-launch",
@@ -186,6 +186,6 @@ export const BOARD_PROBES: readonly ProbeCase[] = [
     expectCompile: "fail",
     expectedCodes: PROPERTY_MISSING_CODES,
     description: "看板通用客户端 BoardApiClientBundle 上禁止存在 client.agents.launch",
-    code: 'import type { BoardApiClientBundle } from "./api-client.ts";\nexport function bad(b: BoardApiClientBundle): unknown { return b.client.agents.launch; }\n',
+    code: 'import type { BoardApiClientBundle } from "./shared/api-client.ts";\nexport function bad(b: BoardApiClientBundle): unknown { return b.client.agents.launch; }\n',
   },
 ];
