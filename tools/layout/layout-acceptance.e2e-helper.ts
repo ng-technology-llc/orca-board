@@ -1,0 +1,286 @@
+import { existsSync } from "node:fs";
+import { copyFile, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { dirname, join, relative, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
+import { parseJson } from "@orca-board/contract";
+import { cruise, format, type ICruiseOptions, type IForbiddenRuleType } from "dependency-cruiser";
+import extractDepcruiseOptions from "dependency-cruiser/config-utl/extract-depcruise-options";
+import { z } from "zod";
+import { compareCodeUnitOrder, listGitWorkspaceFiles } from "../quality/check-shared.ts";
+import { checkLayout, createDefaultSource, formatViolationReport } from "./check-layout.ts";
+import { buildSharedBoundaryRules } from "./depcruise-rules.ts";
+import { OPENED_LAYOUT_BLOCKS } from "./opened-blocks.ts";
+
+export const REPO_ROOT = resolve(import.meta.dirname, "../..");
+export const OPENED_BLOCKS_FILE = "tools/layout/opened-blocks.ts";
+const LIST_ANCHOR = "packages/host-runtime";
+const DEPCRUISE_CONFIG = join(REPO_ROOT, ".dependency-cruiser.mjs");
+const CHECK_SCRIPTS = ["check:layout", "check:deps"] as const;
+const PackageScriptsSchema = z.object({ scripts: z.record(z.string(), z.string()) });
+const OpenedBlocksModuleSchema = z.object({ OPENED_LAYOUT_BLOCKS: z.array(z.string()) });
+
+let cachedBaseCruiseOptions: ICruiseOptions | undefined;
+let cachedScriptsVerified = false;
+let cachedHostRuntimeFiles: readonly string[] | undefined;
+
+export interface ListLine {
+  readonly file: string;
+  readonly lines: readonly string[];
+  readonly index: number;
+  readonly prefix: string;
+}
+
+export interface LayoutCheckRun {
+  readonly failed: boolean;
+  readonly output: string;
+}
+
+export interface SmallLayoutRepo {
+  readonly work: string;
+  readonly repo: string;
+  openedBlocks: readonly string[];
+}
+
+function blockToken(block: string): RegExp {
+  return new RegExp(`(?<![\\w./-])${block.replaceAll("/", "\\/")}(?![\\w/-])`, "u");
+}
+
+export async function findListAnchor(repoRoot: string): Promise<ListLine> {
+  const file = join(repoRoot, OPENED_BLOCKS_FILE);
+  if (!existsSync(file)) throw new Error(`${OPENED_BLOCKS_FILE} 不存在：已打开块的清单还没做`);
+  const lines = (await readFile(file, "utf8")).split("\n");
+  const hits: ListLine[] = [];
+  lines.forEach((line, index) => {
+    const match = blockToken(LIST_ANCHOR).exec(line);
+    if (match !== null && !/^\s*(?:\/\/|\/?\*|#)/u.test(line)) {
+      hits.push({ file, lines, index, prefix: line.slice(0, match.index).trimStart() });
+    }
+  });
+  const [hit] = hits;
+  const where = hits.map((h) => `${relative(repoRoot, h.file)}:${String(h.index + 1)}`).join("、");
+  if (hits.length !== 1 || hit === undefined) {
+    throw new Error(`已打开块的清单应在 tools/layout/ 下、一块一行；含 "${LIST_ANCHOR}" 的非注释行应恰好 1 行，实际 ${String(hits.length)} 行 ${where}`);
+  }
+  if (/\b(?:const|let|var|export)\b/u.test(hit.lines[hit.index] ?? "")) {
+    throw new Error(`已打开块的清单要一块单独一行（不和声明写在同一行），才能「加一行就打开」：${where}`);
+  }
+  return hit;
+}
+
+export function isListed(anchor: ListLine, block: string): boolean {
+  return anchor.lines.some((line) => line.trimStart().startsWith(anchor.prefix + block) && blockToken(block).test(line));
+}
+
+export async function openBlocksInTempRepo(small: SmallLayoutRepo, blocks: readonly string[]): Promise<void> {
+  const anchor = await findListAnchor(small.repo);
+  const added = blocks.filter((block) => !isListed(anchor, block)).map((block) => {
+    const line = (anchor.lines[anchor.index] ?? "").replace(blockToken(LIST_ANCHOR), block);
+    return /^\s*["'`{[]/u.test(line) && !/,\s*$/u.test(line) ? `${line.trimEnd()},` : line;
+  });
+  if (added.length === 0) return;
+  const nextLines = [...anchor.lines.slice(0, anchor.index), ...added, ...anchor.lines.slice(anchor.index)];
+  await writeFile(anchor.file, nextLines.join("\n"));
+  const loaded = OpenedBlocksModuleSchema.parse(await import(pathToFileURL(anchor.file).href));
+  small.openedBlocks = loaded.OPENED_LAYOUT_BLOCKS;
+}
+
+export async function workspaceDirs(groups: readonly ("apps" | "packages")[] = ["apps", "packages"]): Promise<string[]> {
+  const all = await Promise.all(
+    groups.map(async (group) => (await readdir(join(REPO_ROOT, group))).map((entry) => `${group}/${entry}`)),
+  );
+  return all.flat().filter((dir) => existsSync(join(REPO_ROOT, dir, "package.json"))).sort();
+}
+
+export async function writeFiles(repo: string, files: Readonly<Record<string, string>>): Promise<void> {
+  await Promise.all(
+    Object.entries(files).map(async ([rel, text]) => {
+      const full = join(repo, rel);
+      await mkdir(dirname(full), { recursive: true });
+      await writeFile(full, text);
+    }),
+  );
+}
+
+async function copyFromRepo(repo: string, rels: readonly string[]): Promise<void> {
+  await Promise.all(
+    rels.map(async (rel) => {
+      const full = join(repo, rel);
+      await mkdir(dirname(full), { recursive: true });
+      await copyFile(join(REPO_ROOT, rel), full);
+    }),
+  );
+}
+
+async function listHostRuntimeFiles(): Promise<readonly string[]> {
+  if (cachedHostRuntimeFiles === undefined) {
+    const all = await listGitWorkspaceFiles(REPO_ROOT);
+    cachedHostRuntimeFiles = all.filter(
+      (rel) => rel.startsWith("packages/host-runtime/") && existsSync(join(REPO_ROOT, rel)),
+    );
+  }
+  return cachedHostRuntimeFiles;
+}
+
+async function linkWorkspaceNodeModules(repo: string, pkgDirs: readonly string[]): Promise<void> {
+  const nm = join(repo, "node_modules");
+  const scopeDir = join(nm, "@orca-board");
+  await mkdir(scopeDir, { recursive: true });
+  const rootEntries = await readdir(join(REPO_ROOT, "node_modules"));
+  await Promise.all(
+    rootEntries
+      .filter((name) => name !== "@orca-board")
+      .map((name) => symlink(join(REPO_ROOT, "node_modules", name), join(nm, name))),
+  );
+  await Promise.all(
+    pkgDirs.map((dir) => symlink(join(repo, dir), join(scopeDir, dir.split("/")[1] ?? dir), "dir")),
+  );
+}
+
+export async function createSmallLayoutRepo(params: {
+  readonly prefix: string;
+  readonly includeHostRuntime?: boolean;
+  readonly extraStubs?: Readonly<Record<string, string>>;
+}): Promise<SmallLayoutRepo> {
+  const work = await mkdtemp(params.prefix);
+  const repo = join(work, "repo");
+  const pkgDirs = await workspaceDirs();
+  const baseCopies = ["package.json", "tsconfig.json", "tsconfig.base.json", OPENED_BLOCKS_FILE];
+  const hostFiles = params.includeHostRuntime === true ? await listHostRuntimeFiles() : [];
+  const otherPkgJsons = pkgDirs
+    .filter((dir) => !(params.includeHostRuntime === true && dir === "packages/host-runtime"))
+    .map((dir) => `${dir}/package.json`);
+
+  await copyFromRepo(repo, [...baseCopies, ...hostFiles, ...otherPkgJsons]);
+  const stubEntries = pkgDirs
+    .filter((dir) => !(params.includeHostRuntime === true && dir === "packages/host-runtime"))
+    .map((dir): readonly [string, string] => [`${dir}/src/index.ts`, "export {};\n"]);
+  await writeFiles(repo, {
+    ...Object.fromEntries(stubEntries),
+    ...(params.extraStubs ?? {}),
+  });
+  await linkWorkspaceNodeModules(repo, pkgDirs);
+  return { work, repo, openedBlocks: [...OPENED_LAYOUT_BLOCKS] };
+}
+
+async function assertPackageCheckScriptsConfigured(): Promise<void> {
+  if (cachedScriptsVerified) return;
+  const { scripts } = parseJson(await readFile(join(REPO_ROOT, "package.json"), "utf8"), PackageScriptsSchema);
+  for (const name of CHECK_SCRIPTS) {
+    const script = scripts[name];
+    if (script === undefined || /\bpnpm\b/u.test(script)) {
+      throw new Error(`package.json 的 ${name} 必须存在且不再调用 pnpm：${String(script)}`);
+    }
+  }
+  cachedScriptsVerified = true;
+}
+
+async function getBaseDepcruiseOptions(): Promise<ICruiseOptions> {
+  if (cachedBaseCruiseOptions === undefined) {
+    cachedBaseCruiseOptions = await extractDepcruiseOptions(DEPCRUISE_CONFIG);
+  }
+  return cachedBaseCruiseOptions;
+}
+
+function buildCruiseOptionsForBlocks(
+  base: ICruiseOptions,
+  baseDir: string,
+  openedBlocks: readonly string[] | undefined,
+): ICruiseOptions {
+  if (openedBlocks === undefined || base.ruleSet?.forbidden === undefined) {
+    return { ...base, baseDir, tsConfig: { fileName: join(baseDir, "tsconfig.json") }, validate: true };
+  }
+  const nonLayoutRules: IForbiddenRuleType[] = base.ruleSet.forbidden.filter(
+    (rule) => !(rule.name?.startsWith("layout-shared-no-feature-import-") ?? false),
+  );
+  return {
+    ...base,
+    baseDir,
+    tsConfig: { fileName: join(baseDir, "tsconfig.json") },
+    validate: true,
+    ruleSet: {
+      ...base.ruleSet,
+      forbidden: [...nonLayoutRules, ...buildSharedBoundaryRules(openedBlocks)],
+    },
+  };
+}
+
+async function collectFilesUnder(rootDir: string, relPrefix = ""): Promise<string[]> {
+  const dir = relPrefix.length === 0 ? rootDir : join(rootDir, relPrefix);
+  const entries = await readdir(dir, { withFileTypes: true });
+  const nested = await Promise.all(
+    entries
+      .filter((entry) => entry.name !== "node_modules" && entry.name !== ".git")
+      .map(async (entry) => {
+        const rel = relPrefix.length === 0 ? entry.name : `${relPrefix}/${entry.name}`;
+        return entry.isDirectory() ? collectFilesUnder(rootDir, rel) : [rel];
+      }),
+  );
+  return nested.flat().sort(compareCodeUnitOrder);
+}
+
+async function runInProcessDepcruise(
+  baseDir: string,
+  openedBlocks: readonly string[] | undefined,
+): Promise<{ readonly exitCode: number; readonly output: string }> {
+  const base = await getBaseDepcruiseOptions();
+  const targets = (["apps", "packages", "tools"] as const).filter((dir) => existsSync(join(baseDir, dir)));
+  const cruised = await cruise([...targets], buildCruiseOptionsForBlocks(base, baseDir, openedBlocks));
+  if (typeof cruised.output === "string") {
+    throw new Error("预期 cruise 返回结构化结果对象，实际返回了字符串");
+  }
+  const formatted = await format(cruised.output, { outputType: "err-long" });
+  return {
+    exitCode: formatted.exitCode,
+    output: typeof formatted.output === "string" ? formatted.output : "",
+  };
+}
+
+export async function runSmallChecksInProcess(
+  small: SmallLayoutRepo,
+  names: readonly ("check:layout" | "check:deps")[] = CHECK_SCRIPTS,
+): Promise<LayoutCheckRun> {
+  await assertPackageCheckScriptsConfigured();
+  let failed = false;
+  let output = "";
+  if (names.includes("check:layout")) {
+    const files = await collectFilesUnder(small.repo);
+    const layout = await checkLayout(
+      {
+        listTrackedFiles: () => Promise.resolve(files),
+        readTrackedFileText: async (filePath) => {
+          const full = join(small.repo, filePath);
+          return existsSync(full) ? readFile(full, "utf8") : null;
+        },
+      },
+      { openedBlocks: small.openedBlocks },
+    );
+    const code = layout.ok ? 0 : 1;
+    failed = code !== 0;
+    output += `\n[check:layout exit ${String(code)}]\n${formatViolationReport(layout.violations)}`;
+  }
+  if (names.includes("check:deps")) {
+    const deps = await runInProcessDepcruise(small.repo, small.openedBlocks);
+    failed = failed || deps.exitCode !== 0;
+    output += `\n[check:deps exit ${String(deps.exitCode)}]\n${deps.output}`;
+  }
+  return { failed, output };
+}
+
+export async function runRepoFullChecksInProcess(
+  openedBlocks?: readonly string[],
+): Promise<LayoutCheckRun> {
+  await assertPackageCheckScriptsConfigured();
+  const layout = await checkLayout(createDefaultSource(REPO_ROOT), {
+    ...(openedBlocks !== undefined ? { openedBlocks } : {}),
+  });
+  const deps = await runInProcessDepcruise(REPO_ROOT, openedBlocks);
+  const layoutCode = layout.ok ? 0 : 1;
+  const output = `\n[check:layout exit ${String(layoutCode)}]\n${formatViolationReport(layout.violations)}\n[check:deps exit ${String(deps.exitCode)}]\n${deps.output}`;
+  return { failed: layoutCode !== 0 || deps.exitCode !== 0, output };
+}
+
+export async function cleanupWorkDirs(workDirs: string[], prefix: string): Promise<void> {
+  for (const dir of workDirs.splice(0)) {
+    if (dir.startsWith(prefix)) await rm(dir, { recursive: true, force: true });
+  }
+}
