@@ -1,9 +1,9 @@
 import { delimiter, join, relative, resolve } from "node:path";
 import { parseJson } from "@orca-board/contract";
 import { z } from "zod";
-import { formatUnknownError } from "../check-shared.ts";
-import { isExecutableFile } from "../guard/fs-binary.ts";
-import { captureCommand } from "../guard/types.ts";
+import { formatUnknownError } from "../quality/check-shared.ts";
+import { isExecutableFile } from "../guard/scan/fs-binary.ts";
+import { captureCommand } from "../guard/scan/types.ts";
 import type { WorkflowViolation } from "./policy.ts";
 
 const PINNED_ACTIONLINT_VERSION = "1.7.12";

@@ -5,8 +5,8 @@ import {
   normalizeLineForScan,
   runGitleaksStdin,
 } from "@orca-board/leak-scan";
-import { runCliIfMain } from "./check-shared.ts";
-import { SCAN_GIT_USAGE, runScanGitCli } from "./guard/scan-git-cli.ts";
+import { runCliIfMain } from "./quality/check-shared.ts";
+import { SCAN_GIT_USAGE, runScanGitCli } from "./guard/scan/scan-git-cli.ts";
 
 export { buildScanPayload, normalizeLineForScan, runGitleaksStdin };
 export {
@@ -15,7 +15,7 @@ export {
   hasExecutableCommand,
   isExecutableFile,
   verifyGitBinary,
-} from "./guard/fs-binary.ts";
+} from "./guard/scan/fs-binary.ts";
 export {
   ArgvSchema,
   DEFAULT_GIT_GITLEAKS_TIMEOUT_MS,
@@ -32,7 +32,7 @@ export {
   type GitleaksScanOutcome,
   type PrePushUpdate,
   type ScanSourceLine,
-} from "./guard/types.ts";
+} from "./guard/scan/types.ts";
 export {
   extractGitCommitFiles,
   extractGitStagedFiles,
@@ -41,7 +41,7 @@ export {
   parseDiffEntries,
   scanLinesWithGitleaks,
   scanVirtualFilesWithGitleaks,
-} from "./guard/virtual-scan.ts";
+} from "./guard/scan/virtual-scan.ts";
 
 const TOOLS_DIR = dirname(fileURLToPath(import.meta.url));
 

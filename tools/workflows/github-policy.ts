@@ -5,7 +5,7 @@ import {
   githubRequestText,
   repoApiBase,
   type GitHubApiClientOptions,
-} from "../ci-guards/github-api.ts";
+} from "../ci-guards/github/github-api.ts";
 import type { WorkflowViolation } from "./policy.ts";
 
 const WorkflowPathConditionSchema = z.object({

@@ -1,0 +1,236 @@
+import {
+  compareCodeUnitOrder,
+  formatUnknownError,
+  listGitWorkspaceFiles,
+  readRepoTrackedFileText,
+  runCliIfMain,
+} from "../../quality/check-shared.ts";
+import { scanCodeContent, scanHtmlContent } from "./code-html-scanners.ts";
+import { classifyScanTarget, parseGlossary } from "./parser.ts";
+import { scanMarkdownContent, scanYamlTemplateContent } from "./text-scanners.ts";
+import {
+  DEFAULT_GLOSSARY_PATH,
+  RESEARCH_DIR_PREFIX,
+  RepoFileListSchema,
+  RepoRelativePathSchema,
+  ScannedFileContentSchema,
+  type AvoidTermEntry,
+  type FormalTermEntry,
+  type GlossaryCheckResult,
+  type GlossaryCheckSource,
+  type GlossaryViolation,
+  type ParsedGlossary,
+  type ScanTargetKind,
+} from "./types.ts";
+
+export {
+  DEFAULT_GLOSSARY_PATH,
+  RESEARCH_DIR_PREFIX,
+  RepoFileListSchema,
+  RepoRelativePathSchema,
+  ScannedFileContentSchema,
+  classifyScanTarget,
+  parseGlossary,
+  scanCodeContent,
+  scanHtmlContent,
+  scanMarkdownContent,
+  scanYamlTemplateContent,
+  type AvoidTermEntry,
+  type FormalTermEntry,
+  type GlossaryCheckResult,
+  type GlossaryCheckSource,
+  type GlossaryViolation,
+  type ParsedGlossary,
+  type ScanTargetKind,
+};
+
+function scanByTargetKind(
+  targetKind: ScanTargetKind,
+  filePath: string,
+  content: string,
+  glossary: ParsedGlossary,
+): readonly GlossaryViolation[] {
+  switch (targetKind) {
+    case "glossary":
+      return scanMarkdownContent(filePath, content, glossary, glossary.avoidDefinitionLines);
+    case "markdown":
+      return scanMarkdownContent(filePath, content, glossary);
+    case "yaml_template":
+      return scanYamlTemplateContent(filePath, content, glossary);
+    case "html":
+      return scanHtmlContent(filePath, content, glossary);
+    case "code":
+      return scanCodeContent(filePath, content, glossary);
+  }
+}
+
+async function readGlossaryFile(
+  glossaryPath: string,
+  source: GlossaryCheckSource,
+): Promise<
+  | { readonly ok: true; readonly text: string }
+  | { readonly ok: false; readonly result: GlossaryCheckResult }
+> {
+  let rawGlossaryText: string | null;
+  try {
+    rawGlossaryText = await source.readFileText(glossaryPath);
+  } catch (err: unknown) {
+    return {
+      ok: false,
+      result: {
+        ok: false,
+        formalTermCount: 0,
+        avoidTermCount: 0,
+        checkedFileCount: 0,
+        violations: [
+          {
+            file: glossaryPath,
+            line: 1,
+            column: 1,
+            message: `读取词汇表失败：${formatUnknownError(err)}`,
+          },
+        ],
+      },
+    };
+  }
+  if (rawGlossaryText === null) {
+    return {
+      ok: false,
+      result: {
+        ok: false,
+        formalTermCount: 0,
+        avoidTermCount: 0,
+        checkedFileCount: 0,
+        violations: [
+          {
+            file: glossaryPath,
+            line: 1,
+            column: 1,
+            message: `词汇表文件 ${glossaryPath} 不存在或不是可读文本文件`,
+          },
+        ],
+      },
+    };
+  }
+  return { ok: true, text: ScannedFileContentSchema.parse(rawGlossaryText) };
+}
+
+type TargetReadOutcome =
+  | { readonly kind: "ok"; readonly text: string }
+  | { readonly kind: "missing" }
+  | { readonly kind: "error"; readonly violation: GlossaryViolation };
+
+async function readTargetFileContent(
+  filePath: string,
+  glossaryPath: string,
+  glossaryText: string,
+  source: GlossaryCheckSource,
+): Promise<TargetReadOutcome> {
+  if (filePath === glossaryPath) {
+    return { kind: "ok", text: glossaryText };
+  }
+  try {
+    const raw = await source.readFileText(filePath);
+    return raw === null
+      ? { kind: "missing" }
+      : { kind: "ok", text: ScannedFileContentSchema.parse(raw) };
+  } catch (err: unknown) {
+    return {
+      kind: "error",
+      violation: {
+        file: filePath,
+        line: 1,
+        column: 1,
+        message: `读取待检文件失败：${formatUnknownError(err)}`,
+      },
+    };
+  }
+}
+
+export async function checkGlossary(
+  source: GlossaryCheckSource,
+): Promise<GlossaryCheckResult> {
+  const glossaryPath = RepoRelativePathSchema.parse(
+    source.glossaryPath ?? DEFAULT_GLOSSARY_PATH,
+  );
+  const loaded = await readGlossaryFile(glossaryPath, source);
+  if (!loaded.ok) return loaded.result;
+
+  const glossary = parseGlossary(glossaryPath, loaded.text);
+  const violations: GlossaryViolation[] = [...glossary.violations];
+  if (glossary.formalTerms.length === 0 || glossary.avoidTerms.length === 0) {
+    return {
+      ok: false,
+      formalTermCount: glossary.formalTerms.length,
+      avoidTermCount: glossary.avoidTerms.length,
+      checkedFileCount: 0,
+      violations,
+    };
+  }
+
+  const allFiles = RepoFileListSchema.parse(await source.listRepoFiles());
+  const uniqueSortedFiles = [...new Set([glossaryPath, ...allFiles])].sort(compareCodeUnitOrder);
+
+  let checkedFileCount = 0;
+  for (const filePath of uniqueSortedFiles) {
+    const targetKind = classifyScanTarget(filePath, glossaryPath);
+    if (targetKind === null) continue;
+    const readOutcome = await readTargetFileContent(
+      filePath,
+      glossaryPath,
+      loaded.text,
+      source,
+    );
+    if (readOutcome.kind === "error") {
+      violations.push(readOutcome.violation);
+      continue;
+    }
+    if (readOutcome.kind === "missing") continue;
+    checkedFileCount += 1;
+    violations.push(...scanByTargetKind(targetKind, filePath, readOutcome.text, glossary));
+  }
+
+  return {
+    ok: violations.length === 0,
+    formalTermCount: glossary.formalTerms.length,
+    avoidTermCount: glossary.avoidTerms.length,
+    checkedFileCount,
+    violations,
+  };
+}
+
+export function createDefaultSource(
+  cwd: string,
+  glossaryPath = DEFAULT_GLOSSARY_PATH,
+): GlossaryCheckSource {
+  return {
+    glossaryPath,
+    listRepoFiles: async () => RepoFileListSchema.parse(await listGitWorkspaceFiles(cwd)),
+    readFileText: async (filePath) => {
+      const text = await readRepoTrackedFileText(cwd, filePath, { fatalUtf8: true });
+      return text === null ? null : ScannedFileContentSchema.parse(text);
+    },
+  };
+}
+
+export function formatViolationReport(violations: readonly GlossaryViolation[]): string {
+  return violations
+    .map((v) => `${v.file}:${String(v.line)}:${String(v.column)}: ${v.message}`)
+    .join("\n");
+}
+
+async function runCli(): Promise<void> {
+  const result = await checkGlossary(createDefaultSource(process.cwd()));
+  if (!result.ok) {
+    process.stderr.write(
+      `词汇表「别说」的词检查未通过，共 ${String(result.violations.length)} 处问题：\n${formatViolationReport(result.violations)}\n`,
+    );
+    process.exitCode = 1;
+    return;
+  }
+  process.stdout.write(
+    `词汇表「别说」的词检查通过：已从 ${DEFAULT_GLOSSARY_PATH} 读入 ${String(result.formalTermCount)} 个正式词、${String(result.avoidTermCount)} 个「别说」词，扫描 ${String(result.checkedFileCount)} 个文件。\n`,
+  );
+}
+
+runCliIfMain(import.meta.url, "词汇表「别说」的词检查", runCli);

@@ -1,4 +1,4 @@
-import { compareCodeUnitOrder } from "../check-shared.ts";
+import { compareCodeUnitOrder } from "../quality/check-shared.ts";
 import { checkSubDirName, isTestFilePath, type LayoutRuleViolation } from "./naming-rules.ts";
 import {
   checkBlockFilesNamingAndTests,

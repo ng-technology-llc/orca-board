@@ -7,7 +7,7 @@ import {
   type ContractProcedureEntry,
 } from "@orca-board/contract";
 import { CHECK_ADJUSTMENT_LABEL } from "@orca-board/leak-scan";
-import { compareCodeUnitOrder } from "../check-shared.ts";
+import { compareCodeUnitOrder } from "../quality/check-shared.ts";
 
 export interface NamedContractRouter {
   readonly name: string;

@@ -1,18 +1,18 @@
-import { noChineseInSourceRule } from "./no-chinese-in-source.ts";
-import { noCoverageIgnoreCommentRule } from "./no-coverage-ignore-comment.ts";
-import { noDirectJsonParseRule } from "./no-direct-json-parse.ts";
-import { noDuplicatedConventionsRule } from "./no-duplicated-conventions.ts";
-import { noFixedSleepInTestRule } from "./no-fixed-sleep-in-test.ts";
-import { noHardcodedJsxTextRule } from "./no-hardcoded-jsx-text.ts";
-import { noHeavyOpsInUnitTestRule } from "./no-heavy-ops-in-unit-test.ts";
-import { noHubStateSqlBypassRule } from "./no-hub-state-sql-bypass.ts";
-import { noHubTimerDispatchRule } from "./no-hub-timer-dispatch.ts";
-import { noMockOwnModulesRule } from "./no-mock-own-modules.ts";
-import { noSwallowedErrorRule } from "./no-swallowed-error.ts";
-import { noTestRetryRule } from "./no-test-retry.ts";
-import { noTestTimeoutOverrideRule } from "./no-test-timeout-override.ts";
-import { noTodoCommentRule } from "./no-todo-comment.ts";
-import { noUnboundedTestCompileRule } from "./no-unbounded-test-compile.ts";
+import { noChineseInSourceRule } from "./i18n/no-chinese-in-source.ts";
+import { noCoverageIgnoreCommentRule } from "./comments/no-coverage-ignore-comment.ts";
+import { noDirectJsonParseRule } from "./errors/no-direct-json-parse.ts";
+import { noDuplicatedConventionsRule } from "./conventions-single-source/no-duplicated-conventions.ts";
+import { noFixedSleepInTestRule } from "./test-rules/no-fixed-sleep-in-test.ts";
+import { noHardcodedJsxTextRule } from "./i18n/no-hardcoded-jsx-text.ts";
+import { noHeavyOpsInUnitTestRule } from "./test-rules/no-heavy-ops-in-unit-test.ts";
+import { noHubStateSqlBypassRule } from "./hub/no-hub-state-sql-bypass.ts";
+import { noHubTimerDispatchRule } from "./hub/no-hub-timer-dispatch.ts";
+import { noMockOwnModulesRule } from "./test-rules/no-mock-own-modules.ts";
+import { noSwallowedErrorRule } from "./errors/no-swallowed-error.ts";
+import { noTestRetryRule } from "./test-rules/no-test-retry.ts";
+import { noTestTimeoutOverrideRule } from "./test-rules/no-test-timeout-override.ts";
+import { noTodoCommentRule } from "./comments/no-todo-comment.ts";
+import { noUnboundedTestCompileRule } from "./test-rules/no-unbounded-test-compile.ts";
 
 /**
  * 与 typescript-eslint 的 CompatiblePlugin 保持一致：
