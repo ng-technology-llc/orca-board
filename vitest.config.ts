@@ -2,6 +2,8 @@ import { configDefaults, defineConfig } from "vitest/config";
 
 export default defineConfig({
   test: {
+    globalSetup: ["tools/testing/test-runner-isolation-global-setup.ts"],
+    setupFiles: ["tools/testing/test-runner-isolation-setup.ts"],
     retry: 0,
     allowOnly: false,
     slowTestThreshold: 300,

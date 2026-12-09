@@ -1,6 +1,6 @@
 // #194 验收预写：第 3 条。系统服务文件在默认环境下生成的内容（文件位置 + 内容）跟改之前逐字一样。
 // 期望值是开工前在主干上用同样的命令和替身平台生成后原样存下的；不碰本机 systemd / launchd。
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import {
   CLI_EXIT_CODES,
   createDefaultCliDeps,
@@ -152,9 +152,14 @@ async function installWithDefaultEnv(platform: "linux" | "darwin"): Promise<{ re
     writeStderr: () => undefined,
     serviceAdapter: fake.adapter,
   });
-  const exitCode = await runOrcaCli(["service", "install"], deps);
-  fake.files.delete(SERVER_ENTRY);
-  return { exitCode, files: Object.fromEntries(fake.files) };
+  vi.stubEnv("ORCA_ISOLATED_RUN", undefined);
+  try {
+    const exitCode = await runOrcaCli(["service", "install"], deps);
+    fake.files.delete(SERVER_ENTRY);
+    return { exitCode, files: Object.fromEntries(fake.files) };
+  } finally {
+    vi.unstubAllEnvs();
+  }
 }
 
 it("第 3 条（主干已绿，防回退）：默认环境下装 Linux 系统服务，写出的服务文件和环境文件（位置 + 内容）跟改之前逐字一样", async () => {
