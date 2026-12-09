@@ -30,6 +30,28 @@ ruleTester.run("no-hub-state-sql-bypass", noHubStateSqlBypassRule, {
       code: 'import { MIGRATION_V9_FAST_LANE_SQL } from "./sqlite-fast-lane.ts"; db.exec(MIGRATION_V9_FAST_LANE_SQL);',
     },
     {
+      filename: "apps/server/src/adapters/sqlite/sqlite-migration-list.ts",
+      code: 'import { MIGRATION_V9_HUB_SUB_TASKS_ADD_DESIRED_ACTION_SQL } from "./sqlite-hub-state-migrations.ts"; db.exec(MIGRATION_V9_HUB_SUB_TASKS_ADD_DESIRED_ACTION_SQL);',
+    },
+    {
+      filename: "apps/server/src/adapters/sqlite/sqlite-hub-state-migrations.ts",
+      code: 'export const MIGRATION_V9_HUB_SUB_TASKS_ADD_DESIRED_ACTION_SQL = "ALTER TABLE hub_sub_tasks ADD COLUMN desired_action TEXT";',
+    },
+    {
+      filename: "apps/server/src/adapters/sqlite/sqlite-hub-state-migrations.ts",
+      code: `export const MIGRATION_V9_HUB_DDL_WITH_COMMENTS_SQL = \`
+        -- Add column with semicolon default and check constraint
+        ALTER TABLE hub_sub_tasks ADD COLUMN note TEXT NOT NULL DEFAULT ';';
+        /* rebuild table; keep old rows */
+        CREATE TABLE hub_sub_tasks_new (sub_task_id TEXT PRIMARY KEY, state TEXT NOT NULL CHECK (state IN ('a', 'b'))) STRICT;
+        INSERT INTO hub_sub_tasks_new (sub_task_id, state) SELECT sub_task_id, state FROM hub_sub_tasks;
+        DROP TABLE hub_sub_tasks;
+        ALTER TABLE hub_sub_tasks_new RENAME TO hub_sub_tasks;
+        CREATE INDEX idx_hub_sub_tasks_state ON hub_sub_tasks(state);
+        DROP INDEX IF EXISTS idx_hub_work_groups_old;
+      \`;`,
+    },
+    {
       filename: "apps/server/src/adapters/agy-full-output.ts",
       code: 'const m = /abc/.exec(raw); const m2 = RE.exec(raw); export const x = [m, m2];',
     },
@@ -120,6 +142,61 @@ ruleTester.run("no-hub-state-sql-bypass", noHubStateSqlBypassRule, {
         { messageId: "dynamicSqlNotAllowed" },
         { messageId: "dynamicSqlNotAllowed" },
       ],
+    },
+    {
+      filename: "apps/server/src/adapters/sqlite/sqlite-hub-state-migrations.ts",
+      code: 'export const MIGRATION_V9_BAD_UPDATE_SQL = "UPDATE hub_sub_tasks SET state = \'closed\'";',
+      errors: [{ messageId: "disallowedStateMigrationSql" }],
+    },
+    {
+      filename: "apps/server/src/adapters/sqlite/sqlite-hub-state-migrations.ts",
+      code: 'export const MIGRATION_V9_BAD_DELETE_SQL = "DELETE FROM hub_work_groups WHERE work_group_id = \'x\'";',
+      errors: [{ messageId: "disallowedStateMigrationSql" }],
+    },
+    {
+      filename: "apps/server/src/adapters/sqlite/sqlite-hub-state-migrations.ts",
+      code: 'export const MIGRATION_V9_BAD_SELECT_SQL = "SELECT liaison_id FROM hub_liaisons";',
+      errors: [{ messageId: "disallowedStateMigrationSql" }],
+    },
+    {
+      filename: "apps/server/src/adapters/sqlite/sqlite-hub-state-migrations.ts",
+      code: 'export const MIGRATION_V9_BAD_INSERT_VALUES_SQL = "INSERT INTO hub_sub_tasks (sub_task_id, state) VALUES (\'x\', \'open\')";',
+      errors: [{ messageId: "disallowedStateMigrationSql" }],
+    },
+    {
+      filename: "apps/server/src/adapters/sqlite/sqlite-hub-state-migrations.ts",
+      code: 'export const MIGRATION_V9_BAD_INSERT_INTO_STATE_SQL = "INSERT INTO hub_sub_tasks SELECT * FROM hub_sub_tasks_old";',
+      errors: [{ messageId: "disallowedStateMigrationSql" }],
+    },
+    {
+      filename: "apps/server/src/adapters/sqlite/sqlite-hub-state-migrations.ts",
+      code: 'export const MIGRATION_V9_BAD_RETURNING_SQL = "INSERT INTO hub_sub_tasks_new SELECT * FROM hub_sub_tasks RETURNING *";',
+      errors: [{ messageId: "disallowedStateMigrationSql" }],
+    },
+    {
+      filename: "apps/server/src/adapters/sqlite/sqlite-hub-state-migrations.ts",
+      code: 'export const MIGRATION_V9_BAD_CTAS_SQL = "CREATE TABLE hub_sub_tasks_copy AS SELECT * FROM hub_sub_tasks";',
+      errors: [{ messageId: "disallowedStateMigrationSql" }],
+    },
+    {
+      filename: "apps/server/src/adapters/sqlite/sqlite-hub-state-migrations.ts",
+      code: 'export const MIGRATION_V9_BAD_MIXED_SQL = "ALTER TABLE hub_sub_tasks ADD COLUMN x TEXT; UPDATE hub_sub_tasks SET x = \'a\';";',
+      errors: [{ messageId: "disallowedStateMigrationSql" }],
+    },
+    {
+      filename: "apps/server/src/adapters/sqlite/sqlite-hub-state-migrations.ts",
+      code: 'const HIDDEN_SQL = "ALTER TABLE hub_sub_tasks ADD COLUMN x TEXT"; export const MIGRATION_V9_X_SQL = HIDDEN_SQL;',
+      errors: [{ messageId: "noStateTableName" }],
+    },
+    {
+      filename: "apps/server/src/adapters/sqlite/sqlite-hub-state-migrations.ts",
+      code: 'export const MIGRATION_V9_EXEC_SQL = "ALTER TABLE hub_sub_tasks ADD COLUMN x TEXT"; db.exec(MIGRATION_V9_EXEC_SQL);',
+      errors: [{ messageId: "disallowedStateMigrationSql" }],
+    },
+    {
+      filename: "apps/server/src/adapters/sqlite/nested/sqlite-hub-state-migrations.ts",
+      code: 'export const MIGRATION_V9_HUB_SUB_TASKS_ADD_COL_SQL = "ALTER TABLE hub_sub_tasks ADD COLUMN extra TEXT";',
+      errors: [{ messageId: "noStateTableName" }],
     },
   ],
 });

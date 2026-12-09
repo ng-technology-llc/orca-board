@@ -1,0 +1,10 @@
+/**
+ * Structural DDL migrations for the three hub state tables
+ * (`hub_work_groups`, `hub_sub_tasks`, `hub_liaisons`).
+ *
+ * This module is the sole file under `adapters/sqlite/` permitted by
+ * `orca/no-hub-state-sql-bypass` to mention hub state table names, and only
+ * for static `MIGRATION_V<n>_<NAME>_SQL` DDL constants (ADR 0022).
+ * Runtime reads and writes remain confined to `sqlite-hub-state-writer.ts`.
+ */
+export {};

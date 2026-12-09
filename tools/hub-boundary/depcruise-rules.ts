@@ -92,13 +92,13 @@ const HUB_AND_SURFACE_RULES: readonly IForbiddenRuleType[] = [
     name: "hub-boundary-hub-sim-no-prod-import",
     severity: "error",
     comment:
-      "能力边界违规（ADR 0022）：中枢模拟辅助文件（hub-sim-*.ts）仅用于模拟测试与 nightly 回归，禁止任何正式代码引用。",
+      "能力边界违规（ADR 0022）：中枢模拟辅助文件（hub-sim-*.ts 与 sim/hub-sim-*.ts）仅用于模拟测试与 nightly 回归，禁止任何正式代码引用。",
     from: {
       path: APP_OR_PKG,
       pathNot:
-        "^(?:apps/server/src/service/hub/hub-sim-.+\\.ts$|apps/server/src/service/hub/.+\\.test\\.ts$)",
+        "^(?:apps/server/src/service/hub/(?:sim/)?hub-sim-[^/]+\\.ts$|apps/server/src/service/hub/.+\\.test\\.ts$)",
     },
-    to: { path: "^apps/server/src/service/hub/hub-sim-.+\\.ts$" },
+    to: { path: "^apps/server/src/service/hub/(?:sim/)?hub-sim-[^/]+\\.ts$" },
   },
   {
     name: "hub-boundary-cli-no-practice-import",

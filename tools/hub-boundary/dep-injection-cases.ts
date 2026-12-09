@@ -44,6 +44,15 @@ export const PRIMITIVE_AND_STORAGE_CASES: readonly DepInjectionCase[] = [
     },
   },
   {
+    rule: "hub-boundary-sqlite-hub-state-migrations-allowlist",
+    files: {
+      [F.sqliteHubStateMigrations]:
+        'export const MIGRATION_V9_HUB_SUB_TASKS_ADD_DESIRED_ACTION_SQL = "ALTER TABLE hub_sub_tasks ADD COLUMN desired_action TEXT";\n',
+      "apps/server/src/adapters/sqlite-hub-store.ts":
+        'export { MIGRATION_V9_HUB_SUB_TASKS_ADD_DESIRED_ACTION_SQL } from "./sqlite/sqlite-hub-state-migrations.ts";\n',
+    },
+  },
+  {
     rule: "hub-boundary-herdr-connection-allowlist",
     files: {
       [F.herdrConnection]: "export const openHerdrDispatchConnection = 1;\n",

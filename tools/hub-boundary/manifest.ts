@@ -37,6 +37,7 @@ export const HUB_BOUNDARY_FILES = {
   sqliteHubStateWriter: "apps/server/src/adapters/sqlite-hub-state-writer.ts",
   sqliteHubStore: "apps/server/src/adapters/sqlite-hub-store.ts",
   sqliteHubTx: "apps/server/src/adapters/sqlite-hub-tx.ts",
+  sqliteHubStateMigrations: "apps/server/src/adapters/sqlite/sqlite-hub-state-migrations.ts",
   sqliteMigrationList: "apps/server/src/adapters/sqlite/sqlite-migration-list.ts",
   sqliteMigrations: "apps/server/src/adapters/sqlite-migrations.ts",
   sqliteStorageCore: "apps/server/src/adapters/sqlite-storage-core.ts",
@@ -99,6 +100,7 @@ export const HUB_BOUNDARY_DIRECTORIES = [
   "apps/server/src/service/hub",
   "apps/server/src/service/hub/processor",
   "apps/server/src/service/hub/runtime",
+  "apps/server/src/service/hub/sim",
   "apps/cli/src/practice",
 ] as const;
 
