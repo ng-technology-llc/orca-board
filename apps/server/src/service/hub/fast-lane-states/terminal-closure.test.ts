@@ -2,15 +2,15 @@
 // 组内 pending/parked 收件箱行数为 0、排队中的重叠范围工作组同事务获锁并收到 1 条 scope_lock_acquired。
 // 「同一事务」用逐个提交点杀进程来验：被杀那一刻的库要么一点没变、要么上面几样全都到位。
 // 测试假定：HubService.requestScopeLock({ projectId, workGroupId, allowedPaths }) 申请范围锁，
-// 与已持锁组的路径重叠就排队；锁存在 scope_locks 或 hub_scope_locks 表里（带 work_group_id 列，持锁和排队的组都有行）。
+// 与已持锁组的路径重叠就排队；锁存在 hub_scope_locks 表里（带 work_group_id 列，持锁和排队的组都有行）。
 import type { WorkGroupId } from "@orca-board/contract";
 import { describe, expect, it } from "vitest";
 import { countScopeLockRowsInDb } from "../../../adapters/sqlite/sqlite-scope-lock-test-fixture.ts";
 import type { HubSimWorld } from "../hub-sim-driver.ts";
 import { SimulatedProcessKillError } from "../hub-sim-crash-store.ts";
 import {
-  FL, FL_TERMINAL_TRIGGERS, createFastLaneStatesWorld, driveToReworkWithPendingWake, eventCountFor,
-  fireFastLaneSubTaskEvent, pendingOrParkedInboxCount, requestScopeLock,
+  FL, FL_TERMINAL_TRIGGERS, createFastLaneStatesWorld, eventCountFor, fireFastLaneSubTaskEvent,
+  pendingOrParkedInboxCount, startWithHolderAndQueued,
 } from "../sim/hub-sim-fast-lane-states.ts";
 
 type TerminalKind = keyof typeof FL_TERMINAL_TRIGGERS;
@@ -45,13 +45,8 @@ function snapshot(world: HubSimWorld): ClosureSnapshot {
 }
 
 /** 快车道组先持锁，完整工作组随后申请重叠路径排队；快车道小工单走到 rework_required，工人收件箱留 1 条待送消息。 */
-async function prepare(): Promise<HubSimWorld> {
-  const world = createFastLaneStatesWorld({ withQueuedWorkGroup: true });
-  await world.hub.start();
-  await requestScopeLock(world, FL.wg, [FL.sharedPath, FL.holderOnlyPath]);
-  await requestScopeLock(world, FL.queuedWg, [FL.sharedPath, FL.queuedOnlyPath]);
-  await driveToReworkWithPendingWake(world);
-  return world;
+function prepare(): Promise<HubSimWorld> {
+  return startWithHolderAndQueued(createFastLaneStatesWorld({ withQueuedWorkGroup: true }));
 }
 
 function fireTerminal(world: HubSimWorld, kind: TerminalKind): Promise<unknown> {
