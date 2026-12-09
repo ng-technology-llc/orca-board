@@ -34,6 +34,7 @@ function makeDummyProcedure(options: {
   readonly path: `/${string}`;
   readonly access: ProcedureAccess;
   readonly exposeToAiCli: boolean;
+  readonly exposeToOwnerCli?: boolean;
 }) {
   return defineProcedure({
     method: options.method ?? "POST",
@@ -42,7 +43,10 @@ function makeDummyProcedure(options: {
     description: "test procedure",
     tags: ["test"],
     access: options.access,
-    cli: { exposeToAiCli: options.exposeToAiCli },
+    cli: {
+      exposeToAiCli: options.exposeToAiCli,
+      ...(options.exposeToOwnerCli !== undefined ? { exposeToOwnerCli: options.exposeToOwnerCli } : {}),
+    },
   });
 }
 
@@ -184,6 +188,59 @@ describe("hub-boundary 接口清单权限断言（ADR 0022 第 4 条）", () => 
     });
     expect(result.ok).toBe(false);
     expect(result.violations.some((v) => v.message.includes("ADR 0014"))).toBe(true);
+  });
+});
+
+describe("hub-boundary exposeToOwnerCli 与预留接口校验", () => {
+  it("反例：one_time_code 和已登记 AI 接口误开 exposeToOwnerCli 必红", () => {
+    const otcOwnerCli = makeDummyProcedure({
+      path: "/auth/exchange",
+      access: { auth: "one_time_code" },
+      exposeToAiCli: false,
+      exposeToOwnerCli: true,
+    });
+    const aiAlsoOwnerCli = makeDummyProcedure({
+      path: "/agents",
+      access: { auth: "bearer", allowedIdentities: ["owner", "role"] },
+      exposeToAiCli: true,
+      exposeToOwnerCli: true,
+    });
+    const badRes = checkContractAccessPolicy({
+      routers: [
+        {
+          name: "badOwnerCliContract",
+          router: { auth: { exchangeCode: otcOwnerCli }, agents: { list: aiAlsoOwnerCli } },
+        },
+      ],
+      allowlist: ["agents.list"],
+      reservedAllowlist: [],
+    });
+    expect(badRes.ok).toBe(false);
+    expect(
+      badRes.violations.some(
+        (v) => v.path === "badOwnerCliContract.auth.exchangeCode" && v.message.includes("exposeToOwnerCli"),
+      ),
+    ).toBe(true);
+    expect(
+      badRes.violations.some(
+        (v) => v.path === "badOwnerCliContract.agents.list" && v.message.includes("exposeToOwnerCli"),
+      ),
+    ).toBe(true);
+  });
+
+  it("预留 workGroups.startFastLane 按 AI 可调规则放行", () => {
+    const validFastLane = makeDummyProcedure({
+      path: "/work-groups/start-fast-lane",
+      access: { auth: "bearer", allowedIdentities: ["owner", "role"] },
+      exposeToAiCli: true,
+    });
+    const reservedPass = checkContractAccessPolicy({
+      routers: [{ name: "fastLanePreview", router: { workGroups: { startFastLane: validFastLane } } }],
+      allowlist: [],
+      reservedAllowlist: RESERVED_AI_CALLABLE_PROCEDURES,
+    });
+    expect(reservedPass.violations).toEqual([]);
+    expect(reservedPass.ok).toBe(true);
   });
 });
 

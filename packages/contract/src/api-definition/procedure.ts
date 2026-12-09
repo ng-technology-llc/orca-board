@@ -70,8 +70,12 @@ export type ProcedureAccess =
 
 export const ProcedureCliSchema = z.strictObject({
   exposeToAiCli: z.boolean(),
+  exposeToOwnerCli: z.boolean().default(false),
 });
-export type ProcedureCli = z.infer<typeof ProcedureCliSchema>;
+export interface ProcedureCli {
+  readonly exposeToAiCli: boolean;
+  readonly exposeToOwnerCli?: boolean;
+}
 
 export const ProcedureRateLimitSchema = z.strictObject({
   scope: z.enum(["global"]),

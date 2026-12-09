@@ -188,3 +188,42 @@ it("supports --input-json merged with explicit flags and rejects alias collision
       : null;
   expect(badJson?.ok).toBe(false);
 });
+
+it("generates owner-only exposeToOwnerCli commands while ignoring misconfigured non-owner-only procedures", () => {
+  const mixedRouter = {
+    ownerOps: {
+      approveMerge: defineProcedure({
+        method: "POST",
+        path: "/owner-ops/approve-merge",
+        summary: "Approve merge",
+        description: "Owner-only CLI command",
+        tags: ["owner"],
+        access: { auth: "bearer", allowedIdentities: ["owner"] },
+        cli: { exposeToAiCli: false, exposeToOwnerCli: true },
+      }).output(z.strictObject({ ok: z.boolean() })),
+      misconfiguredRoleOwnerCli: defineProcedure({
+        method: "POST",
+        path: "/owner-ops/misconfigured-role",
+        summary: "Misconfigured",
+        description: "Allows role but only sets exposeToOwnerCli",
+        tags: ["owner"],
+        access: { auth: "bearer", allowedIdentities: ["owner", "role"] },
+        cli: { exposeToAiCli: false, exposeToOwnerCli: true },
+      }).output(z.strictObject({ ok: z.boolean() })),
+      misconfiguredOneTimeOwnerCli: defineProcedure({
+        method: "POST",
+        path: "/owner-ops/misconfigured-otc",
+        summary: "Misconfigured one-time code",
+        description: "Unauthenticated endpoint setting exposeToOwnerCli",
+        tags: ["owner"],
+        access: { auth: "one_time_code" },
+        cli: { exposeToAiCli: false, exposeToOwnerCli: true },
+      }).output(z.strictObject({ ok: z.boolean() })),
+    },
+  } as const;
+
+  const commands = generateCliCommands(mixedRouter);
+  expect(commands.map((c) => c.keyPath)).toEqual(["ownerOps.approveMerge"]);
+  expect(commands[0]?.commandPath).toEqual(["owner-ops", "approve-merge"]);
+  expect(commands[0]?.allowedIdentities).toEqual(["owner"]);
+});
