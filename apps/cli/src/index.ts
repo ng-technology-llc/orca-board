@@ -260,8 +260,8 @@ export {
   type VerifyReleaseManifestResult,
   type VerifySignedReleaseManifestOptions,
 } from "./release/verify.ts";
+export { computeFileSha256AndSize } from "@orca-board/host-runtime";
 export {
-  computeFileSha256AndSize,
   readInstalledReleaseMetadata,
   verifySignedReleaseArtifact,
   type ReadInstalledMetadataResult,

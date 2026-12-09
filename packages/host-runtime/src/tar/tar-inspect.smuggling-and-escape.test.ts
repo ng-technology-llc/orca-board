@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { inspectTarBuffer } from "./index.ts";
+import { inspectTarBuffer } from "../index.ts";
 
 const ENC = new TextEncoder();
 

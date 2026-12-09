@@ -1,5 +1,3 @@
-import { createHash } from "node:crypto";
-import { createReadStream } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
@@ -10,6 +8,7 @@ import {
   type ReleaseArtifactEntry,
   type ReleaseTarget,
 } from "@orca-board/contract";
+import { computeFileSha256AndSize } from "@orca-board/host-runtime";
 import {
   hexDigestsEqual,
   verifySignedReleaseManifest,
@@ -39,25 +38,6 @@ export type ReadInstalledMetadataResult =
       readonly code: "METADATA_MISSING" | "METADATA_INVALID";
       readonly message: string;
     };
-
-export function computeFileSha256AndSize(
-  filePath: string,
-): Promise<{ readonly sha256: string; readonly sizeBytes: number }> {
-  return new Promise((resolvePromise, rejectPromise) => {
-    const hash = createHash("sha256");
-    let sizeBytes = 0;
-    const stream = createReadStream(filePath);
-    stream.on("data", (chunk: string | Buffer) => {
-      const buf = typeof chunk === "string" ? Buffer.from(chunk, "utf8") : chunk;
-      sizeBytes += buf.length;
-      hash.update(buf);
-    });
-    stream.once("error", rejectPromise);
-    stream.once("end", () => {
-      resolvePromise({ sha256: hash.digest("hex"), sizeBytes });
-    });
-  });
-}
 
 export async function verifySignedReleaseArtifact(
   options: VerifySignedReleaseArtifactOptions,

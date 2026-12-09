@@ -11,8 +11,9 @@ import {
   type ReleaseManifest,
   type ReleaseTarget,
 } from "@orca-board/contract";
+import { computeFileSha256AndSize } from "@orca-board/host-runtime";
 import { renderOrcaLauncherScript } from "./bundle.ts";
-import { computeFileSha256AndSize, parseEd25519SpkiPublicKey, type ParsedEd25519PublicKey } from "./crypto-helpers.ts";
+import { parseEd25519SpkiPublicKey, type ParsedEd25519PublicKey } from "./crypto-helpers.ts";
 import { readGitFileAtCommit } from "./git-ops.ts";
 import { resolveOfficialNodeBinaries, type ResolvedNodeBinary } from "./node-dist.ts";
 import { exportCleanCommitAndStageApp } from "./staging.ts";

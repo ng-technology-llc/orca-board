@@ -14,11 +14,11 @@ import {
   type ReleaseManifest,
   type ReleaseSignatureFile,
 } from "@orca-board/contract";
+import { computeFileSha256AndSize } from "@orca-board/host-runtime";
 import {
   assertEncryptedPrivateKeyPem,
   assertPrivateKeyFileModeSafe,
   assertPrivateKeyOutsideRepo,
-  computeFileSha256AndSize,
   generateEncryptedEd25519KeyPair,
   readAndValidatePinnedPublicKey,
   signCanonicalManifestWithEncryptedKey,

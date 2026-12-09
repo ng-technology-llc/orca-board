@@ -4,7 +4,7 @@ import {
   createTarStreamParser,
   encodeTarArchiveBuffer,
   inspectTarBuffer,
-} from "./index.ts";
+} from "../index.ts";
 
 const ENC = new TextEncoder();
 

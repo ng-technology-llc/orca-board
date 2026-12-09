@@ -122,6 +122,31 @@ export default {
       },
     },
     {
+      name: "contract-no-node-core",
+      severity: "error",
+      comment:
+        "packages/contract 运行在浏览器与本机两端，正式代码禁止引用 Node 内置模块（node:*，含 import type 与动态 import()）。这段要用本机能力，挪到 packages/host-runtime（见 docs/adr/0012-code-standards-layout-docs.md）。",
+      from: {
+        path: "^packages/contract/src/",
+        pathNot: "\\.test\\.ts$",
+      },
+      to: {
+        dependencyTypes: ["core"],
+      },
+    },
+    {
+      name: "contract-no-host-runtime",
+      severity: "error",
+      comment:
+        "packages/contract 运行在浏览器与本机两端，禁止引用 packages/host-runtime（@orca-board/host-runtime）。需要本机能力的代码请挪到 packages/host-runtime，跨前后台共用的接口和纯算法留在 packages/contract（见 docs/adr/0012-code-standards-layout-docs.md）。",
+      from: {
+        path: "^packages/contract/",
+      },
+      to: {
+        path: "^(?:packages/host-runtime|@orca-board/host-runtime)(?:/|$)",
+      },
+    },
+    {
       name: "leak-scan-no-outbound-network",
       severity: "error",
       comment:

@@ -62,3 +62,37 @@ export {
   type ResolveRuntimePathsOptions,
   type ResolvedRuntimePaths,
 } from "./paths/data-locations.ts";
+export {
+  computeFileSha256AndSize,
+  type FileSha256AndSize,
+} from "./files/file-hash.ts";
+export {
+  createTarEntryInspector,
+  createTarStreamParser,
+  inspectTarBuffer,
+  type InspectedTarEntry,
+  type TarEntryInspector,
+  type TarInspectErrorCode,
+  type TarInspectFailure,
+  type TarInspectResult,
+  type TarParseEvent,
+  type TarParseStepResult,
+  type TarStreamParser,
+} from "./tar/tar-inspect.ts";
+export {
+  encodeTarArchiveBuffer,
+  encodeTarEndOfArchive,
+  encodeTarEntryHeader,
+  encodeTarPadding,
+  type TarWriteBufferEntry,
+  type TarWriteEntryHeader,
+} from "./tar/tar-write.ts";
+export {
+  TarGzExtractError,
+  cleanupExtractedDestination,
+  extractTarGzToEmptyDir,
+  inspectTarGzFile,
+  type ExtractTarGzResult,
+  type TarGzExtractErrorCode,
+  type TarGzExtractFailure,
+} from "./tar/tar-gz-fs.ts";

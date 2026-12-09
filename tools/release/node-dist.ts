@@ -9,7 +9,7 @@ import {
   ReleaseVersionSchema,
   type ReleaseTarget,
 } from "@orca-board/contract";
-import { computeFileSha256AndSize } from "./crypto-helpers.ts";
+import { computeFileSha256AndSize } from "@orca-board/host-runtime";
 
 const execFileAsync = promisify(execFile);
 

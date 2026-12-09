@@ -27,8 +27,8 @@ import {
   type ReleaseManifest,
   type ReleaseTarget,
 } from "@orca-board/contract";
+import { computeFileSha256AndSize } from "@orca-board/host-runtime";
 import { z } from "zod";
-import { computeFileSha256AndSize } from "./crypto-helpers.ts";
 import {
   resolveOfficialNodeBinaries,
   type ResolvedNodeBinary,
