@@ -128,7 +128,7 @@ export type ShadowPendingControlOp =
 
 export interface SimShadowHooks {
   recordInitWorkGroup(workGroupId: WorkGroupId, state: WorkGroupState, track: WorkGroupTrack): void;
-  recordInitSubTask(workGroupId: WorkGroupId, issueNumber: number, state: SubTaskState): void;
+  recordInitSubTask(workGroupId: WorkGroupId, issueNumber: number, state: SubTaskState, headSha?: string | null): void;
   recordInitLiaison(projectId: ProjectId): void;
   recordRegisterRole(input: HubRoleRegistrationInput, limits: HubLimitsConfig, nowMs: number): void;
   recordArmAlarm(input: HubArmAlarmInput): void;
@@ -286,7 +286,7 @@ export function wrapHubWithShadow(params: {
     isReconciling: () => inner.isReconciling(),
     initWorkGroup: (i) => { shadow.recordInitWorkGroup(i.workGroupId, i.initialState ?? "awaiting_plan", i.track); return inner.initWorkGroup(i); },
     getWorkGroup: (id) => inner.getWorkGroup(id),
-    initSubTask: (i) => { shadow.recordInitSubTask(i.workGroupId, i.issueNumber, i.initialState ?? "queued"); return inner.initSubTask(i); },
+    initSubTask: (i) => { shadow.recordInitSubTask(i.workGroupId, i.issueNumber, i.initialState ?? "queued", i.initialHeadSha ?? null); return inner.initSubTask(i); },
     getSubTask: (wg, issue) => inner.getSubTask(wg, issue),
     initLiaison: (p) => { shadow.recordInitLiaison(p); return inner.initLiaison(p); },
     getLiaison: (p) => inner.getLiaison(p),
