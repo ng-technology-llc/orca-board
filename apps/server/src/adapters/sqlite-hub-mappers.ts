@@ -26,6 +26,7 @@ import {
   HUB_LIAISON_STATES,
   HUB_ROLE_CONFIRMED_STATES,
   HUB_ROLE_DESIRED_STATES,
+  HUB_ROLE_SPAWN_REASONS,
   HUB_RULE_LAYERS,
   type HubInboxMessage,
   type StoredHubAlarm,
@@ -156,6 +157,11 @@ export const HubRoleRowSchema = z.object({
   tripped_at: IsoTimestampSchema.nullable(),
   action_retry_count: z.number().int().nonnegative(),
   next_action_retry_at: IsoTimestampSchema.nullable(),
+  instance_generation: z.number().int().nonnegative(),
+  spawn_reason: z.enum(HUB_ROLE_SPAWN_REASONS),
+  allow_unisolated_fallback: z.number().int().min(0).max(1),
+  waiting_since: IsoTimestampSchema.nullable(),
+  wait_warned_at: IsoTimestampSchema.nullable(),
   updated_at: IsoTimestampSchema,
 });
 
@@ -255,7 +261,9 @@ export function mapHubRoleRow(r: z.infer<typeof HubRoleRowSchema>): StoredHubRol
     lastObservedTurn: r.last_observed_turn, expectedHubTurns: r.expected_hub_turns,
     activeHubTurn: r.active_hub_turn === 1, trippedReason: r.tripped_reason, trippedAt: r.tripped_at,
     actionRetryCount: r.action_retry_count, nextActionRetryAt: r.next_action_retry_at,
-    updatedAt: r.updated_at,
+    instanceGeneration: r.instance_generation, spawnReason: r.spawn_reason,
+    allowUnisolatedFallback: r.allow_unisolated_fallback === 1,
+    waitingSince: r.waiting_since, waitWarnedAt: r.wait_warned_at, updatedAt: r.updated_at,
   };
 }
 

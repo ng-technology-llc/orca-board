@@ -50,6 +50,14 @@ export type HubRoleDesiredState = (typeof HUB_ROLE_DESIRED_STATES)[number];
 export const HUB_ROLE_CONFIRMED_STATES = ["running", "stopped", "lost"] as const;
 export type HubRoleConfirmedState = (typeof HUB_ROLE_CONFIRMED_STATES)[number];
 
+export const HUB_ROLE_SPAWN_REASONS = [
+  "initial",
+  "fresh_generation",
+  "stuck_restart",
+  "quota_failover",
+] as const;
+export type HubRoleSpawnReason = (typeof HUB_ROLE_SPAWN_REASONS)[number];
+
 export const HUB_ALARM_STATES = ["armed", "paused_waiting", "fired", "cancelled"] as const;
 export type HubAlarmState = (typeof HUB_ALARM_STATES)[number];
 
@@ -203,10 +211,26 @@ export interface UpsertHubRoleInput {
   readonly trippedAt: string | null;
   readonly actionRetryCount: number;
   readonly nextActionRetryAt: string | null;
+  readonly instanceGeneration?: number;
+  readonly spawnReason?: HubRoleSpawnReason;
+  readonly allowUnisolatedFallback?: boolean;
+  readonly waitingSince?: string | null;
+  readonly waitWarnedAt?: string | null;
   readonly updatedAt: string;
 }
 
-export type StoredHubRole = UpsertHubRoleInput;
+export interface StoredHubRole extends UpsertHubRoleInput {
+  readonly instanceGeneration: number;
+  readonly spawnReason: HubRoleSpawnReason;
+  readonly allowUnisolatedFallback: boolean;
+  readonly waitingSince: string | null;
+  readonly waitWarnedAt: string | null;
+}
+
+export type {
+  InsertRetiringRoleInstanceInput,
+  StoredRetiringRoleInstance,
+} from "./sqlite/sqlite-role-slot-retiring.ts";
 
 export interface UpsertHubAlarmInput {
   readonly alarmKey: string;

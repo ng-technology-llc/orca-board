@@ -6,6 +6,7 @@ import type {
   HubAlert,
   HubTriggerEvent,
   ProjectId,
+  RoleInstanceId,
   RoleKind,
   SubTaskState,
   TerminalId,
@@ -17,6 +18,7 @@ import type {
 import type {
   HubInboxMessage,
   HubLiaisonState,
+  HubRoleSpawnReason,
   HubRuleLayer,
   StoredHubAlarm,
   StoredHubRole,
@@ -57,6 +59,7 @@ export interface HubLimitsConfig {
   readonly probeTimeoutMs?: number;
   readonly maxActionRetries?: number;
   readonly actionRetryBaseMs?: number;
+  readonly concurrencyWaitWarnMs?: number;
 }
 
 export interface HubTimerHandle {
@@ -109,6 +112,34 @@ export interface HubAgentRuntimeSnapshot {
   readonly statusChangedAtMs: number | null;
 }
 
+export interface HubRespawnRoleParams {
+  readonly roleSlotKey: string;
+  readonly projectId: ProjectId;
+  readonly workGroupId: WorkGroupId | null;
+  readonly issueNumber: number | null;
+  readonly role: RoleKind;
+  readonly spawnReason?: HubRoleSpawnReason;
+  readonly allowUnisolatedFallback?: boolean;
+  readonly instanceGeneration?: number;
+}
+
+export type HubRespawnRoleResult =
+  | {
+      readonly kind: "spawned";
+      readonly agentId: AgentId;
+      readonly terminalId: TerminalId | null;
+      readonly initialTurn?: number;
+      readonly roleInstanceId?: RoleInstanceId;
+    }
+  | { readonly kind: "deferred_concurrency"; readonly reason?: string }
+  | { readonly kind: "transient_error"; readonly reason: string }
+  | { readonly kind: "permanent_failure"; readonly code: string; readonly reason?: string };
+
+export interface HubSlotTerminalReconcileResult {
+  readonly keptRoleSlotKeys: readonly string[];
+  readonly cleanedAgentIds: readonly AgentId[];
+}
+
 /**
  * Runtime port implemented by #110 (role spawning / terminal send / stop).
  * Delivery confirmation MUST read the Segment 3 conversation file for `wakeId`
@@ -129,13 +160,11 @@ export interface HubRoleRuntimePort {
     readonly role: RoleKind;
     readonly reason: CircuitBreakerReason;
   }): Promise<void>;
-  respawnLostRole?(params: {
-    readonly roleSlotKey: string;
-    readonly projectId: ProjectId;
-    readonly workGroupId: WorkGroupId | null;
-    readonly issueNumber: number | null;
-    readonly role: RoleKind;
-  }): Promise<{ readonly agentId: AgentId; readonly terminalId: TerminalId | null; readonly initialTurn?: number } | null>;
+  respawnLostRole?(params: HubRespawnRoleParams): Promise<HubRespawnRoleResult>;
+  reconcileSlotTerminals?(params: {
+    readonly roles: readonly StoredHubRole[];
+    readonly nowIso: string;
+  }): Promise<HubSlotTerminalReconcileResult>;
   getAgentRuntimeSnapshot(agentId: AgentId): HubAgentRuntimeSnapshot | null;
 }
 
@@ -232,6 +261,7 @@ export interface HubRoleRegistrationInput {
   readonly maxWakeCount?: number;
   readonly roleTimeoutMs?: number;
   readonly maxBypassTurnCount?: number;
+  readonly allowUnisolatedFallback?: boolean;
 }
 
 export interface HubArmAlarmInput {

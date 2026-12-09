@@ -138,7 +138,7 @@ describe("PR #159 review regressions: isolation, cwd, quota target, rollback, co
       roleSlotKey: savedSlotKey,
       projectId: PROJECT_ID, workGroupId: WORK_GROUP_ID, issueNumber: 12, role: "worker",
     });
-    expect(respawned?.agentId.startsWith("m2:")).toBe(true);
+    expect(respawned?.kind === "spawned" && respawned.agentId.startsWith("m2:")).toBe(true);
     expect(upgradeH.sendToTerminal).toHaveBeenCalledTimes(1);
     expect(upgradeH.sendToTerminal.mock.calls[0]?.[0].text).toContain("[ORCA HANDOFF]");
   });

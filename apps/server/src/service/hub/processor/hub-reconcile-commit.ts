@@ -1,7 +1,11 @@
 import type { AgentId, HubAlert, HubTriggerEvent } from "@orca-board/contract";
 import type { HubStateWritePort } from "../../../adapters/sqlite-hub-state-writer.ts";
 import type { HubRuleLayer, HubStoragePort, StoredHubRole } from "../../../adapters/sqlite-hub-types.ts";
-import { appendManagedRoleLostEventInTx, transitionRolePhaseInTx } from "../hub-role-state.ts";
+import {
+  appendManagedRoleLostEventInTx,
+  ensureSlotStuckAlarmInTx,
+  transitionRolePhaseInTx,
+} from "../hub-role-state.ts";
 import type { HubTestSabotage } from "../hub-service-types.ts";
 import type {
   HubGitHubWorkItemSnapshot,
@@ -84,6 +88,7 @@ function reconcileRolesAgainstTerminalsInTx(
   ctx: SyncStepContext,
   terminals: readonly HubHerdrTerminalSnapshot[],
   snapshotSeq: number,
+  keptSlotKeySet: ReadonlySet<string>,
 ): void {
   const byAgent = new Map<AgentId, HubHerdrTerminalSnapshot>();
   for (const t of terminals) {
@@ -117,6 +122,12 @@ function reconcileRolesAgainstTerminalsInTx(
     if ((snap.status === "idle" || snap.status === "new_reply") && afterTurn.activeHubTurn && afterTurn.expectedHubTurns === 0) {
       ctx.hubStore.upsertRole({ ...afterTurn, activeHubTurn: false, updatedAt: ctx.nowIso });
     }
+    if (keptSlotKeySet.has(role.roleSlotKey) && afterTurn.desiredState === "running" && afterTurn.trippedReason === null) {
+      ensureSlotStuckAlarmInTx({
+        hubStore: ctx.hubStore, role: afterTurn, stuckAlarmMs: ctx.limits.stuckAlarmMs,
+        nowDate: new Date(ctx.nowIso),
+      });
+    }
   }
 }
 
@@ -130,14 +141,17 @@ export function commitReconcileBaselineInTx(params: {
   readonly terminals: readonly HubHerdrTerminalSnapshot[];
   readonly githubItems: readonly HubGitHubWorkItemSnapshot[];
   readonly nowIso: string;
+  readonly keptRoleSlotKeys?: readonly string[];
   readonly testSabotage?: HubTestSabotage;
 }): { readonly skippedStaleWatermarks: number; readonly emittedAlerts: readonly HubAlert[] } {
   const emittedAlerts: HubAlert[] = [];
+  const keptSlotKeySet = new Set(params.keptRoleSlotKeys ?? []);
   const skippedStaleWatermarks = params.hubStore.runSyncTx(() => {
     reconcileRolesAgainstTerminalsInTx(
       { hubStore: params.hubStore, stateWriter: params.stateWriter, rules: params.rules, limits: params.limits, nowIso: params.nowIso, emittedAlerts },
       params.terminals,
       params.snapshotSeq,
+      keptSlotKeySet,
     );
     if (params.testSabotage?.abandonProbeOnFailure !== true) {
       params.hubStore.resetArmedAlarmProbeRetries(params.nowIso);

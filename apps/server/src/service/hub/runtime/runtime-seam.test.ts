@@ -23,6 +23,7 @@ function buildSeamRuntimeFactory(): HubRoleRuntimeFactory {
         argv: ["claude"],
       });
       return {
+        kind: "spawned" as const,
         agentId: AgentIdSchema.parse(`m1:${res.address}`),
         terminalId: TerminalIdSchema.parse(`m1:${res.address}`),
       };
@@ -77,7 +78,7 @@ describe("service/hub/runtime ADR 0022 capability seam", () => {
       issueNumber: 101,
       role: "worker",
     });
-    expect(spawned?.terminalId).toBe("m1:term-role-1");
+    expect(spawned?.kind === "spawned" ? spawned.terminalId : null).toBe("m1:term-role-1");
     expect(runTerminal).toHaveBeenCalledWith({
       name: `${workGroupId}:worker:101`,
       cwd: "/workspace/project",

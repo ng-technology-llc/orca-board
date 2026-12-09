@@ -1,5 +1,6 @@
 import type { DatabaseSync } from "node:sqlite";
 import { MIGRATION_V9_TASK_ACCOUNTING_SQL } from "./sqlite-task-accounting.ts";
+import { MIGRATION_V11_ROLE_SLOT_GENERATIONS_SQL } from "./sqlite-role-slot-retiring.ts";
 
 export interface SqliteMigration {
   readonly version: number;
@@ -54,6 +55,13 @@ export const SQLITE_FOLDER_MIGRATIONS: SqliteMigration[] = [
     name: "segment_7_hub_known_facts_commit_sha",
     up(db: DatabaseSync): void {
       db.exec(MIGRATION_V10_HUB_KNOWN_FACTS_COMMIT_SHA_SQL);
+    },
+  },
+  {
+    version: 11,
+    name: "segment_7_role_slot_generations",
+    up(db: DatabaseSync): void {
+      db.exec(MIGRATION_V11_ROLE_SLOT_GENERATIONS_SQL);
     },
   },
 ];

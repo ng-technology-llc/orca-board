@@ -111,6 +111,15 @@ export class SqliteAuthAndEventRepo {
     return this.findValidCredentialWithMeta(tokenHash, nowIso)?.identity ?? null;
   }
 
+  hasValidCredentialForAgent(agentId: AgentId, nowIso: string): boolean {
+    const row = this.db
+      .prepare(
+        "SELECT 1 AS hit FROM credentials WHERE bound_agent_id = ? AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > ?) LIMIT 1",
+      )
+      .get(agentId, nowIso);
+    return row !== undefined;
+  }
+
   revokeCredentialsForAgent(agentId: AgentId, nowIso: string): number {
     const res = this.db
       .prepare(

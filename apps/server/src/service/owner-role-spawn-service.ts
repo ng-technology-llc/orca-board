@@ -42,7 +42,18 @@ export function createOwnerRoleSpawnService(
       return roleRuntime.listRoles(identity, input);
     },
     spawnRole(input, extra) {
-      return roleRuntime.spawnRole(input, extra);
+      if (extra === undefined) return roleRuntime.spawnRole(input);
+      const ownerExtra: SpawnRoleExtraContext = {
+        ...(extra.cwd !== undefined ? { cwd: extra.cwd } : {}),
+        ...(extra.excludedSlots !== undefined ? { excludedSlots: extra.excludedSlots } : {}),
+        ...(extra.requireAccountSwitch !== undefined ? { requireAccountSwitch: extra.requireAccountSwitch } : {}),
+        ...(extra.refreshQuota !== undefined ? { refreshQuota: extra.refreshQuota } : {}),
+        ...(extra.handoffSummary !== undefined ? { handoffSummary: extra.handoffSummary } : {}),
+        ...(extra.planSummary !== undefined ? { planSummary: extra.planSummary } : {}),
+        ...(extra.progressNote !== undefined ? { progressNote: extra.progressNote } : {}),
+        ...(extra.charterOverride !== undefined ? { charterOverride: extra.charterOverride } : {}),
+      };
+      return roleRuntime.spawnRole(input, ownerExtra);
     },
     stopRole(input) {
       return roleRuntime.stopRole(input);

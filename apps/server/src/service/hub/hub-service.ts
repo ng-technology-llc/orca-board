@@ -5,6 +5,7 @@ import type {
   StoredHubEvent, StoredHubRole, StoredLiaison, StoredSubTask, StoredWorkGroup,
 } from "../../adapters/sqlite-hub-types.ts";
 import type { HubExecutorActionProvider } from "./executor/action-providers.ts";
+import { withTimeout } from "./hub-executor-actions.ts";
 import { HubExecutor } from "./hub-executor.ts";
 import { emitDroppedInboxAuditLogs } from "./hub-inbox-validity.ts";
 import {
@@ -159,6 +160,16 @@ class HubServiceImpl implements HubService {
       await this.subscribeLiveFresh();
       await this.executor.waitForIdle();
       const timeoutMs = this.options.limits.reconcileTimeoutMs;
+      const slotReconcile = this.options.runtime.reconcileSlotTerminals !== undefined
+        ? await withTimeout(
+            this.options.runtime.reconcileSlotTerminals({
+              roles: this.options.hubStore.listRoles(),
+              nowIso: this.now().toISOString(),
+            }),
+            timeoutMs,
+            "role slot terminal reconcile",
+          )
+        : null;
       const herdr = await fetchHerdrSnapshotWithTimeout(this.options.externalSnapshot, timeoutMs);
       const settledDispatchingWakes = await settleDispatchingWakesViaConversation({
         hubStore: this.options.hubStore, runtime: this.options.runtime,
@@ -180,6 +191,7 @@ class HubServiceImpl implements HubService {
         hubStore: this.options.hubStore, stateWriter: this.options.stateWriter, rules: this.rules, limits: this.options.limits,
         round, snapshotSeq: herdr.seq, terminals: herdr.terminals, githubItems: github.items,
         nowIso: this.now().toISOString(),
+        ...(slotReconcile !== null ? { keptRoleSlotKeys: slotReconcile.keptRoleSlotKeys } : {}),
         ...(this.options.testSabotage !== undefined ? { testSabotage: this.options.testSabotage } : {}),
       });
       this.completedRound = round;

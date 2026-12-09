@@ -16,6 +16,7 @@ import {
   type HubStateWritePort,
 } from "./sqlite-hub-state-writer.ts";
 import { SqliteHubInboxRepo, SqliteHubTxRunner } from "./sqlite-hub-tx.ts";
+import { SqliteHubRetiringRepo } from "./sqlite/sqlite-role-slot-retiring.ts";
 import type {
   AppendHubEventInput,
   EnqueueHubInboxInput,
@@ -23,6 +24,7 @@ import type {
   HubInboxMessage,
   HubInboxStatus,
   HubStoragePort,
+  InsertRetiringRoleInstanceInput,
   ListHubAlertsFilter,
   StoredHubAlarm,
   StoredHubEvent,
@@ -30,6 +32,7 @@ import type {
   StoredKnownFact,
   StoredLiaison,
   StoredReconcileMeta,
+  StoredRetiringRoleInstance,
   StoredSubTask,
   StoredTerminalWatermark,
   StoredWorkGroup,
@@ -47,12 +50,12 @@ const UPSERT_ROLE_SQL = `INSERT INTO hub_roles (
   desired_state, confirmed_state, started_at, timeout_at,
   wake_count, max_wake_count, bypass_turn_count, max_bypass_turn_count,
   last_observed_turn, expected_hub_turns, active_hub_turn, tripped_reason, tripped_at,
-  action_retry_count, next_action_retry_at, updated_at
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  action_retry_count, next_action_retry_at, instance_generation, spawn_reason,
+  allow_unisolated_fallback, waiting_since, wait_warned_at, updated_at
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT(role_slot_key) DO UPDATE SET
-  project_id = excluded.project_id, work_group_id = excluded.work_group_id,
-  issue_number = excluded.issue_number, role = excluded.role,
-  agent_id = excluded.agent_id, terminal_id = excluded.terminal_id,
+  project_id = excluded.project_id, work_group_id = excluded.work_group_id, issue_number = excluded.issue_number,
+  role = excluded.role, agent_id = excluded.agent_id, terminal_id = excluded.terminal_id,
   desired_state = excluded.desired_state, confirmed_state = excluded.confirmed_state,
   started_at = excluded.started_at, timeout_at = excluded.timeout_at,
   wake_count = excluded.wake_count, max_wake_count = excluded.max_wake_count,
@@ -60,7 +63,9 @@ ON CONFLICT(role_slot_key) DO UPDATE SET
   last_observed_turn = excluded.last_observed_turn, expected_hub_turns = excluded.expected_hub_turns,
   active_hub_turn = excluded.active_hub_turn, tripped_reason = excluded.tripped_reason, tripped_at = excluded.tripped_at,
   action_retry_count = excluded.action_retry_count, next_action_retry_at = excluded.next_action_retry_at,
-  updated_at = excluded.updated_at`;
+  instance_generation = excluded.instance_generation, spawn_reason = excluded.spawn_reason,
+  allow_unisolated_fallback = excluded.allow_unisolated_fallback, waiting_since = excluded.waiting_since,
+  wait_warned_at = excluded.wait_warned_at, updated_at = excluded.updated_at`;
 
 const UPSERT_RULE_COUNTER_SQL = `INSERT INTO hub_rule_counters (scope_key, rule_id, trigger_count, updated_at)
 VALUES (?, ?, 1, ?)
@@ -75,6 +80,7 @@ export class SqliteHubRepo implements HubStoragePort {
   private readonly stateReadCreate: SqliteHubStateReadCreateRepo;
   private readonly inbox: SqliteHubInboxRepo;
   private readonly alarms: SqliteHubAlarmsRepo;
+  private readonly retiring: SqliteHubRetiringRepo;
 
   constructor(db: DatabaseSync, sharedTx?: SqliteHubTxRunner) {
     this.db = db;
@@ -83,6 +89,7 @@ export class SqliteHubRepo implements HubStoragePort {
     this.stateReadCreate = new SqliteHubStateReadCreateRepo(db);
     this.inbox = new SqliteHubInboxRepo(db, this.tx);
     this.alarms = new SqliteHubAlarmsRepo(db);
+    this.retiring = new SqliteHubRetiringRepo(db);
   }
 
   runSyncTx<T>(work: () => T): T { return this.tx.runSyncTx(work); }
@@ -182,7 +189,9 @@ export class SqliteHubRepo implements HubStoragePort {
       input.startedAt, input.timeoutAt, input.wakeCount, input.maxWakeCount,
       input.bypassTurnCount, input.maxBypassTurnCount, input.lastObservedTurn,
       input.expectedHubTurns, input.activeHubTurn ? 1 : 0, input.trippedReason, input.trippedAt,
-      input.actionRetryCount, input.nextActionRetryAt, input.updatedAt,
+      input.actionRetryCount, input.nextActionRetryAt, input.instanceGeneration ?? 0,
+      input.spawnReason ?? "initial", input.allowUnisolatedFallback === true ? 1 : 0,
+      input.waitingSince ?? null, input.waitWarnedAt ?? null, input.updatedAt,
     );
     return mapHubRoleRow(HubRoleRowSchema.parse(this.db.prepare("SELECT * FROM hub_roles WHERE role_slot_key = ?").get(input.roleSlotKey)));
   }
@@ -218,11 +227,24 @@ export class SqliteHubRepo implements HubStoragePort {
       .map((raw) => mapHubRoleRow(HubRoleRowSchema.parse(raw)));
   }
 
+  insertRetiringRoleInstance(input: InsertRetiringRoleInstanceInput): StoredRetiringRoleInstance { return this.retiring.insertRetiringRoleInstance(input); }
+  listPendingRetiringRoleInstances(roleSlotKey?: string): readonly StoredRetiringRoleInstance[] { return this.retiring.listPendingRetiringRoleInstances(roleSlotKey); }
+  listRetiringRoleInstancesForSlot(roleSlotKey: string): readonly StoredRetiringRoleInstance[] { return this.retiring.listRetiringRoleInstancesForSlot(roleSlotKey); }
+  markRetiringStopCompleted(roleInstanceId: string, nowIso: string): boolean { return this.retiring.markRetiringStopCompleted(roleInstanceId, nowIso); }
+  recordRetiringStopRetry(roleInstanceId: string, retryCount: number, nextRetryAt: string | null, nowIso: string): boolean { return this.retiring.recordRetiringStopRetry(roleInstanceId, retryCount, nextRetryAt, nowIso); }
+  findRoleInstanceIdByAgentId(agentId: AgentId): string | null { return this.retiring.findRoleInstanceIdByAgentId(agentId); }
+
   getAlarm(alarmKey: string): StoredHubAlarm | null { return this.alarms.getAlarm(alarmKey); }
   listAllAlarms(): readonly StoredHubAlarm[] { return this.alarms.listAllAlarms(); }
   listArmedAlarms(): readonly StoredHubAlarm[] { return this.alarms.listArmedAlarms(); }
   listAlarmsForSlot(roleSlotKey: string): readonly StoredHubAlarm[] { return this.alarms.listAlarmsForSlot(roleSlotKey); }
-  getEarliestWakeupDueIso(): string | null { return this.alarms.getEarliestWakeupDueIso(); }
+  getEarliestWakeupDueIso(): string | null {
+    const a = this.alarms.getEarliestWakeupDueIso();
+    const r = this.retiring.getEarliestPendingRetryIso();
+    if (a === null) return r;
+    if (r === null) return a;
+    return Date.parse(r) < Date.parse(a) ? r : a;
+  }
   upsertArmedAlarm(input: UpsertHubAlarmInput): StoredHubAlarm { return this.alarms.upsertArmedAlarm(input); }
   updateAlarmStateCas(params: UpdateAlarmStateCasInput): StoredHubAlarm | null { return this.alarms.updateAlarmStateCas(params); }
   recordAlarmProbeRetry(alarmKey: string, expectedGeneration: number, retryCount: number, nextProbeAt: string | null, nowIso: string): boolean { return this.alarms.recordAlarmProbeRetry(alarmKey, expectedGeneration, retryCount, nextProbeAt, nowIso); }

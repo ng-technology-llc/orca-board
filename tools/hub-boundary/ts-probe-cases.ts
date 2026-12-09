@@ -162,7 +162,7 @@ export const SERVER_PROBES: readonly ProbeCase[] = [
       "    stopRoleForBreaker: () => Promise.resolve(),",
       "    async respawnLostRole(params) {",
       '      const term = await dispatch.runTerminal({ name: params.roleSlotKey, cwd: "/workspace", argv: ["claude"] });',
-      "      return { agentId: AgentIdSchema.parse(`m1:${term.address}`), terminalId: TerminalIdSchema.parse(`m1:${term.address}`) };",
+      '      return { kind: "spawned", agentId: AgentIdSchema.parse(`m1:${term.address}`), terminalId: TerminalIdSchema.parse(`m1:${term.address}`) };',
       "    },",
       "  };",
       "};",

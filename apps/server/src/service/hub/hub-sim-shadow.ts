@@ -179,6 +179,9 @@ export class SimShadowModel implements ShadowVerificationView, SimShadowHooks {
 
   applyCommittedBatch(batch: TxCommitRecord, commitSeq: number, nowMs: number): void {
     for (const ae of batch.appendedEvents) this.bindAppendedEvent(ae);
+    for (const armed of batch.armedAlarms) {
+      if (!this.alarms.has(armed.alarmKey)) this.alarms.set(armed.alarmKey, armed);
+    }
     this.applyWakeAndCounterUpdates(batch);
     let stateChanged = false;
     if (batch.completedReconcile) stateChanged = this.applyReconcileTurnAdvances() || stateChanged;

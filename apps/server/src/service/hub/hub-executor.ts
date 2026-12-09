@@ -1,33 +1,14 @@
 import type { AgentId, HubAlert } from "@orca-board/contract";
 import type { ServerLogger } from "../../adapters/logger.ts";
 import type { HubStoragePort, StoredHubAlarm, StoredHubRole } from "../../adapters/sqlite-hub-types.ts";
-import {
-  runDueActionProviders,
-  selectEarliestDueIso,
-  type HubExecutorActionProvider,
-} from "./executor/action-providers.ts";
-import {
-  executeAlarmProbeAction,
-  executeRespawnRoleAction,
-  executeStopRoleAction,
-  isSimulatedKillError,
-  type ActionOutcome,
-} from "./hub-executor-actions.ts";
-import {
-  executeInFlightWakeConfirm,
-  executeWakeSlot,
-  type HubTripRoleSlotInTxInput,
-  type WakeExecContext,
-} from "./hub-executor-wake.ts";
+import { runDueActionProviders, selectEarliestDueIso, type HubExecutorActionProvider } from "./executor/action-providers.ts";
+import { executeRespawnRoleAction, runDueRetiringStops } from "./executor/role-slot-retiring.ts";
+import { executeAlarmProbeAction, executeStopRoleAction, isSimulatedKillError, type ActionOutcome } from "./hub-executor-actions.ts";
+import { executeInFlightWakeConfirm, executeWakeSlot, type HubTripRoleSlotInTxInput, type WakeExecContext } from "./hub-executor-wake.ts";
 import type { HubTestSabotage } from "./hub-service-types.ts";
 import type {
-  HubBoardPushPort,
-  HubFactProbePort,
-  HubLimitsConfig,
-  HubRoleRuntimePort,
-  HubTimerHandle,
-  HubTimerScheduler,
-  HubTransitionRule,
+  HubBoardPushPort, HubFactProbePort, HubLimitsConfig, HubRoleRuntimePort,
+  HubTimerHandle, HubTimerScheduler, HubTransitionRule,
 } from "./hub-types.ts";
 
 const DEFAULT_MAX_ACTION_RETRIES = 3;
@@ -75,6 +56,7 @@ export class HubExecutor {
   private readonly options: HubExecutorOptions;
   private readonly actionProviders: readonly HubExecutorActionProvider[];
   private readonly inFlightSlots = new Set<string>();
+  private readonly inFlightRetiring = new Set<string>();
   private readonly inFlightProbes = new Set<string>();
   private readonly inFlightProviders = new Set<HubExecutorActionProvider>();
   private readonly activeTasks = new Set<Promise<unknown>>();
@@ -193,12 +175,23 @@ export class HubExecutor {
     );
   }
 
+  private runPendingRetiringStops(): Promise<void> {
+    return runDueRetiringStops({
+      hubStore: this.options.hubStore, runtime: this.options.runtime, logger: this.options.logger,
+      inFlightRetiring: this.inFlightRetiring, retryBaseMs: this.retryBaseMs(),
+      now: this.options.now, trackTask: (p) => this.trackTask(p),
+    });
+  }
+
   private async runPendingRespawns(): Promise<void> {
     const candidates = this.options.hubStore.listRolesNeedingRespawn().filter((r) => this.isSlotReadyForAction(r));
+    const warnMs = this.options.limits.concurrencyWaitWarnMs;
     await this.runSlotActionBatch(candidates, (r) => r.roleSlotKey, (role) =>
       executeRespawnRoleAction({
         hubStore: this.options.hubStore, runtime: this.options.runtime, logger: this.options.logger,
-        role, maxRetries: this.maxRetries(), retryBaseMs: this.retryBaseMs(), now: this.options.now,
+        role, maxRetries: this.maxRetries(), retryBaseMs: this.retryBaseMs(), stuckAlarmMs: this.options.limits.stuckAlarmMs,
+        ...(warnMs !== undefined ? { concurrencyWaitWarnMs: warnMs } : {}),
+        pushAlerts: (alerts) => { this.pushBoardUpdates(alerts); }, now: this.options.now,
       }),
     );
   }
@@ -270,13 +263,9 @@ export class HubExecutor {
 
   private runExternalActionProviders(nowMs: number): Promise<void> {
     return runDueActionProviders({
-      providers: this.actionProviders,
-      inFlight: this.inFlightProviders,
-      nowMs,
-      isStopped: () => this.stopped,
-      isGateOpen: this.options.isGateOpen,
-      trackTask: (promise) => this.trackTask(promise),
-      logger: this.options.logger,
+      providers: this.actionProviders, inFlight: this.inFlightProviders, nowMs,
+      isStopped: () => this.stopped, isGateOpen: this.options.isGateOpen,
+      trackTask: (promise) => this.trackTask(promise), logger: this.options.logger,
     });
   }
 
@@ -295,24 +284,19 @@ export class HubExecutor {
   }
 
   async runPass(): Promise<ExecutorPassResult> {
-    if (this.isStopped() || !this.options.isGateOpen()) {
-      return { stoppedRoles: [], wokenSlots: [], probedAlarms: [] };
-    }
+    if (this.isStopped() || !this.options.isGateOpen()) return { stoppedRoles: [], wokenSlots: [], probedAlarms: [] };
     const stoppedRoles = await this.runPendingStops();
+    if (this.isStopped()) return { stoppedRoles, wokenSlots: [], probedAlarms: [] };
+    await this.runPendingRetiringStops();
     if (this.isStopped()) return { stoppedRoles, wokenSlots: [], probedAlarms: [] };
     await this.runPendingRespawns();
     if (this.isStopped()) return { stoppedRoles, wokenSlots: [], probedAlarms: [] };
     const confirmedWakes = await this.runInFlightWakeConfirms();
     if (this.isStopped()) return { stoppedRoles, wokenSlots: confirmedWakes, probedAlarms: [] };
-    const [probedAlarms, wokenSlots] = await Promise.all([
-      this.runDueProbes(this.options.now().getTime()),
-      this.runPendingWakes(),
-    ]);
+    const [probedAlarms, wokenSlots] = await Promise.all([this.runDueProbes(this.options.now().getTime()), this.runPendingWakes()]);
     wokenSlots.push(...confirmedWakes);
     if (this.isStopped()) return { stoppedRoles, wokenSlots, probedAlarms };
-    if (this.actionProviders.length > 0) {
-      await this.runExternalActionProviders(this.options.now().getTime());
-    }
+    if (this.actionProviders.length > 0) await this.runExternalActionProviders(this.options.now().getTime());
     if (this.isStopped()) return { stoppedRoles, wokenSlots, probedAlarms };
     await this.drainFollowUpWakes(wokenSlots);
     if (this.isStopped()) return { stoppedRoles, wokenSlots, probedAlarms };

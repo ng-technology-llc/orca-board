@@ -179,6 +179,7 @@ export interface StoragePort {
     tokenHash: string,
     nowIso: string,
   ): AuthenticatedCredential | null;
+  hasValidCredentialForAgent(agentId: AgentId, nowIso: string): boolean;
   revokeCredentialsForAgent(agentId: AgentId, nowIso: string): number;
   saveStagedHookAssets(record: StoredStagedHookAssets): void;
   getStagedHookAssets(agentId: AgentId): StoredStagedHookAssets | null;

@@ -152,6 +152,7 @@ async function stageAndStartRoleTerminal(
     labels: {
       "orca.managed": "1", "orca.provider": modelConfig.provider, "orca.role": input.role,
       "orca.role_instance_id": roleInstanceId, "orca.isolation": target.isolationMode,
+      ...(extra?.roleSlotKey !== undefined ? { "orca.role_slot_key": extra.roleSlotKey } : {}),
     },
     env: staged.env, noParent: true, outliveParent: true,
   });
@@ -201,6 +202,7 @@ async function launchAndPersistRole(
       output: { roleInstance, slotUsage: { active: preflight.activeCountBeforeSpawn + 1, limit: modelConfig.maxConcurrent } },
     };
   } catch (err: unknown) {
+    if (err instanceof Error && err.name === "SimulatedProcessKillError") throw err;
     await rollbackFailedLaunch({
       options, staged, launchedTerminalAddress, registeredAgentId, persistedRoleInstanceId, nowIso,
       timeoutSeconds: config.herdr.remote_exec_timeout_seconds,
