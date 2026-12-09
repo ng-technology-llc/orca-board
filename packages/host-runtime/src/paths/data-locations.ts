@@ -7,11 +7,15 @@ export const ORCA_DATA_DIR_ENV = "ORCA_DATA_DIR";
 export const ORCA_STATE_DIR_ENV = "ORCA_STATE_DIR";
 export const ORCA_LOG_DIR_ENV = "ORCA_LOG_DIR";
 export const ORCA_PORT_ENV = "ORCA_PORT";
+export const XDG_CONFIG_HOME_ENV = "XDG_CONFIG_HOME";
+export const XDG_DATA_HOME_ENV = "XDG_DATA_HOME";
+export const XDG_STATE_HOME_ENV = "XDG_STATE_HOME";
 
 export const LOOPBACK_HOST = "127.0.0.1";
 export const DEFAULT_SERVER_PORT = 47821;
 export const CONFIG_FILE_NAME = "config.toml";
 export const OWNER_CREDENTIAL_FILE_NAME = "owner-credential.json";
+export const PRIVATE_GITLEAKS_CONFIG_FILE_NAME = "gitleaks-private.toml";
 export const DB_FILE_NAME = "orca-board.sqlite";
 export const BACKUPS_DIR_NAME = "backups";
 export const LOCK_FILE_NAME = "server.lock";
@@ -19,6 +23,13 @@ export const LOCK_FILE_NAME = "server.lock";
 const APP_DIR_NAME = "orca-board";
 const ISOLATED_PORT_BASE = 48000;
 const ISOLATED_PORT_RANGE = 15000;
+
+export type RuntimeDirKind = "config" | "data" | "state";
+
+export interface FormatRemoteDefaultPathOptions {
+  readonly homePrefix?: string;
+  readonly subpaths?: readonly string[];
+}
 
 export interface ResolveRuntimePathsOptions {
   readonly env?: Readonly<Record<string, string | undefined>>;
@@ -36,6 +47,7 @@ export interface ResolvedRuntimePaths {
   readonly orcaHomeRoot: string | null;
   readonly configDir: string;
   readonly accountConfigDir: string;
+  readonly privateGitleaksConfigFile: string;
   readonly configFile: string;
   readonly credentialsFile: string;
   readonly dataDir: string;
@@ -124,6 +136,56 @@ export function deriveIsolatedPort(orcaHome: string): number {
   return ISOLATED_PORT_BASE + (hashInt % ISOLATED_PORT_RANGE);
 }
 
+export function getDefaultAppDirSegments(kind: RuntimeDirKind): readonly string[] {
+  switch (kind) {
+    case "config":
+      return [".config", APP_DIR_NAME];
+    case "data":
+      return [".local", "share", APP_DIR_NAME];
+    case "state":
+      return [".local", "state", APP_DIR_NAME];
+  }
+}
+
+export function formatRemoteDefaultPath(
+  kind: RuntimeDirKind,
+  options?: FormatRemoteDefaultPathOptions,
+): string {
+  const homePrefix = options?.homePrefix ?? "$HOME";
+  const segments = [...getDefaultAppDirSegments(kind), ...(options?.subpaths ?? [])];
+  return [homePrefix, ...segments].join("/");
+}
+
+export function resolveXdgConfigHome(
+  options?: ResolveAccountConfigDirOptions,
+): string {
+  const env = options?.env ?? process.env;
+  const effectiveHome = resolveEffectiveHomeDir(env, options?.homeDir);
+  return readAbsoluteEnvPath(env, XDG_CONFIG_HOME_ENV) ?? join(effectiveHome, ".config");
+}
+
+export function resolveXdgDataHome(
+  options?: ResolveAccountConfigDirOptions,
+): string {
+  const env = options?.env ?? process.env;
+  const effectiveHome = resolveEffectiveHomeDir(env, options?.homeDir);
+  return (
+    readAbsoluteEnvPath(env, XDG_DATA_HOME_ENV) ??
+    join(effectiveHome, ".local", "share")
+  );
+}
+
+export function resolveXdgStateHome(
+  options?: ResolveAccountConfigDirOptions,
+): string {
+  const env = options?.env ?? process.env;
+  const effectiveHome = resolveEffectiveHomeDir(env, options?.homeDir);
+  return (
+    readAbsoluteEnvPath(env, XDG_STATE_HOME_ENV) ??
+    join(effectiveHome, ".local", "state")
+  );
+}
+
 /**
  * Account-level config directory (never follows `ORCA_HOME`): honors
  * `XDG_CONFIG_HOME` only when absolute per XDG Base Directory Spec 0.8,
@@ -132,10 +194,13 @@ export function deriveIsolatedPort(orcaHome: string): number {
 export function resolveAccountConfigDir(
   options?: ResolveAccountConfigDirOptions,
 ): string {
-  const env = options?.env ?? process.env;
-  const effectiveHome = resolveEffectiveHomeDir(env, options?.homeDir);
-  const xdgConfig = readAbsoluteEnvPath(env, "XDG_CONFIG_HOME");
-  return join(xdgConfig ?? join(effectiveHome, ".config"), APP_DIR_NAME);
+  return join(resolveXdgConfigHome(options), APP_DIR_NAME);
+}
+
+export function resolvePrivateGitleaksConfigFile(
+  options?: ResolveAccountConfigDirOptions,
+): string {
+  return join(resolveAccountConfigDir(options), PRIVATE_GITLEAKS_CONFIG_FILE_NAME);
 }
 
 function resolveOptionalAbsDir(
@@ -151,11 +216,11 @@ export function resolveRuntimePaths(
   options?: ResolveRuntimePathsOptions,
 ): ResolvedRuntimePaths {
   const env = options?.env ?? process.env;
-  const effectiveHome = resolveEffectiveHomeDir(env, options?.homeDir);
-  const accountConfigDir = resolveAccountConfigDir({
+  const accountOpts: ResolveAccountConfigDirOptions = {
     env,
     ...(options?.homeDir !== undefined ? { homeDir: options.homeDir } : {}),
-  });
+  };
+  const accountConfigDir = resolveAccountConfigDir(accountOpts);
   const orcaHomeRoot = normalizeOrcaHome(options?.orcaHomeOverride, env) ?? null;
   const isolated = orcaHomeRoot !== null;
 
@@ -164,19 +229,11 @@ export function resolveRuntimePaths(
   const baseDataDir =
     orcaHomeRoot !== null
       ? join(orcaHomeRoot, "data")
-      : join(
-          readAbsoluteEnvPath(env, "XDG_DATA_HOME") ??
-            join(effectiveHome, ".local", "share"),
-          APP_DIR_NAME,
-        );
+      : join(resolveXdgDataHome(accountOpts), APP_DIR_NAME);
   const baseStateDir =
     orcaHomeRoot !== null
       ? join(orcaHomeRoot, "state")
-      : join(
-          readAbsoluteEnvPath(env, "XDG_STATE_HOME") ??
-            join(effectiveHome, ".local", "state"),
-          APP_DIR_NAME,
-        );
+      : join(resolveXdgStateHome(accountOpts), APP_DIR_NAME);
 
   const dataDir = resolveOptionalAbsDir(env, ORCA_DATA_DIR_ENV, baseDataDir);
   const stateDir = resolveOptionalAbsDir(env, ORCA_STATE_DIR_ENV, baseStateDir);
@@ -187,6 +244,10 @@ export function resolveRuntimePaths(
     orcaHomeRoot,
     configDir,
     accountConfigDir,
+    privateGitleaksConfigFile: join(
+      accountConfigDir,
+      PRIVATE_GITLEAKS_CONFIG_FILE_NAME,
+    ),
     configFile: join(configDir, CONFIG_FILE_NAME),
     credentialsFile: join(configDir, OWNER_CREDENTIAL_FILE_NAME),
     dataDir,

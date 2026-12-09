@@ -5,6 +5,7 @@ import {
   type RoleCharterBundle, type RoleEffortLevel, type SupportedRoleProvider,
 } from "@orca-board/charters";
 import { CONTRACT_VERSION, StagedCredentialFileSchema, type RoleInstanceId, type RoleKind } from "@orca-board/contract";
+import { getDefaultAppDirSegments } from "@orca-board/host-runtime";
 import { expandLaunchCommandTemplate } from "../../../adapters/account-pool-quota.ts";
 import type { HerdrClientPort } from "../../../adapters/herdr-types.ts";
 import { CLAUDE_HOOK_TIMEOUT_SECONDS } from "../../../adapters/hook-assets.ts";
@@ -167,6 +168,10 @@ function stageRoleAssetsLocal(params: StageRoleAssetsParams): StagedRoleAssets {
   return spec.assets;
 }
 
+const REMOTE_ROLES_JOIN_ARGS = [...getDefaultAppDirSegments("state"), "roles"]
+  .map((segment) => JSON.stringify(segment))
+  .join(", ");
+
 const REMOTE_ROLE_STAGE_SCRIPT = [
   'const fs = require("node:fs");',
   'const os = require("node:os");',
@@ -175,7 +180,7 @@ const REMOTE_ROLE_STAGE_SCRIPT = [
   'process.stdin.on("data", (c) => chunks.push(c));',
   'process.stdin.once("end", () => {',
   '  const payload = JSON.parse(Buffer.concat(chunks).toString("utf8"));',
-  '  const root = path.join(os.homedir(), ".local", "state", "orca-board", "roles");',
+  `  const root = path.join(os.homedir(), ${REMOTE_ROLES_JOIN_ARGS});`,
   '  fs.mkdirSync(root, { recursive: true, mode: 0o700 });',
   '  const dir = path.join(root, payload.slug);',
   '  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });',

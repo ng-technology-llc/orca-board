@@ -1,7 +1,15 @@
 import { spawn } from "node:child_process";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { BASE_SUBPROCESS_ENV_KEYS, filterAllowedEnv } from "@orca-board/host-runtime";
+import {
+  BASE_SUBPROCESS_ENV_KEYS,
+  ORCA_DATA_DIR_ENV,
+  ORCA_HOME_ENV,
+  ORCA_LOG_DIR_ENV,
+  ORCA_PORT_ENV,
+  ORCA_STATE_DIR_ENV,
+  filterAllowedEnv,
+} from "@orca-board/host-runtime";
 import {
   formatBuiltinCommandHelp,
   parseStrictStringFlags,
@@ -147,9 +155,9 @@ export interface ExecuteServeCommandOptions {
 
 const SERVE_ALLOWED_ENV_KEYS: ReadonlySet<string> = new Set([
   ...BASE_SUBPROCESS_ENV_KEYS,
-  "ORCA_DATA_DIR",
-  "ORCA_STATE_DIR",
-  "ORCA_LOG_DIR",
+  ORCA_DATA_DIR_ENV,
+  ORCA_STATE_DIR_ENV,
+  ORCA_LOG_DIR_ENV,
   "ORCA_HC_BIN",
   "ORCA_BOARD_DIST_DIR",
   "ORCA_OWNER_TOKEN",
@@ -163,9 +171,9 @@ function buildServeLaunchEnv(
   const filtered = filterAllowedEnv(options.env, SERVE_ALLOWED_ENV_KEYS);
   return {
     ...filtered,
-    ORCA_PORT: String(options.config.port),
+    [ORCA_PORT_ENV]: String(options.config.port),
     ...(options.config.paths.orcaHomeRoot !== null
-      ? { ORCA_HOME: options.config.paths.orcaHomeRoot }
+      ? { [ORCA_HOME_ENV]: options.config.paths.orcaHomeRoot }
       : {}),
   };
 }

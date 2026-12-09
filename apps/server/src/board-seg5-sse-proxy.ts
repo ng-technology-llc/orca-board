@@ -5,6 +5,7 @@ import {
   type IncomingMessage,
   type ServerResponse,
 } from "node:http";
+import { API_PREFIX } from "@orca-board/contract";
 
 interface ReconnectRequestInfo {
   readonly afterSeq: string | null;
@@ -81,7 +82,7 @@ function handleProxyRequest(
   state: ProxyState,
 ): void {
   const parsed = new URL(req.url ?? "/", "http://127.0.0.1");
-  const isEvents = parsed.pathname === "/api/events";
+  const isEvents = parsed.pathname === `${API_PREFIX}/events`;
   const gate = isEvents ? state.pendingGate : null;
   if (gate === null) {
     forwardHttpRequest({ req, res, state, isEvents, recordReconnectChunks: false });

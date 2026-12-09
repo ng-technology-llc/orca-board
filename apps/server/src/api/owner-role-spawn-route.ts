@@ -1,4 +1,5 @@
 import { segment7Contract, type Identity } from "@orca-board/contract";
+import { CONFIG_FILE_NAME } from "@orca-board/host-runtime";
 import { OpenAPIHandler } from "@orpc/openapi/fetch";
 import { ORPCError, implement } from "@orpc/server";
 import type { AuthService } from "../service/auth-service.ts";
@@ -49,7 +50,7 @@ function throwRoleRuntimeError(err: RoleRuntimeError): never {
 
 function mapLiveConfigError(err: unknown): never {
   if (isConfigValidationError(err)) {
-    throw buildOrpcError("INVALID_INPUT", 400, { field: "config.toml", reason: err.message }, false, "fix_input");
+    throw buildOrpcError("INVALID_INPUT", 400, { field: CONFIG_FILE_NAME, reason: err.message }, false, "fix_input");
   }
   throw err;
 }

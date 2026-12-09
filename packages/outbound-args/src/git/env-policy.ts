@@ -1,3 +1,4 @@
+import { XDG_CONFIG_HOME_ENV, XDG_DATA_HOME_ENV } from "@orca-board/host-runtime";
 import type { EnvRecord } from "./argv.ts";
 
 /**
@@ -18,8 +19,8 @@ export const GIT_GUARD_ENV_WHITELIST: ReadonlySet<string> = new Set([
   "TMPDIR",
   "TMP",
   "TEMP",
-  "XDG_CONFIG_HOME",
-  "XDG_DATA_HOME",
+  XDG_CONFIG_HOME_ENV,
+  XDG_DATA_HOME_ENV,
   "XDG_CACHE_HOME",
   "XDG_RUNTIME_DIR",
 

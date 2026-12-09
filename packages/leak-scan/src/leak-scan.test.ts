@@ -254,4 +254,13 @@ it("parsePrePushUpdates 与 resolvePrivateConfigPath 行为正确", () => {
   expect(resolvePrivateConfigPath({}, "/fake/home")).toBe(
     "/fake/home/.config/orca-board/gitleaks-private.toml",
   );
+  expect(
+    resolvePrivateConfigPath({ XDG_CONFIG_HOME: "/fake/xdg" }, "/fake/home"),
+  ).toBe("/fake/xdg/orca-board/gitleaks-private.toml");
+  expect(
+    resolvePrivateConfigPath({ XDG_CONFIG_HOME: "rel/xdg" }, "/fake/home"),
+  ).toBe("/fake/home/.config/orca-board/gitleaks-private.toml");
+  expect(
+    resolvePrivateConfigPath({ ORCA_HOME: "/fake/orca" }, "/fake/home"),
+  ).toBe("/fake/home/.config/orca-board/gitleaks-private.toml");
 });

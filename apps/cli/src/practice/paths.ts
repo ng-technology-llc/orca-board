@@ -3,6 +3,17 @@ import { readdir } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { sha256Hex } from "@orca-board/contract";
+import {
+  ORCA_DATA_DIR_ENV,
+  ORCA_HOME_ENV,
+  ORCA_LOG_DIR_ENV,
+  ORCA_PORT_ENV,
+  ORCA_STATE_DIR_ENV,
+  XDG_CONFIG_HOME_ENV,
+  XDG_DATA_HOME_ENV,
+  XDG_STATE_HOME_ENV,
+  resolveXdgDataHome,
+} from "@orca-board/host-runtime";
 import { deriveIsolatedPort, readNonEmptyEnv } from "../paths.ts";
 import type { PracticeIsolationEnv } from "./types.ts";
 
@@ -20,17 +31,17 @@ export const PRACTICE_SCRUBBED_ENV_KEYS: readonly string[] = [
   "ORCA_TOKEN",
   "ORCA_TOKEN_FILE",
   "ORCA_URL",
-  "ORCA_PORT",
+  ORCA_PORT_ENV,
   "ORCA_API_PREFIX",
-  "ORCA_DATA_DIR",
-  "ORCA_STATE_DIR",
-  "ORCA_LOG_DIR",
+  ORCA_DATA_DIR_ENV,
+  ORCA_STATE_DIR_ENV,
+  ORCA_LOG_DIR_ENV,
 ];
 
 const EXTRA_SCRUBBED_SUBPROCESS_KEYS: readonly string[] = [
   "TRACEPARENT",
   "TRACESTATE",
-  "ORCA_HOME",
+  ORCA_HOME_ENV,
 ];
 
 const ALL_SCRUBBED_HC_KEYS: ReadonlySet<string> = new Set([
@@ -234,11 +245,7 @@ export function resolveOriginalXdgDataHome(
   sourceEnv: Readonly<Record<string, string | undefined>>,
   homeDir: string,
 ): string {
-  const effectiveHome = readNonEmptyEnv(sourceEnv, "HOME") ?? homeDir;
-  return (
-    readNonEmptyEnv(sourceEnv, "XDG_DATA_HOME") ??
-    join(effectiveHome, ".local", "share")
-  );
+  return resolveXdgDataHome({ env: sourceEnv, homeDir });
 }
 
 export function buildIsolatedHcEnv(
@@ -252,11 +259,11 @@ export function buildIsolatedHcEnv(
     }
   }
   result["HC_SESSION"] = isolation.hcSession;
-  result["XDG_CONFIG_HOME"] = isolation.hcXdgConfigHome;
-  result["XDG_DATA_HOME"] = isolation.hcXdgDataHome;
-  result["XDG_STATE_HOME"] = isolation.hcXdgStateHome;
+  result[XDG_CONFIG_HOME_ENV] = isolation.hcXdgConfigHome;
+  result[XDG_DATA_HOME_ENV] = isolation.hcXdgDataHome;
+  result[XDG_STATE_HOME_ENV] = isolation.hcXdgStateHome;
   result["XDG_RUNTIME_DIR"] = isolation.hcXdgRuntimeDir;
-  result["ORCA_HOME"] = isolation.orcaHome;
+  result[ORCA_HOME_ENV] = isolation.orcaHome;
   return result;
 }
 
@@ -285,7 +292,7 @@ export function assertIsolatedHcEnv(
     );
   }
   const runtimeDir = env["XDG_RUNTIME_DIR"];
-  const stateDir = env["XDG_STATE_HOME"];
+  const stateDir = env[XDG_STATE_HOME_ENV];
   const runtimeSafe =
     runtimeDir !== undefined &&
     resolve(runtimeDir) === resolve(isolation.hcXdgRuntimeDir) &&

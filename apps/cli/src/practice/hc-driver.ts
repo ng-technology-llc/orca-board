@@ -2,6 +2,11 @@ import { execFile } from "node:child_process";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { promisify } from "node:util";
 import { parseJson } from "@orca-board/contract";
+import {
+  XDG_CONFIG_HOME_ENV,
+  XDG_DATA_HOME_ENV,
+  XDG_STATE_HOME_ENV,
+} from "@orca-board/host-runtime";
 import { assertIsolatedHcEnv, buildIsolatedHcEnv } from "./paths.ts";
 import {
   HerdrObservedTerminalSchema,
@@ -178,9 +183,9 @@ async function execClaudePurge(
   sourceEnv: Readonly<Record<string, string | undefined>>,
 ): Promise<{ readonly ok: boolean; readonly detail: string }> {
   const env = buildIsolatedHcEnv(isolation, sourceEnv);
-  env["XDG_CONFIG_HOME"] = isolation.aiXdgConfigHome;
-  env["XDG_DATA_HOME"] = isolation.aiXdgDataHome;
-  env["XDG_STATE_HOME"] = isolation.aiXdgStateHome;
+  env[XDG_CONFIG_HOME_ENV] = isolation.aiXdgConfigHome;
+  env[XDG_DATA_HOME_ENV] = isolation.aiXdgDataHome;
+  env[XDG_STATE_HOME_ENV] = isolation.aiXdgStateHome;
   env["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"] = "1";
   try {
     await execFileAsync(claudeBin, ["purge", "--yes", workspaceDir], {

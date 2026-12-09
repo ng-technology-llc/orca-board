@@ -1,4 +1,10 @@
 import {
+  ORCA_HOME_ENV,
+  XDG_CONFIG_HOME_ENV,
+  XDG_DATA_HOME_ENV,
+  XDG_STATE_HOME_ENV,
+} from "@orca-board/host-runtime";
+import {
   ALL_PRACTICE_SCENARIOS,
   PRACTICE_UNREPRODUCIBLE_NOTES,
 } from "./scenario-catalog.ts";
@@ -75,10 +81,10 @@ function buildClaudeLaunchArgs(
 ): readonly string[] {
   const { spec, isolation, authStubBaseUrl } = options;
   const envPairs = [
-    `XDG_CONFIG_HOME=${isolation.aiXdgConfigHome}`,
-    `XDG_DATA_HOME=${isolation.aiXdgDataHome}`,
-    `XDG_STATE_HOME=${isolation.aiXdgStateHome}`,
-    `ORCA_HOME=${isolation.orcaHome}`,
+    `${XDG_CONFIG_HOME_ENV}=${isolation.aiXdgConfigHome}`,
+    `${XDG_DATA_HOME_ENV}=${isolation.aiXdgDataHome}`,
+    `${XDG_STATE_HOME_ENV}=${isolation.aiXdgStateHome}`,
+    `${ORCA_HOME_ENV}=${isolation.orcaHome}`,
     "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1",
   ];
   const cliArgs = [
@@ -117,10 +123,10 @@ function buildAgyLaunchArgs(
 ): readonly string[] {
   const { spec, isolation, cwd, originalXdgDataHome } = options;
   const envPairs = [
-    `XDG_CONFIG_HOME=${isolation.aiXdgConfigHome}`,
-    `XDG_DATA_HOME=${originalXdgDataHome}`,
-    `XDG_STATE_HOME=${isolation.aiXdgStateHome}`,
-    `ORCA_HOME=${isolation.orcaHome}`,
+    `${XDG_CONFIG_HOME_ENV}=${isolation.aiXdgConfigHome}`,
+    `${XDG_DATA_HOME_ENV}=${originalXdgDataHome}`,
+    `${XDG_STATE_HOME_ENV}=${isolation.aiXdgStateHome}`,
+    `${ORCA_HOME_ENV}=${isolation.orcaHome}`,
     spec.scenarioKind === "unreported"
       ? "AGY_CLI_OSC7501=off"
       : "AGY_CLI_OSC7501=on",

@@ -1,3 +1,9 @@
+import {
+  ORCA_HOME_ENV,
+  XDG_CONFIG_HOME_ENV,
+  XDG_DATA_HOME_ENV,
+  XDG_STATE_HOME_ENV,
+} from "@orca-board/host-runtime";
 import { PRACTICE_SCRUBBED_ENV_KEYS } from "./paths.ts";
 import type {
   PracticeIsolationEnv,
@@ -14,11 +20,11 @@ export function buildPracticeEnvScript(isolation: PracticeIsolationEnv): string 
     "# Source or inspect this file to attach an isolated orca-board instance",
     "# to the practice herdr-core session without touching owner data.",
     `unset ${PRACTICE_SCRUBBED_ENV_KEYS.join(" ")}`,
-    `export ORCA_HOME=${shellQuote(isolation.orcaHome)}`,
+    `export ${ORCA_HOME_ENV}=${shellQuote(isolation.orcaHome)}`,
     `export HC_SESSION=${shellQuote(isolation.hcSession)}`,
-    `export XDG_CONFIG_HOME=${shellQuote(isolation.hcXdgConfigHome)}`,
-    `export XDG_DATA_HOME=${shellQuote(isolation.hcXdgDataHome)}`,
-    `export XDG_STATE_HOME=${shellQuote(isolation.hcXdgStateHome)}`,
+    `export ${XDG_CONFIG_HOME_ENV}=${shellQuote(isolation.hcXdgConfigHome)}`,
+    `export ${XDG_DATA_HOME_ENV}=${shellQuote(isolation.hcXdgDataHome)}`,
+    `export ${XDG_STATE_HOME_ENV}=${shellQuote(isolation.hcXdgStateHome)}`,
     `export XDG_RUNTIME_DIR=${shellQuote(isolation.hcXdgRuntimeDir)}`,
     "",
   ].join("\n");
@@ -99,11 +105,11 @@ export function formatPracticeChecklist(manifest: PracticeManifest): string {
   const unsetArgs = PRACTICE_SCRUBBED_ENV_KEYS.map((key) => `-u ${key}`).join(" ");
   const serveCmd = [
     `env ${unsetArgs}`,
-    `ORCA_HOME=${shellQuote(iso.orcaHome)}`,
+    `${ORCA_HOME_ENV}=${shellQuote(iso.orcaHome)}`,
     `HC_SESSION=${shellQuote(iso.hcSession)}`,
-    `XDG_CONFIG_HOME=${shellQuote(iso.hcXdgConfigHome)}`,
-    `XDG_DATA_HOME=${shellQuote(iso.hcXdgDataHome)}`,
-    `XDG_STATE_HOME=${shellQuote(iso.hcXdgStateHome)}`,
+    `${XDG_CONFIG_HOME_ENV}=${shellQuote(iso.hcXdgConfigHome)}`,
+    `${XDG_DATA_HOME_ENV}=${shellQuote(iso.hcXdgDataHome)}`,
+    `${XDG_STATE_HOME_ENV}=${shellQuote(iso.hcXdgStateHome)}`,
     `XDG_RUNTIME_DIR=${shellQuote(iso.hcXdgRuntimeDir)}`,
     "node apps/cli/src/bin.ts serve",
   ].join(" ");
@@ -111,7 +117,7 @@ export function formatPracticeChecklist(manifest: PracticeManifest): string {
   const lines: string[] = [
     "=== orca-board Practice Environment ===",
     `Root dir:      ${iso.rootDir}`,
-    `ORCA_HOME:     ${iso.orcaHome} (isolated port: ${String(iso.orcaPort)})`,
+    `${ORCA_HOME_ENV}:     ${iso.orcaHome} (isolated port: ${String(iso.orcaPort)})`,
     `HC_SESSION:    ${iso.hcSession}`,
     `Workspaces:    repo=${ws.repoDir}`,
     `               worktree=${ws.worktreeDir} -> merges into project "${ws.repoProjectName}"`,

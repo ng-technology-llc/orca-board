@@ -97,7 +97,7 @@ export const enCli = defineTranslation<typeof zhCnCli>()({
   "cli.config.hint.toml_utf8": "Ensure the configuration file is valid UTF-8 TOML.",
   "cli.config.hint.server_host": "Set server.host = \"127.0.0.1\" (loopback only).",
   "cli.config.hint.server_port": "Set server.port or ORCA_PORT to an integer between 1 and 65535.",
-  "cli.config.hint.invalid_url": "Set ORCA_URL or --url to an address such as http://127.0.0.1:47821.",
+  "cli.config.hint.invalid_url": "Set ORCA_URL or --url to an address such as http://127.0.0.1:{port}.",
   "cli.config.hint.unrecognized_keys": "Remove unknown keys ({keys}) or check spelling against defaults.toml.",
   "cli.config.hint.check_defaults": "Check the expected field type and allowed range in defaults.toml.",
   "cli.pair.screen_title": "orca-board Device Pairing (alternate screen, cleared on exit)",

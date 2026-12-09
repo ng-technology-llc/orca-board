@@ -1,12 +1,12 @@
 import { formatBuiltinCommandHelp, invalidOptionFailure, parseStrictStringFlags } from "./arg-router.ts";
 import type { ResolvedCliConfig } from "./config.ts";
 import { CLI_DETAIL_I18N_KEYS, buildCliFailure, defaultCliTranslator, type CliFailure, type CliTranslator } from "./messages.ts";
-import { DEFAULT_PORT, readNonEmptyEnv } from "./paths.ts";
+import { DEFAULT_PORT } from "./paths.ts";
 import { resolveServerEntryPath } from "./serve-command.ts";
 import { installDarwinService, restartDarwinService, statusDarwinService, uninstallDarwinService } from "./service-ops-darwin.ts";
 import { installLinuxService, restartLinuxService, statusLinuxService, uninstallLinuxService } from "./service-ops-linux.ts";
 import type { ServicePlatformAdapter } from "./service-platform.ts";
-import { buildServiceEnvironment, normalizeOptionalValue, normalizeServicePlatform, resolveServiceFiles, resolveServiceIdentity, type ServiceDefinitionSpec } from "./service-spec.ts";
+import { buildServiceEnvironment, normalizeServicePlatform, resolveServiceFiles, resolveServiceIdentity, type ServiceDefinitionSpec } from "./service-spec.ts";
 import type { ServiceAction, ServiceMutationOutput, ServiceOpContext, ServiceOpError, ServiceOpResult, ServiceStatusOutput } from "./service-types.ts";
 
 export const DEFAULT_SERVICE_READY_TIMEOUT_MS = 10_000;
@@ -214,9 +214,7 @@ async function buildServiceSpecForOptions(
       }),
     };
   }
-  const orcaHome =
-    normalizeOptionalValue(options.orcaHomeOverride) ??
-    readNonEmptyEnv(options.env, "ORCA_HOME");
+  const orcaHome = options.config.paths.orcaHomeRoot ?? undefined;
   const idRes = resolveServiceIdentity({
     ...(options.nameOverride !== undefined ? { explicitName: options.nameOverride } : {}),
     isolated: options.config.paths.isolated,

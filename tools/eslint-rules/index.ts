@@ -1,6 +1,7 @@
 import { noChineseInSourceRule } from "./no-chinese-in-source.ts";
 import { noCoverageIgnoreCommentRule } from "./no-coverage-ignore-comment.ts";
 import { noDirectJsonParseRule } from "./no-direct-json-parse.ts";
+import { noDuplicatedConventionsRule } from "./no-duplicated-conventions.ts";
 import { noFixedSleepInTestRule } from "./no-fixed-sleep-in-test.ts";
 import { noHardcodedJsxTextRule } from "./no-hardcoded-jsx-text.ts";
 import { noHeavyOpsInUnitTestRule } from "./no-heavy-ops-in-unit-test.ts";
@@ -34,6 +35,7 @@ const localPlugin = {
     "no-chinese-in-source": noChineseInSourceRule,
     "no-coverage-ignore-comment": noCoverageIgnoreCommentRule,
     "no-direct-json-parse": noDirectJsonParseRule,
+    "no-duplicated-conventions": noDuplicatedConventionsRule,
     "no-fixed-sleep-in-test": noFixedSleepInTestRule,
     "no-hardcoded-jsx-text": noHardcodedJsxTextRule,
     "no-heavy-ops-in-unit-test": noHeavyOpsInUnitTestRule,

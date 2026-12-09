@@ -1,5 +1,4 @@
 import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import {
   DEFAULTS_TOML_PATH,
   ORCA_PORT_ENV,
@@ -265,7 +264,7 @@ export function loadServerConfig(options?: LoadConfigOptions): ServerConfig {
       ...validated.data.front_gate,
       privateGitleaksConfigPath:
         validated.data.front_gate.private_gitleaks_config ??
-        join(paths.configDir, "gitleaks-private.toml"),
+        paths.privateGitleaksConfigFile,
       memosToken,
     },
     models: validated.data.models ?? [],
