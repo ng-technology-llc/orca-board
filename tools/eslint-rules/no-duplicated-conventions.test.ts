@@ -108,5 +108,20 @@ ruleTester.run("no-duplicated-conventions", noDuplicatedConventionsRule, {
         { messageId: "duplicatedCheckAdjustmentLabel" },
       ],
     },
+    {
+      filename: "apps/cli/src/packages/host-runtime/sample.ts",
+      code: 'export const a = process.env["ORCA_HOME"];',
+      errors: [{ messageId: "duplicatedEnvVar" }],
+    },
+    {
+      filename: "tools/packages/contract/sample.ts",
+      code: 'export const a = "/api";',
+      errors: [{ messageId: "duplicatedApiPrefix" }],
+    },
+    {
+      filename: "apps/server/src/packages/leak-scan/sample.ts",
+      code: 'export const a = "check-adjustment";',
+      errors: [{ messageId: "duplicatedCheckAdjustmentLabel" }],
+    },
   ],
 });

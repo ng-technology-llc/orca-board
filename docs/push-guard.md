@@ -48,7 +48,7 @@ node tools/install-shims.ts
 node tools/install-shims.ts \
   --bin-dir ~/.local/bin \
   --install-dir ~/.local/share/orca-board/shims \
-  --private-config "${XDG_CONFIG_HOME:-$HOME/.config}/orca-board/gitleaks-private.toml"
+  --private-config <账号配置目录>/gitleaks-private.toml
 ```
 
 仓库里的替身检查代码更新、或本机 `node` / `git` / `gh` / `gitleaks` / 私人词配置路径有变动时，重新执行 `node tools/install-shims.ts` 即可原子切换到新版本。

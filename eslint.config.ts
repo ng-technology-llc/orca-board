@@ -16,9 +16,6 @@ const SINGLE_SOURCE_TEST_AND_FIXTURE_IGNORES = [
   "**/*.test.{ts,tsx}",
   "**/*-test-fixture.{ts,tsx}",
   "**/test-fixture.{ts,tsx}",
-  "**/*-fixture.{ts,tsx}",
-  "**/fixture.{ts,tsx}",
-  "**/*.fixture.{ts,tsx}",
   "**/*-test-helper.{ts,tsx}",
   "**/*-test-helpers.{ts,tsx}",
   "**/test-helper.{ts,tsx}",
@@ -29,7 +26,6 @@ const SINGLE_SOURCE_TEST_AND_FIXTURE_IGNORES = [
   "**/*.e2e-helper.{ts,tsx}",
   "tools/eslint-rules/rule-tester.ts",
   "**/testing/**",
-  "**/acceptance/**",
   "**/hub/sim/**",
 ] as const;
 
