@@ -99,7 +99,7 @@ it("源码中文检查范围：拦 apps/、packages/（含 packages/i18n/src 与
 
   for (const exemptPath of [
     "packages/i18n/zh-CN/common.ts",
-    "packages/contract/src/parse-json.test.ts",
+    "packages/contract/src/api-definition/parse-json.test.ts",
     "apps/board/src/view.test.tsx",
     "tools/check-layout.ts",
   ]) {

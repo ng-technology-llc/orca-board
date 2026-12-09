@@ -91,7 +91,7 @@ it("测试类规则：拦下 skip、only、无断言测试、条件断言、固�
   const rules = await lintRepoSnippetSyntaxOnly(
     syntaxEslint,
     badTest,
-    "packages/contract/src/parse-json.test.ts",
+    "packages/contract/src/api-definition/parse-json.test.ts",
   );
   expect(rules).toContain("vitest/no-disabled-tests");
   expect(rules).toContain("vitest/no-focused-tests");

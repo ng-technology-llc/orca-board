@@ -10,11 +10,11 @@ ruleTester.run("no-duplicated-conventions", noDuplicatedConventionsRule, {
       code: 'export const P = 47821; export const E = process.env.ORCA_HOME; export const F = "config.toml";',
     },
     {
-      filename: "packages/contract/src/identifiers.ts",
+      filename: "packages/contract/src/shared/identifiers.ts",
       code: 'export const API_PREFIX = "/api";',
     },
     {
-      filename: "packages/leak-scan/src/protected-paths.ts",
+      filename: "packages/leak-scan/src/leak-guard/protected-paths.ts",
       code: 'export const CHECK_ADJUSTMENT_LABEL = "check-adjustment";',
     },
     {
