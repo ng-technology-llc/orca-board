@@ -9,7 +9,7 @@ import { expect, it } from "vitest";
 const REPO_ROOT = resolve(import.meta.dirname, "../..");
 
 const MOVES = [
-  { from: "apps/cli/src/acceptance/serve.e2e.test.ts", to: "apps/cli/src/serve-command.acceptance.e2e.test.ts", subject: "apps/cli/src/serve-command.ts", cases: 3, expects: 8 },
+  { from: "apps/cli/src/acceptance/serve.e2e.test.ts", to: "apps/cli/src/system-service/serve-command.acceptance.e2e.test.ts", subject: "apps/cli/src/system-service/serve-command.ts", cases: 3, expects: 8 },
   { from: "tools/release/acceptance/staging.e2e.test.ts", to: "tools/release/packaging/staging.acceptance.e2e.test.ts", subject: "tools/release/packaging/staging.ts", cases: 3, expects: 5 },
 ] as const;
 
