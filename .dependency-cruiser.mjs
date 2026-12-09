@@ -245,11 +245,14 @@ export default {
     doNotFollow: {
       path: "node_modules",
     },
+    skipAnalysisNotInRules: true,
+    moduleSystems: ["es6", "cjs"],
     tsPreCompilationDeps: true,
     tsConfig: {
       fileName: "tsconfig.json",
     },
     enhancedResolveOptions: {
+      extensions: [".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs", ".d.ts"],
       exportsFields: ["exports"],
       conditionNames: ["import", "types", "default"],
       mainFields: ["module", "main", "types", "typings"],
