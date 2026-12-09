@@ -37,7 +37,14 @@ export {
   buildScrubbedSubprocessEnv,
   filterAllowedEnv,
 } from "./env/subprocess-env.ts";
-export { buildRealVerifyEnv } from "./env/real-verify-env.ts";
+export {
+  HC_SESSION_ENV,
+  HC_SOCKET_ENV,
+  HC_TERMINAL_SOCKET_ENV,
+  ORCA_HC_BIN_ENV,
+  REAL_VERIFY_HC_STATE_SUBDIR,
+  buildRealVerifyEnv,
+} from "./env/real-verify-env.ts";
 export {
   DBUS_SESSION_BUS_ADDRESS_ENV,
   DEFAULT_ISOLATED_RUN_MARKER,
@@ -108,7 +115,9 @@ export {
   type OwnerCopyCollisionCode,
 } from "./paths/owner-copy.ts";
 export {
+  REAL_VERIFY_HC_SESSION_PREFIX,
   deriveIsolatedServiceIdentity,
+  deriveRealVerifyHcSession,
   type IsolatedServiceIdentity,
 } from "./paths/service-identity.ts";
 export {

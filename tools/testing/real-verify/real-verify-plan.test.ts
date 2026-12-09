@@ -3,6 +3,9 @@ import { join } from "node:path";
 import {
   DEFAULT_SERVER_PORT,
   DEFAULT_SERVICE_NAME,
+  HC_SESSION_ENV,
+  HC_SOCKET_ENV,
+  HC_TERMINAL_SOCKET_ENV,
   ORCA_DATA_DIR_ENV,
   ORCA_HOME_ENV,
   ORCA_ISOLATED_RUN_ENV,
@@ -10,10 +13,13 @@ import {
   ORCA_PORT_ENV,
   ORCA_STATE_DIR_ENV,
   ORCA_URL_ENV,
+  REAL_VERIFY_HC_STATE_SUBDIR,
   XDG_CACHE_HOME_ENV,
   XDG_CONFIG_HOME_ENV,
+  XDG_STATE_HOME_ENV,
   deriveIsolatedPort,
   deriveIsolatedServiceIdentity,
+  deriveRealVerifyHcSession,
 } from "@orca-board/host-runtime";
 import { expect, it } from "vitest";
 import {
@@ -88,15 +94,22 @@ it("plans default and custom-port verification runs with isolated env", () => {
     }),
   );
   const expectedDir = "/virtual/cache/orca-board-verify/default";
+  const expectedSession = deriveRealVerifyHcSession(expectedDir);
   expect(defaultPlan.instanceName).toBe("default");
   expect(defaultPlan.instanceDir).toBe(expectedDir);
   expect(defaultPlan.port).toBe(deriveIsolatedPort(expectedDir));
   expect(defaultPlan.serviceName).toBe(deriveIsolatedServiceIdentity(expectedDir).serviceName);
+  expect(defaultPlan.hcSession).toBe(expectedSession);
+  expect(defaultPlan.ignoredOuterHcSession).toBeNull();
   expect(defaultPlan.clean).toBe(false);
   expect(defaultPlan.orcaArgs).toEqual(["serve"]);
   expect(defaultPlan.verifyEnv[ORCA_HOME_ENV]).toBe(expectedDir);
   expect(defaultPlan.verifyEnv[ORCA_ISOLATED_RUN_ENV]).toBe("1");
   expect(defaultPlan.verifyEnv[ORCA_DATA_DIR_ENV]).toBeUndefined();
+  expect(defaultPlan.verifyEnv[HC_SESSION_ENV]).toBe(expectedSession);
+  expect(defaultPlan.verifyEnv[XDG_STATE_HOME_ENV]).toBe(
+    join(expectedDir, REAL_VERIFY_HC_STATE_SUBDIR),
+  );
 
   const customPortPlan = unwrapPlan(
     planRealVerifyRun(["serve"], {
@@ -105,6 +118,35 @@ it("plans default and custom-port verification runs with isolated env", () => {
     }),
   );
   expect(customPortPlan.port).toBe(51234);
+});
+
+it("records non-empty external HC_SESSION as ignored and strips redirecting socket vars", () => {
+  const defaultSock = "/virtual/run/herdr-core/default.sock";
+  const withDefault = unwrapPlan(
+    planRealVerifyRun(["--instance", "qa-1", "serve"], {
+      ...SAFE_ENV,
+      [HC_SESSION_ENV]: "default",
+      [HC_SOCKET_ENV]: defaultSock,
+      [HC_TERMINAL_SOCKET_ENV]: defaultSock,
+    }),
+  );
+  const expectedDir = "/virtual/cache/orca-board-verify/qa-1";
+  const expectedSession = deriveRealVerifyHcSession(expectedDir);
+  expect(withDefault.hcSession).toBe(expectedSession);
+  expect(withDefault.ignoredOuterHcSession).toBe("default");
+  expect(withDefault.verifyEnv[HC_SESSION_ENV]).toBe(expectedSession);
+  expect(withDefault.verifyEnv[HC_SOCKET_ENV]).toBeUndefined();
+  expect(withDefault.verifyEnv[HC_TERMINAL_SOCKET_ENV]).toBeUndefined();
+
+  const withBlank = unwrapPlan(
+    planRealVerifyRun(["--instance", "qa-1", "serve"], {
+      ...SAFE_ENV,
+      [HC_SESSION_ENV]: "   ",
+    }),
+  );
+  expect(withBlank.hcSession).toBe(expectedSession);
+  expect(withBlank.ignoredOuterHcSession).toBeNull();
+  expect(withBlank.verifyEnv[HC_SESSION_ENV]).toBe(expectedSession);
 });
 
 it("refuses owner-copy collisions via env vars and CLI flags including inline --flag=value", () => {

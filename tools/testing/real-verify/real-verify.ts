@@ -3,6 +3,8 @@ import { realpathSync } from "node:fs";
 import { lstat, readlink, realpath, rm } from "node:fs/promises";
 import { dirname, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
+import { HC_SESSION_ENV } from "@orca-board/host-runtime";
+import { stopHerdrCoreSession } from "./real-verify-hc.ts";
 import {
   VERIFY_CACHE_SUBDIR,
   planRealVerifyRun,
@@ -136,6 +138,14 @@ function spawnOrcaCli(
   });
 }
 
+function writeIgnoredHcSessionNotice(plan: RealVerifyPlan): void {
+  if (plan.ignoredOuterHcSession !== null) {
+    process.stderr.write(
+      `[verify:real] ignoring external ${HC_SESSION_ENV}=${plan.ignoredOuterHcSession}; using instance session ${plan.hcSession}\n`,
+    );
+  }
+}
+
 async function runClean(plan: RealVerifyPlan): Promise<number> {
   const preCheck = await assertSafeCleanTarget(plan);
   if (!preCheck.ok) {
@@ -143,11 +153,23 @@ async function runClean(plan: RealVerifyPlan): Promise<number> {
     return 1;
   }
   process.stderr.write(
-    `[verify:real] clean instance=${plan.instanceName} dir=${plan.instanceDir} service=${plan.serviceName}\n`,
+    `[verify:real] clean instance=${plan.instanceName} dir=${plan.instanceDir} service=${plan.serviceName} session=${plan.hcSession}\n`,
   );
+  writeIgnoredHcSessionNotice(plan);
   const uninstallCode = await spawnOrcaCli(["service", "uninstall"], plan.verifyEnv);
   if (uninstallCode !== 0) {
     return uninstallCode;
+  }
+  const stopResult = await stopHerdrCoreSession(plan);
+  if (stopResult.kind === "skipped") {
+    process.stderr.write(
+      `[verify:real] hc binary "${stopResult.hcBin}" not found; skipping herdr-core stop for session ${plan.hcSession}\n`,
+    );
+  } else if (stopResult.kind === "failed") {
+    process.stderr.write(
+      `[verify:real] failed to stop herdr-core session ${plan.hcSession} (${stopResult.reason}); keeping instance directory "${plan.instanceDir}" so you can retry --clean\n`,
+    );
+    return stopResult.exitCode;
   }
   const postCheck = await assertSafeCleanTarget(plan);
   if (!postCheck.ok) {
@@ -174,8 +196,9 @@ async function runRealVerifyCli(
     return runClean(plan);
   }
   process.stderr.write(
-    `[verify:real] instance=${plan.instanceName} dir=${plan.instanceDir} port=${String(plan.port)} service=${plan.serviceName}\n`,
+    `[verify:real] instance=${plan.instanceName} dir=${plan.instanceDir} port=${String(plan.port)} service=${plan.serviceName} session=${plan.hcSession}\n`,
   );
+  writeIgnoredHcSessionNotice(plan);
   return spawnOrcaCli(plan.orcaArgs, plan.verifyEnv);
 }
 
