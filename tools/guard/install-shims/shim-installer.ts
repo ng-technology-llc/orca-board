@@ -19,6 +19,10 @@ import {
   unlockTreeWritable,
   verifySnapshotReadonlyPermissions,
 } from "./shim-integrity.ts";
+import {
+  migrateLegacyShimsIfNeeded,
+  type LegacyMigrationOutcome,
+} from "./shim-location-migration.ts";
 import { captureCommand } from "../scan/types.ts";
 
 const MAX_KEPT_RELEASES = 5;
@@ -34,6 +38,7 @@ export interface InstallShimsResult {
   readonly currentLinkPath: string;
   readonly gitShimPath: string;
   readonly ghShimPath: string;
+  readonly legacyMigration: LegacyMigrationOutcome;
   readonly resolvedPaths: {
     readonly bashBin: string;
     readonly nodeBin: string;
@@ -250,6 +255,11 @@ export async function installShims(params: InstallShimsParams = {}): Promise<Ins
   const currentLinkPath = join(paths.installDir, "current");
   await writeAtomicSymlink(currentLinkPath, join("releases", version));
   await pruneOldReleases(releasesRoot, version);
+  const legacyMigration = await migrateLegacyShimsIfNeeded({
+    legacyDir: paths.legacyInstallDir,
+    installDir: paths.installDir,
+    isDefaultBinDir: paths.isDefaultBinDir,
+  });
 
   return {
     version,
@@ -260,6 +270,7 @@ export async function installShims(params: InstallShimsParams = {}): Promise<Ins
     currentLinkPath,
     gitShimPath,
     ghShimPath,
+    legacyMigration,
     resolvedPaths: {
       bashBin: paths.bashBin,
       nodeBin: paths.nodeBin,

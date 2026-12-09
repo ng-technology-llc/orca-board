@@ -1,6 +1,7 @@
 import { expect, it } from "vitest";
 import { requireAbsoluteEnvPath, type AbsolutePathResult } from "../git-push/shim-config.ts";
 import {
+  INSTALL_SHIMS_USAGE,
   assertValidShebangBinary,
   parseInstallShimsArgs,
   renderGhLauncherScript,
@@ -57,6 +58,8 @@ it("parseInstallShimsArgs 正确解析参数、帮助并拒绝未知或空参数
   expect(parseInstallShimsArgs(["--unknown"]).ok).toBe(false);
   expect(parseInstallShimsArgs(["--bin-dir"]).ok).toBe(false);
   expect(parseInstallShimsArgs(["--bin-dir", "   "]).ok).toBe(false);
+  expect(INSTALL_SHIMS_USAGE).toContain("orca-board-shims");
+  expect(INSTALL_SHIMS_USAGE).not.toContain("orca-board/shims");
 });
 
 it("shellSingleQuote、rewriteScriptShebang 与 shebang 校验安全处理特殊字符并拒绝非法路径", () => {

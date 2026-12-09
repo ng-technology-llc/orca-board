@@ -23,6 +23,8 @@ export const BACKUPS_DIR_NAME = "backups";
 export const LOCK_FILE_NAME = "server.lock";
 
 const APP_DIR_NAME = "orca-board";
+const SHIMS_APP_DIR_NAME = "orca-board-shims";
+const LEGACY_SHIMS_SUBDIR_NAME = "shims";
 const ISOLATED_PORT_BASE = 48000;
 const ISOLATED_PORT_RANGE = 15000;
 
@@ -42,6 +44,12 @@ export interface ResolveRuntimePathsOptions {
 export interface ResolveAccountConfigDirOptions {
   readonly env?: Readonly<Record<string, string | undefined>>;
   readonly homeDir?: string;
+}
+
+export interface DefaultAppDirs {
+  readonly configDir: string;
+  readonly dataDir: string;
+  readonly stateDir: string;
 }
 
 export interface ResolvedRuntimePaths {
@@ -216,6 +224,43 @@ export function resolvePrivateGitleaksConfigFile(
   return join(resolveAccountConfigDir(options), PRIVATE_GITLEAKS_CONFIG_FILE_NAME);
 }
 
+/**
+ * Default account-level config/data/state directories for `orca-board` in the
+ * current environment (ignores `ORCA_HOME`, `ORCA_DATA_DIR`, `ORCA_STATE_DIR`,
+ * and `ORCA_LOG_DIR`).
+ */
+export function resolveDefaultAppDirs(
+  options?: ResolveAccountConfigDirOptions,
+): DefaultAppDirs {
+  return {
+    configDir: resolveAccountConfigDir(options),
+    dataDir: join(resolveXdgDataHome(options), APP_DIR_NAME),
+    stateDir: join(resolveXdgStateHome(options), APP_DIR_NAME),
+  };
+}
+
+/**
+ * Account-level install directory for outbound leak-guard shims (never follows
+ * `ORCA_HOME`): `<XDG_DATA_HOME>/orca-board-shims`, or
+ * `<effectiveHome>/.local/share/orca-board-shims` when `XDG_DATA_HOME` is
+ * unset or relative.
+ */
+export function resolveShimsInstallDir(
+  options?: ResolveAccountConfigDirOptions,
+): string {
+  return join(resolveXdgDataHome(options), SHIMS_APP_DIR_NAME);
+}
+
+/**
+ * Legacy shims install directory (`<XDG_DATA_HOME>/orca-board/shims`), kept
+ * solely so the installer can detect and migrate old installations.
+ */
+export function resolveLegacyShimsInstallDir(
+  options?: ResolveAccountConfigDirOptions,
+): string {
+  return join(resolveXdgDataHome(options), APP_DIR_NAME, LEGACY_SHIMS_SUBDIR_NAME);
+}
+
 function resolveOptionalAbsDir(
   env: Readonly<Record<string, string | undefined>>,
   key: string,
@@ -233,20 +278,17 @@ export function resolveRuntimePaths(
     env,
     ...(options?.homeDir !== undefined ? { homeDir: options.homeDir } : {}),
   };
-  const accountConfigDir = resolveAccountConfigDir(accountOpts);
+  const defaultDirs = resolveDefaultAppDirs(accountOpts);
+  const accountConfigDir = defaultDirs.configDir;
   const orcaHomeRoot = normalizeOrcaHome(options?.orcaHomeOverride, env) ?? null;
   const isolated = orcaHomeRoot !== null;
 
   const configDir =
-    orcaHomeRoot !== null ? join(orcaHomeRoot, "config") : accountConfigDir;
+    orcaHomeRoot !== null ? join(orcaHomeRoot, "config") : defaultDirs.configDir;
   const baseDataDir =
-    orcaHomeRoot !== null
-      ? join(orcaHomeRoot, "data")
-      : join(resolveXdgDataHome(accountOpts), APP_DIR_NAME);
+    orcaHomeRoot !== null ? join(orcaHomeRoot, "data") : defaultDirs.dataDir;
   const baseStateDir =
-    orcaHomeRoot !== null
-      ? join(orcaHomeRoot, "state")
-      : join(resolveXdgStateHome(accountOpts), APP_DIR_NAME);
+    orcaHomeRoot !== null ? join(orcaHomeRoot, "state") : defaultDirs.stateDir;
 
   const dataDir = resolveOptionalAbsDir(env, ORCA_DATA_DIR_ENV, baseDataDir);
   const stateDir = resolveOptionalAbsDir(env, ORCA_STATE_DIR_ENV, baseStateDir);
