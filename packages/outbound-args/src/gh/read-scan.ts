@@ -5,6 +5,7 @@ import {
   matchValueFlag,
   scanArgsWithDoubleDash,
 } from "./flags.ts";
+import { GENERATED_GH_NO_TEXT_WRITE_RULES } from "./generated-no-text-write-rules.ts";
 import {
   GENERATED_GH_READ_RULES,
   type CompactGhReadRuleTuple,
@@ -18,7 +19,8 @@ export interface DecodedGhReadRule {
   readonly repoPosMode: 0 | 1;
 }
 
-const DECODED_CACHE = new Map<string, DecodedGhReadRule>();
+const DECODED_READ_CACHE = new Map<string, DecodedGhReadRule>();
+const DECODED_NO_TEXT_WRITE_CACHE = new Map<string, DecodedGhReadRule>();
 
 function toAsciiCharSet(raw: string): ReadonlySet<string> {
   const out = new Set<string>();
@@ -39,14 +41,26 @@ function decodeTuple(tuple: CompactGhReadRuleTuple): DecodedGhReadRule {
   };
 }
 
-export function getGhReadSubcommandRule(key: string): DecodedGhReadRule | null {
-  const cached = DECODED_CACHE.get(key);
+function lookupDecodedRule(
+  key: string,
+  table: Readonly<Record<string, CompactGhReadRuleTuple>>,
+  cache: Map<string, DecodedGhReadRule>,
+): DecodedGhReadRule | null {
+  const cached = cache.get(key);
   if (cached !== undefined) return cached;
-  const tuple = GENERATED_GH_READ_RULES[key];
+  const tuple = table[key];
   if (tuple === undefined) return null;
   const decoded = decodeTuple(tuple);
-  DECODED_CACHE.set(key, decoded);
+  cache.set(key, decoded);
   return decoded;
+}
+
+export function getGhReadSubcommandRule(key: string): DecodedGhReadRule | null {
+  return lookupDecodedRule(key, GENERATED_GH_READ_RULES, DECODED_READ_CACHE);
+}
+
+function getGhNoTextWriteSubcommandRule(key: string): DecodedGhReadRule | null {
+  return lookupDecodedRule(key, GENERATED_GH_NO_TEXT_WRITE_RULES, DECODED_NO_TEXT_WRITE_CACHE);
 }
 
 export type GhReadRestScanResult =
@@ -145,16 +159,11 @@ function collectPositionalRepos(
   return { ok: true };
 }
 
-/**
- * Strictly scans arguments of a safe read-only `gh` subcommand against the
- * mechanically generated flag table (`GENERATED_GH_READ_RULES`), failing closed
- * on any unrecognized flag and extracting all repo/URL/hostname targets.
- */
-export function scanGhReadSubcommandRest(
+function scanGhRuleRest(
   key: string,
+  rule: DecodedGhReadRule | null,
   rest: readonly string[],
 ): GhReadRestScanResult {
-  const rule = getGhReadSubcommandRule(key);
   if (rule === null) {
     return { ok: false, code: "unrecognized_flag", detail: key };
   }
@@ -180,4 +189,29 @@ export function scanGhReadSubcommandRest(
   const posCheck = collectPositionalRepos(key, rule, state.positionals, state.rawRepos);
   if (!posCheck.ok) return posCheck;
   return { ok: true, rawRepos: state.rawRepos, hostnames: state.hostnames };
+}
+
+/**
+ * Strictly scans arguments of a safe read-only `gh` subcommand against the
+ * mechanically generated flag table (`GENERATED_GH_READ_RULES`), failing closed
+ * on any unrecognized flag and extracting all repo/URL/hostname targets.
+ */
+export function scanGhReadSubcommandRest(
+  key: string,
+  rest: readonly string[],
+): GhReadRestScanResult {
+  return scanGhRuleRest(key, getGhReadSubcommandRule(key), rest);
+}
+
+/**
+ * Strictly scans arguments of a no-text-write `gh` subcommand against the
+ * mechanically generated flag table (`GENERATED_GH_NO_TEXT_WRITE_RULES`),
+ * failing closed on any unrecognized flag and extracting all repo/URL/hostname
+ * targets.
+ */
+export function scanGhNoTextWriteSubcommandRest(
+  key: string,
+  rest: readonly string[],
+): GhReadRestScanResult {
+  return scanGhRuleRest(key, getGhNoTextWriteSubcommandRule(key), rest);
 }

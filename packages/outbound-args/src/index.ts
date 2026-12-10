@@ -77,18 +77,21 @@ export {
   type GhRepoCheckResult,
   type ParsedGhRepoRef,
 } from "./gh/repo.ts";
+export { GENERATED_GH_NO_TEXT_WRITE_RULES } from "./gh/generated-no-text-write-rules.ts";
 export {
   GENERATED_GH_READ_RULES,
   type CompactGhReadRuleTuple,
 } from "./gh/generated-read-rules.ts";
 export {
   getGhReadSubcommandRule,
+  scanGhNoTextWriteSubcommandRest,
   scanGhReadSubcommandRest,
   type DecodedGhReadRule,
   type GhReadRestScanResult,
 } from "./gh/read-scan.ts";
 export {
   GH_API_READ_METHODS,
+  GH_NO_TEXT_WRITE_SUBCOMMANDS,
   GH_POSITIONAL_REPO_SLUG_SUBCOMMANDS,
   GH_SAFE_READ_SUBCOMMANDS,
   GH_SAFE_ROOT_SUBCOMMANDS,

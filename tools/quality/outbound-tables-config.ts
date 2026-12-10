@@ -175,3 +175,29 @@ export const GH_READ_SUBCOMMANDS: ReadonlyArray<readonly [string, string, 0 | 1]
 export const EXTRA_GH_READ_FLAGS: Readonly<Record<string, ExtraSubcmdFlagOverride>> = {
   "auth:logout": { bl: ["--no-revoke"] },
 };
+
+// Remote write subcommands that carry no free-form outbound text (verified
+// against real `gh <group> <action> --help`). All entries are single-repo
+// operations protected by `-R/--repo` and positional URL checks.
+export const GH_NO_TEXT_WRITE_SUBCOMMANDS: ReadonlyArray<readonly [string, string, 0 | 1]> = [
+  ["cache", "delete", 0],
+  ["issue", "delete", 0],
+  ["issue", "lock", 0],
+  ["issue", "pin", 0],
+  ["issue", "unlock", 0],
+  ["issue", "unpin", 0],
+  ["label", "delete", 0],
+  ["pr", "lock", 0],
+  ["pr", "ready", 0],
+  ["pr", "unlock", 0],
+  ["pr", "update-branch", 0],
+  ["release", "delete", 0],
+  ["release", "delete-asset", 0],
+  ["run", "cancel", 0],
+  ["run", "delete", 0],
+  ["run", "rerun", 0],
+  ["workflow", "disable", 0],
+  ["workflow", "enable", 0],
+];
+
+export const EXTRA_GH_NO_TEXT_WRITE_FLAGS: Readonly<Record<string, ExtraSubcmdFlagOverride>> = {};

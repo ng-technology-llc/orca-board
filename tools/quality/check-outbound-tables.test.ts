@@ -1,0 +1,59 @@
+import { expect, it } from "vitest";
+import { assertValidGhHelpOutput, parseGhHelpFlags } from "./outbound-gh-tables.ts";
+import {
+  GH_NO_TEXT_WRITE_SUBCOMMANDS,
+  GH_READ_SUBCOMMANDS,
+} from "./outbound-tables-config.ts";
+
+it("assertValidGhHelpOutput 拒绝替身拦截提示、空输出与缺段落文本，不生成空规则表", () => {
+  expect(() => {
+    assertValidGhHelpOutput(
+      "run:rerun",
+      "已拦下 gh 命令：未识别的 gh 子命令（run rerun，可能为自定义别名或扩展），拒绝直接放行。",
+    );
+  }).toThrow(/替身拦截提示/u);
+
+  expect(() => {
+    assertValidGhHelpOutput("run:rerun", "");
+  }).toThrow(/有效的帮助文本/u);
+
+  expect(() => {
+    assertValidGhHelpOutput("run:rerun", "USAGE\n  gh run rerun\n");
+  }).toThrow(/有效的帮助文本/u);
+});
+
+it("parseGhHelpFlags 准确解析真实 gh --help 的布尔与带值长短参数", () => {
+  const sampleHelp = [
+    "Rerun an entire run, only failed jobs, or a specific job from a run.",
+    "",
+    "USAGE",
+    "  gh run rerun [<run-id>] [flags]",
+    "",
+    "FLAGS",
+    "  -d, --debug[=true|false]    Rerun with debug logging",
+    "      --failed[=true|false]   Rerun only failed jobs",
+    "  -j, --job string            Rerun a specific job ID",
+    "",
+    "INHERITED FLAGS",
+    "      --help[=true|false]        Show help for command",
+    "  -R, --repo [HOST/]OWNER/REPO   Select another repository",
+  ].join("\n");
+
+  expect(parseGhHelpFlags("run:rerun", sampleHelp, {})).toEqual({
+    boolLong: ["--debug", "--failed", "--help"],
+    valLong: ["--job", "--repo"],
+    boolShort: "dh",
+    valShort: "Rj",
+  });
+});
+
+it("只读表与无文字写表的配置互不相交且无重复项", () => {
+  const readKeys = GH_READ_SUBCOMMANDS.map(([g, a]) => `${g}:${a}`);
+  const noTextWriteKeys = GH_NO_TEXT_WRITE_SUBCOMMANDS.map(([g, a]) => `${g}:${a}`);
+  expect(new Set(readKeys).size).toBe(readKeys.length);
+  expect(new Set(noTextWriteKeys).size).toBe(noTextWriteKeys.length);
+  const readSet = new Set(readKeys);
+  for (const key of noTextWriteKeys) {
+    expect(readSet.has(key), `${key} 不应同时出现在两张表中`).toBe(false);
+  }
+});

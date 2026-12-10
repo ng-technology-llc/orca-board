@@ -1,13 +1,18 @@
 import { ArgvSchema, type EnvRecord } from "../git/argv.ts";
 import { inspectGhApiArgs } from "./api.ts";
 import {
+  GH_NO_TEXT_WRITE_SUBCOMMANDS,
   GH_SAFE_READ_SUBCOMMANDS,
   GH_SAFE_ROOT_SUBCOMMANDS,
   isRootHelpOrVersion,
   scanLeadingGhFlags,
 } from "./flags.ts";
 import { inspectGhGistArgs } from "./gist.ts";
-import { scanGhReadSubcommandRest } from "./read-scan.ts";
+import {
+  scanGhNoTextWriteSubcommandRest,
+  scanGhReadSubcommandRest,
+  type GhReadRestScanResult,
+} from "./read-scan.ts";
 import { verifyGhApiBoundRepo, verifyGhTargetRepo, type ParsedGhRepoRef } from "./repo.ts";
 import {
   STANDARD_GH_RULES,
@@ -213,23 +218,22 @@ function evaluateStandardRule(params: {
   };
 }
 
-function evaluateReadSubcommand(params: {
-  readonly key: string;
+function evaluatePassthroughRuleSubcommand(params: {
   readonly group: string;
   readonly action: string;
   readonly rest: readonly string[];
   readonly leadingRepos: readonly string[];
   readonly options: AnalyzeGhOptions | undefined;
+  readonly scan: GhReadRestScanResult;
 }): GhCommandDecision {
-  const { key, group, action, rest, leadingRepos, options } = params;
+  const { group, action, rest, leadingRepos, options, scan } = params;
   const summary = `gh ${group} ${action}`;
-  const readScan = scanGhReadSubcommandRest(key, rest);
-  if (!readScan.ok) {
-    return { kind: "deny", code: readScan.code, detail: readScan.detail, summary };
+  if (!scan.ok) {
+    return { kind: "deny", code: scan.code, detail: scan.detail, summary };
   }
   const repoCheck = checkRepoOrDeny({
-    rawRepos: [...leadingRepos, ...readScan.rawRepos],
-    hostnames: readScan.hostnames,
+    rawRepos: [...leadingRepos, ...scan.rawRepos],
+    hostnames: scan.hostnames,
     options,
     summary,
   });
@@ -255,7 +259,12 @@ function evaluateGroupAction(params: {
     return evaluateStandardRule({ group, action, rest, rule, leadingRepos, options });
   }
   if (GH_SAFE_READ_SUBCOMMANDS.has(key)) {
-    return evaluateReadSubcommand({ key, group, action, rest, leadingRepos, options });
+    const scan = scanGhReadSubcommandRest(key, rest);
+    return evaluatePassthroughRuleSubcommand({ group, action, rest, leadingRepos, options, scan });
+  }
+  if (GH_NO_TEXT_WRITE_SUBCOMMANDS.has(key)) {
+    const scan = scanGhNoTextWriteSubcommandRest(key, rest);
+    return evaluatePassthroughRuleSubcommand({ group, action, rest, leadingRepos, options, scan });
   }
   return { kind: "deny", code: "unrecognized_subcommand", detail: `${group} ${action}` };
 }
