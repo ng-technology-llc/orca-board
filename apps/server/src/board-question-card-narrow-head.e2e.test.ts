@@ -113,6 +113,8 @@ const NarrowHeadMeasureSchema = z.object({
   machineWidth: z.number(),
   machineOverflowing: z.boolean(),
   machineTextOverflow: z.string(),
+  machineTitle: z.string().nullable(),
+  machineText: z.string(),
   lowestTop: z.number(),
   highestBottom: z.number(),
 });
@@ -142,6 +144,8 @@ const MEASURE_NARROW_CARD_HEAD_SCRIPT = `(() => {
     machineWidth: machineRect.width,
     machineOverflowing: machine.scrollWidth > machine.clientWidth,
     machineTextOverflow: getComputedStyle(machine).textOverflow,
+    machineTitle: machine.getAttribute("title"),
+    machineText: machine.textContent ?? "",
     lowestTop: Math.max(...childRects.map((r) => r.top)),
     highestBottom: Math.min(...childRects.map((r) => r.bottom)),
   };
@@ -206,6 +210,8 @@ it("360px 窄屏下长 AI 名与 120 字机器名：卡头不横向溢出、AI �
       expect(m.agentWidth, `${locale} AI 名保留可见宽度 >= ${String(MIN_AGENT_VISIBLE_WIDTH_PX)}px`).toBeGreaterThanOrEqual(MIN_AGENT_VISIBLE_WIDTH_PX);
       expect(m.machineOverflowing, `${locale} 长机器名发生省略截断`).toBe(true);
       expect(m.machineTextOverflow, `${locale} 长机器名启用省略号`).toBe("ellipsis");
+      expect(m.machineTitle, `${locale} 截断机器名提供完整 title`).toBe(LONG_MACHINE_NAME);
+      expect(m.machineText, `${locale} 截断机器名保留完整读屏文字`).toBe(LONG_MACHINE_NAME);
       await context.close();
     }
   } finally {

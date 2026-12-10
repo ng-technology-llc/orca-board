@@ -87,6 +87,7 @@ function QuestionCardHeader(props: {
 }): ReactElement {
   const { locale, question, referenceNowMs } = props;
   const machineDisplay = question.machineLabel ?? question.machineCode;
+  const machineText = t(locale, "board.machine_label", { label: machineDisplay });
 
   return (
     <header className="question-card-header">
@@ -99,7 +100,7 @@ function QuestionCardHeader(props: {
           ? t(locale, "questions.raw_text", { text: question.agentName })
           : t(locale, "questions.agent_unknown")}
       </span>
-      <span className="machine-tag">{t(locale, "board.machine_label", { label: machineDisplay })}</span>
+      <span className="machine-tag" title={machineText}>{machineText}</span>
       <span className="question-duration">{formatStatusDuration(locale, question.askedAt, referenceNowMs)}</span>
     </header>
   );
