@@ -3,7 +3,7 @@
 // 第 2、3 条：直接调检查导出的函数，在临时目录里造一个只有 apps/board/ 的「仓库根」，不碰真仓库。
 // 测试假定检查的入口是 tools/quality/check-style-tokens.ts，导出：
 //   checkStyleTokens(root: string): Promise<readonly StyleTokenViolation[]>
-//   root 是仓库根那样的目录，检查查 <root>/apps/board/ 下的文件，取值表是 <root>/apps/board/src/styles/tokens.css。
+//   root 是仓库根那样的目录，检查查 <root>/apps/board/ 下的文件，取值表是 <root>/apps/board/src/shared/tokens.css。
 //   造出来的目录是普通目录：不是 git 仓库，没有 package.json、node_modules，只有下面写进去的文件。
 //   每条违规至少有 file（相对 root、用 / 分隔，如 apps/board/src/agents/agent-card.css）和 line（从 1 数）；别的字段随意。
 // 第 2 条：每个造出来的目录里只有一处违规，报出来的「文件:行号」去重后正好是那一处。
@@ -23,7 +23,7 @@ const ENTRY = "tools/quality/check-style-tokens.ts";
 const RUN_LINE_RE = /(?:^|\n)\s*pnpm run check:style-tokens(?:\s|$)/u;
 const ALWAYS_RUNS_IF_RE = /^\s*(?:\$\{\{\s*)?(?:success|always)\(\)\s*(?:\}\}\s*)?$/u;
 const WORK_PREFIX = join(tmpdir(), "orca-acceptance-324-unit-");
-const TOKENS_PATH = "apps/board/src/styles/tokens.css";
+const TOKENS_PATH = "apps/board/src/shared/tokens.css";
 const BASE_TOKENS = [":root {", "  --color-text-primary: #0f172a;", "  --space-2: 8px;", "}"];
 
 /** 测试只认这两个字段；导出函数的签名照这里写。 */
