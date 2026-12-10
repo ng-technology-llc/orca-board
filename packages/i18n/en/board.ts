@@ -4,6 +4,7 @@ import type { zhCnBoard } from "../zh-CN/board.ts";
 export const enBoard = defineTranslation<typeof zhCnBoard>()({
   "board.app_title": "orca-board",
   "board.page_title": "orca-board",
+  "board.page_title_waiting": "({count}) {title}",
   "board.locale_switch_to_en": "English",
   "board.locale_switch_to_zh": "Chinese",
   "board.locale_toggle_aria": "Switch display language",
@@ -36,6 +37,7 @@ export const enBoard = defineTranslation<typeof zhCnBoard>()({
     one: "{count} waiting",
     other: "{count} waiting",
   },
+  "board.agent_waiting_mark": "Waiting",
   "board.open_conversation_aria": "Open conversation with {name}",
   "board.plain_terminals_toggle": {
     one: "Plain terminals ({count})",

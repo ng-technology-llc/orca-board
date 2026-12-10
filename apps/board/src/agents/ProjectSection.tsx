@@ -159,7 +159,10 @@ function ProjectHeader(props: {
           {t(locale, "board.project_title", { name: section.project.name })}
         </h2>
         {section.waitingCount > 0 ? (
-          <span className="project-waiting-badge">
+          <span
+            className="project-waiting-badge"
+            data-testid={`project-waiting-mark-${section.project.id}`}
+          >
             {t(locale, "board.project_waiting_badge", { count: section.waitingCount })}
           </span>
         ) : null}

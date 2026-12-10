@@ -5,6 +5,7 @@
 export const zhCnBoard = {
   "board.app_title": "orca-board 看板",
   "board.page_title": "orca-board 看板",
+  "board.page_title_waiting": "({count}) {title}",
   "board.locale_switch_to_en": "English",
   "board.locale_switch_to_zh": "中文",
   "board.locale_toggle_aria": "切换界面语言",
@@ -29,6 +30,7 @@ export const zhCnBoard = {
   "board.project_agent_count": { other: "{count} 个 AI" },
   "board.project_terminal_count": { other: "{count} 个普通终端" },
   "board.project_waiting_badge": { other: "{count} 个等你" },
+  "board.agent_waiting_mark": "等你",
   "board.open_conversation_aria": "打开 {name} 的对话",
   "board.plain_terminals_toggle": { other: "普通终端（{count}）" },
   "board.plain_terminal_name": "{name}",
