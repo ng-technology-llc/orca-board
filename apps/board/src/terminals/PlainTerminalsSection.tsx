@@ -61,7 +61,10 @@ function PlainTerminalMain(props: {
           </code>
         ) : null}
         {terminal.machineLabel !== null ? (
-          <span className="machine-tag">
+          <span
+            className={`machine-tag${terminal.machineReachable === false ? " machine-tag--offline" : ""}`}
+            title={terminal.machineReachable === false ? t(locale, "board.machine_unreachable") : undefined}
+          >
             {t(locale, "board.machine_label", { label: terminal.machineLabel })}
           </span>
         ) : null}

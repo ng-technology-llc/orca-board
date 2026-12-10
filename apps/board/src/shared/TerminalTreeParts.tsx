@@ -1,4 +1,4 @@
-import type { AgentStatus } from "@orca-board/contract";
+import type { AgentStatus, WaitingKind } from "@orca-board/contract";
 import { t, type Locale, type LocalizedText } from "@orca-board/i18n";
 import type { MouseEvent, ReactElement } from "react";
 
@@ -187,6 +187,28 @@ export function SidebarStatusDot(props: SidebarStatusDotProps): ReactElement {
   return (
     <span className={`status-dot status-dot--${props.kind}`} data-status-dot={props.kind} aria-hidden="true">
       <SidebarStatusDotIcon kind={props.kind} />
+    </span>
+  );
+}
+
+export interface AgentStatusBadgeProps {
+  readonly status: AgentStatus;
+  readonly waitingKind: WaitingKind | null;
+  readonly label: LocalizedText;
+}
+
+/** Status text paired with the same 12px geometric icon used in the sidebar. */
+export function AgentStatusBadge(props: AgentStatusBadgeProps): ReactElement {
+  const { status, waitingKind, label } = props;
+  const dotKind = resolveAgentDotKind(status);
+  const statusClass =
+    status === "waiting" && waitingKind !== null
+      ? `status-badge--waiting status-badge--waiting-${waitingKind}`
+      : `status-badge--${status}`;
+  return (
+    <span className={`status-badge ${statusClass}`}>
+      <SidebarStatusDotIcon kind={dotKind} />
+      <span>{label}</span>
     </span>
   );
 }
