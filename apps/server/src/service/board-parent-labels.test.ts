@@ -111,11 +111,12 @@ function createHarness(
   terminals: readonly HerdrTerminal[],
   machines: readonly HerdrMachineView[] = [],
   localCore?: HerdrCoreInfo,
+  now: () => Date = () => new Date(CREATED_MS),
 ) {
   const store = createSqliteStore({ dbFile: ":memory:", backupsDir: "" });
   const logger = createNoopLogger();
   const herdr = new FakeHerdr(terminals, machines, localCore);
-  const eventBus = createBoardEventBus({ store, retentionMaxEvents: 500, retentionMaxHours: 24 });
+  const eventBus = createBoardEventBus({ store, retentionMaxEvents: 500, retentionMaxHours: 24, now });
   const board = createBoardService({
     herdrClient: herdr,
     projectResolver: {
@@ -134,6 +135,7 @@ function createHarness(
     activityThrottleMs: 0,
     crashedAgentRetentionHours: 24,
     machinePollIntervalMs: 60_000,
+    now,
   });
   return { board, herdr, store };
 }
