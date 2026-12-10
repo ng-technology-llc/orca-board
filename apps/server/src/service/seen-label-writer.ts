@@ -2,10 +2,11 @@ import type { AgentId } from "@orca-board/contract";
 import { extractHerdrRpcErrorKind } from "../adapters/herdr-actions.ts";
 import type {
   HerdrClientPort,
+  HerdrFactEvent,
   HerdrTerminal,
 } from "../adapters/herdr-types.ts";
 import type { ServerLogger } from "../adapters/logger.ts";
-import { HERDR_SEEN_LABEL, parseHerdrSeenLabel } from "./board-helpers.ts";
+import { applyFactEventToTerminal, HERDR_SEEN_LABEL, parseHerdrSeenLabel } from "./board-helpers.ts";
 
 export interface SyncSeenLabelInput {
   readonly agentId: AgentId;
@@ -23,11 +24,27 @@ export class SeenLabelWriter {
   private readonly logger: ServerLogger;
   /** Writes per address run in order, so one slow remote terminal never holds up another. */
   private readonly pendingByAddress = new Map<string, { readonly turn: number; readonly done: Promise<void> }>();
+  /**
+   * Latest known `herdr.seen` per address: what herdr-core last reported (recorded on
+   * receipt, ahead of the board's work queue) or what was just written here, whose
+   * `labels` echo may still be on its way.
+   */
+  private readonly seenByAddress = new Map<string, number | null>();
   private stopping = false;
 
   constructor(herdrClient: HerdrClientPort, logger: ServerLogger) {
     this.herdrClient = herdrClient;
     this.logger = logger;
+  }
+
+  observe(terminal: HerdrTerminal): void {
+    this.seenByAddress.set(terminal.address, parseHerdrSeenLabel(terminal.labels));
+  }
+
+  observeEvent(event: HerdrFactEvent, terminals: ReadonlyMap<string, HerdrTerminal>): void {
+    if (event.terminal === null || (event.type !== "labels" && event.type !== "created" && event.type !== "restarted")) return;
+    const updated = applyFactEventToTerminal(terminals.get(event.terminal), event);
+    if (updated !== null) this.observe(updated);
   }
 
   markStopping(): void {
@@ -49,9 +66,8 @@ export class SeenLabelWriter {
     }
     // Never past what the owner saw: a turn that finished after their click stays unseen.
     const targetTurn = Math.min(upToTurn ?? terminal.turn, terminal.turn);
-    const currentSeen = parseHerdrSeenLabel(terminal.labels);
     const pending = this.pendingByAddress.get(hcAddress);
-    if ((currentSeen !== null && currentSeen >= targetTurn) || (pending !== undefined && pending.turn >= targetTurn)) {
+    if (this.isCovered(hcAddress, targetTurn) || (pending !== undefined && pending.turn >= targetTurn)) {
       return;
     }
     const task = (): Promise<void> => this.writeOne(agentId, hcAddress, targetTurn);
@@ -66,13 +82,21 @@ export class SeenLabelWriter {
     void done.then(release, release);
   }
 
+  private isCovered(hcAddress: string, turn: number): boolean {
+    const seen = this.seenByAddress.get(hcAddress) ?? null;
+    return seen !== null && seen >= turn;
+  }
+
   private async writeOne(
     agentId: AgentId,
     hcAddress: string,
     targetTurn: number,
   ): Promise<void> {
     try {
-      if (this.stopping || this.herdrClient.setTerminalLabels === undefined) {
+      // Checked again at send time: while this write waited its turn the label may have
+      // grown, or a larger turn may have queued up behind it.
+      const superseded = (this.pendingByAddress.get(hcAddress)?.turn ?? targetTurn) > targetTurn;
+      if (this.stopping || superseded || this.isCovered(hcAddress, targetTurn) || this.herdrClient.setTerminalLabels === undefined) {
         return;
       }
       if (!this.herdrClient.isConnected()) {
@@ -83,8 +107,10 @@ export class SeenLabelWriter {
         terminal: hcAddress,
         labels: { [HERDR_SEEN_LABEL]: String(targetTurn) },
       });
+      this.seenByAddress.set(hcAddress, Math.max(this.seenByAddress.get(hcAddress) ?? 0, targetTurn));
     } catch (err: unknown) {
-      this.logWriteFailure(agentId, targetTurn, err);
+      // Shutdown closes the connection under any write still in flight.
+      if (!this.stopping) this.logWriteFailure(agentId, targetTurn, err);
     }
   }
 
