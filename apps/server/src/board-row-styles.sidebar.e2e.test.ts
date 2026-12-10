@@ -23,7 +23,7 @@ it("#399 标准 1 左栏无卡套卡：左栏里每个项目的容器（及包�
   await withRowStylesBoard({ locales: ["zh-CN"] }, async (board) => {
     await board.open(OPEN_BY);
     const frames = await readSidebarProjectFrames(board.page);
-    expect(frames.map((f) => f.project).sort(), "左栏里三个项目都在（各带 data-project-name）").toEqual([LOCAL_PROJECT, "offline-repo", "remote-repo"]);
+    expect(frames.map((f) => f.project).sort(), "左栏里三个项目都在（各带 data-project-name）").toEqual([LOCAL_PROJECT, "remote-repo", "其他"]);
     expect(Object.fromEntries(frames.map((f) => [f.project, f.problems])), "每个项目的容器没有边框、没有圆角（列出的是量到的边框和圆角）")
       .toEqual(Object.fromEntries(frames.map((f) => [f.project, []])));
   });

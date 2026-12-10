@@ -1,4 +1,4 @@
-import { LOCAL_MACHINE_CODE } from "@orca-board/contract";
+import { LOCAL_MACHINE_CODE, OTHER_PROJECT_SUMMARY } from "@orca-board/contract";
 import { expect, it } from "vitest";
 import { HerdrRpcError } from "./herdr-connection.ts";
 import { fakeHcExecResult } from "./herdr-exec-test-fixture.ts";
@@ -35,7 +35,7 @@ function makeHcLikeClient(existingDirs: ReadonlySet<string>, onCall: () => void)
   };
 }
 
-it("normalizes cross-machine git origin ids, preserves raw remote name case, and falls back to local projects", async () => {
+it("normalizes cross-machine git origin ids, preserves raw remote name case, and falls back to other for non-repo paths", async () => {
   const resolver = createProjectResolver({
     herdrClient: {
       start: () => Promise.resolve(),
@@ -81,13 +81,10 @@ it("normalizes cross-machine git origin ids, preserves raw remote name case, and
   expect(ssh.name).toBe("Orca-Board");
   expect(https.name).toBe("orca-board");
 
-  const localOnly = await resolver.resolveProject({
+  const nonRepo = await resolver.resolveProject({
     machineCode: "m2", hcMachineName: "box", cwd: "/srv/scratch", machineConnected: true,
   });
-  expect(localOnly.kind).toBe("local");
-  expect(localOnly.id.startsWith("local:m2:")).toBe(true);
-  expect(localOnly.machineCode).toBe("m2");
-  expect(localOnly.name).toBe("scratch");
+  expect(nonRepo).toEqual(OTHER_PROJECT_SUMMARY);
 });
 
 it("skips remote machine.exec when machine is disconnected and caches successful remote resolutions", async () => {
@@ -109,10 +106,11 @@ it("skips remote machine.exec when machine is disconnected and caches successful
     herdrClient: fakeClient, cacheTtlMs: 60_000, remoteExecTimeoutSeconds: 5, logger: createNoopLogger(),
   });
 
+  // Disconnected machine must NOT invoke machine.exec; unseen paths resolve to `other` without caching
   const offlineProject = await resolver.resolveProject({
     machineCode: "m2", hcMachineName: "box", cwd: "/remote/repo", machineConnected: false,
   });
-  expect(offlineProject.kind).toBe("local");
+  expect(offlineProject).toEqual(OTHER_PROJECT_SUMMARY);
   expect(execCalls).toBe(0);
 
   const online1 = await resolver.resolveProject({
@@ -126,7 +124,7 @@ it("skips remote machine.exec when machine is disconnected and caches successful
   expect(execCalls).toBe(2);
 });
 
-it("does not cache fallback local project when remote machine.exec throws RPC error or times out (review #3)", async () => {
+it("does not cache fallback other project when remote machine.exec throws RPC error or times out (review #3)", async () => {
   let attempt = 0;
   const flakyClient: HerdrClientPort = {
     start: () => Promise.resolve(),
@@ -149,7 +147,7 @@ it("does not cache fallback local project when remote machine.exec throws RPC er
   const first = await resolver.resolveProject({
     machineCode: "m2", hcMachineName: "box", cwd: "/remote/repo", machineConnected: true,
   });
-  expect(first.kind).toBe("local");
+  expect(first).toEqual(OTHER_PROJECT_SUMMARY);
 
   const second = await resolver.resolveProject({
     machineCode: "m2", hcMachineName: "box", cwd: "/remote/repo", machineConnected: true,
@@ -187,11 +185,108 @@ it("handles remote hc spawn_failed and dangling remote origin as deterministic c
   const fromGone = await resolver.resolveProject({
     machineCode: "m2", hcMachineName: "box", cwd: "/remote/gone", machineConnected: true,
   });
-  expect(fromGone.kind).toBe("local");
-  expect(fromGone.name).toBe("gone");
+  expect(fromGone).toEqual(OTHER_PROJECT_SUMMARY);
   const callsAfterGone = execCalls;
   await resolver.resolveProject({
     machineCode: "m2", hcMachineName: "box", cwd: "/remote/gone", machineConnected: true,
   });
   expect(execCalls).toBe(callsAfterGone);
+});
+
+it("keeps previously resolved remote repo after machine disconnects and TTL expires, while unseen paths become other", async () => {
+  let nowMs = 1_000;
+  let execCalls = 0;
+  const fakeClient: HerdrClientPort = {
+    start: () => Promise.resolve(),
+    listTerminals: () => Promise.resolve({ terminals: [], hidden_finished: 0, machines: [] }),
+    listMachines: () => Promise.resolve([]),
+    execOnMachine: (params) => {
+      execCalls += 1;
+      const out = params.argv.includes("--git-common-dir") ? "/remote/repo/.git" : "https://github.com/org/repo.git";
+      return Promise.resolve(fakeHcExecResult({ stdout: out, ms: 5 }));
+    },
+    isConnected: () => true,
+    close: () => Promise.resolve(),
+  };
+  const resolver = createProjectResolver({
+    herdrClient: fakeClient,
+    cacheTtlMs: 1_000,
+    remoteExecTimeoutSeconds: 5,
+    logger: createNoopLogger(),
+    now: () => nowMs,
+  });
+
+  const online = await resolver.resolveProject({
+    machineCode: "m2",
+    hcMachineName: "box",
+    cwd: "/remote/repo",
+    machineConnected: true,
+  });
+  expect(online.kind).toBe("remote_repo");
+  expect(execCalls).toBe(2);
+
+  nowMs += 5_000;
+  const offlineKnown = await resolver.resolveProject({
+    machineCode: "m2",
+    hcMachineName: "box",
+    cwd: "/remote/repo",
+    machineConnected: false,
+  });
+  expect(offlineKnown).toEqual(online);
+
+  const offlineUnseen = await resolver.resolveProject({
+    machineCode: "m2",
+    hcMachineName: "box",
+    cwd: "/remote/unseen",
+    machineConnected: false,
+  });
+  expect(offlineUnseen).toEqual(OTHER_PROJECT_SUMMARY);
+  expect(execCalls).toBe(2);
+});
+
+it("falls back without crashing when local realpath throws EACCES or ENOTDIR", async () => {
+  let failRealpath = true;
+  const fakeClient: HerdrClientPort = {
+    start: () => Promise.resolve(),
+    listTerminals: () => Promise.resolve({ terminals: [], hidden_finished: 0, machines: [] }),
+    listMachines: () => Promise.resolve([]),
+    execOnMachine: () => Promise.resolve(fakeHcExecResult({ stdout: "", ms: 1 })),
+    isConnected: () => true,
+    close: () => Promise.resolve(),
+  };
+  const resolver = createProjectResolver({
+    herdrClient: fakeClient,
+    cacheTtlMs: 60_000,
+    remoteExecTimeoutSeconds: 5,
+    logger: createNoopLogger(),
+    resolveLocalRealpath: (cwd) =>
+      failRealpath ? Promise.reject(Object.assign(new Error("EACCES: denied"), { code: "EACCES" })) : Promise.resolve(cwd),
+    runLocalGit: (cwd, args) =>
+      Promise.resolve(
+        cwd === "/restricted/demo"
+          ? {
+              ok: true,
+              stdout: args.includes("--git-common-dir") ? "/repo/demo/.git" : "https://github.com/org/demo.git",
+            }
+          : { ok: false, kind: "git_exit", reason: "unexpected cwd" },
+      ),
+  });
+
+  const first = await resolver.resolveProject({
+    machineCode: "m1",
+    hcMachineName: null,
+    cwd: "/restricted/demo",
+    machineConnected: true,
+  });
+  expect(first).toEqual(OTHER_PROJECT_SUMMARY);
+
+  failRealpath = false;
+  const recovered = await resolver.resolveProject({
+    machineCode: "m1",
+    hcMachineName: null,
+    cwd: "/restricted/demo",
+    machineConnected: true,
+  });
+  expect(recovered.kind).toBe("remote_repo");
+  expect(recovered.name).toBe("demo");
 });

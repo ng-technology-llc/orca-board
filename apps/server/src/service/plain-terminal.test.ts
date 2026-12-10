@@ -1,9 +1,12 @@
 import {
   LOCAL_MACHINE_CODE,
+  OTHER_PROJECT_SUMMARY,
   RemoteRepoProjectIdSchema,
   TerminalIdSchema,
   type Identity,
+  type ProjectSummary,
   type Segment5BoardEvent,
+  type TerminalId,
 } from "@orca-board/contract";
 import { expect, it, vi } from "vitest";
 import type { HerdrClientHandlers, HerdrClientPort, HerdrTerminal } from "../adapters/herdr-types.ts";
@@ -11,6 +14,7 @@ import { createNoopLogger } from "../adapters/logger.ts";
 import { createSqliteStore } from "../adapters/sqlite-store.ts";
 import { createBoardService } from "./board-service.ts";
 import { createBoardEventBus } from "./event-bus.ts";
+import { resolveEffectiveProject } from "./plain-terminal-registry.ts";
 
 const PROJECT_ID = RemoteRepoProjectIdSchema.parse("repo:0123456789abcdef01234567");
 
@@ -96,4 +100,32 @@ it("lists plain terminals owner-only with scrubbed titles, removes on exit, and 
   expect(events.some((e) => e.kind === "terminal_removed" && e.terminalId === "m1:t9")).toBe(true);
   await board.stop();
   store.close();
+});
+
+it("resolves non-repo terminals along ancestor parent chains and falls back to other on missing/cyclic parents", () => {
+  const repoA: ProjectSummary = { kind: "remote_repo", id: PROJECT_ID, machineCode: null, name: "alpha" };
+  const t1 = TerminalIdSchema.parse("m1:t1");
+  const t2 = TerminalIdSchema.parse("m1:t2");
+  const t3 = TerminalIdSchema.parse("m1:t3");
+  const t4 = TerminalIdSchema.parse("m1:t4");
+  const t5 = TerminalIdSchema.parse("m1:t5");
+  const t99 = TerminalIdSchema.parse("m1:t99");
+  const ownProjects = new Map<TerminalId, ProjectSummary>([
+    [t1, repoA],
+    [t2, OTHER_PROJECT_SUMMARY],
+    [t3, OTHER_PROJECT_SUMMARY],
+    [t4, OTHER_PROJECT_SUMMARY],
+    [t5, OTHER_PROJECT_SUMMARY],
+  ]);
+  const parentTerminalIds = new Map<TerminalId, TerminalId | null>([
+    [t1, null],
+    [t2, t1],
+    [t3, t2],
+    [t4, t5],
+    [t5, t4],
+  ]);
+  expect(resolveEffectiveProject({ terminalId: t3, ownProjects, parentTerminalIds })).toEqual(repoA);
+  expect(resolveEffectiveProject({ terminalId: t4, ownProjects, parentTerminalIds })).toEqual(OTHER_PROJECT_SUMMARY);
+  parentTerminalIds.set(t2, t99);
+  expect(resolveEffectiveProject({ terminalId: t3, ownProjects, parentTerminalIds })).toEqual(OTHER_PROJECT_SUMMARY);
 });

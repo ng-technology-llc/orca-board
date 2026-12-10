@@ -88,9 +88,14 @@ export const LocalProjectIdSchema = z
   );
 export type LocalProjectId = z.infer<typeof LocalProjectIdSchema>;
 
+export const OTHER_PROJECT_ID = "other" as const;
+export const OtherProjectIdSchema = z.literal(OTHER_PROJECT_ID);
+export type OtherProjectId = z.infer<typeof OtherProjectIdSchema>;
+
 export const ProjectIdSchema = z.union([
   RemoteRepoProjectIdSchema,
   LocalProjectIdSchema,
+  OtherProjectIdSchema,
 ]);
 export type ProjectId = z.infer<typeof ProjectIdSchema>;
 

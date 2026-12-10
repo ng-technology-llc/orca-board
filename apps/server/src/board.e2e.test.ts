@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
@@ -146,6 +147,8 @@ async function setupE2eServer(timer: StepTimer) {
   const zebraDir = join(rootDir, "zebra-repo");
   mkdirSync(alphaDir, { recursive: true });
   mkdirSync(zebraDir, { recursive: true });
+  execFileSync("git", ["init", "-q", alphaDir], { stdio: "ignore" });
+  execFileSync("git", ["init", "-q", zebraDir], { stdio: "ignore" });
   const sessionDumpFile = join(rootDir, "hc-session.txt");
   const pidFile = join(rootDir, "hc-events.pid");
   const fakeHc = writeFakeHcScript({ dir: rootDir, alphaDir, zebraDir, sessionDumpFile, pidFile });

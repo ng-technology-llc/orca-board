@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -87,7 +88,7 @@ function hcRecord(rootDir: string, spec: ScenarioTerminal, index: number): Recor
   };
 }
 
-// Only `hc connect` (newline JSON-RPC on stdin/stdout) is faked; remote `git` runs answer exit 128 (not a repo).
+// Only `hc connect` (newline JSON-RPC on stdin/stdout) is faked; remote `git` runs recognize `/srv/remote-repo` as a repo without origin.
 function fakeHcSource(records: readonly Record<string, unknown>[]): string {
   return `#!/usr/bin/env node
 import { createInterface } from "node:readline";
@@ -99,20 +100,28 @@ const answers = {
   "events.subscribe": () => ({ seq: 1, terminals }),
   "terminal.list": () => ({ terminals, hidden_finished: 0, machines }),
   "machine.list": () => ({ machines }),
-  "machine.exec": () => (${JSON.stringify(fakeHcExecWireResult({ code: 128 }))}),
+  "machine.exec": (params) => {
+    const argv = Array.isArray(params?.argv) ? params.argv : [];
+    if (argv.includes("--git-common-dir") && params?.cwd === "/srv/remote-repo") {
+      return (${JSON.stringify(fakeHcExecWireResult({ code: 0, stdout: "/srv/remote-repo/.git\n" }))});
+    }
+    return (${JSON.stringify(fakeHcExecWireResult({ code: 128 }))});
+  },
   "terminal.read": () => ({ text: "ROWS_399_SCREEN", complete: true, how: "screen", why: null }),
 };
 createInterface({ input: process.stdin }).on("line", (line) => {
   if (line.trim() === "") return;
   const request = JSON.parse(line);
   const answer = answers[request.method];
-  if (answer !== undefined) process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: answer() }) + "\\n");
+  if (answer !== undefined) process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: answer(request.params) }) + "\\n");
 });
 `;
 }
 
 async function startRowsServer(rootDir: string): Promise<RunningServer> {
-  mkdirSync(join(rootDir, LOCAL_PROJECT), { recursive: true });
+  const localDir = join(rootDir, LOCAL_PROJECT);
+  mkdirSync(localDir, { recursive: true });
+  execFileSync("git", ["init", "-q", localDir], { stdio: "ignore" });
   const hcBin = join(rootDir, "fake-hc-rows-399");
   writeFileSync(hcBin, fakeHcSource(SCENARIO.map((spec, index) => hcRecord(rootDir, spec, index))), { encoding: "utf8", mode: 0o755 });
   chmodSync(hcBin, 0o755);

@@ -276,6 +276,14 @@ export function filterProjectGroupsForIdentity(
         name: group.name,
         agents: matchingAgents,
       });
+    } else if (group.kind === "other") {
+      filtered.push({
+        kind: "other",
+        id: group.id,
+        machineCode: null,
+        name: group.name,
+        agents: matchingAgents,
+      });
     } else {
       filtered.push({
         kind: "local",

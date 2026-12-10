@@ -1,8 +1,8 @@
 {
   "info": {
     "title": "orca-board API",
-    "version": "v1-c39f78d5e6e998e2",
-    "description": "Generated from packages/contract. Every request must send x-orca-contract-version: v1-c39f78d5e6e998e2. Do not edit manually; run pnpm run generate:openapi."
+    "version": "v1-1bdad7499fd6af14",
+    "description": "Generated from packages/contract. Every request must send x-orca-contract-version: v1-1bdad7499fd6af14. Do not edit manually; run pnpm run generate:openapi."
   },
   "components": {
     "securitySchemes": {
@@ -59,6 +59,9 @@
                         "minLength": 25,
                         "maxLength": 78,
                         "pattern": "^local:m[1-9][0-9]{0,5}:[0-9a-f]{16,64}$"
+                      },
+                      {
+                        "const": "other"
                       }
                     ]
                   },
@@ -123,6 +126,9 @@
                         "minLength": 25,
                         "maxLength": 78,
                         "pattern": "^local:m[1-9][0-9]{0,5}:[0-9a-f]{16,64}$"
+                      },
+                      {
+                        "const": "other"
                       }
                     ]
                   },
@@ -232,6 +238,9 @@
                     "minLength": 25,
                     "maxLength": 78,
                     "pattern": "^local:m[1-9][0-9]{0,5}:[0-9a-f]{16,64}$"
+                  },
+                  {
+                    "const": "other"
                   }
                 ]
               },
@@ -392,6 +401,9 @@
                     "minLength": 25,
                     "maxLength": 78,
                     "pattern": "^local:m[1-9][0-9]{0,5}:[0-9a-f]{16,64}$"
+                  },
+                  {
+                    "const": "other"
                   }
                 ]
               },
@@ -550,6 +562,9 @@
                 "minLength": 25,
                 "maxLength": 78,
                 "pattern": "^local:m[1-9][0-9]{0,5}:[0-9a-f]{16,64}$"
+              },
+              {
+                "const": "other"
               }
             ]
           },
@@ -705,6 +720,32 @@
               "name"
             ],
             "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "const": "other"
+              },
+              "id": {
+                "const": "other"
+              },
+              "machineCode": {
+                "type": "null"
+              },
+              "name": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200
+              }
+            },
+            "required": [
+              "kind",
+              "id",
+              "machineCode",
+              "name"
+            ],
+            "additionalProperties": false
           }
         ]
       },
@@ -769,6 +810,45 @@
                 "minLength": 2,
                 "maxLength": 7,
                 "pattern": "^m[1-9][0-9]{0,5}$"
+              },
+              "name": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200
+              },
+              "agents": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/AgentSummary"
+                }
+              },
+              "terminals": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/PlainTerminalSummary"
+                }
+              }
+            },
+            "required": [
+              "kind",
+              "id",
+              "machineCode",
+              "name",
+              "agents"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "const": "other"
+              },
+              "id": {
+                "const": "other"
+              },
+              "machineCode": {
+                "type": "null"
               },
               "name": {
                 "type": "string",
@@ -939,6 +1019,9 @@
                 "minLength": 25,
                 "maxLength": 78,
                 "pattern": "^local:m[1-9][0-9]{0,5}:[0-9a-f]{16,64}$"
+              },
+              {
+                "const": "other"
               }
             ]
           }
@@ -1176,7 +1259,7 @@
       "get": {
         "operationId": "agents.list",
         "summary": "List all agents and plain terminals grouped by project",
-        "description": "Returns active or recently errored agents and live non-AI plain terminals managed by herdr-core grouped by non-empty projects (remote_repo projects merge same normalized origin across machines; local projects are separated by machine and hashed path). Plain terminals (terminals) are owner-only (placed below agents, collapsed by default, read-only, with executable basename in command and home-scrubbed title); non-owner callers must never receive terminals (omitted or empty). Remote items on an unreachable machine keep their last known status with machineReachable=false (omitted or true means reachable; local host m1 cannot be unreachable). Results are scoped by caller identity: owner sees all projects, plain terminals, machineLabel, and activity; role sees only its bound projectId with machineLabel=null and no plain terminals; standalone_agent sees only its own agentId with machineLabel=null and no plain terminals.",
+        "description": "Returns active or recently errored agents and live non-AI plain terminals managed by herdr-core grouped by non-empty projects (remote_repo projects merge same normalized origin across machines; local projects are separated by machine and hashed repo path; other merges terminals outside any repository across machines when no ancestor terminal belongs to a repository). Plain terminals (terminals) are owner-only (placed below agents, collapsed by default, read-only, with executable basename in command and home-scrubbed title); non-owner callers must never receive terminals (omitted or empty). Remote items on an unreachable machine keep their last known status with machineReachable=false (omitted or true means reachable; local host m1 cannot be unreachable). Results are scoped by caller identity: owner sees all projects, plain terminals, machineLabel, and activity; role sees only its bound projectId with machineLabel=null and no plain terminals; standalone_agent sees only its own agentId with machineLabel=null and no plain terminals.",
         "tags": [
           "agents"
         ],

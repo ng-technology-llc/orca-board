@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { mkdtempSync, writeFileSync, mkdirSync, rmSync, chmodSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { tmpdir } from "node:os";
@@ -109,7 +110,11 @@ createInterface({ input: process.stdin }).on("line", (line) => {
 }
 
 async function startShellServer(rootDir: string, terminals: readonly ShellTerminal[]): Promise<RunningServer> {
-  for (const spec of terminals) mkdirSync(join(rootDir, spec.project), { recursive: true });
+  for (const project of new Set(terminals.map((spec) => spec.project))) {
+    const dir = join(rootDir, project);
+    mkdirSync(dir, { recursive: true });
+    execFileSync("git", ["init", "-q", dir], { stdio: "ignore" });
+  }
   const records = terminals.map((spec, index) => toHcRecord(rootDir, spec, index));
   const distDir = join(rootDir, "board-dist");
   await viteBuild({ root: BOARD_DIR, plugins: [react()], logLevel: "silent", build: { outDir: distDir, emptyOutDir: true } });
