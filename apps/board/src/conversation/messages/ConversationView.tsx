@@ -1,4 +1,4 @@
-import type { AgentId, AgentSummary, ConversationSessionId } from "@orca-board/contract";
+import { extractMachineCode, type AgentId, type AgentSummary, type ConversationSessionId } from "@orca-board/contract";
 import { t, type Locale } from "@orca-board/i18n";
 import { useCallback, useState, type ReactElement } from "react";
 import type { BoardApiClientBundle } from "../../shared/api-client.ts";
@@ -182,6 +182,7 @@ function ConversationPanels(props: {
       <ConversationQuestions
         locale={locale}
         agentId={agentId}
+        machineCode={agent?.machineCode ?? extractMachineCode(agentId)}
         controller={viewProps.questionsController}
         referenceNowMs={viewProps.referenceNowMs}
       />

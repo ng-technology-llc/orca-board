@@ -74,6 +74,7 @@ it("renders inline conversation questions, prevents approve-all, renders XSS pay
   expect(commandEl.querySelector("img")).toBeNull();
 
   expect(screen.getByTestId("question-worker-note-q:approval111111").textContent).toContain("本次会话");
+  expect(screen.queryByTestId("question-login-notice-q:login_machine_m2")).toBeNull();
 
   const askSubmit = screen.getByTestId("question-submit-ask-q:askuser222222");
   expect(askSubmit.hasAttribute("disabled")).toBe(true);
@@ -107,8 +108,17 @@ it("renders inline conversation questions, prevents approve-all, renders XSS pay
   expect((await screen.findByTestId("question-observed-notice-q:obs_m1_t2")).textContent).toContain("回到对应终端");
   expect(screen.getByTestId("question-fallback-screen").textContent).toBe("Prompt: Allow?");
   expect(screen.queryByTestId("question-allow-once-q:obs_m1_t2")).toBeNull();
+  expect(screen.queryByTestId("question-login-notice-q:login_machine_m2")).toBeNull();
+
+  await user.click(within(screen.getByTestId("sidebar-project-list")).getByTestId("agent-open-m2:t3"));
+  expect((await screen.findByTestId("question-login-notice-q:login_machine_m2")).textContent).toContain("gpu-box");
+  expect(within(screen.getByTestId("question-card-q:login_machine_m2")).queryAllByRole("button")).toEqual([]);
 
   await user.click(screen.getByTestId("locale-toggle"));
+  expect(screen.getByText("Log in on machine")).toBeTruthy();
+  expect(screen.getByTestId("question-login-notice-q:login_machine_m2").textContent).toContain("gpu-box");
+
+  await user.click(within(screen.getByTestId("sidebar-project-list")).getByTestId("agent-open-m1:t2"));
   expect(screen.getByText("Answer in terminal")).toBeTruthy();
 });
 

@@ -44,14 +44,13 @@ function makeSampleList(): ListQuestionsOutput {
   });
 }
 
-it("tracks in-memory questions, enforces per-question submit mutex, prunes empty groups, and wipes on clearAll", () => {
+it("tracks in-memory questions, enforces per-question submit mutex, scopes feedback per agent, and wipes on clearAll", () => {
   const store = createQuestionStore();
   const q1 = QuestionIdSchema.parse("q:aaa111222333");
   const q2 = QuestionIdSchema.parse("q:bbb444555666");
 
   store.replaceFromList(makeSampleList());
-  expect(store.getSnapshot().totalCount).toBe(2);
-  expect(store.getSnapshot().groups).toHaveLength(2);
+  expect(store.getSnapshot().questions).toHaveLength(2);
 
   expect(store.beginSubmitting(q1)).toBe(true);
   expect(store.beginSubmitting(q1)).toBe(false);
@@ -63,17 +62,11 @@ it("tracks in-memory questions, enforces per-question submit mutex, prunes empty
   expect(store.beginSubmitting(q1)).toBe(true);
 
   store.removeQuestion(q1);
-  expect(store.getSnapshot().totalCount).toBe(1);
-  expect(store.getSnapshot().groups).toHaveLength(1);
-  expect(store.getSnapshot().groups[0]?.projectName).toBe("beta");
+  expect(store.getSnapshot().questions).toHaveLength(1);
+  expect(store.getSnapshot().questions[0]?.id).toBe(q2);
 
   store.setFeedback({ kind: "already_answered", questionId: q1, agentId: "m1:t1" });
   store.setFeedback({ kind: "answered", questionId: q2, agentId: "m1:t2" });
-  expect(store.getSnapshot().feedback).toEqual({
-    kind: "answered",
-    questionId: q2,
-    agentId: "m1:t2",
-  });
   expect(store.getSnapshot().feedbackByAgent["m1:t1"]).toEqual({
     kind: "already_answered",
     questionId: q1,
@@ -93,13 +86,12 @@ it("tracks in-memory questions, enforces per-question submit mutex, prunes empty
     agentId: "m1:t2",
   });
 
-  store.setFeedback(null);
-  expect(store.getSnapshot().feedback).toBeNull();
+  store.dismissAgentFeedback("m1:t2");
   expect(store.getSnapshot().feedbackByAgent["m1:t2"]).toBeUndefined();
 
   store.clearAll();
-  expect(store.getSnapshot().totalCount).toBe(0);
-  expect(store.getSnapshot().hasLoaded).toBe(false);
+  expect(store.getSnapshot().questions).toHaveLength(0);
+  expect(store.getSnapshot().errorCode).toBeNull();
   expect(store.getSnapshot().submittingIds.size).toBe(0);
 });
 
@@ -175,7 +167,6 @@ it("bumps questionsSyncTrigger on questions_changed and SSE reconnect to connect
   });
   expect(board.applyEvent(changed)).toBe("applied");
   expect(board.getSnapshot().lastAppliedDurableSeq).toBe(3);
-  expect(board.getSnapshot().hintPendingQuestionCount).toBe(4);
   expect(board.getSnapshot().questionsSyncTrigger).toBe(3);
 
   board.setConnectionState("reconnecting");

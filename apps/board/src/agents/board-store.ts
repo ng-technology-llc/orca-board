@@ -41,7 +41,6 @@ export interface BoardStoreSnapshot {
   readonly waitingAgentCount: number;
   readonly totalTerminalCount: number;
   readonly questionsSyncTrigger: number;
-  readonly hintPendingQuestionCount: number | null;
 }
 
 export interface BoardStore {
@@ -66,7 +65,6 @@ const EMPTY_SNAPSHOT: BoardStoreSnapshot = {
   waitingAgentCount: 0,
   totalTerminalCount: 0,
   questionsSyncTrigger: 0,
-  hintPendingQuestionCount: null,
 };
 
 type DurableBoardEvent = Exclude<
@@ -169,12 +167,11 @@ class BoardStoreImpl extends ObservableState<BoardStoreSnapshot> implements Boar
     }
   }
 
-  private applyQuestionsChanged(serverTime: string, pendingCount: number, localNowMs: number): BoardEventApplyStatus {
+  private applyQuestionsChanged(serverTime: string, localNowMs: number): BoardEventApplyStatus {
     this.setSnapshot({
       ...this.snapshot,
       serverTimeOffsetMs: computeServerOffset(serverTime, localNowMs, this.snapshot.serverTimeOffsetMs),
       questionsSyncTrigger: this.snapshot.questionsSyncTrigger + 1,
-      hintPendingQuestionCount: pendingCount,
       errorCode: null,
     });
     return "applied";
@@ -207,7 +204,7 @@ class BoardStoreImpl extends ObservableState<BoardStoreSnapshot> implements Boar
     if (decision.resync) return "resync_required";
     if (!decision.apply) return "ignored";
     if (event.kind === "questions_changed") {
-      return this.applyQuestionsChanged(event.serverTime, event.pendingCount, localNowMs);
+      return this.applyQuestionsChanged(event.serverTime, localNowMs);
     }
     if (event.kind === "agent_activity") {
       return this.applyEphemeralAgentPatch(event.agentId, event.serverTime, localNowMs, false, (a) =>
