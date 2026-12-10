@@ -118,6 +118,8 @@ jobs:
         run: pnpm run check:docs
       - name: Check GitHub workflows
         run: pnpm run check:workflows
+      - name: Check board style tokens
+        run: pnpm run check:style-tokens
       - name: Verify bug regression tests fail on merge-base old code
         if: github.event_name == 'pull_request' && steps.pr_guard.outputs.is_bug == 'true'
         env:

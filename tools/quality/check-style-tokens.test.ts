@@ -1,0 +1,212 @@
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { describe, expect, it } from "vitest";
+import {
+  checkHtmlText,
+  checkStyleTokens,
+  formatStyleTokenViolations,
+  type StyleTokenViolation,
+} from "./check-style-tokens.ts";
+import {
+  TOKENS_FILE_REL,
+  checkCssDeclaration,
+  checkCssText,
+} from "./style-tokens-css.ts";
+import { checkTsText } from "./style-tokens-ts.ts";
+
+const TMP_PREFIX = join(tmpdir(), "orca-style-tokens-unit-");
+
+async function withBoardDir<T>(
+  files: Readonly<Record<string, string>>,
+  run: (root: string) => Promise<T>,
+): Promise<T> {
+  const root = await mkdtemp(TMP_PREFIX);
+  try {
+    for (const [relPath, content] of Object.entries(files)) {
+      const fullPath = join(root, ...relPath.split("/"));
+      await mkdir(dirname(fullPath), { recursive: true });
+      await writeFile(fullPath, content, "utf8");
+    }
+    return await run(root);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+}
+
+function summarize(violations: readonly StyleTokenViolation[]): string[] {
+  return violations.map((v) => `${v.file}:${String(v.line)}:${v.value}`);
+}
+
+describe("style-tokens 颜色与字号 CSS 规则", () => {
+  it("拦下全部颜色字面值（十六进制、全套颜色函数、命名颜色、渐变与 var 回退）", () => {
+    const css = [
+      ".a {",
+      "  color: #abc;",
+      "  background: #11223344;",
+      "  border-color: hwb(120 10% 20%);",
+      "  outline-color: lab(50% 40 59.5);",
+      "  fill: lch(52% 72 50);",
+      "  stroke: oklab(59% 0.1 0.1);",
+      "  caret-color: oklch(60% 0.15 50);",
+      "  accent-color: color(display-p3 1 0.5 0);",
+      "  background-image: linear-gradient(135deg, var(--color-bg-page), rebeccapurple);",
+      "  text-decoration-color: var(--color-accent, #ff0000);",
+      "}",
+    ].join("\n");
+    const violations = checkCssText("apps/board/src/shared/a.css", css);
+    expect(violations).toHaveLength(10);
+    expect(violations.map((v) => v.line)).toEqual([2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
+    expect(violations.every((v) => v.message.includes("--color-*"))).toBe(true);
+  });
+
+  it("放行颜色关键字、url(#id)、字符串内容与合法 color-mix()", () => {
+    const css = [
+      ".ok {",
+      "  color: transparent;",
+      "  border-color: currentColor;",
+      "  background-color: inherit;",
+      "  outline-color: revert;",
+      "  filter: url(#blur-id);",
+      '  content: "red #123456";',
+      "  background: color-mix(in srgb, var(--color-accent) 20%, transparent);",
+      "  animation-name: snow;",
+      "}",
+    ].join("\n");
+    expect(checkCssText("apps/board/src/shared/ok.css", css)).toEqual([]);
+  });
+
+  it("校验 font-size 与 font 简写（含 font: inherit 与带字重前缀）", () => {
+    expect(checkCssDeclaration("a.css", 1, "font-size", "var(--font-size-body)")).toEqual([]);
+    expect(checkCssDeclaration("a.css", 1, "font-size", "initial")).toEqual([]);
+    expect(checkCssDeclaration("a.css", 1, "font", "inherit")).toEqual([]);
+    expect(checkCssDeclaration("a.css", 1, "font", "italic 600 var(--font-size-sm)/1.4 var(--font-mono)")).toEqual([]);
+
+    const badFontSize = checkCssDeclaration("a.css", 2, "font-size", "var(--font-size-sm, 12px)");
+    expect(badFontSize).toHaveLength(1);
+    expect(badFontSize[0]?.message).toContain("--font-size-*");
+
+    const badShorthand = checkCssDeclaration("a.css", 3, "font", "bold 14px sans-serif");
+    expect(badShorthand).toHaveLength(1);
+    expect(badShorthand[0]?.value).toBe("14px");
+
+    const badSystemFont = checkCssDeclaration("a.css", 4, "font", "caption");
+    expect(badSystemFont).toHaveLength(1);
+  });
+});
+
+describe("style-tokens 间距 CSS 规则", () => {
+  it("校验间距逻辑属性、calc() 纯数字系数与禁止 env()", () => {
+    const allowed = [
+      ".ok {",
+      "  padding-inline: var(--space-md) 0;",
+      "  margin-block-start: auto;",
+      "  row-gap: var(--space-sm);",
+      "  column-gap: unset;",
+      "  margin-left: calc(-1 * var(--space-2));",
+      "  padding-top: calc((var(--space-1) + var(--space-2)) / 2);",
+      "  gap: calc(0.5 * var(--space-md));",
+      "}",
+    ].join("\n");
+    expect(checkCssText("apps/board/src/shared/space.css", allowed)).toEqual([]);
+
+    const bad = [
+      ".bad {",
+      "  padding-inline: 8px;",
+      "  row-gap: 4px;",
+      "  margin-left: calc(var(--space-2) + 4px);",
+      "  padding-bottom: calc(var(--space-md) + env(safe-area-inset-bottom));",
+      "  padding-top: calc();",
+      "  gap: var(--space-sm, 6px);",
+      "}",
+    ].join("\n");
+    const violations = checkCssText("apps/board/src/shared/space.css", bad);
+    expect(violations.map((v) => v.line)).toEqual([2, 3, 4, 5, 6, 7]);
+    expect(violations.every((v) => v.message.includes("--space-*"))).toBe(true);
+    expect(violations[3]?.message).toContain("env() 这类请放进取值表");
+  });
+});
+
+describe("style-tokens TS/TSX 与 HTML 规则", () => {
+  it("检查内联样式、DOM style、自定义属性、多行字符串颜色，同时不误报注释与普通文案", () => {
+    const tsx = [
+      "// 见 #205 与 rgb(1, 2, 3)",
+      'import "./tokens.css";',
+      'const label = "red white https://example.com/#fff choose a color (ok)";',
+      "const multiline = `ok\n  #1a2b3c`;",
+      "const boxStyle = { paddingTop: 6, marginInline: 0 };",
+      "export function Card({ active }: { active: boolean }) {",
+      "  return (",
+      '    <div style={boxStyle}>',
+      '      <span style={{ color: active ? "red" : "var(--color-text-primary)", fontSize: "var(--font-size-body)" }} />',
+      '      <p style={{ "--local-gap": "4px", margin: `${active ? 1 : 2}px` }}>{label}{multiline}</p>',
+      "    </div>",
+      "  );",
+      "}",
+    ].join("\n");
+    const violations = checkTsText("apps/board/src/agents/Card.tsx", tsx);
+    expect(summarize(violations)).toEqual([
+      "apps/board/src/agents/Card.tsx:6:6",
+      "apps/board/src/agents/Card.tsx:10:red",
+      "apps/board/src/agents/Card.tsx:11:--local-gap",
+      "apps/board/src/agents/Card.tsx:11:`${active ? 1 : 2}px`",
+      "apps/board/src/agents/Card.tsx:5:#1a2b3c",
+    ]);
+  });
+
+  it("检查 HTML 的 <style>、内联 style 与 <script>，跳过 HTML 注释", () => {
+    const html = [
+      "<!doctype html>",
+      "<html>",
+      "  <head>",
+      "    <!-- <style>.ignored { color: #fff; }</style> -->",
+      "    <style>",
+      "      .banner { color: #123456; padding: 4px; }",
+      "    </style>",
+      "  </head>",
+      '  <body style="margin-top: 8px; background: transparent">',
+      '    <script>const accent = "hsl(10 20% 30%)";</script>',
+      "  </body>",
+      "</html>",
+    ].join("\n");
+    const violations = checkHtmlText("apps/board/index.html", html);
+    expect(summarize(violations)).toEqual([
+      "apps/board/index.html:6:#123456",
+      "apps/board/index.html:6:4px",
+      "apps/board/index.html:9:8px",
+      "apps/board/index.html:10:hsl(10 20% 30%)",
+    ]);
+  });
+});
+
+describe("checkStyleTokens 目录遍历与过滤", () => {
+  it("跳过取值表、测试文件、node_modules 与非看板目录，一次列全所有违规并格式化", async () => {
+    await withBoardDir(
+      {
+        [TOKENS_FILE_REL]: ":root {\n  --color-bg-page: #101114;\n  --space-md: 8px;\n}\n",
+        "apps/board/src/shared/panel.css": ".p {\n  color: #123456;\n  padding: 4px;\n}\n",
+        "apps/board/src/agents/Agent.test.tsx": 'export const c = "#123456";\n',
+        "apps/board/src/agents/agent-test-fixture.ts": 'export const c = "#123456";\n',
+        "apps/board/src/testing/helper.ts": 'export const c = "#123456";\n',
+        "apps/board/node_modules/pkg/a.css": ".x { color: #123456; }\n",
+        "apps/server/src/index.ts": 'export const c = "#123456";\n',
+      },
+      async (root) => {
+        const violations = await checkStyleTokens(root);
+        expect(summarize(violations)).toEqual([
+          "apps/board/src/shared/panel.css:2:#123456",
+          "apps/board/src/shared/panel.css:3:4px",
+        ]);
+        const formatted = formatStyleTokenViolations(violations);
+        expect(formatted).toContain("apps/board/src/shared/panel.css:2:");
+        expect(formatted).toContain("apps/board/src/shared/panel.css:3:");
+      },
+    );
+  });
+
+  it("目录里没有 apps/board 时返回空数组", async () => {
+    await withBoardDir({ "README.md": "empty\n" }, async (root) => {
+      expect(await checkStyleTokens(root)).toEqual([]);
+    });
+  });
+});

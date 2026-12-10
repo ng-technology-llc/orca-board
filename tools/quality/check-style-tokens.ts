@@ -1,0 +1,237 @@
+import { type Dirent } from "node:fs";
+import { readdir, readFile } from "node:fs/promises";
+import { extname, join, resolve } from "node:path";
+import {
+  compareCodeUnitOrder,
+  isEnoentError,
+  runCliIfMain,
+} from "./check-shared.ts";
+import {
+  TOKENS_FILE_REL,
+  checkCssText,
+  type StyleTokenViolation,
+} from "./style-tokens-css.ts";
+import { checkTsText } from "./style-tokens-ts.ts";
+
+export type { StyleTokenViolation };
+
+const BOARD_DIR_REL = "apps/board";
+const TESTING_DIR_PREFIX = "apps/board/src/testing/";
+const CHECKED_EXTENSIONS: ReadonlySet<string> = new Set([".css", ".ts", ".tsx", ".html"]);
+const SKIPPED_DIRS: ReadonlySet<string> = new Set(["node_modules", "dist", "coverage", ".git"]);
+const HTML_TAG_OPEN_RE = /^<([A-Za-z][A-Za-z0-9:-]*)/u;
+const HTML_STYLE_ATTR_RE = /(?:^|[\s/])style\s*=\s*(?:"([^"]*)"|'([^']*)')/giu;
+
+function isExcludedBoardFile(relPath: string): boolean {
+  if (relPath === TOKENS_FILE_REL || relPath.startsWith(TESTING_DIR_PREFIX)) return true;
+  const fileName = relPath.slice(relPath.lastIndexOf("/") + 1);
+  return fileName.includes(".test.") || fileName.includes("-test-fixture.");
+}
+
+async function readDirSafe(absDir: string): Promise<readonly Dirent[] | null> {
+  try {
+    return await readdir(absDir, { withFileTypes: true });
+  } catch (err: unknown) {
+    if (isEnoentError(err)) return null;
+    throw err;
+  }
+}
+
+async function collectBoardFiles(
+  absDir: string,
+  relPrefix: string,
+  out: string[],
+): Promise<void> {
+  const entries = await readDirSafe(absDir);
+  if (entries === null) return;
+  for (const entry of entries) {
+    if (entry.isSymbolicLink()) continue;
+    const relPath = `${relPrefix}/${entry.name}`;
+    if (entry.isDirectory()) {
+      if (!SKIPPED_DIRS.has(entry.name)) {
+        await collectBoardFiles(join(absDir, entry.name), relPath, out);
+      }
+      continue;
+    }
+    const isTarget =
+      entry.isFile() &&
+      CHECKED_EXTENSIONS.has(extname(entry.name).toLowerCase()) &&
+      !isExcludedBoardFile(relPath);
+    if (isTarget) out.push(relPath);
+  }
+}
+
+function compareViolations(a: StyleTokenViolation, b: StyleTokenViolation): number {
+  if (a.file !== b.file) return compareCodeUnitOrder(a.file, b.file);
+  if (a.line !== b.line) return a.line - b.line;
+  return compareCodeUnitOrder(a.value, b.value);
+}
+
+function countNewlinesBefore(text: string, index: number): number {
+  let count = 0;
+  for (let i = 0; i < index; i += 1) {
+    if (text[i] === "\n") count += 1;
+  }
+  return count;
+}
+
+function findHtmlTagEnd(html: string, start: number): number {
+  let quote: string | null = null;
+  for (let i = start; i < html.length; i += 1) {
+    const ch = html[i];
+    if (quote !== null) {
+      if (ch === quote) quote = null;
+      continue;
+    }
+    if (ch === '"' || ch === "'") quote = ch;
+    else if (ch === ">") return i;
+  }
+  return -1;
+}
+
+function scanHtmlInlineStyleAttr(
+  file: string,
+  html: string,
+  tagStart: number,
+  tagEnd: number,
+  out: StyleTokenViolation[],
+): void {
+  const tagSlice = html.slice(tagStart, tagEnd + 1);
+  for (const match of tagSlice.matchAll(HTML_STYLE_ATTR_RE)) {
+    const value = match[1] ?? match[2];
+    if (value === undefined || value.trim().length === 0) continue;
+    const valueOffsetInTag = match[0].indexOf(value);
+    const absPos = tagStart + match.index + Math.max(0, valueOffsetInTag);
+    out.push(...checkCssText(file, value, countNewlinesBefore(html, absPos)));
+  }
+}
+
+function findCloseTag(html: string, tagName: string, from: number): {
+  readonly contentEnd: number;
+  readonly nextPos: number;
+} {
+  const closeRe = new RegExp(`</${tagName}\\s*>`, "giu");
+  closeRe.lastIndex = from;
+  const match = closeRe.exec(html);
+  return match === null
+    ? { contentEnd: html.length, nextPos: html.length }
+    : { contentEnd: match.index, nextPos: match.index + match[0].length };
+}
+
+function scanHtmlEmbeddedBlock(
+  file: string,
+  html: string,
+  tagName: "style" | "script",
+  innerStart: number,
+  out: StyleTokenViolation[],
+): number {
+  const { contentEnd, nextPos } = findCloseTag(html, tagName, innerStart);
+  const inner = html.slice(innerStart, contentEnd);
+  if (inner.trim().length > 0) {
+    const lineOffset = countNewlinesBefore(html, innerStart);
+    out.push(
+      ...(tagName === "style"
+        ? checkCssText(file, inner, lineOffset)
+        : checkTsText(file, inner, lineOffset)),
+    );
+  }
+  return nextPos;
+}
+
+function scanHtmlTagAt(
+  file: string,
+  html: string,
+  lt: number,
+  out: StyleTokenViolation[],
+): number {
+  if (html.startsWith("<!--", lt)) {
+    const endComment = html.indexOf("-->", lt + 4);
+    return endComment === -1 ? html.length : endComment + 3;
+  }
+  const tagMatch = HTML_TAG_OPEN_RE.exec(html.slice(lt));
+  if (tagMatch === null) return lt + 1;
+  const tagEnd = findHtmlTagEnd(html, lt + tagMatch[0].length);
+  if (tagEnd === -1) return html.length;
+  scanHtmlInlineStyleAttr(file, html, lt, tagEnd, out);
+  const tagName = (tagMatch[1] ?? "").toLowerCase();
+  if (tagName === "style" || tagName === "script") {
+    return scanHtmlEmbeddedBlock(file, html, tagName, tagEnd + 1, out);
+  }
+  return tagEnd + 1;
+}
+
+export function checkHtmlText(
+  file: string,
+  html: string,
+): readonly StyleTokenViolation[] {
+  const violations: StyleTokenViolation[] = [];
+  let pos = 0;
+  while (pos < html.length) {
+    const lt = html.indexOf("<", pos);
+    if (lt === -1) break;
+    pos = scanHtmlTagAt(file, html, lt, violations);
+  }
+  return violations;
+}
+
+function checkFileByExtension(
+  relPath: string,
+  content: string,
+): readonly StyleTokenViolation[] {
+  const ext = extname(relPath).toLowerCase();
+  if (ext === ".css") return checkCssText(relPath, content);
+  if (ext === ".html") return checkHtmlText(relPath, content);
+  return checkTsText(relPath, content);
+}
+
+export async function checkStyleTokens(
+  root: string,
+): Promise<readonly StyleTokenViolation[]> {
+  const boardAbs = join(root, "apps", "board");
+  const files: string[] = [];
+  await collectBoardFiles(boardAbs, BOARD_DIR_REL, files);
+  files.sort(compareCodeUnitOrder);
+
+  const violations: StyleTokenViolation[] = [];
+  for (const relPath of files) {
+    const content = await readFile(join(root, ...relPath.split("/")), "utf8");
+    violations.push(...checkFileByExtension(relPath, content));
+  }
+  violations.sort(compareViolations);
+  return violations;
+}
+
+export function formatStyleTokenViolations(
+  violations: readonly StyleTokenViolation[],
+): string {
+  return violations
+    .map((v) => `${v.file}:${String(v.line)}: ${v.message}`)
+    .join("\n");
+}
+
+function parseRootArg(argv: readonly string[]): string {
+  if (argv.length === 0) return process.cwd();
+  if (argv.length === 2 && argv[0] === "--root" && argv[1] !== undefined && argv[1].length > 0) {
+    return resolve(argv[1]);
+  }
+  throw new Error(
+    `参数错误：${argv.join(" ")}；用法：node tools/quality/check-style-tokens.ts [--root <目录>]`,
+  );
+}
+
+async function runCli(): Promise<void> {
+  const root = parseRootArg(process.argv.slice(2));
+  const violations = await checkStyleTokens(root);
+  if (violations.length > 0) {
+    process.stderr.write(
+      `看板样式取值表检查未通过，共 ${String(violations.length)} 处问题：\n${formatStyleTokenViolations(violations)}\n`,
+    );
+    process.exitCode = 1;
+    return;
+  }
+  process.stdout.write(
+    `看板样式取值表检查通过：${BOARD_DIR_REL}/ 下取值表以外未发现硬编码颜色、字号、间距或自定义属性定义。\n`,
+  );
+}
+
+runCliIfMain(import.meta.url, "看板样式取值表检查", runCli);
