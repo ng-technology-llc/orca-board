@@ -1,6 +1,10 @@
 import { useLayoutEffect, useRef } from "react";
 
-const MAX_TEXTAREA_HEIGHT_PX = 180;
+function readMaxTextareaHeightPx(textarea: HTMLTextAreaElement): number | null {
+  if (typeof getComputedStyle === "undefined") return null;
+  const parsed = Number.parseFloat(getComputedStyle(textarea).maxHeight);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
+}
 
 function measureContentHeight(
   textarea: HTMLTextAreaElement,
@@ -24,10 +28,15 @@ function applyMeasuredTextareaHeight(
   const contentHeight = measureContentHeight(textarea, measure, text);
   if (contentHeight <= 0) return;
 
-  const clampedPx = `${String(Math.min(contentHeight, MAX_TEXTAREA_HEIGHT_PX))}px`;
+  const maxHeightPx = readMaxTextareaHeightPx(textarea);
+  const clampHeight = (height: number): number =>
+    maxHeightPx === null ? height : Math.min(height, maxHeightPx);
+
+  const clampedPx = `${String(clampHeight(contentHeight))}px`;
   if (textarea.style.height !== clampedPx) textarea.style.height = clampedPx;
 
-  const nextOverflow = contentHeight > MAX_TEXTAREA_HEIGHT_PX ? "auto" : "hidden";
+  const nextOverflow =
+    maxHeightPx !== null && contentHeight > maxHeightPx ? "auto" : "hidden";
   if (textarea.style.overflowY === nextOverflow) return;
 
   textarea.style.overflowY = nextOverflow;
@@ -35,7 +44,7 @@ function applyMeasuredTextareaHeight(
 
   const remeasured = measureContentHeight(textarea, measure, text);
   if (remeasured <= 0) return;
-  const remeasuredPx = `${String(Math.min(remeasured, MAX_TEXTAREA_HEIGHT_PX))}px`;
+  const remeasuredPx = `${String(clampHeight(remeasured))}px`;
   if (textarea.style.height !== remeasuredPx) textarea.style.height = remeasuredPx;
 }
 
@@ -62,18 +71,35 @@ export function useAutoGrowTextarea(text: string): {
     const widthProbe = widthProbeRef.current;
     if (widthProbe === null || typeof ResizeObserver === "undefined") return;
     let lastWidth = widthProbe.clientWidth;
-    const observer = new ResizeObserver(() => {
-      const nextWidth = widthProbe.clientWidth;
-      if (nextWidth === lastWidth) return;
-      lastWidth = nextWidth;
+    let rafId: number | null = null;
+    const syncHeight = (): void => {
       const textarea = textareaRef.current;
       const measure = measureRef.current;
       if (textarea !== null && measure !== null) {
         applyMeasuredTextareaHeight(textarea, measure, textRef.current);
       }
+    };
+    const observer = new ResizeObserver((entries) => {
+      const nextWidth = entries[0]?.contentRect.width ?? widthProbe.clientWidth;
+      if (nextWidth === lastWidth) return;
+      lastWidth = nextWidth;
+      if (typeof requestAnimationFrame === "undefined") {
+        syncHeight();
+        return;
+      }
+      if (rafId !== null) cancelAnimationFrame(rafId);
+      rafId = requestAnimationFrame(() => {
+        rafId = null;
+        syncHeight();
+      });
     });
     observer.observe(widthProbe);
-    return () => { observer.disconnect(); };
+    return () => {
+      observer.disconnect();
+      if (rafId !== null && typeof cancelAnimationFrame !== "undefined") {
+        cancelAnimationFrame(rafId);
+      }
+    };
   }, []);
 
   return { textareaRef, measureRef, widthProbeRef };

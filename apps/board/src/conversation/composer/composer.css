@@ -314,7 +314,7 @@
   border: 0;
   outline: none;
   min-height: var(--size-composer-btn);
-  max-height: 180px;
+  max-height: var(--size-composer-max-height);
   padding: var(--space-sm) var(--space-xs);
   background: transparent;
   color: var(--color-text-primary);
