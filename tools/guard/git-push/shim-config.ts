@@ -160,6 +160,7 @@ export function stripShimInternalEnv(
   const cleaned: Record<string, string | undefined> = { ...env };
   delete cleaned["ORCA_BOARD_SHIM_DIGEST"];
   delete cleaned["ORCA_BOARD_SHIM_VERSION"];
+  delete cleaned["ORCA_BOARD_OWNER_QUOTE_PASS"];
   return cleaned;
 }
 

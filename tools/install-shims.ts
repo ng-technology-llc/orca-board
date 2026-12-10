@@ -1,3 +1,4 @@
+import { join } from "node:path";
 import { runCliIfMain } from "./quality/check-shared.ts";
 import { installShims, type InstallShimsResult } from "./guard/install-shims/shim-installer.ts";
 import { INSTALL_SHIMS_USAGE, parseInstallShimsArgs } from "./guard/install-shims/shim-installer-render.ts";
@@ -37,6 +38,7 @@ async function runCli(): Promise<void> {
     `- 当前指针：${result.currentLinkPath}`,
     `- git 启动文件：${result.gitShimPath}`,
     `- gh 启动文件：${result.ghShimPath}`,
+    `- 原话库预建命令：${result.resolvedPaths.nodeBin} ${join(result.currentLinkPath, "owner-quote.mjs")} update`,
     `- bash：${result.resolvedPaths.bashBin}`,
     `- node：${result.resolvedPaths.nodeBin}`,
     `- 真 git：${result.resolvedPaths.realGit}`,

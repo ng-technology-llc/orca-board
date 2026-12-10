@@ -1,17 +1,16 @@
 import { decodeBytesToScanLines } from "../shared/binary-text.ts";
-import {
-  captureReadOnlyGitBuffer,
-  captureReadOnlyGitText,
-  formatGitFailure,
-  verifyGitBinary,
-} from "./git-command.ts";
+import { captureReadOnlyGitBuffer, formatGitFailure } from "./git-command.ts";
 import {
   extractGitCommitFiles,
   runGitTextOrError,
   type ExtractFilesOutcome,
   type GitExecContext,
 } from "./git-extract.ts";
-import { parseTagTargetSha } from "./git-range-tags.ts";
+import {
+  buildPrePushUpdateRevArgs,
+  peelAnnotatedTagChain,
+  preparePrePushContext,
+} from "./git-pre-push-range.ts";
 import {
   formatPathToken,
   formatRefToken,
@@ -56,7 +55,7 @@ function appendPushRefNames(
   }
 }
 
-async function peelAnnotatedTags(
+function peelAnnotatedTags(
   ctx: GitExecContext,
   refToken: string,
   initialSha: string,
@@ -66,30 +65,19 @@ async function peelAnnotatedTags(
   | { readonly ok: true; readonly targetSha: string; readonly finalType: string }
   | { readonly ok: false; readonly message: string }
 > {
-  let targetSha = initialSha;
-  let typeRes = await runGitTextOrError(ctx, ["cat-file", "-t", targetSha], "git cat-file -t");
-  if (!typeRes.ok) return typeRes;
-
-  while (typeRes.stdout.trim() === "tag") {
-    const tagRes = await runGitTextOrError(ctx, ["cat-file", "tag", targetSha], "git cat-file tag");
-    if (!tagRes.ok) return tagRes;
-    if (!seenObjects.has(targetSha)) {
-      seenObjects.add(targetSha);
-      const shortSha = targetSha.slice(0, 8);
-      const prefix = `tag (${shortSha}, ${refToken})`;
+  return peelAnnotatedTagChain({
+    ctx,
+    initialSha,
+    seenTagShas: seenObjects,
+    onTag: (tagSha, rawTag) => {
+      const prefix = `tag (${tagSha.slice(0, 8)}, ${refToken})`;
       files.push({
         locationPrefix: prefix,
         safeLocationPrefix: prefix,
-        lines: makeLineEntries(prefix, tagRes.stdout),
+        lines: makeLineEntries(prefix, rawTag),
       });
-    }
-    const nextSha = parseTagTargetSha(tagRes.stdout);
-    if (nextSha === null || nextSha === targetSha) break;
-    targetSha = nextSha;
-    typeRes = await runGitTextOrError(ctx, ["cat-file", "-t", targetSha], "git cat-file -t");
-    if (!typeRes.ok) return typeRes;
-  }
-  return { ok: true, targetSha, finalType: typeRes.stdout.trim() };
+    },
+  });
 }
 
 async function extractTreeFiles(
@@ -142,29 +130,12 @@ async function extractUpdateCommitRange(params: {
   readonly seenRanges: Set<string>;
   readonly files: ScanVirtualFile[];
 }): Promise<string | null> {
-  const { ctx, update, targetSha } = params;
-  const hasRemoteCommit =
-    !isZeroSha(update.remoteSha) &&
-    (
-      await captureReadOnlyGitText(
-        ctx.gitBin,
-        ["cat-file", "-e", `${update.remoteSha}^{commit}`],
-        ctx.cwd,
-        ctx.env,
-      )
-    ).exitCode === 0;
-  const revArgs: readonly string[] = params.isConfiguredRemote
-    ? hasRemoteCommit
-      ? [targetSha, "--not", update.remoteSha, `--remotes=${params.remoteName}`]
-      : [targetSha, "--not", `--remotes=${params.remoteName}`]
-    : hasRemoteCommit
-      ? [`${update.remoteSha}..${targetSha}`]
-      : [targetSha];
+  const revArgs = await buildPrePushUpdateRevArgs(params);
   const key = revArgs.join("\0");
   if (params.seenRanges.has(key)) return null;
   params.seenRanges.add(key);
 
-  const extracted = await extractGitCommitFiles({ ...ctx, revArgs });
+  const extracted = await extractGitCommitFiles({ ...params.ctx, revArgs });
   if (!extracted.ok) return extracted.message;
   params.files.push(...extracted.files);
   return null;
@@ -236,25 +207,13 @@ export async function extractPrePushFiles(params: {
   readonly cwd: string;
   readonly env: Readonly<Record<string, string | undefined>>;
 }): Promise<ExtractFilesOutcome> {
-  const gitErr = await verifyGitBinary(params.gitBin, params.cwd, params.env);
-  if (gitErr !== null) return { ok: false, message: gitErr };
-
-  const remoteName = params.remoteName?.trim() ?? "";
-  const remoteUrl = params.remoteUrl?.trim();
-  let isConfiguredRemote = false;
-  if (remoteName.length > 0) {
-    const cfgRes = await captureReadOnlyGitText(
-      params.gitBin,
-      ["config", "--get", `remote.${remoteName}.url`],
-      params.cwd,
-      params.env,
-    );
-    const configuredUrl = cfgRes.stdout.trim();
-    isConfiguredRemote =
-      cfgRes.exitCode === 0 &&
-      configuredUrl.length > 0 &&
-      (remoteUrl === undefined || remoteUrl.length === 0 || remoteUrl === configuredUrl);
-  }
+  const prepared = await preparePrePushContext({
+    ctx: params,
+    ...(params.remoteName !== undefined ? { remoteName: params.remoteName } : {}),
+    ...(params.remoteUrl !== undefined ? { remoteUrl: params.remoteUrl } : {}),
+  });
+  if (!prepared.ok) return prepared;
+  const { remoteName, isConfiguredRemote } = prepared.context;
 
   const files: ScanVirtualFile[] = [];
   const seenRanges = new Set<string>();

@@ -12,7 +12,7 @@ import {
 import {
   captureStdout,
   createGitAliasConfigLookup,
-  formatPrePushScanFailure,
+  runPrePushLeakAndQuoteChecks,
   spawnInherited,
 } from "./guard/git-push/git-push-exec.ts";
 import {
@@ -28,9 +28,9 @@ import {
   type AbsolutePathResult,
 } from "./guard/git-push/shim-config.ts";
 import { verifyRuntimeSnapshotIntegrity } from "./guard/install-shims/shim-integrity.ts";
+import { OWNER_QUOTE_PASS_ENV } from "./guard/owner-quote/owner-quote-guard.ts";
 import {
   checkPrivateConfigReadable,
-  DEFAULT_GIT_GITLEAKS_TIMEOUT_MS,
   extractPrePushFiles,
   findRealBinary,
   formatUnknownError,
@@ -39,7 +39,6 @@ import {
   MAX_WRAPPER_DEPTH,
   parsePrePushUpdates,
   readStreamToBuffer,
-  scanVirtualFilesWithGitleaks,
   verifyGitBinary,
   type PrePushUpdate,
 } from "./guard-shared.ts";
@@ -169,6 +168,8 @@ async function runCheckedGitPush(params: {
   const shimVersion = ctx.env["ORCA_BOARD_SHIM_VERSION"];
   const shimDigest = ctx.env["ORCA_BOARD_SHIM_DIGEST"];
   const gitShimPath = ctx.env["ORCA_BOARD_GIT_SHIM"];
+  const ownerQuotePass = ctx.env[OWNER_QUOTE_PASS_ENV];
+  const claudeConfigDir = ctx.env["CLAUDE_CONFIG_DIR"];
   return spawnInherited(
     realGit,
     [...plan.globalArgs, "-c", `core.hooksPath=${HOOKS_DIR_PATH}`, "push", ...plan.sanitizedPushArgs],
@@ -178,6 +179,8 @@ async function runCheckedGitPush(params: {
       ...(shimVersion !== undefined ? { ORCA_BOARD_SHIM_VERSION: shimVersion } : {}),
       ...(shimDigest !== undefined ? { ORCA_BOARD_SHIM_DIGEST: shimDigest } : {}),
       ...(gitShimPath !== undefined ? { ORCA_BOARD_GIT_SHIM: gitShimPath } : {}),
+      ...(ownerQuotePass !== undefined ? { [OWNER_QUOTE_PASS_ENV]: ownerQuotePass } : {}),
+      ...(claudeConfigDir !== undefined ? { CLAUDE_CONFIG_DIR: claudeConfigDir } : {}),
       ORCA_BOARD_GIT_DEPTH: nextDepth,
       ORCA_BOARD_NODE_BIN: process.execPath,
       ORCA_BOARD_REAL_GIT: realGit,
@@ -289,14 +292,19 @@ async function runPrePushHook(
     return 1;
   }
 
-  const outcome = await scanVirtualFilesWithGitleaks({
+  const failureText = await runPrePushLeakAndQuoteChecks({
     files: extracted.files,
-    env: ctx.env,
+    updates,
+    remoteName: hookArgs[0] ?? "",
+    remoteUrl: hookArgs[1] ?? "",
+    realGitPath: realGitRes.path,
+    cwd: ctx.cwd,
+    gitEnv: cleanGitEnv,
+    guardEnv: ctx.env,
+    ...(ctx.homeDir !== undefined ? { homeDir: ctx.homeDir } : {}),
     gitleaksBin: prereq.gitleaksBin,
     privateConfigPath: prereq.privateConfigPath,
-    timeoutMs: DEFAULT_GIT_GITLEAKS_TIMEOUT_MS,
   });
-  const failureText = formatPrePushScanFailure(outcome);
   if (failureText !== null) {
     ctx.writeStderr(failureText);
     return 1;

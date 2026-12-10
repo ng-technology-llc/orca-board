@@ -20,7 +20,8 @@
 - **只在 `push` 时查提交**：
   - 核对写死的 `gitleaks` 与本机私人词配置可读且含 `[[rules]]` 规则；缺任何一样立刻拦下，别的 `git` 命令不受影响。
   - 推之前先查出当前仓库原本生效的 `pre-push` 钩子，再用 `-c core.hooksPath=...` 临时注入已安装快照里的 `git-push-hooks/pre-push` 调真 `git push`，让 Git 自己算出精确的 `(local_ref, local_sha, remote_ref, remote_sha)`。
-  - 查法同 `.githooks/pre-push`：删分支跳过；新分支查 `$local_sha --not --remotes`（只查远端还没有的提交）；更新分支查 `$remote_sha..$local_sha`（远端提交本地不存在时退回 `$local_sha --not --remotes`）。由共享扫描逻辑调真 `git log` 提取提交说明和新增改动行，再统一交给 `gitleaks`（空工作目录隔离 `.gitleaksignore`，并附带标点规整副本）跑默认密钥规则和本机私人词规则各一遍，命中即输出打码后的规则、提交和文件位置并以非 0 退出中止推送。
+  - 查法同 `.githooks/pre-push`：删分支跳过；新分支查 `$local_sha --not --remotes`（只查远端还没有的提交）；更新分支查 `$remote_sha..$local_sha`（远端提交本地不存在时退回 `$local_sha --not --remotes`）。由共享扫描逻辑调真 `git` 提取提交说明和改动内容，交给 `gitleaks`（空工作目录隔离 `.gitleaksignore`，并附带标点规整副本）跑默认密钥规则和本机私人词规则各一遍，同时对照本机哈希原话库检查本次新带出去的提交说明、新增改动行和附注标签是否夹带交办人原话；任意一项命中即以非 0 退出中止推送（报错只点出提交、文件和行号，不打印原话和对话文件路径）。
+  - 缓存被其他进程长时间占锁超时或原话库不可用时一律按 fail-closed 拦下推送，不静默放行，也不放松现有的密钥与私人词检查。
 - **保留仓库自己的钩子**：
   - 非 `push` 命令完全不碰 `core.hooksPath`，仓库的 `pre-commit`、`commit-msg` 等钩子照常原生运行。
   - `push` 过完防泄露检查后，恢复 `GIT_CONFIG_PARAMETERS` 并把原参数与标准输入原样转交给仓库自己的 `pre-push` 钩子（无论是局部 `core.hooksPath` 如 `.githooks`/husky，还是默认 `.git/hooks/pre-push`）。
@@ -52,6 +53,35 @@ node tools/install-shims.ts \
 ```
 
 仓库里的替身检查代码更新、或本机 `node` / `git` / `gh` / `gitleaks` / 私人词配置路径有变动时，重新执行 `node tools/install-shims.ts` 即可原子切换到新版本。
+
+## 交办人原话库、首次预建与放行码
+
+`git` 和 `gh` 两个替身共用同一套本地哈希原话库（照决定第 70 条）：只存原话切片的加盐哈希与布隆过滤器，不存明文原话，也不起常驻进程，每次推送或外发按对话文件偏移增量更新。
+
+- **原话库放在哪**：
+  - 默认缓存目录为 `${XDG_CACHE_HOME:-$HOME/.cache}/orca-board/owner-quote/`（目录权限 `0700`，库文件与本机放行码盐文件权限 `0600`）。
+  - 默认扫描的对话根目录为 `${CLAUDE_CONFIG_DIR:-$HOME/.claude}`、`$HOME/.gemini/antigravity-cli`，以及 `${XDG_DATA_HOME:-$HOME/.local/share}/agy-swap/sessions/*/antigravity-cli`。
+- **第一次怎么预建**：
+  - 首次在一台已有大量历史对话的机器上推送时，若缓存还是空的，会自动冷建原话库（可能耗时数十秒；并发推送会等锁，最多约 60 秒）。建议装完替身后先手动预建一次，之后每次推送只增量扫描新写入的对话，热缓存下通常在 1 秒内完成：
+    ```bash
+    # 在已装好的替身环境里运行（不依赖仓库检出）
+    node "${XDG_DATA_HOME:-$HOME/.local/share}/orca-board-shims/current/owner-quote.mjs" update
+
+    # 或在 orca-board 仓库根目录运行
+    node tools/guard/owner-quote/owner-quote.ts update
+    ```
+- **放行码怎么用（误拦时）**：
+  - 替身因疑似交办人原话拦下时，会打印命中位置（不含原话与对话文件路径）以及一个只认这一次操作的一次性放行码（不含原话）：
+    ```text
+    ORCA_BOARD_OWNER_QUOTE_PASS=<放行码>
+    ```
+  - 确认属误拦后，保持原命令和待发内容不变，把放行码放进同名环境变量重试即可：
+    ```bash
+    ORCA_BOARD_OWNER_QUOTE_PASS=<放行码> git push origin main
+    ORCA_BOARD_OWNER_QUOTE_PASS=<放行码> gh pr comment 5 --body-file comment.md
+    ```
+  - 放行码严格绑定到本次推送或外发：git 换了提交、改了提交说明或换了目标分支，gh 改了文字、改了引用文件内容或换了目标命令，旧码都会失效并照常拦下。
+  - 放行码**只跳过交办人原话这一项**；若同一次推送或外发还夹带密钥或本机私人词，带着放行码仍会被照常拦下。
 
 ### 从旧位置迁过来
 

@@ -8,6 +8,11 @@ import {
   stripShimInternalEnv,
 } from "../git-push/shim-config.ts";
 import {
+  checkGhOutboundOwnerQuotes,
+  formatOwnerQuoteGuardFailure,
+  type OwnerQuoteGuardOutcome,
+} from "../owner-quote/owner-quote-guard.ts";
+import {
   captureCommand,
   type GitleaksFinding,
   type GitleaksScanOutcome,
@@ -19,7 +24,7 @@ export interface OutboundTextPart {
   readonly text: string;
 }
 
-export function assembleOutboundScanPayload(parts: readonly OutboundTextPart[]): {
+function assembleOutboundScanPayload(parts: readonly OutboundTextPart[]): {
   readonly buffer: Buffer;
   readonly locate: (line: number | undefined) => string;
 } {
@@ -57,7 +62,7 @@ function appendOutboundFindingLines(
   }
 }
 
-export function evaluateOutboundScanOutcomes(
+function evaluateOutboundScanOutcomes(
   planSummary: string,
   outcomes: ReadonlyArray<readonly [string, GitleaksScanOutcome]>,
   locate: (line: number | undefined) => string,
@@ -81,6 +86,79 @@ export function evaluateOutboundScanOutcomes(
     ].join("\n");
   }
   return null;
+}
+
+export interface OutboundLeakAndQuoteParams {
+  readonly summary: string;
+  readonly args: readonly string[];
+  readonly parts: readonly OutboundTextPart[];
+  readonly boundRepo?: string;
+  readonly cwd: string;
+  readonly env: Readonly<Record<string, string | undefined>>;
+  readonly homeDir?: string;
+  readonly privateConfigPath: string;
+  readonly runGitleaksStdin: (req: {
+    readonly input: Buffer;
+    readonly mode: "default" | "private";
+    readonly configPath?: string;
+  }) => Promise<GitleaksScanOutcome>;
+  readonly checkOwnerQuotes?: (req: {
+    readonly args: readonly string[];
+    readonly parts: readonly OutboundTextPart[];
+    readonly boundRepo?: string;
+  }) => OwnerQuoteGuardOutcome | Promise<OwnerQuoteGuardOutcome>;
+}
+
+export async function runOutboundLeakAndQuoteChecks(
+  params: OutboundLeakAndQuoteParams,
+): Promise<string | null> {
+  const payload = assembleOutboundScanPayload(params.parts);
+  const gitleaksPromise = Promise.all([
+    params.runGitleaksStdin({ input: payload.buffer, mode: "default" }),
+    params.runGitleaksStdin({
+      input: payload.buffer,
+      mode: "private",
+      configPath: params.privateConfigPath,
+    }),
+  ]);
+  const ownerQuoteReq = {
+    args: params.args,
+    parts: params.parts,
+    ...(params.boundRepo !== undefined && params.boundRepo.length > 0
+      ? { boundRepo: params.boundRepo }
+      : {}),
+  };
+  const ownerQuotePromise = Promise.resolve(
+    params.checkOwnerQuotes !== undefined
+      ? params.checkOwnerQuotes(ownerQuoteReq)
+      : checkGhOutboundOwnerQuotes({
+          ...ownerQuoteReq,
+          cwd: params.cwd,
+          env: params.env,
+          ...(params.homeDir !== undefined ? { homeDir: params.homeDir } : {}),
+        }),
+  );
+  const [[defaultOutcome, privateOutcome], ownerQuoteOutcome] = await Promise.all([
+    gitleaksPromise,
+    ownerQuotePromise,
+  ]);
+  const gitleaksDeny = evaluateOutboundScanOutcomes(
+    params.summary,
+    [
+      ["默认密钥规则", defaultOutcome],
+      ["本机私人词规则", privateOutcome],
+    ],
+    payload.locate,
+  );
+  const quoteDeny = formatOwnerQuoteGuardFailure({
+    summary: params.summary,
+    actionVerb: "发",
+    outcome: ownerQuoteOutcome,
+  });
+  const denyReasons = [gitleaksDeny, quoteDeny].filter(
+    (msg): msg is string => msg !== null && msg.length > 0,
+  );
+  return denyReasons.length > 0 ? denyReasons.join("\n\n") : null;
 }
 
 export interface RealGhResult {

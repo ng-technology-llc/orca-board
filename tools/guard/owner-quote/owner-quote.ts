@@ -9,6 +9,7 @@ import {
 } from "@orca-board/leak-scan";
 import { readStreamToBuffer } from "../scan/types.ts";
 import { runCliIfMain } from "../../quality/check-shared.ts";
+import { sanitizeOwnerQuoteCodeToken } from "./owner-quote-pass.ts";
 
 type Subcommand = "update" | "check";
 
@@ -85,12 +86,6 @@ function parseCliArgs(argv: readonly string[]): ParsedCliArgs {
   return { subcommand: rawSub, roots, cacheDir };
 }
 
-function sanitizeCodeToken(raw: string | undefined): string | null {
-  if (raw === undefined) return null;
-  const cleaned = raw.replace(/[^A-Za-z0-9_]/gu, "");
-  return cleaned.length > 0 ? cleaned.slice(0, 40) : null;
-}
-
 /**
  * Formats an error into a fixed, path-free and quote-free diagnostic line
  * suitable for stderr (acceptance criterion 6).
@@ -100,12 +95,12 @@ function formatSafeErrorLine(err: unknown): string {
     return `owner-quote: ${err.reason}\n`;
   }
   if (err instanceof OwnerQuoteCacheError) {
-    const detail = sanitizeCodeToken(err.fsCode ?? undefined);
+    const detail = sanitizeOwnerQuoteCodeToken(err.fsCode ?? undefined);
     return detail !== null
       ? `owner-quote: ${err.code} (${detail})\n`
       : `owner-quote: ${err.code}\n`;
   }
-  const fsCode = sanitizeCodeToken(getErrorCode(err));
+  const fsCode = sanitizeOwnerQuoteCodeToken(getErrorCode(err));
   if (fsCode !== null) {
     return `owner-quote: io_error (${fsCode})\n`;
   }
