@@ -8,6 +8,7 @@ import {
   Segment6BoardEventSchema,
   type ConversationEvent,
   type Segment6BoardEvent,
+  type TerminalScreenStreamEvent,
 } from "@orca-board/contract";
 import { screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
@@ -16,6 +17,7 @@ import type { BoardAppProps } from "../BoardApp.tsx";
 import type { EventStreamAdapter } from "../agents/event-stream.ts";
 import type { ConversationStreamAdapter } from "../conversation/session/conversation-stream.ts";
 import { createBrowserCredentialStore, type StorageLike } from "../pairing/auth.ts";
+import type { TerminalScreenStreamAdapter } from "../terminals/terminal-screen-stream.ts";
 
 const BASE_URL = "http://127.0.0.1:47130";
 const SERVER_TIME = "2026-12-09T10:00:00.000Z";
@@ -227,8 +229,17 @@ export function createBoardHarness(options: { readonly withProjects: boolean }):
     subscribeConversation: (...args) =>
       Promise.resolve(new EventFeed<ConversationEvent>(args[1].signal).items()),
   };
+  const terminalScreenStreamAdapter: TerminalScreenStreamAdapter = {
+    watchScreen: (...args) => {
+      const feed = new EventFeed<TerminalScreenStreamEvent>(args[1].signal);
+      feed.push({ kind: "init", cols: 120, rows: 40 });
+      feed.push({ kind: "output", data: globalThis.btoa("PID USER COMMAND\r\n101 dev htop") });
+      return Promise.resolve(feed.items());
+    },
+  };
   const props: BoardAppProps = {
     baseUrl: BASE_URL, credentialStore, eventStreamAdapter, conversationStreamAdapter,
+    terminalScreenStreamAdapter,
     initialLocale: "zh-CN", now: () => Date.parse(SERVER_TIME),
     locationHistory: { location: { pathname: "/", search: "", hash: "" }, history: { replaceState: () => undefined } },
   };
@@ -285,7 +296,7 @@ async function openTerminalPage(user: ReturnType<typeof userEvent.setup>): Promi
   if (toggle.getAttribute("aria-expanded") !== "true") await user.click(toggle);
   await user.click(within(screen.getByTestId(`plain-terminal-row-${TERMINAL.id}`)).getByRole("button"));
   await waitFor(() => {
-    if (!screen.getByTestId("terminal-screen-content").textContent.includes("101 dev htop")) {
+    if (!screen.getByTestId("terminal-live-screen").textContent.includes("101 dev htop")) {
       throw new Error("terminal screen not shown yet");
     }
   });
