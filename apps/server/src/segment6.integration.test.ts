@@ -169,14 +169,18 @@ it("enforces default-deny role runtime, rejects standalone_agent, and hides upst
   expect(JSON.stringify(upstreamFail.json)).toContain("research_network_error");
 });
 
-it("enforces single-use board_device approval and captures Segment 5 question answers into owner quote matcher", async () => {
-  const { orcaHome, privateCfg } = setupIsolatedEnv();
-  const server = await startTestServer(orcaHome, privateCfg, { includeLiveM2Agent: true });
-  const roleToken = server.authService.issueCredential(
-    { kind: "role", role: "worker", machineCode: "m2", projectId: PROJECT_A, workGroupId: "m2:wg-http", issueNumber: 96 },
+function issueLiveM2WorkerToken(server: RunningServer, workGroupId: string): string {
+  return server.authService.issueCredential(
+    { kind: "role", role: "worker", machineCode: "m2", projectId: PROJECT_A, workGroupId, issueNumber: 96 },
     undefined,
     { origin: "restricted_role", boundAgentId: AgentIdSchema.parse("m2:t1"), isWorkerRole: true },
   ).token;
+}
+
+it("enforces single-use board_device approval for blocked front-gate submissions", async () => {
+  const { orcaHome, privateCfg } = setupIsolatedEnv();
+  const server = await startTestServer(orcaHome, privateCfg, { includeLiveM2Agent: true });
+  const roleToken = issueLiveM2WorkerToken(server, "m2:wg-http");
   const boardToken = await exchangeBoardDeviceToken(server.baseUrl, server.ownerToken);
 
   const body = `Draft mentioning ${FAKE_PRIVATE_WORD}`;
@@ -190,6 +194,13 @@ it("enforces single-use board_device approval and captures Segment 5 question an
   // First retry succeeds and consumes the approval; second identical retry is blocked again
   expect((await apiJson(server.baseUrl, "POST", "/front-gate/github", roleToken, { projectId: PROJECT_A, operation: { action: "issue_comment", issueNumber: 96, body } })).json["outcome"]).toBe("completed");
   expect((await apiJson(server.baseUrl, "POST", "/front-gate/github", roleToken, { projectId: PROJECT_A, operation: { action: "issue_comment", issueNumber: 96, body } })).json["outcome"]).toBe("blocked");
+});
+
+it("captures Segment 5 question answers into owner quote matcher immediately", async () => {
+  const { orcaHome, privateCfg } = setupIsolatedEnv();
+  const server = await startTestServer(orcaHome, privateCfg, { includeLiveM2Agent: true });
+  const roleToken = issueLiveM2WorkerToken(server, "m2:wg-http");
+  const boardToken = await exchangeBoardDeviceToken(server.baseUrl, server.ownerToken);
 
   // Segment 5 questions.answer freeText enters owner quote matcher immediately
   const reg = server.questionService.registerQuestion(
