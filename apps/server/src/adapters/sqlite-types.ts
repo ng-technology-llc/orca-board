@@ -140,6 +140,14 @@ export interface EventRetentionBounds {
   readonly latestSeq: number;
 }
 
+export type BoardEventReplayResult =
+  | { readonly ok: true; readonly events: readonly DurableBoardEvent[] }
+  | {
+      readonly ok: false;
+      readonly reason: "stale_event_schema";
+      readonly detail: string;
+    };
+
 export interface StoragePort {
   getMigrationResult(): MigrationRunResult;
   listMachines(): readonly StoredMachine[];
@@ -192,6 +200,10 @@ export interface StoragePort {
     afterSeq: number,
     upToSeq?: number,
   ): readonly DurableBoardEvent[];
+  replayBoardEventsAfter(
+    afterSeq: number,
+    upToSeq?: number,
+  ): BoardEventReplayResult;
   pruneBoardEvents(params: {
     readonly maxEvents: number;
     readonly minServerTimeIso: string;
@@ -238,12 +250,7 @@ export const StagedHookAssetsRowSchema = z.object({
 
 export const BoardEventRowSchema = z.object({
   seq: z.number().int().min(1),
-  kind: z.enum([
-    "agent_upserted",
-    "agent_removed",
-    "terminal_upserted",
-    "terminal_removed",
-  ]),
+  kind: z.string(),
   payload_json: z.string(),
 });
 
@@ -269,6 +276,20 @@ export const SqliteSequenceRowSchema = z.object({
   seq: z.number().int().nonnegative(),
 });
 
+/**
+ * 落库看板事件（`board_events`）的当前格式校验。
+ *
+ * 演进规矩（#384 / #312 照此执行）：
+ * 以后给存下的看板事件（含内嵌的 `AgentSummary`、`PlainTerminalSummary`）加字段、
+ * 改字段类型，或改/删事件 `kind` 时，**不用写 SQLite 数据迁移**，也不要为旧记录写
+ * 读出时补默认值的 upcaster。
+ *
+ * 原因：`board_events` 只是最近 5000 条或 24 小时的短生命周期补发窗口；重连补发走
+ * `replayBoardEventsAfter` 时，只要补发范围（`seq > afterSeq`）内有任一旧记录过不了
+ * 当前的 `DurableBoardEventSchema`，`BoardEventBus` 就会跟超出保留窗口时一样改发一帧
+ * 全量 `snapshot`（`reason: "resync"`），再按最新 `seq` 照常推实时事件。这样升级后最多
+ * 多发一次快照，既不留迁移维护负担，也能一次挡住缺字段、改类型和 `kind` 废弃。
+ */
 export const DurableBoardEventSchema = z.discriminatedUnion("kind", [
   AgentUpsertedEventSchema,
   AgentRemovedEventSchema,

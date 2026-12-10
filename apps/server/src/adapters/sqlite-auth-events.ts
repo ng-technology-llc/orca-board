@@ -14,6 +14,7 @@ import {
   SqliteSequenceRowSchema,
   StagedHookAssetsRowSchema,
   type AuthenticatedCredential,
+  type BoardEventReplayResult,
   type CredentialOrigin,
   type DurableBoardEvent,
   type DurableBoardEventDraft,
@@ -21,6 +22,31 @@ import {
   type SaveCredentialInput,
   type StoredStagedHookAssets,
 } from "./sqlite-types.ts";
+
+const StoredPayloadObjectSchema = z.record(z.string(), z.unknown());
+
+type StoredBoardEventParseResult =
+  | { readonly ok: true; readonly event: DurableBoardEvent }
+  | { readonly ok: false; readonly error: unknown };
+
+function parseStoredBoardEventRowResult(
+  raw: unknown,
+): StoredBoardEventParseResult {
+  try {
+    const row = BoardEventRowSchema.parse(raw);
+    const body = parseJson(row.payload_json, StoredPayloadObjectSchema);
+    const event = DurableBoardEventSchema.parse({ ...body, seq: row.seq });
+    if (row.kind !== event.kind) {
+      return {
+        ok: false,
+        error: new Error(`board_events kind mismatch at seq ${String(row.seq)}`),
+      };
+    }
+    return { ok: true, event };
+  } catch (err: unknown) {
+    return { ok: false, error: err };
+  }
+}
 
 function stripActivityForPersistence(
   draft: DurableBoardEventDraft,
@@ -222,27 +248,35 @@ export class SqliteAuthAndEventRepo {
     };
   }
 
-  listBoardEventsAfter(
-    afterSeq: number,
-    upToSeq?: number,
-  ): readonly DurableBoardEvent[] {
-    const rows =
-      upToSeq !== undefined
-        ? this.db
-            .prepare(
-              "SELECT seq, kind, payload_json FROM board_events WHERE seq > ? AND seq <= ? ORDER BY seq ASC",
-            )
-            .all(afterSeq, upToSeq)
-        : this.db
-            .prepare(
-              "SELECT seq, kind, payload_json FROM board_events WHERE seq > ? ORDER BY seq ASC",
-            )
-            .all(afterSeq);
-    return rows.map((raw) => {
-      const row = BoardEventRowSchema.parse(raw);
-      const body = parseJson(row.payload_json, z.record(z.string(), z.unknown()));
-      return DurableBoardEventSchema.parse({ ...body, seq: row.seq });
+  private queryBoardEventRows(afterSeq: number, upToSeq?: number): unknown[] {
+    return upToSeq !== undefined
+      ? this.db
+          .prepare("SELECT seq, kind, payload_json FROM board_events WHERE seq > ? AND seq <= ? ORDER BY seq ASC")
+          .all(afterSeq, upToSeq)
+      : this.db
+          .prepare("SELECT seq, kind, payload_json FROM board_events WHERE seq > ? ORDER BY seq ASC")
+          .all(afterSeq);
+  }
+
+  listBoardEventsAfter(afterSeq: number, upToSeq?: number): readonly DurableBoardEvent[] {
+    return this.queryBoardEventRows(afterSeq, upToSeq).map((raw) => {
+      const parsed = parseStoredBoardEventRowResult(raw);
+      if (!parsed.ok) throw parsed.error;
+      return parsed.event;
     });
+  }
+
+  replayBoardEventsAfter(afterSeq: number, upToSeq?: number): BoardEventReplayResult {
+    const events: DurableBoardEvent[] = [];
+    for (const raw of this.queryBoardEventRows(afterSeq, upToSeq)) {
+      const parsed = parseStoredBoardEventRowResult(raw);
+      if (!parsed.ok) {
+        const detail = parsed.error instanceof Error ? parsed.error.message : String(parsed.error);
+        return { ok: false, reason: "stale_event_schema", detail };
+      }
+      events.push(parsed.event);
+    }
+    return { ok: true, events };
   }
 
   pruneBoardEvents(params: {

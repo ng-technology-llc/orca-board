@@ -188,3 +188,39 @@ it("persists conversation_sessions per agent and deletes them when agent record 
   expect(store.listConversationSessions(agentId)).toEqual([]);
   store.close();
 });
+
+it("replayBoardEventsAfter returns stale_event_schema on malformed json or kind mismatch", () => {
+  const dir = makeTempDir("orca-replay-row-");
+  const dbFile = join(dir, "orca.sqlite");
+  const store1 = createSqliteStore({ dbFile, backupsDir: join(dir, "backups") });
+  const projectId = RemoteRepoProjectIdSchema.parse("repo:0123456789abcdef01234567");
+  const ev1 = store1.appendBoardEvent({
+    kind: "agent_removed",
+    serverTime: "2026-12-06T10:00:00.000Z",
+    agentId: AgentIdSchema.parse("m1:t1"),
+    projectId,
+  });
+  const ev2 = store1.appendBoardEvent({
+    kind: "terminal_removed",
+    serverTime: "2026-12-06T10:01:00.000Z",
+    terminalId: TerminalIdSchema.parse("m1:t2"),
+    projectId,
+  });
+  store1.close();
+
+  const rawDb = new DatabaseSync(dbFile);
+  rawDb.prepare("UPDATE board_events SET kind = ? WHERE seq = ?").run("agent_upserted", ev1.seq);
+  rawDb.prepare("UPDATE board_events SET payload_json = ? WHERE seq = ?").run("{broken", ev2.seq);
+  rawDb.close();
+
+  const store2 = createSqliteStore({ dbFile, backupsDir: join(dir, "backups") });
+  expect(store2.replayBoardEventsAfter(0, ev1.seq)).toMatchObject({
+    ok: false,
+    reason: "stale_event_schema",
+  });
+  expect(store2.replayBoardEventsAfter(ev1.seq, ev2.seq)).toMatchObject({
+    ok: false,
+    reason: "stale_event_schema",
+  });
+  store2.close();
+});
