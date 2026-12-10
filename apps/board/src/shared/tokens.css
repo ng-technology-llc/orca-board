@@ -75,6 +75,7 @@
 
   /* Elevation shadow */
   --color-shadow: rgba(0, 0, 0, 0.45);
+  --color-shadow-float: rgba(0, 0, 0, 0.32);
 
   /* Typography scale */
   --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang SC", "Microsoft YaHei", sans-serif;
@@ -105,6 +106,8 @@
   --radius-sm: 3px;
   --radius-md: 6px;
   --radius-lg: 8px;
+  --radius-xl: 12px;
+  --radius-composer: 20px;
   --radius-full: 9999px;
 
   /* Border & tree geometry (guide slot/stroke adapted from herdr-app agents.js 9px+4px & 1.5px, scaled for dense <=24px rows) */
@@ -119,4 +122,9 @@
   /* Sidebar status dots (self-defined: 12px icon inside 16px hit slot so single-line row stays <= 24px) */
   --size-status-dot-slot: 16px;
   --size-status-dot: 12px;
+
+  /* Conversation reading column, note cards & composer buttons */
+  --size-reading-col: 720px;
+  --size-note-max-width: 480px;
+  --size-composer-btn: 32px;
 }
