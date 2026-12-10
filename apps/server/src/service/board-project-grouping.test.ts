@@ -1,0 +1,102 @@
+import {
+  MachineCodeSchema,
+  OTHER_PROJECT_SUMMARY,
+  TerminalIdSchema,
+  deriveRemoteProjectId,
+  type ProjectSummary,
+  type TerminalId,
+} from "@orca-board/contract";
+import { expect, it } from "vitest";
+import { ProjectLineageTracker } from "./board-project-grouping.ts";
+
+function makeRemoteProject(name: string, origin: string): ProjectSummary {
+  const id = deriveRemoteProjectId(origin);
+  if (id === null) throw new Error(`invalid origin ${origin}`);
+  return { kind: "remote_repo", id, machineCode: null, name };
+}
+
+const REPO_C = makeRemoteProject("gamma-repo", "https://example.com/example-org/gamma-repo.git");
+const REPO_A = makeRemoteProject("alpha-repo", "https://example.com/example-org/alpha-repo.git");
+const REPO_D = makeRemoteProject("depot-repo", "https://example.com/example-org/depot-repo.git");
+
+function tid(raw: string): TerminalId {
+  return TerminalIdSchema.parse(raw);
+}
+
+it("picks majority repo project and breaks ties by ascending project id", () => {
+  expect(REPO_C.id < REPO_A.id && REPO_A.id < REPO_D.id).toBe(true);
+  const lineage = new ProjectLineageTracker();
+  lineage.set(tid("m1:t1"), REPO_D, null, null);
+  lineage.set(tid("m1:t2"), OTHER_PROJECT_SUMMARY, tid("m1:t1"), "g1");
+  lineage.set(tid("m1:t3"), REPO_A, tid("m1:t2"), "g1");
+  lineage.set(tid("m1:t4"), REPO_C, tid("m1:t2"), "g1");
+  expect(lineage.resolve(tid("m1:t2"))).toEqual(REPO_C);
+  expect(lineage.resolve(tid("m1:t3"))).toEqual(REPO_C);
+  expect(lineage.resolve(tid("m1:t4"))).toEqual(REPO_C);
+
+  lineage.set(tid("m1:t5"), REPO_A, tid("m1:t2"), "g1");
+  expect(lineage.resolve(tid("m1:t2"))).toEqual(REPO_A);
+  expect(lineage.resolve(tid("m1:t4"))).toEqual(REPO_A);
+  expect(lineage.resolve(tid("m1:t1"))).toEqual(REPO_D);
+});
+
+it("retains last resolved group project until every member disappears, then forgets", () => {
+  const lineage = new ProjectLineageTracker();
+  lineage.set(tid("m1:t1"), REPO_D, null, null);
+  lineage.set(tid("m1:t2"), OTHER_PROJECT_SUMMARY, tid("m1:t1"), "g4");
+  expect(lineage.resolve(tid("m1:t2"))).toEqual(REPO_D);
+
+  lineage.set(tid("m1:t3"), REPO_A, tid("m1:t2"), "g4");
+  expect(lineage.resolve(tid("m1:t2"))).toEqual(REPO_A);
+
+  lineage.delete(tid("m1:t3"));
+  expect(lineage.resolve(tid("m1:t2"))).toEqual(REPO_A);
+
+  lineage.delete(tid("m1:t2"));
+  lineage.set(tid("m1:t4"), OTHER_PROJECT_SUMMARY, tid("m1:t1"), "g4");
+  expect(lineage.resolve(tid("m1:t4"))).toEqual(REPO_D);
+});
+
+it("forgets old group when last member drops its group label", () => {
+  const lineage = new ProjectLineageTracker();
+  lineage.set(tid("m1:t1"), REPO_D, null, null);
+  lineage.set(tid("m1:t2"), OTHER_PROJECT_SUMMARY, tid("m1:t1"), "g1");
+  lineage.set(tid("m1:t3"), REPO_A, tid("m1:t2"), "g1");
+  expect(lineage.resolve(tid("m1:t2"))).toEqual(REPO_A);
+
+  lineage.delete(tid("m1:t3"));
+  expect(lineage.resolve(tid("m1:t2"))).toEqual(REPO_A);
+
+  lineage.set(tid("m1:t2"), OTHER_PROJECT_SUMMARY, tid("m1:t1"), null);
+  expect(lineage.resolve(tid("m1:t2"))).toEqual(REPO_D);
+
+  lineage.set(tid("m1:t2"), OTHER_PROJECT_SUMMARY, tid("m1:t1"), "g1");
+  expect(lineage.resolve(tid("m1:t2"))).toEqual(REPO_D);
+});
+
+it("stops parent traversal at the first group-member ancestor even when that ancestor is outside any repo", () => {
+  const lineage = new ProjectLineageTracker();
+  lineage.set(tid("m1:t1"), REPO_D, null, null);
+  lineage.set(tid("m1:t2"), OTHER_PROJECT_SUMMARY, tid("m1:t1"), "g1");
+  lineage.set(tid("m1:t3"), REPO_A, tid("m1:t2"), "g1");
+  lineage.set(tid("m1:t6"), OTHER_PROJECT_SUMMARY, tid("m1:t2"), null);
+  expect(lineage.resolve(tid("m1:t6"))).toEqual(REPO_A);
+
+  lineage.delete(tid("m1:t3"));
+  expect(lineage.resolve(tid("m1:t6"))).toEqual(REPO_A);
+});
+
+it("isolates groups by machineCode and cleans up machine groups on deleteForMachine", () => {
+  const lineage = new ProjectLineageTracker();
+  lineage.set(tid("m1:t1"), REPO_A, null, "g1");
+  lineage.set(tid("m2:t1"), REPO_C, null, "g1");
+  lineage.set(tid("m2:t2"), OTHER_PROJECT_SUMMARY, tid("m2:t1"), "g1");
+  expect(lineage.resolve(tid("m1:t1"))).toEqual(REPO_A);
+  expect(lineage.resolve(tid("m2:t1"))).toEqual(REPO_C);
+  expect(lineage.resolve(tid("m2:t2"))).toEqual(REPO_C);
+
+  lineage.deleteForMachine(MachineCodeSchema.parse("m2"));
+  lineage.set(tid("m2:t3"), OTHER_PROJECT_SUMMARY, null, "g1");
+  expect(lineage.resolve(tid("m2:t3"))).toEqual(OTHER_PROJECT_SUMMARY);
+  expect(lineage.resolve(tid("m1:t1"))).toEqual(REPO_A);
+});
