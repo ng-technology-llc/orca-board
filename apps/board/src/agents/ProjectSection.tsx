@@ -162,9 +162,7 @@ function ProjectHeader(props: {
     <header className="project-header">
       <div className="project-header-main">
         <h2 className="project-name">
-          {section.project.kind === "other"
-            ? t(locale, "board.project_other_name")
-            : t(locale, "board.project_title", { name: section.project.name })}
+          {t(locale, "board.project_title", { name: projectDisplayName(locale, section.project) })}
         </h2>
         {section.waitingCount > 0 ? (
           <span
