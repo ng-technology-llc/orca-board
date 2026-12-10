@@ -5,7 +5,7 @@ import {
   type Segment3BoardEvent,
   type TerminalScreenStreamEvent,
 } from "@orca-board/contract";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { afterEach, expect, it } from "vitest";
 import { createBoardApiClient } from "../shared/api-client.ts";
@@ -83,13 +83,14 @@ it("keeps plain terminals collapsed by default and opens live read-only terminal
     expect(screen.getByTestId("project-list")).toBeTruthy();
   });
 
-  const toggle = screen.getByTestId("plain-terminals-toggle-repo:1111111111111111");
+  const overview = screen.getByTestId("project-list");
+  const toggle = within(overview).getByTestId("plain-terminals-toggle-repo:1111111111111111");
   expect(toggle.getAttribute("aria-expanded")).toBe("false");
-  expect(screen.queryByTestId("plain-terminal-row-m1:t9")).toBeNull();
+  expect(within(overview).queryByTestId("plain-terminal-row-m1:t9")).toBeNull();
 
   await user.click(toggle);
   expect(toggle.getAttribute("aria-expanded")).toBe("true");
-  await user.click(screen.getByRole("button", { name: "查看终端 dev-shell 的画面" }));
+  await user.click(within(overview).getByRole("button", { name: "查看终端 dev-shell 的画面" }));
 
   screenStream.push({ kind: "init", cols: 120, rows: 40 });
   screenStream.push({
@@ -109,9 +110,9 @@ it("renders collapsed thinking/tools, shows line diff, loads truncated output, p
   setupBoard(fakeState);
 
   await waitFor(() => {
-    expect(screen.getByTestId("agent-open-m1:t1")).toBeTruthy();
+    expect(within(screen.getByTestId("project-list")).getByTestId("agent-open-m1:t1")).toBeTruthy();
   });
-  await user.click(screen.getByTestId("agent-open-m1:t1"));
+  await user.click(within(screen.getByTestId("project-list")).getByTestId("agent-open-m1:t1"));
   await waitFor(() => {
     expect(screen.getByText("All done!")).toBeTruthy();
   });
@@ -158,9 +159,9 @@ it("uploads image, retries 503 send, updates delivery state to read, and enforce
   const { convStream } = setupBoard(fakeState);
 
   await waitFor(() => {
-    expect(screen.getByTestId("agent-open-m1:t1")).toBeTruthy();
+    expect(within(screen.getByTestId("project-list")).getByTestId("agent-open-m1:t1")).toBeTruthy();
   });
-  await user.click(screen.getByTestId("agent-open-m1:t1"));
+  await user.click(within(screen.getByTestId("project-list")).getByTestId("agent-open-m1:t1"));
   await waitFor(() => {
     expect(screen.getByText("All done!")).toBeTruthy();
   });
@@ -211,9 +212,9 @@ it("locks composer with guidance for waiting and unreported agents", async () =>
   setupBoard(fakeState);
 
   await waitFor(() => {
-    expect(screen.getByTestId("agent-open-m1:t2")).toBeTruthy();
+    expect(within(screen.getByTestId("project-list")).getByTestId("agent-open-m1:t2")).toBeTruthy();
   });
-  await user.click(screen.getByTestId("agent-open-m1:t2"));
+  await user.click(within(screen.getByTestId("project-list")).getByTestId("agent-open-m1:t2"));
   await waitFor(() => {
     expect(screen.getByTestId("conversation-empty")).toBeTruthy();
   });

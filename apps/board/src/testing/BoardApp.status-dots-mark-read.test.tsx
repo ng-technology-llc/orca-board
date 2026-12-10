@@ -4,7 +4,7 @@ import {
   type ConversationEvent,
   type Segment3BoardEvent,
 } from "@orca-board/contract";
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { afterEach, expect, it } from "vitest";
 import type { EventStreamAdapter } from "../agents/event-stream.ts";
@@ -105,9 +105,9 @@ it("clears in-flight markingIds and reports errors for every concurrent markRead
   const readCalls: string[] = [];
   setupDeferredReadBoard(pendingReads, readCalls);
 
-  await waitFor(() => { expect(screen.getByTestId("agent-open-m1:t3")).toBeTruthy(); });
-  await user.click(screen.getByTestId("agent-open-m1:t3"));
-  await waitFor(() => { expect(screen.getByTestId("board-workspace")).toBeTruthy(); });
+  await waitFor(() => { expect(within(screen.getByTestId("project-list")).getByTestId("agent-open-m1:t3")).toBeTruthy(); });
+  await user.click(within(screen.getByTestId("project-list")).getByTestId("agent-open-m1:t3"));
+  await waitFor(() => { expect(screen.getByTestId("conversation-view")).toBeTruthy(); });
 
   const dot1 = screen.getByTestId("agent-row-m1:t1").querySelector('button[data-status-dot="unseen"]');
   const dot2 = screen.getByTestId("agent-row-m1:t2").querySelector('button[data-status-dot="unseen"]');
@@ -130,9 +130,9 @@ it("opens sidebar row when clicking non-unseen dot or unseen row padding outside
   const readCalls: string[] = [];
   setupDeferredReadBoard(pendingReads, readCalls);
 
-  await waitFor(() => { expect(screen.getByTestId("agent-open-m1:t3")).toBeTruthy(); });
-  await user.click(screen.getByTestId("agent-open-m1:t3"));
-  await waitFor(() => { expect(screen.getByTestId("board-workspace")).toBeTruthy(); });
+  await waitFor(() => { expect(within(screen.getByTestId("project-list")).getByTestId("agent-open-m1:t3")).toBeTruthy(); });
+  await user.click(within(screen.getByTestId("project-list")).getByTestId("agent-open-m1:t3"));
+  await waitFor(() => { expect(screen.getByTestId("conversation-view")).toBeTruthy(); });
 
   const workingDot = screen.getByTestId("agent-row-m1:t4").querySelector('[data-status-dot="working"]');
   expect(workingDot).toBeTruthy();
@@ -176,8 +176,8 @@ it("does not mark read or set aria-keyshortcuts when pressing Space on a new_rep
   );
   boardStream.push(makeSnapshot());
 
-  await waitFor(() => { expect(screen.getByTestId("agent-row-m1:t1")).toBeTruthy(); });
-  const overviewReplyRow = screen.getByTestId("agent-row-m1:t1");
+  await waitFor(() => { expect(within(screen.getByTestId("project-list")).getByTestId("agent-row-m1:t1")).toBeTruthy(); });
+  const overviewReplyRow = within(screen.getByTestId("project-list")).getByTestId("agent-row-m1:t1");
   expect(overviewReplyRow.getAttribute("aria-keyshortcuts")).toBeNull();
   overviewReplyRow.focus();
   await user.keyboard(" ");

@@ -14,9 +14,7 @@ body {
 
 .board-shell {
   min-height: 100dvh;
-  max-width: 1360px;
-  margin: 0 auto;
-  padding: var(--space-lg) var(--space-xl) var(--space-2xl);
+  padding: var(--space-lg) var(--space-lg) var(--space-2xl);
   display: flex;
   flex-direction: column;
 }
@@ -39,12 +37,33 @@ body {
   justify-content: space-between;
   gap: var(--space-md);
   flex-wrap: wrap;
-  padding: var(--space-md) var(--space-lg);
-  background: var(--color-bg-surface);
-  border: 1px solid var(--color-border-subtle);
-  border-radius: var(--radius-lg);
+  padding: var(--space-xs) 0 var(--space-sm);
+  background: transparent;
+  border-bottom: var(--size-border-width) solid var(--color-border-subtle);
   margin-bottom: var(--space-lg);
   flex-shrink: 0;
+}
+
+.board-header--sidebar {
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--space-sm);
+  padding: 0 0 var(--space-sm);
+  margin-bottom: var(--space-sm);
+}
+
+.board-header-primary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-sm);
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.board-header--sidebar .board-header-primary {
+  flex-wrap: wrap;
+  gap: var(--space-xs);
 }
 
 .board-header-brand,
@@ -133,7 +152,25 @@ body {
   color: var(--color-status-waiting-fg);
 }
 
-.locale-button,
+.locale-button {
+  appearance: none;
+  border: var(--size-border-width) solid transparent;
+  background: transparent;
+  color: var(--color-text-secondary);
+  border-radius: var(--radius-md);
+  padding: var(--space-xs) var(--space-sm);
+  font-size: var(--font-size-sm);
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.locale-button:hover:not(:disabled) {
+  background: var(--color-bg-raised-hover);
+  border-color: var(--color-border-strong);
+  color: var(--color-text-primary);
+}
+
 .secondary-button,
 .detail-back-button {
   appearance: none;
@@ -148,7 +185,6 @@ body {
   white-space: nowrap;
 }
 
-.locale-button:hover:not(:disabled),
 .secondary-button:hover:not(:disabled):not(.secondary-button--active),
 .detail-back-button:hover:not(:disabled) {
   background: var(--color-bg-raised-hover);
@@ -233,6 +269,9 @@ body {
 }
 
 .alert-banner {
+  position: sticky;
+  top: var(--space-md);
+  z-index: 20;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -241,7 +280,13 @@ body {
   border-radius: var(--radius-lg);
   margin-bottom: var(--space-lg);
   font-size: var(--font-size-body);
+  box-shadow: 0 4px 12px var(--color-shadow-float);
   flex-shrink: 0;
+}
+
+.alert-banner-message::before {
+  content: "▲";
+  margin-right: var(--space-sm);
 }
 
 .alert-banner--error {
@@ -268,11 +313,20 @@ body {
 }
 
 .state-card {
+  width: 100%;
+  max-width: var(--size-note-max-width);
+  margin: var(--space-3xl) auto;
   background: var(--color-bg-surface);
   border: 1px solid var(--color-border-subtle);
   border-radius: var(--radius-lg);
   padding: var(--space-3xl) var(--space-2xl);
   text-align: center;
+}
+
+.state-card--quiet {
+  background: transparent;
+  border: 0;
+  border-radius: var(--radius-none);
 }
 
 .state-card-title {
@@ -304,12 +358,26 @@ body {
   display: grid;
   grid-template-columns: minmax(300px, 360px) minmax(0, 1fr);
   gap: var(--space-lg);
+  align-items: start;
+}
+
+.board-shell--detail-open .board-workspace {
+  align-items: stretch;
 }
 
 .board-sidebar {
+  position: sticky;
+  top: var(--space-lg);
+  max-height: calc(100dvh - 2 * var(--space-lg));
   min-height: 0;
   overflow-y: auto;
   padding-right: var(--space-2xs);
+}
+
+.board-shell--detail-open .board-sidebar {
+  position: static;
+  max-height: none;
+  height: 100%;
 }
 
 .board-detail-stage {
@@ -317,4 +385,32 @@ body {
   min-height: 0;
   display: flex;
   flex-direction: column;
+}
+
+/* Disconnected state: mute all status colors until real-time stream recovers */
+.board-shell--offline .status-dot {
+  color: var(--color-text-muted);
+}
+
+.board-shell--offline .status-dot--button:hover {
+  background: var(--color-bg-subtle);
+}
+
+.board-shell--offline .status-badge,
+.board-shell--offline .project-waiting-badge,
+.board-shell--offline .summary-pill--waiting,
+.board-shell--offline .nav-questions-button--pending,
+.board-shell--offline .nav-questions-badge {
+  background: var(--color-bg-subtle);
+  color: var(--color-text-muted);
+  border-color: var(--color-border-subtle);
+}
+
+.board-shell--offline .project-section--waiting {
+  border-color: var(--color-border-subtle);
+  box-shadow: none;
+}
+
+.board-shell--offline .agent-unreported-hint {
+  color: var(--color-text-muted);
 }

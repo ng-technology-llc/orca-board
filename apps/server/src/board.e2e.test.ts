@@ -190,7 +190,7 @@ async function verifyBoardInteractions(
   timer.mark("page_goto");
   await page.getByTestId("project-list").waitFor({ state: "visible" });
   expect(page.url()).toBe(`${baseUrl}/`);
-  const headings = await page.locator("h2.project-name").allTextContents();
+  const headings = await page.getByTestId("project-list").locator("h2.project-name").allTextContents();
   expect(headings).toEqual(["zebra-repo", "alpha-repo"]);
   expect(await page.getByText("等你 · 要批准").isVisible()).toBe(true);
   expect(await page.getByText("有新回复").isVisible()).toBe(true);
@@ -208,7 +208,7 @@ async function verifyBoardInteractions(
   await page.setViewportSize({ width: 1280, height: 800 });
   timer.mark("viewport_check");
 
-  await page.getByRole("button", { name: "打开 claude-reply 的对话" }).click();
+  await page.getByTestId("project-list").getByRole("button", { name: "打开 claude-reply 的对话" }).click();
   await page.locator('aside.board-sidebar [data-terminal-id="m1:t1"] [data-status-dot="seen"]').waitFor({ state: "visible" });
   await expect.poll(() => page.locator('aside.board-sidebar [data-terminal-id="m1:t1"]').getAttribute("aria-label")).toContain("空着");
   timer.mark("mark_read");

@@ -5,7 +5,7 @@ import {
   type Segment3BoardEvent,
   type TerminalScreenStreamEvent,
 } from "@orca-board/contract";
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { afterEach, expect, it } from "vitest";
 import type { EventStreamAdapter } from "../agents/event-stream.ts";
@@ -130,12 +130,13 @@ it("clicks nested AI row and hosting plain terminal row, sets aria-selected, and
   const { screenStream } = setupTreeBoard({ sendAttempts: 0, interruptCalls: 0, markReadCalls: 0, uploadedImages: 0 });
 
   await waitFor(() => {
-    expect(screen.getByTestId("plain-terminal-row-m1:t9")).toBeTruthy();
-    expect(screen.getByTestId("agent-row-m1:t1")).toBeTruthy();
+    const overview = screen.getByTestId("project-list");
+    expect(within(overview).getByTestId("plain-terminal-row-m1:t9")).toBeTruthy();
+    expect(within(overview).getByTestId("agent-row-m1:t1")).toBeTruthy();
   });
 
   await user.click(
-    screen.getByRole("button", { name: "打开 child-claude 的对话（角色：worker，分组：squad-1）" }),
+    within(screen.getByTestId("project-list")).getByRole("button", { name: "打开 child-claude 的对话（角色：worker，分组：squad-1）" }),
   );
   await waitFor(() => {
     expect(screen.getByText("All done!")).toBeTruthy();
@@ -160,17 +161,18 @@ it("supports WAI-ARIA Tree View roving tabindex and arrow/enter keyboard navigat
   setupTreeBoard({ sendAttempts: 0, interruptCalls: 0, markReadCalls: 0, uploadedImages: 0 });
 
   await waitFor(() => {
-    expect(screen.getByRole("tree")).toBeTruthy();
+    expect(within(screen.getByTestId("sidebar-project-list")).getByRole("tree")).toBeTruthy();
   });
 
-  const tree = screen.getByRole("tree");
-  const initialItems = screen.getAllByRole("treeitem");
+  const sidebar = screen.getByTestId("sidebar-project-list");
+  const tree = within(sidebar).getByRole("tree");
+  const initialItems = within(sidebar).getAllByRole("treeitem");
   expect(tree.children.length).toBe(initialItems.length);
   expect(initialItems.filter((el) => el.getAttribute("tabindex") === "0")).toHaveLength(1);
 
-  screen.getByTestId("plain-terminal-row-m1:t9").focus();
+  within(sidebar).getByTestId("plain-terminal-row-m1:t9").focus();
   await user.keyboard("{ArrowRight}");
-  expect(document.activeElement).toBe(screen.getByTestId("agent-row-m1:t1"));
+  expect(document.activeElement).toBe(within(sidebar).getByTestId("agent-row-m1:t1"));
 
   await user.keyboard("{Enter}");
   await waitFor(() => {
@@ -206,12 +208,12 @@ it("keeps arrow, home, and end keyboard navigation working immediately after mou
   setupTreeBoard({ sendAttempts: 0, interruptCalls: 0, markReadCalls: 0, uploadedImages: 0 });
 
   await waitFor(() => {
-    expect(screen.getByTestId("agent-open-m1:t1")).toBeTruthy();
+    expect(within(screen.getByTestId("project-list")).getByTestId("agent-open-m1:t1")).toBeTruthy();
   });
 
-  await user.click(screen.getByTestId("agent-open-m1:t1"));
+  await user.click(within(screen.getByTestId("project-list")).getByTestId("agent-open-m1:t1"));
   await waitFor(() => {
-    expect(screen.getByTestId("board-workspace")).toBeTruthy();
+    expect(screen.getByTestId("conversation-view")).toBeTruthy();
   });
 
   await user.keyboard("{ArrowDown}");
@@ -241,14 +243,15 @@ it("keeps a collapsed plain group expanded and keyboard usable after clicking it
   const { screenStream } = setupTreeBoard({ sendAttempts: 0, interruptCalls: 0, markReadCalls: 0, uploadedImages: 0 });
 
   await waitFor(() => {
-    expect(screen.getByTestId(`plain-terminals-toggle-${PROJECT_ID}`)).toBeTruthy();
+    expect(within(screen.getByTestId("project-list")).getByTestId(`plain-terminals-toggle-${PROJECT_ID}`)).toBeTruthy();
   });
-  expect(screen.queryByTestId("board-workspace")).toBeNull();
+  expect(screen.queryByTestId("terminal-screen-view")).toBeNull();
 
-  await user.click(screen.getByTestId(`plain-terminals-toggle-${PROJECT_ID}`));
-  expect(screen.getByTestId("plain-terminal-row-m1:t10")).toBeTruthy();
+  const overview = screen.getByTestId("project-list");
+  await user.click(within(overview).getByTestId(`plain-terminals-toggle-${PROJECT_ID}`));
+  expect(within(overview).getByTestId("plain-terminal-row-m1:t10")).toBeTruthy();
 
-  await user.click(screen.getByRole("button", { name: "查看终端 idle-shell 的画面" }));
+  await user.click(within(overview).getByRole("button", { name: "查看终端 idle-shell 的画面" }));
   screenStream.push({ kind: "init", cols: 120, rows: 40 });
   screenStream.push({ kind: "output", data: encodeUtf8Base64("idle-shell prompt\r\n") });
   await waitFor(() => {
@@ -296,10 +299,10 @@ it("does not steal focus back to sidebar when a snapshot reorders rows while foc
     makeOrderSnapshot(1, "working"),
   );
   await waitFor(() => {
-    expect(screen.getByTestId("agent-open-m1:t1")).toBeTruthy();
+    expect(within(screen.getByTestId("project-list")).getByTestId("agent-open-m1:t1")).toBeTruthy();
   });
 
-  await user.click(screen.getByTestId("agent-open-m1:t1"));
+  await user.click(within(screen.getByTestId("project-list")).getByTestId("agent-open-m1:t1"));
   await waitFor(() => {
     expect(screen.getByTestId("board-workspace")).toBeTruthy();
     expect(screen.getByText("All done!")).toBeTruthy();

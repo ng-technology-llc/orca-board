@@ -8,4 +8,8 @@
   .board-sidebar {
     display: none;
   }
+
+  .board-shell--detail-open .board-detail-stage {
+    flex: 1;
+  }
 }
