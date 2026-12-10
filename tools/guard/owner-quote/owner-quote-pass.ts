@@ -95,17 +95,25 @@ export function buildGitPushPassScope(params: {
 }
 
 /**
- * 为本次 gh 外发命令生成确定性的范围绑定字符串（绑定命令参数、全部实际外发文本、仓库与工作目录）。
+ * 为本次 gh 外发命令生成确定性的范围绑定字符串（绑定目标仓库/主机、本地分支/PR 上下文、命令参数、全部实际外发文本与工作目录）。
  */
 export function buildGhOutboundPassScope(params: {
   readonly args: readonly string[];
   readonly parts: readonly OutboundPassTextPart[];
   readonly boundRepo?: string;
+  readonly targetRepo?: string;
+  readonly ghRepoEnv?: string;
+  readonly ghHostEnv?: string;
+  readonly localGitTarget?: string;
   readonly cwd: string;
 }): string {
   return JSON.stringify([
-    "gh-outbound-v1",
+    "gh-outbound-v2",
     params.boundRepo ?? "",
+    params.targetRepo ?? "",
+    params.ghRepoEnv?.trim() ?? "",
+    params.ghHostEnv?.trim().toLowerCase() ?? "",
+    params.localGitTarget ?? "",
     params.cwd,
     [...params.args],
     params.parts.map((p) => [p.label, p.text]),
@@ -135,7 +143,7 @@ export function verifyOwnerQuotePass(params: {
 }
 
 /**
- * 为本次被原话规则拦下的操作签发一次性范围绑定放行码（不含原话）。
+ * 为本次被原话规则拦下的操作签发只认本次内容与目标的放行码（不含原话）。
  */
 export function issueOwnerQuotePass(params: {
   readonly cacheDir: string;
@@ -143,6 +151,44 @@ export function issueOwnerQuotePass(params: {
 }): string {
   const secret = ensurePassSecret(params.cacheDir);
   return computePassCode(secret, params.scope);
+}
+
+export type OwnerQuoteGuardOutcome =
+  | { readonly kind: "clean" }
+  | { readonly kind: "bypassed" }
+  | {
+      readonly kind: "matched";
+      readonly findings: readonly string[];
+      readonly passCode: string;
+      readonly invalidPassProvided: boolean;
+    }
+  | { readonly kind: "error"; readonly message: string };
+
+/**
+ * 将原话检查结果格式化为输出给用户的拦截信息（命中时附带只认本次内容与目标的放行码）。
+ */
+export function formatOwnerQuoteGuardFailure(params: {
+  readonly summary: string;
+  readonly actionVerb: "推" | "发";
+  readonly outcome: OwnerQuoteGuardOutcome;
+}): string | null {
+  const { summary, actionVerb, outcome } = params;
+  if (outcome.kind === "clean" || outcome.kind === "bypassed") return null;
+  if (outcome.kind === "error") {
+    return `已拦下 ${summary}：${outcome.message}`;
+  }
+  const lines = [
+    `已拦下 ${summary}：检出 ${String(outcome.findings.length)} 处疑似交办人原话（不打印原话与对话文件路径），请改写后再${actionVerb}：`,
+    ...outcome.findings,
+  ];
+  if (outcome.invalidPassProvided) {
+    lines.push(`提示：环境变量 ${OWNER_QUOTE_PASS_ENV} 中的放行码与本次操作的内容或目标不匹配，已忽略。`);
+  }
+  lines.push(
+    `如确认属误拦、本次确不含交办人原话，请保持原命令、目标与内容不变，带上只认这一次内容和目标的放行码重试：`,
+    `  ${OWNER_QUOTE_PASS_ENV}=${outcome.passCode}`,
+  );
+  return lines.join("\n");
 }
 
 export function sanitizeOwnerQuoteCodeToken(raw: string | undefined): string | null {
@@ -157,6 +203,10 @@ export function sanitizeOwnerQuoteCodeToken(raw: string | undefined): string | n
 export function formatSafeOwnerQuoteError(err: unknown, actionVerb: "推" | "发"): string {
   if (err instanceof OwnerQuoteCacheError) {
     const detail = sanitizeOwnerQuoteCodeToken(err.fsCode ?? undefined);
+    if (err.code === "transcript_unreadable") {
+      const suffix = detail !== null ? `${err.code}:${detail}` : err.code;
+      return `对话文件或目录无法读取（${suffix}），不能查就不${actionVerb}；请检查对话目录权限。`;
+    }
     if (detail === "SQLITE_BUSY" || detail === "SQLITE_LOCKED") {
       return `原话库正被其他进程占用、等待锁超时（${detail}），不能查就不${actionVerb}，请稍后重试或检查占用原话库的进程。`;
     }

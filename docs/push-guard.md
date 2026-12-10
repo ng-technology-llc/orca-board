@@ -54,35 +54,6 @@ node tools/install-shims.ts \
 
 仓库里的替身检查代码更新、或本机 `node` / `git` / `gh` / `gitleaks` / 私人词配置路径有变动时，重新执行 `node tools/install-shims.ts` 即可原子切换到新版本。
 
-## 交办人原话库、首次预建与放行码
-
-`git` 和 `gh` 两个替身共用同一套本地哈希原话库（照决定第 70 条）：只存原话切片的加盐哈希与布隆过滤器，不存明文原话，也不起常驻进程，每次推送或外发按对话文件偏移增量更新。
-
-- **原话库放在哪**：
-  - 默认缓存目录为 `${XDG_CACHE_HOME:-$HOME/.cache}/orca-board/owner-quote/`（目录权限 `0700`，库文件与本机放行码盐文件权限 `0600`）。
-  - 默认扫描的对话根目录为 `${CLAUDE_CONFIG_DIR:-$HOME/.claude}`、`$HOME/.gemini/antigravity-cli`，以及 `${XDG_DATA_HOME:-$HOME/.local/share}/agy-swap/sessions/*/antigravity-cli`。
-- **第一次怎么预建**：
-  - 首次在一台已有大量历史对话的机器上推送时，若缓存还是空的，会自动冷建原话库（可能耗时数十秒；并发推送会等锁，最多约 60 秒）。建议装完替身后先手动预建一次，之后每次推送只增量扫描新写入的对话，热缓存下通常在 1 秒内完成：
-    ```bash
-    # 在已装好的替身环境里运行（不依赖仓库检出）
-    node "${XDG_DATA_HOME:-$HOME/.local/share}/orca-board-shims/current/owner-quote.mjs" update
-
-    # 或在 orca-board 仓库根目录运行
-    node tools/guard/owner-quote/owner-quote.ts update
-    ```
-- **放行码怎么用（误拦时）**：
-  - 替身因疑似交办人原话拦下时，会打印命中位置（不含原话与对话文件路径）以及一个只认这一次操作的一次性放行码（不含原话）：
-    ```text
-    ORCA_BOARD_OWNER_QUOTE_PASS=<放行码>
-    ```
-  - 确认属误拦后，保持原命令和待发内容不变，把放行码放进同名环境变量重试即可：
-    ```bash
-    ORCA_BOARD_OWNER_QUOTE_PASS=<放行码> git push origin main
-    ORCA_BOARD_OWNER_QUOTE_PASS=<放行码> gh pr comment 5 --body-file comment.md
-    ```
-  - 放行码严格绑定到本次推送或外发：git 换了提交、改了提交说明或换了目标分支，gh 改了文字、改了引用文件内容或换了目标命令，旧码都会失效并照常拦下。
-  - 放行码**只跳过交办人原话这一项**；若同一次推送或外发还夹带密钥或本机私人词，带着放行码仍会被照常拦下。
-
 ### 从旧位置迁过来
 
 旧版安装脚本默认把快照装在 `${XDG_DATA_HOME:-$HOME/.local/share}/orca-board/shims/`（位于 `orca-board` 数据目录内）。现在默认位置已改为账号级独立目录 `${XDG_DATA_HOME:-$HOME/.local/share}/orca-board-shims/`。
@@ -103,6 +74,35 @@ node tools/install-shims.ts
 - 只有更新默认位置的启动文件（未传 `--bin-dir`，或显式传入 `<HOME>/.local/bin`）时才会清理旧位置；传了其他 `--bin-dir` 时会保留旧位置，并在输出中提示不传 `--bin-dir` 重装一次即可迁走。
 - 如果旧位置因父目录权限原因删除失败，启动文件此时已经切换到新位置生效，安装脚本会以非 0 退出并给出旧路径和手动删除命令（`chmod -R u+w ... && rm -rf ...`）。
 - 迁完之后再次运行安装脚本不会再出现迁移提示。
+
+## 交办人原话库、首次预建与放行码
+
+`git` 和 `gh` 两个替身共用同一套本地哈希原话库（照决定第 70 条）：只存原话切片的加盐哈希与布隆过滤器，不存明文原话，也不起常驻进程，每次推送或外发按对话文件偏移增量更新。
+
+- **原话库放在哪**：
+  - 默认缓存目录为 `${XDG_CACHE_HOME:-$HOME/.cache}/orca-board/owner-quote/`（目录权限 `0700`，库文件与本机放行码盐文件权限 `0600`）。
+  - 默认扫描的对话根目录为 `${CLAUDE_CONFIG_DIR:-$HOME/.claude}`、`$HOME/.gemini/antigravity-cli`，以及 `${XDG_DATA_HOME:-$HOME/.local/share}/agy-swap/sessions/*/antigravity-cli`。
+- **第一次怎么预建**：
+  - 首次在一台已有大量历史对话的机器上推送时，若缓存还是空的，会自动冷建原话库（可能耗时数十秒；并发推送会等锁，最多约 60 秒）。建议装完替身后先手动预建一次，之后每次推送只增量扫描新写入的对话，热缓存下通常在 1 秒内完成：
+    ```bash
+    # 在已装好的替身环境里运行（不依赖仓库检出）
+    node "${XDG_DATA_HOME:-$HOME/.local/share}/orca-board-shims/current/owner-quote.mjs" update
+
+    # 或在 orca-board 仓库根目录运行
+    node tools/guard/owner-quote/owner-quote.ts update
+    ```
+- **放行码怎么用（误拦时）**：
+  - 替身因疑似交办人原话拦下时，会打印命中位置（不含原话与对话文件路径）以及一个只认这一次内容和目标的放行码（不含原话）：
+    ```text
+    ORCA_BOARD_OWNER_QUOTE_PASS=<放行码>
+    ```
+  - 确认属误拦后，保持原命令、目标和待发内容不变，把放行码放进同名环境变量重试即可：
+    ```bash
+    ORCA_BOARD_OWNER_QUOTE_PASS=<放行码> git push origin main
+    ORCA_BOARD_OWNER_QUOTE_PASS=<放行码> gh pr comment 5 --body-file comment.md
+    ```
+  - 放行码严格绑定本次推送或外发的内容和目标：git 换了提交、改了提交说明或换了目标分支，gh 改了文字、改了引用文件内容、换了 `-R`/`GH_REPO`/`GH_HOST`、换了命令或切换了当前分支，旧码都会失效并照常拦下。
+  - 放行码**只跳过交办人原话这一项**；若同一次推送或外发还夹带密钥或本机私人词，带着放行码仍会被照常拦下。
 
 ## 安装后自检
 

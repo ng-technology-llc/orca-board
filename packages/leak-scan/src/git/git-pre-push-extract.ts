@@ -2,12 +2,12 @@ import { decodeBytesToScanLines } from "../shared/binary-text.ts";
 import { captureReadOnlyGitBuffer, formatGitFailure } from "./git-command.ts";
 import {
   extractGitCommitFiles,
-  runGitTextOrError,
   type ExtractFilesOutcome,
   type GitExecContext,
 } from "./git-extract.ts";
 import {
   buildPrePushUpdateRevArgs,
+  listTreeBlobs,
   peelAnnotatedTagChain,
   preparePrePushContext,
 } from "./git-pre-push-range.ts";
@@ -86,20 +86,11 @@ async function extractTreeFiles(
   treeSha: string,
   files: ScanVirtualFile[],
 ): Promise<string | null> {
-  const lsRes = await runGitTextOrError(ctx, ["ls-tree", "-r", "-z", treeSha], "git ls-tree");
-  if (!lsRes.ok) return lsRes.message;
+  const listed = await listTreeBlobs(ctx, treeSha);
+  if (!listed.ok) return listed.message;
 
   const treeScope = `tree (${treeSha.slice(0, 8)}, ${refToken})`;
-  let fileIndex = 0;
-  for (const entry of lsRes.stdout.split("\0")) {
-    const tabIdx = entry.indexOf("\t");
-    if (entry.length === 0 || tabIdx === -1) continue;
-    const metaParts = entry.slice(0, tabIdx).split(/\s+/);
-    const blobSha = metaParts[2];
-    const relPath = entry.slice(tabIdx + 1);
-    if (metaParts[1] !== "blob" || blobSha === undefined) continue;
-
-    fileIndex += 1;
+  for (const [idx, { blobSha, relPath }] of listed.entries.entries()) {
     const blobRes = await captureReadOnlyGitBuffer(
       ctx.gitBin,
       ["cat-file", "blob", blobSha],
@@ -109,7 +100,7 @@ async function extractTreeFiles(
     if (blobRes.exitCode !== 0) {
       return formatGitFailure("git cat-file blob", blobRes.exitCode, blobRes.stderr);
     }
-    const safeScope = `${treeScope}, file #${String(fileIndex)}`;
+    const safeScope = `${treeScope}, file #${String(idx + 1)}`;
     const prefix = `${safeScope} (${formatPathToken(relPath)})`;
     files.push({
       relPath,

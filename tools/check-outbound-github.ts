@@ -60,6 +60,8 @@ export interface GuardDeps {
     readonly args: readonly string[];
     readonly parts: readonly OutboundTextPart[];
     readonly boundRepo?: string;
+    readonly targetRepo?: string;
+    readonly localGitTarget?: string;
   }) => OwnerQuoteGuardOutcome | Promise<OwnerQuoteGuardOutcome>;
   readonly findRealGh: () => Promise<string | null>;
   readonly resolveRealGh?: () => Promise<AbsolutePathResult>;
@@ -175,11 +177,15 @@ export async function checkGhInvocation(
   const collected = await collectOutboundParts(plan, deps);
   if (!collected.ok) return { action: "deny", reason: collected.reason };
 
+  const resolvedTargetRepo = plan.targetRepo?.canonical ?? plan.targetRepoRaw;
   const denyReason = await runOutboundLeakAndQuoteChecks({
     summary: plan.summary,
     args,
     parts: collected.parts,
     ...(boundRepo !== undefined && boundRepo.length > 0 ? { boundRepo } : {}),
+    ...(resolvedTargetRepo !== undefined && resolvedTargetRepo.length > 0
+      ? { targetRepo: resolvedTargetRepo }
+      : {}),
     cwd: deps.cwd,
     env: deps.env,
     ...(deps.homeDir !== undefined ? { homeDir: deps.homeDir } : {}),

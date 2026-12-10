@@ -16,6 +16,7 @@ import {
   formatOwnerQuoteGuardFailure,
   formatSafeOwnerQuoteError,
 } from "./owner-quote-guard.ts";
+import { runOutboundLeakAndQuoteChecks } from "../outbound-github/gh-exec.ts";
 
 let tempDir: string;
 
@@ -162,4 +163,33 @@ it("缓存锁超时或缓存目录不可用时按 fail-closed 报错，且绝不
   expect(formatted).toContain("不能查就不发");
   expect(formatted).not.toContain(blockedCacheFile);
   expect(formatted).not.toContain(OWNER_QUOTE_PASS_ENV);
+});
+
+it("先完成 gitleaks 扫描再进入同步的原话库检查，避免原话库等锁阻塞事件循环把 gitleaks 误报为超时", async () => {
+  const events: string[] = [];
+  let gitleaksFinishedBeforeQuoteCheck = false;
+  const deny = await runOutboundLeakAndQuoteChecks({
+    summary: "gh pr comment",
+    args: ["pr", "comment", "1", "--body", "hello"],
+    parts: [{ label: "--body", text: "hello" }],
+    cwd: tempDir,
+    env: { HOME: tempDir },
+    privateConfigPath: join(tempDir, "priv.toml"),
+    runGitleaksStdin: async ({ mode }) => {
+      await Promise.resolve();
+      events.push(`gitleaks:${mode}`);
+      return { kind: "clean" };
+    },
+    checkOwnerQuotes: () => {
+      gitleaksFinishedBeforeQuoteCheck =
+        events.includes("gitleaks:default") && events.includes("gitleaks:private");
+      events.push("owner-quote");
+      return { kind: "error", message: "原话库正被其他进程占用、等待锁超时（SQLITE_BUSY），不能查就不发。" };
+    },
+  });
+  expect(gitleaksFinishedBeforeQuoteCheck).toBe(true);
+  expect(events).toEqual(["gitleaks:default", "gitleaks:private", "owner-quote"]);
+  expect(deny).not.toBeNull();
+  expect(deny).toContain("SQLITE_BUSY");
+  expect(deny).not.toContain("gitleaks 扫描超时");
 });
