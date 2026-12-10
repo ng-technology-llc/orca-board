@@ -1,28 +1,35 @@
-import type {
-  PlainTerminalSummary,
-  TerminalId,
-} from "@orca-board/contract";
-import { t, type Locale } from "@orca-board/i18n";
-import { memo, useState, type ReactElement } from "react";
+import type { PlainTerminalSummary } from "@orca-board/contract";
+import { t, type Locale, type LocalizedText } from "@orca-board/i18n";
+import { memo, type KeyboardEvent, type ReactElement } from "react";
 import {
+  formatTerminalLabelSummary,
   TerminalLabelTags,
   TreeGuides,
   type TreeGuide,
 } from "../shared/TerminalTreeParts.tsx";
-
-export interface PlainTerminalTreeRow {
-  readonly terminal: PlainTerminalSummary;
-  readonly depth: number;
-  readonly guides: readonly TreeGuide[];
-}
 
 export interface PlainTerminalRowProps {
   readonly locale: Locale;
   readonly terminal: PlainTerminalSummary;
   readonly depth?: number;
   readonly guides?: readonly TreeGuide[];
+  readonly inCollapsedRootGroup?: boolean;
   readonly selected: boolean;
+  readonly tabIndex?: number;
+  readonly onFocusRow?: () => void;
+  readonly onKeyDownRow?: (event: KeyboardEvent<HTMLLIElement>) => void;
   readonly onSelect: (terminal: PlainTerminalSummary) => void;
+}
+
+function formatOpenTerminalAriaLabel(
+  locale: Locale,
+  terminal: PlainTerminalSummary,
+): LocalizedText {
+  const labels = formatTerminalLabelSummary(locale, terminal.roleLabel, terminal.groupLabel);
+  if (labels !== null) {
+    return t(locale, "board.open_terminal_with_labels_aria", { name: terminal.name, labels });
+  }
+  return t(locale, "board.open_terminal_aria", { name: terminal.name });
 }
 
 function PlainTerminalMain(props: {
@@ -34,35 +41,40 @@ function PlainTerminalMain(props: {
   return (
     <span className="plain-terminal-main">
       <TreeGuides guides={guides} />
-      <span className="plain-terminal-name">
-        {t(locale, "board.plain_terminal_name", { name: terminal.name })}
+      <span className="plain-terminal-content">
+        <span className="plain-terminal-name">
+          {t(locale, "board.plain_terminal_name", { name: terminal.name })}
+        </span>
+        <TerminalLabelTags
+          locale={locale}
+          roleLabel={terminal.roleLabel}
+          groupLabel={terminal.groupLabel}
+        />
+        {terminal.command !== null ? (
+          <code className="plain-terminal-command">
+            {t(locale, "board.plain_terminal_command", { command: terminal.command })}
+          </code>
+        ) : null}
+        {terminal.machineLabel !== null ? (
+          <span className="machine-tag">
+            {t(locale, "board.machine_label", { label: terminal.machineLabel })}
+          </span>
+        ) : null}
+        {terminal.machineReachable === false ? (
+          <span className="machine-unreachable-tag">
+            {t(locale, "board.machine_unreachable")}
+          </span>
+        ) : null}
       </span>
-      <TerminalLabelTags
-        locale={locale}
-        roleLabel={terminal.roleLabel}
-        groupLabel={terminal.groupLabel}
-      />
-      {terminal.command !== null ? (
-        <code className="plain-terminal-command">
-          {t(locale, "board.plain_terminal_command", { command: terminal.command })}
-        </code>
-      ) : null}
-      {terminal.machineLabel !== null ? (
-        <span className="machine-tag">
-          {t(locale, "board.machine_label", { label: terminal.machineLabel })}
-        </span>
-      ) : null}
-      {terminal.machineReachable === false ? (
-        <span className="machine-unreachable-tag">
-          {t(locale, "board.machine_unreachable")}
-        </span>
-      ) : null}
     </span>
   );
 }
 
-export function PlainTerminalRow(props: PlainTerminalRowProps): ReactElement {
-  const { locale, terminal, depth = 0, guides = [], selected, onSelect } = props;
+function PlainTerminalRowView(props: PlainTerminalRowProps): ReactElement {
+  const {
+    locale, terminal, depth = 0, guides = [], inCollapsedRootGroup = false,
+    selected, tabIndex = -1, onFocusRow, onKeyDownRow, onSelect,
+  } = props;
   const titleText =
     terminal.title !== null && terminal.title.length > 0
       ? t(locale, "board.plain_terminal_title", { title: terminal.title })
@@ -70,17 +82,23 @@ export function PlainTerminalRow(props: PlainTerminalRowProps): ReactElement {
 
   return (
     <li
-      className="plain-terminal-item"
+      className={`plain-terminal-item${inCollapsedRootGroup ? " plain-terminal-item--root-collapsed" : ""}`}
       role="treeitem"
       aria-level={depth + 1}
+      aria-selected={selected}
+      tabIndex={tabIndex}
       data-terminal-id={terminal.id}
       data-testid={`plain-terminal-row-${terminal.id}`}
+      onFocus={onFocusRow}
+      onKeyDown={onKeyDownRow}
     >
       <button
         type="button"
+        tabIndex={-1}
         className={`plain-terminal-row${selected ? " plain-terminal-row--selected" : ""}`}
-        aria-label={t(locale, "board.open_terminal_aria", { name: terminal.name })}
+        aria-label={formatOpenTerminalAriaLabel(locale, terminal)}
         onClick={() => {
+          onFocusRow?.();
           onSelect(terminal);
         }}
       >
@@ -100,63 +118,4 @@ export function PlainTerminalRow(props: PlainTerminalRowProps): ReactElement {
   );
 }
 
-export interface PlainTerminalsSectionProps {
-  readonly locale: Locale;
-  readonly projectId: string;
-  readonly rows: readonly PlainTerminalTreeRow[];
-  readonly totalCount: number;
-  readonly selectedTerminalId: TerminalId | null;
-  readonly onSelectTerminal: (terminal: PlainTerminalSummary) => void;
-}
-
-function PlainTerminalsSectionView(
-  props: PlainTerminalsSectionProps,
-): ReactElement | null {
-  const [expanded, setExpanded] = useState<boolean>(false);
-  if (props.rows.length === 0) return null;
-
-  return (
-    <div
-      className="plain-terminals-section"
-      data-testid={`plain-terminals-${props.projectId}`}
-    >
-      <button
-        type="button"
-        className="plain-terminals-toggle"
-        aria-expanded={expanded}
-        data-testid={`plain-terminals-toggle-${props.projectId}`}
-        onClick={() => {
-          setExpanded((prev) => !prev);
-        }}
-      >
-        <span
-          className={`disclosure-chevron${expanded ? " disclosure-chevron--open" : ""}`}
-          aria-hidden="true"
-        />
-        <span>
-          {t(props.locale, "board.plain_terminals_toggle", {
-            count: props.totalCount,
-          })}
-        </span>
-      </button>
-
-      {expanded ? (
-        <ul className="plain-terminal-list" role="tree">
-          {props.rows.map((row) => (
-            <PlainTerminalRow
-              key={row.terminal.id}
-              locale={props.locale}
-              terminal={row.terminal}
-              depth={row.depth}
-              guides={row.guides}
-              selected={props.selectedTerminalId === row.terminal.id}
-              onSelect={props.onSelectTerminal}
-            />
-          ))}
-        </ul>
-      ) : null}
-    </div>
-  );
-}
-
-export const PlainTerminalsSection = memo(PlainTerminalsSectionView);
+export const PlainTerminalRow = memo(PlainTerminalRowView);
