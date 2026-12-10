@@ -133,11 +133,6 @@ body {
   color: var(--color-status-waiting-fg);
 }
 
-.summary-pill--danger {
-  background: var(--color-danger-bg);
-  color: var(--color-danger-fg);
-}
-
 .locale-button,
 .secondary-button,
 .detail-back-button {
