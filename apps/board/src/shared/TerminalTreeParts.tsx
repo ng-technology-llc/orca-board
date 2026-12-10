@@ -1,4 +1,4 @@
-import { t, type Locale } from "@orca-board/i18n";
+import { t, type Locale, type LocalizedText } from "@orca-board/i18n";
 import type { ReactElement } from "react";
 
 export type TreeGuide = "pipe" | "tee" | "elbow" | "blank";
@@ -32,50 +32,57 @@ export function formatTerminalLabelSummary(
   locale: Locale,
   roleLabel: string | null,
   groupLabel: string | null,
-): string | null {
-  const parts: string[] = [];
+): LocalizedText | null {
+  if (roleLabel !== null && groupLabel !== null) {
+    return t(locale, "board.terminal_role_group_aria", { role: roleLabel, group: groupLabel });
+  }
   if (roleLabel !== null) {
-    parts.push(t(locale, "board.terminal_role_aria", { value: roleLabel }));
+    return t(locale, "board.terminal_role_aria", { value: roleLabel });
   }
   if (groupLabel !== null) {
-    parts.push(t(locale, "board.terminal_group_aria", { value: groupLabel }));
+    return t(locale, "board.terminal_group_aria", { value: groupLabel });
   }
-  if (parts.length === 0) return null;
-  return parts.join(t(locale, "board.label_list_separator"));
+  return null;
 }
 
 export interface TerminalLabelTagsProps {
   readonly locale: Locale;
   readonly roleLabel: string | null;
   readonly groupLabel: string | null;
+  readonly full?: boolean;
 }
 
 export function TerminalLabelTags(
   props: TerminalLabelTagsProps,
 ): ReactElement | null {
-  const { locale, roleLabel, groupLabel } = props;
+  const { locale, roleLabel, groupLabel, full = false } = props;
   if (roleLabel === null && groupLabel === null) return null;
+  const fullClass = full ? " terminal-label-tag--full" : "";
 
   return (
     <>
       {roleLabel !== null ? (
         <span
-          className="terminal-label-tag terminal-label-tag--role"
+          className={`terminal-label-tag terminal-label-tag--role${fullClass}`}
           data-label-key="role"
           title={t(locale, "board.terminal_role_aria", { value: roleLabel })}
           aria-label={t(locale, "board.terminal_role_aria", { value: roleLabel })}
         >
-          {t(locale, "board.terminal_role_tag", { value: roleLabel })}
+          {full
+            ? t(locale, "board.terminal_role_aria", { value: roleLabel })
+            : t(locale, "board.terminal_role_tag", { value: roleLabel })}
         </span>
       ) : null}
       {groupLabel !== null ? (
         <span
-          className="terminal-label-tag terminal-label-tag--group"
+          className={`terminal-label-tag terminal-label-tag--group${fullClass}`}
           data-label-key="group"
           title={t(locale, "board.terminal_group_aria", { value: groupLabel })}
           aria-label={t(locale, "board.terminal_group_aria", { value: groupLabel })}
         >
-          {t(locale, "board.terminal_group_tag", { value: groupLabel })}
+          {full
+            ? t(locale, "board.terminal_group_aria", { value: groupLabel })
+            : t(locale, "board.terminal_group_tag", { value: groupLabel })}
         </span>
       ) : null}
     </>

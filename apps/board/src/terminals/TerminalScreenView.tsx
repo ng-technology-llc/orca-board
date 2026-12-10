@@ -2,6 +2,7 @@ import type { PlainTerminalSummary, TerminalId } from "@orca-board/contract";
 import { t, type Locale, type LocalizedText } from "@orca-board/i18n";
 import { useEffect, useMemo, useRef, useState, type ReactElement } from "react";
 import type { BoardApiClientBundle } from "../shared/api-client.ts";
+import { TerminalLabelTags } from "../shared/TerminalTreeParts.tsx";
 import {
   createOrpcTerminalScreenStreamAdapter,
   startTerminalScreenStream,
@@ -15,6 +16,8 @@ export interface TerminalScreenViewProps {
   readonly terminalScreenStreamAdapter?: TerminalScreenStreamAdapter;
   readonly terminalId: TerminalId;
   readonly titleText: LocalizedText;
+  readonly roleLabel?: string | null;
+  readonly groupLabel?: string | null;
   readonly subtitleCommand?: string | null;
   readonly noticeBanner?: LocalizedText | null;
   readonly exited?: boolean;
@@ -62,6 +65,8 @@ function TerminalDimensionsLabel(props: {
 function TerminalHeaderBar(props: {
   readonly locale: Locale;
   readonly titleText: LocalizedText;
+  readonly roleLabel: string | null;
+  readonly groupLabel: string | null;
   readonly subtitleCommand: string | null;
   readonly embedded: boolean;
   readonly dimensions: ScreenDimensions | null;
@@ -83,25 +88,20 @@ function TerminalHeaderBar(props: {
       <div className="detail-header-left">
         {props.onBack !== undefined ? (
           <button
-            type="button"
-            className="detail-back-button"
-            data-testid="detail-back-button"
-            onClick={props.onBack}
+            type="button" className="detail-back-button"
+            data-testid="detail-back-button" onClick={props.onBack}
           >
             {props.backLabel ?? t(props.locale, "board.back_to_list")}
           </button>
         ) : null}
         <h2 className="detail-title">{props.titleText}</h2>
+        <TerminalLabelTags locale={props.locale} roleLabel={props.roleLabel} groupLabel={props.groupLabel} full />
         {props.subtitleCommand !== null ? (
           <code className="plain-terminal-command">
-            {t(props.locale, "board.plain_terminal_command", {
-              command: props.subtitleCommand,
-            })}
+            {t(props.locale, "board.plain_terminal_command", { command: props.subtitleCommand })}
           </code>
         ) : null}
-        <span className="readonly-pill">
-          {t(props.locale, "conversation.terminal_readonly_badge")}
-        </span>
+        <span className="readonly-pill">{t(props.locale, "conversation.terminal_readonly_badge")}</span>
       </div>
       <div className="detail-header-right">
         <TerminalDimensionsLabel locale={props.locale} dimensions={props.dimensions} />
@@ -225,6 +225,8 @@ export function TerminalScreenView(
       <TerminalHeaderBar
         locale={props.locale}
         titleText={props.titleText}
+        roleLabel={props.roleLabel ?? null}
+        groupLabel={props.groupLabel ?? null}
         subtitleCommand={props.subtitleCommand ?? null}
         embedded={embedded}
         dimensions={streamState.dimensions}
@@ -275,6 +277,8 @@ export function PlainTerminalDetailView(props: {
       titleText={t(props.locale, "board.plain_terminal_name", {
         name: props.terminal?.name ?? props.terminalId,
       })}
+      roleLabel={props.terminal?.roleLabel ?? null}
+      groupLabel={props.terminal?.groupLabel ?? null}
       subtitleCommand={props.terminal?.command ?? null}
       exited={props.terminal === null}
       onBack={props.onBack}

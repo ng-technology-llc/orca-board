@@ -4,27 +4,21 @@ import {
   CONTRACT_VERSION,
   CONTRACT_VERSION_HEADER,
   type BoardEvent,
+  type ConversationEvent,
 } from "@orca-board/contract";
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { afterEach, expect, it } from "vitest";
 import { createBoardApiClient } from "../shared/api-client.ts";
-import { createBrowserCredentialStore, type StorageLike } from "../pairing/auth.ts";
+import { createBrowserCredentialStore } from "../pairing/auth.ts";
 import type { EventStreamAdapter } from "../agents/event-stream.ts";
+import type { ConversationStreamAdapter } from "../conversation/session/conversation-stream.ts";
 import { BoardApp } from "../BoardApp.tsx";
+import { createMemoryStorage, QueueStream } from "./board-conversation-test-fixture.ts";
 
-function createMemoryStorage(): StorageLike {
-  const map = new Map<string, string>();
-  return {
-    getItem: (key) => map.get(key) ?? null,
-    setItem: (key, value) => {
-      map.set(key, value);
-    },
-    removeItem: (key) => {
-      map.delete(key);
-    },
-  };
-}
+const IDLE_CONV_ADAPTER: ConversationStreamAdapter = {
+  subscribeConversation: (...args) => Promise.resolve(new QueueStream<ConversationEvent>().toIterable(args[1].signal)),
+};
 
 class ControllableStream {
   private readonly queue: BoardEvent[] = [];
@@ -212,6 +206,18 @@ function createFakeApiFetch(
         ),
       );
     }
+    if (decodeURIComponent(url.pathname) === "/api/agents/m1:t1/conversation") {
+      return Promise.resolve(
+        new Response(
+          JSON.stringify({
+            agentId: "m1:t1", serverTime: "2026-12-06T12:15:05.000Z", conversationSeq: 0,
+            hasPreviousSessions: false, mode: "empty", sessionId: null,
+            isCurrentSession: true, blocks: [], olderCursor: null, hasMoreOlder: false,
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        ),
+      );
+    }
     return Promise.resolve(new Response("Not found", { status: 404 }));
   };
 }
@@ -239,6 +245,7 @@ it("exchanges hash one-time code, clears URL, renders grouped agents, marks read
     <BoardApp
       apiBundle={apiBundle}
       eventStreamAdapter={stream.toAdapter()}
+      conversationStreamAdapter={IDLE_CONV_ADAPTER}
       credentialStore={credentialStore}
       initialLocale="zh-CN"
       now={() => Date.parse("2026-12-06T12:15:00.000Z")}
@@ -273,15 +280,15 @@ it("exchanges hash one-time code, clears URL, renders grouped agents, marks read
   expect(screen.getByText("有新回复")).toBeTruthy();
 
   await user.click(
-    screen.getByRole("button", { name: "将 claude-reply 标为看过" }),
+    screen.getByRole("button", { name: "打开 claude-reply 的对话" }),
   );
   await waitFor(() => {
-    expect(screen.getByText("空着")).toBeTruthy();
+    expect(within(screen.getByTestId("agent-row-m1:t1")).getByText("空着")).toBeTruthy();
   });
 
   await user.click(screen.getByTestId("locale-toggle"));
-  expect(screen.getByText("Waiting · Approval")).toBeTruthy();
-  expect(screen.getByText("Idle")).toBeTruthy();
+  expect(within(screen.getByTestId("agent-row-m1:t2")).getByText("Waiting · Approval")).toBeTruthy();
+  expect(within(screen.getByTestId("agent-row-m1:t1")).getByText("Idle")).toBeTruthy();
   expect(seenHeaders.every((v) => v === CONTRACT_VERSION)).toBe(true);
 });
 

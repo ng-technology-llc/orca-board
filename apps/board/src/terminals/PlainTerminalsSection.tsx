@@ -80,6 +80,7 @@ function PlainTerminalRowView(props: PlainTerminalRowProps): ReactElement {
     terminal.title !== null && terminal.title.length > 0
       ? t(locale, "board.plain_terminal_title", { title: terminal.title })
       : null;
+  const labelSummary = formatTerminalLabelSummary(locale, terminal.roleLabel, terminal.groupLabel);
 
   return (
     <li
@@ -97,6 +98,7 @@ function PlainTerminalRowView(props: PlainTerminalRowProps): ReactElement {
         type="button"
         tabIndex={-1}
         className={`plain-terminal-row${selected ? " plain-terminal-row--selected" : ""}`}
+        title={labelSummary ?? undefined}
         aria-label={formatOpenTerminalAriaLabel(locale, terminal)}
         onClick={(event) => {
           onFocusRow?.();

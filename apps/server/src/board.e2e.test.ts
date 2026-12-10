@@ -196,25 +196,25 @@ async function verifyBoardInteractions(
   expect(await page.getByText("有新回复").isVisible()).toBe(true);
   timer.mark("first_screen");
 
-  // Verify narrow desktop split-screen (800px) does not clip the rightmost action hint (review #6)
+  // Verify narrow desktop split-screen (800px) does not clip the status badge (review #6)
   await page.setViewportSize({ width: 800, height: 800 });
-  const hintBox = await page.locator(".agent-read-hint").boundingBox();
+  const badgeBox = await page.locator("section.project-section").nth(1).locator(".status-badge").boundingBox();
   const sectionBox = await page.locator("section.project-section").nth(1).boundingBox();
-  expect(hintBox).not.toBeNull();
+  expect(badgeBox).not.toBeNull();
   expect(sectionBox).not.toBeNull();
-  if (hintBox !== null && sectionBox !== null) {
-    expect(hintBox.x + hintBox.width).toBeLessThanOrEqual(sectionBox.x + sectionBox.width + 1);
+  if (badgeBox !== null && sectionBox !== null) {
+    expect(badgeBox.x + badgeBox.width).toBeLessThanOrEqual(sectionBox.x + sectionBox.width + 1);
   }
   await page.setViewportSize({ width: 1280, height: 800 });
   timer.mark("viewport_check");
 
-  await page.getByRole("button", { name: "将 claude-reply 标为看过" }).click();
-  await page.getByText("空着").waitFor({ state: "visible" });
+  await page.getByRole("button", { name: "打开 claude-reply 的对话" }).click();
+  await page.locator("aside.board-sidebar").getByText("空着").waitFor({ state: "visible" });
   timer.mark("mark_read");
 
   await page.getByTestId("locale-toggle").click();
-  await page.getByText("Waiting · Approval").waitFor({ state: "visible" });
-  await page.getByText("Idle").waitFor({ state: "visible" });
+  await page.locator("aside.board-sidebar").getByText("Waiting · Approval").waitFor({ state: "visible" });
+  await page.locator("aside.board-sidebar").getByText("Idle").waitFor({ state: "visible" });
   timer.mark("locale_switch");
 
   await page.reload();
