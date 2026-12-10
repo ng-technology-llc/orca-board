@@ -1,69 +1,27 @@
 import { spawn, type ChildProcessByStdio } from "node:child_process";
 import { createInterface, type Interface as ReadlineInterface } from "node:readline";
 import type { Readable, Writable } from "node:stream";
-import { parseJson } from "@orca-board/contract";
-import { z } from "zod";
-import type { ServerLogger } from "./logger.ts";
+import type { z } from "zod";
+import {
+  HerdrDispatchDeniedError,
+  HerdrRpcError,
+  assertHerdrRpcMethodAllowed,
+  parseIncomingLine,
+  type HerdrConnection,
+  type HerdrConnectionOptions,
+  type HerdrNotification,
+  type JsonRpcMessage,
+} from "./herdr-rpc-protocol.ts";
 import { buildScrubbedSubprocessEnv } from "./paths.ts";
 
-const JsonRpcErrorSchema = z.object({
-  code: z.number().int(),
-  message: z.string(),
-  data: z.unknown().optional(),
-});
-
-const JsonRpcMessageSchema = z.object({
-  jsonrpc: z.literal("2.0").optional(),
-  id: z.union([z.number().int(), z.string()]).optional(),
-  method: z.string().optional(),
-  params: z.unknown().optional(),
-  result: z.unknown().optional(),
-  error: JsonRpcErrorSchema.optional(),
-});
-
-type JsonRpcMessage = z.infer<typeof JsonRpcMessageSchema>;
-
-const DISPATCH_RPC_METHODS = new Set<string>(["terminal.send", "terminal.run", "terminal.keys"]);
-
-export class HerdrDispatchDeniedError extends Error {
-  readonly method: string;
-  constructor(method: string, reason?: string) {
-    super(reason !== undefined ? `herdr dispatch method "${method}" denied: ${reason}` : `herdr dispatch method "${method}" is denied on non-dispatch connection`);
-    this.name = "HerdrDispatchDeniedError";
-    this.method = method;
-  }
-}
-
-export function assertHerdrRpcMethodAllowed(method: string, allowDispatch: boolean): void {
-  if (!allowDispatch && DISPATCH_RPC_METHODS.has(method)) throw new HerdrDispatchDeniedError(method);
-}
-
-export class HerdrRpcError extends Error {
-  readonly code: number;
-  readonly data: unknown;
-
-  constructor(code: number, message: string, data: unknown) {
-    super(`herdr-core RPC error (${String(code)}): ${message}`);
-    this.name = "HerdrRpcError";
-    this.code = code;
-    this.data = data;
-  }
-}
-
-export interface HerdrNotification {
-  readonly method: string;
-  readonly params: unknown;
-}
-
-export interface HerdrConnectionOptions {
-  readonly bin: string;
-  readonly args?: readonly string[];
-  readonly label: string;
-  readonly env?: Readonly<Record<string, string | undefined>>;
-  readonly logger: ServerLogger;
-  readonly onNotification?: (notification: HerdrNotification) => void;
-  readonly onClose?: (reason: string) => void;
-}
+export {
+  HerdrDispatchDeniedError,
+  HerdrRpcError,
+  assertHerdrRpcMethodAllowed,
+  type HerdrConnection,
+  type HerdrConnectionOptions,
+  type HerdrNotification,
+};
 
 interface PendingRequest {
   readonly resolve: (value: unknown) => void;
@@ -71,33 +29,23 @@ interface PendingRequest {
   readonly timer: NodeJS.Timeout | null;
 }
 
-export interface HerdrConnection {
-  call<T>(
-    method: string,
-    params: Record<string, unknown>,
-    resultSchema: z.ZodType<T>,
-    timeoutMs?: number,
-  ): Promise<T>;
-  isClosed(): boolean;
-  close(): Promise<void>;
-}
-
 type ChildStdio = ChildProcessByStdio<Writable, Readable, Readable>;
 
-type ParseLineOutcome =
-  | { readonly ok: true; readonly message: JsonRpcMessage }
-  | { readonly ok: false; readonly reason: string };
-
-function parseIncomingLine(line: string): ParseLineOutcome {
-  try { return { ok: true, message: parseJson(line, JsonRpcMessageSchema) }; }
-  catch (err: unknown) { return { ok: false, reason: err instanceof Error ? err.message : String(err) }; }
-}
-
-function terminateHerdrChild(child: ChildStdio): Promise<void> {
+function terminateChild(child: ChildStdio): Promise<void> {
   return new Promise((resolveDone) => {
-    if (child.exitCode !== null || child.signalCode !== null) { resolveDone(); return; }
-    const forceTimer = setTimeout(() => { if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL"); }, 1000);
-    child.once("close", () => { clearTimeout(forceTimer); resolveDone(); });
+    if (child.exitCode !== null || child.signalCode !== null) {
+      resolveDone();
+      return;
+    }
+    const forceTimer = setTimeout(() => {
+      if (child.exitCode === null && child.signalCode === null) {
+        child.kill("SIGKILL");
+      }
+    }, 1000);
+    child.once("close", () => {
+      clearTimeout(forceTimer);
+      resolveDone();
+    });
     child.stdin.end();
     child.kill("SIGTERM");
   });
@@ -126,32 +74,53 @@ class HerdrConnectionImpl implements HerdrConnection {
   }
 
   private bindEvents(): void {
-    this.rl.on("line", (line) => { this.handleStdoutLine(line); });
+    this.rl.on("line", (line) => {
+      this.handleStdoutLine(line);
+    });
     this.child.stderr.on("data", (chunk: Buffer) => {
       const text = chunk.toString("utf8").trim();
-      if (text.length > 0) this.options.logger.debug("herdr_connect_stderr", { label: this.options.label, text });
+      if (text.length > 0) {
+        this.options.logger.debug("herdr_connect_stderr", {
+          label: this.options.label,
+          text,
+        });
+      }
     });
     this.child.stdin.on("error", (err) => {
-      this.options.logger.debug("herdr_connect_stdin_error", { label: this.options.label, error: err });
+      this.options.logger.debug("herdr_connect_stdin_error", {
+        label: this.options.label,
+        error: err,
+      });
       this.markClosed(err.message);
     });
     this.child.on("error", (err) => {
-      this.options.logger.warn("herdr_connect_spawn_error", { label: this.options.label, error: err });
+      this.options.logger.warn("herdr_connect_spawn_error", {
+        label: this.options.label,
+        error: err,
+      });
       this.markClosed(err.message);
     });
-    this.child.on("close", (code, signal) => { this.markClosed(`code=${String(code)} signal=${String(signal)}`); });
+    this.child.on("close", (code, signal) => {
+      this.markClosed(`code=${String(code)} signal=${String(signal)}`);
+    });
   }
 
   private handleStdoutLine(line: string): void {
     if (line.trim().length === 0) return;
     const parsed = parseIncomingLine(line);
     if (!parsed.ok) {
-      this.options.logger.warn("herdr_rpc_malformed_line", { label: this.options.label, reason: parsed.reason });
+      this.options.logger.warn("herdr_rpc_malformed_line", {
+        label: this.options.label,
+        reason: parsed.reason,
+      });
       return;
     }
     const msg = parsed.message;
-    if (msg.id !== undefined) this.handleResponse(msg);
-    else if (msg.method !== undefined) this.options.onNotification?.({ method: msg.method, params: msg.params });
+    if (msg.id !== undefined) {
+      this.handleResponse(msg);
+    } else if (msg.method !== undefined) {
+      this.options.onNotification?.({ method: msg.method, params: msg.params });
+    }
   }
 
   private handleResponse(msg: JsonRpcMessage): void {
@@ -161,7 +130,9 @@ class HerdrConnectionImpl implements HerdrConnection {
     this.pending.delete(msg.id);
     if (entry.timer !== null) clearTimeout(entry.timer);
     if (msg.error !== undefined) {
-      entry.reject(new HerdrRpcError(msg.error.code, msg.error.message, msg.error.data));
+      entry.reject(
+        new HerdrRpcError(msg.error.code, msg.error.message, msg.error.data),
+      );
       return;
     }
     entry.resolve(msg.result);
@@ -255,8 +226,10 @@ class HerdrConnectionImpl implements HerdrConnection {
     resultSchema: z.ZodType<T>,
     timeoutMs?: number,
   ): Promise<T> {
-    if (!this.allowDispatch && DISPATCH_RPC_METHODS.has(method)) {
-      return Promise.reject(new HerdrDispatchDeniedError(method));
+    try {
+      assertHerdrRpcMethodAllowed(method, this.allowDispatch);
+    } catch (err: unknown) {
+      return Promise.reject(err instanceof Error ? err : new Error(String(err)));
     }
     const run = (): Promise<T> =>
       this.sendSerialized(method, params, resultSchema, timeoutMs);
@@ -286,15 +259,19 @@ class HerdrConnectionImpl implements HerdrConnection {
       );
     }
     this.rl.close();
-    await terminateHerdrChild(this.child);
+    await terminateChild(this.child);
   }
 }
 
-export function openHerdrConnection(options: HerdrConnectionOptions): HerdrConnection {
+export function openHerdrConnection(
+  options: HerdrConnectionOptions,
+): HerdrConnection {
   return new HerdrConnectionImpl(options, false);
 }
 
-export function openHerdrDispatchConnection(options: HerdrConnectionOptions): HerdrConnection {
+export function openHerdrDispatchConnection(
+  options: HerdrConnectionOptions,
+): HerdrConnection {
   return new HerdrConnectionImpl(options, true);
 }
 
@@ -310,14 +287,36 @@ export interface HerdrRawTransportCallbacks {
 }
 
 export function openHerdrRawTransport(
-  options: { readonly bin: string; readonly env?: Readonly<Record<string, string | undefined>> },
+  options: {
+    readonly bin: string;
+    readonly env?: Readonly<Record<string, string | undefined>>;
+  },
   callbacks: HerdrRawTransportCallbacks,
 ): HerdrRawTransport {
-  const child = spawn(options.bin, ["connect"], { stdio: ["pipe", "pipe", "pipe"], env: buildScrubbedSubprocessEnv(options.env ?? process.env) });
-  child.stdout.on("data", (chunk: Buffer) => { callbacks.onStdout(chunk); });
-  child.stderr.on("data", (chunk: Buffer) => { const text = chunk.toString("utf8").trim(); if (text.length > 0) callbacks.onStderr(text); });
-  child.stdin.on("error", (err) => { callbacks.onDisconnect(`stdin:${err.message}`); });
-  child.on("error", (err) => { callbacks.onDisconnect(`spawn:${err.message}`); });
-  child.on("close", (code, signal) => { callbacks.onDisconnect(`code=${String(code)} signal=${String(signal)}`); });
-  return { write: (chunk) => { child.stdin.write(chunk); }, close: () => terminateHerdrChild(child) };
+  const child = spawn(options.bin, ["connect"], {
+    stdio: ["pipe", "pipe", "pipe"],
+    env: buildScrubbedSubprocessEnv(options.env ?? process.env),
+  });
+  child.stdout.on("data", (chunk: Buffer) => {
+    callbacks.onStdout(chunk);
+  });
+  child.stderr.on("data", (chunk: Buffer) => {
+    const text = chunk.toString("utf8").trim();
+    if (text.length > 0) callbacks.onStderr(text);
+  });
+  child.stdin.on("error", (err) => {
+    callbacks.onDisconnect(`stdin:${err.message}`);
+  });
+  child.on("error", (err) => {
+    callbacks.onDisconnect(`spawn:${err.message}`);
+  });
+  child.on("close", (code, signal) => {
+    callbacks.onDisconnect(`code=${String(code)} signal=${String(signal)}`);
+  });
+  return {
+    write: (chunk) => {
+      child.stdin.write(chunk);
+    },
+    close: () => terminateChild(child),
+  };
 }

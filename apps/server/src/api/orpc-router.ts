@@ -189,9 +189,6 @@ function buildRouter(options: CreateOrpcRouterOptions) {
         return res.output;
       }),
       watchScreen: guarded.terminals.watchScreen.handler(async ({ input, context, signal }) => {
-        if (options.boardService.watchTerminalScreen === undefined) {
-          throwReadTerminalError({ ok: false, code: "MACHINE_UNREACHABLE", machineCode: "m1" });
-        }
         const res = await options.boardService.watchTerminalScreen(input.terminalId, signal ?? context.signal);
         if (!res.ok) throwReadTerminalError(res);
         return res.stream;

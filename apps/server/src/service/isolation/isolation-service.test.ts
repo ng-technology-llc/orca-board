@@ -45,6 +45,7 @@ function makeBoardServiceStub(machines: readonly MachineRuntimeInfo[]): BoardSer
     getAgentRuntime: () => null, getTerminalRuntime: () => null, notifyConversationUpdated: () => undefined,
     onAgentLifecycleChange: () => () => undefined,
     readTerminalScreen: (terminalId) => Promise.resolve({ ok: false, code: "TERMINAL_NOT_FOUND", terminalId }),
+    watchTerminalScreen: (terminalId) => Promise.resolve({ ok: false, code: "TERMINAL_NOT_FOUND", terminalId }),
   };
 }
 

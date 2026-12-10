@@ -114,7 +114,7 @@ function makeActionHarness(params?: {
     subscribeEvents: vi.fn(), listMachineStates: vi.fn(), pollMachinesOnce: vi.fn(),
     pruneExpiredCrashesOnce: vi.fn(), getAgentRuntime: (id) => runtimes.get(id) ?? null,
     getTerminalRuntime: vi.fn(), notifyConversationUpdated: vi.fn(),
-    onAgentLifecycleChange: () => () => undefined, readTerminalScreen: vi.fn(),
+    onAgentLifecycleChange: () => () => undefined, readTerminalScreen: vi.fn(), watchTerminalScreen: vi.fn(),
   };
   const conversationService: ConversationService = {
     getConversation: vi.fn(), listSessions: vi.fn(), getOutput: vi.fn(), subscribeConversation: vi.fn(),

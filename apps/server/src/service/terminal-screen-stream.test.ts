@@ -117,7 +117,7 @@ it("returns TERMINAL_NOT_FOUND, MACHINE_UNREACHABLE, and finished-terminal fallb
     target: makeTarget({ state: "finished", reason: "exited" }), terminalId: tid,
     herdrClient: makeFakeHerdrClient({
       attachTerminalObserve: () => Promise.reject(new HerdrRpcError(-32000, "finished", { kind: "finished" })),
-      readTerminalScreen: () => Promise.resolve({ text: "final screen", complete: true, how: "screen", why: null }),
+      readTerminalScreen: () => Promise.resolve({ text: "line1\nline2\r\nline3\n", complete: true, how: "screen", why: null }),
     }),
     signal: undefined,
   });
@@ -127,7 +127,7 @@ it("returns TERMINAL_NOT_FOUND, MACHINE_UNREACHABLE, and finished-terminal fallb
   for await (const ev of finished.stream) events.push(ev);
   expect(events).toEqual([
     { kind: "init", cols: 113, rows: 37 },
-    { kind: "output", data: Buffer.from("final screen", "utf8").toString("base64") },
+    { kind: "output", data: Buffer.from("line1\r\nline2\r\nline3\r\n", "utf8").toString("base64") },
     { kind: "end", reason: "exited" },
   ]);
 });

@@ -295,3 +295,15 @@ it("does not double-schedule reconnect when events closes during initial subscri
   expect(eventsOpenCount).toBe(2);
   expect(sources).toEqual(["initial"]);
 });
+
+it("refuses to spawn a framed client in attachTerminalObserve after close()", async () => {
+  const client = createHerdrClient({
+    bin: "nonexistent-hc-bin",
+    reconnectInitialMs: 50,
+    reconnectMaxMs: 200,
+    heartbeatTimeoutMs: 10_000,
+    logger: createNoopLogger(),
+  });
+  await client.close();
+  await expect(client.attachTerminalObserve?.({ terminal: "t1" })).rejects.toThrow(/stopped/u);
+});

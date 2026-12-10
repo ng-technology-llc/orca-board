@@ -35,6 +35,7 @@ export function buildBoardStub(herdr: FakeHerdr): BoardService {
     pruneExpiredCrashesOnce: () => undefined,
     markAgentRead: () => ({ ok: false, code: "AGENT_NOT_FOUND" }),
     readTerminalScreen: () => Promise.resolve({ ok: false, code: "TERMINAL_NOT_FOUND", terminalId: "m1:t0" }),
+    watchTerminalScreen: () => Promise.resolve({ ok: false, code: "TERMINAL_NOT_FOUND", terminalId: "m1:t0" }),
     getTerminalRuntime: () => null,
     notifyConversationUpdated: () => undefined,
     notifyQuestionsChanged: () => undefined,

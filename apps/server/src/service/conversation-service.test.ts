@@ -97,7 +97,7 @@ function makeHarness(params: {
     pruneExpiredCrashesOnce: vi.fn(), getAgentRuntime: (id) => (runtime !== null && runtime.summary.id === id ? runtime : null),
     getTerminalRuntime: vi.fn(), notifyConversationUpdated: vi.fn(),
     onAgentLifecycleChange: (listener) => { listeners.add(listener); return () => { listeners.delete(listener); }; },
-    readTerminalScreen: vi.fn(),
+    readTerminalScreen: vi.fn(), watchTerminalScreen: vi.fn(),
   };
   const service = createConversationService({
     boardService, herdrClient, store, sessionLocator, logger: createNoopLogger(),

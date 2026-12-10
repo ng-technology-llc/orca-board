@@ -1,5 +1,6 @@
 import { parseJson } from "@orca-board/contract";
 import type { z } from "zod";
+import { HerdrFramedChannelRouter } from "./herdr-framed-channels.ts";
 import {
   FramedAttachResultSchema,
   FramedHelloResultSchema,
@@ -7,32 +8,26 @@ import {
   HERDR_FRAME_CLOSE,
   HERDR_FRAME_CREDIT,
   HERDR_FRAME_DATA,
-  HERDR_FRAME_RESIZE,
   HerdrFramedParser,
-  decodeHerdrResizePayload,
   encodeHerdrCreditPayload,
   encodeHerdrFrame,
-  parseHerdrCloseReason,
   type HerdrDecodedFrame,
 } from "./herdr-framed-protocol.ts";
-import type { HerdrAttachObserveParams, HerdrAttachSession, HerdrAttachStreamHandlers } from "./herdr-types.ts";
+import type {
+  HerdrAttachObserveParams,
+  HerdrAttachSession,
+} from "./herdr-types.ts";
 import type { ServerLogger } from "./logger.ts";
 
 const RPC_CALL_TIMEOUT_MS = 10_000;
 const DEFAULT_OBSERVE_COLS = 80;
 const DEFAULT_OBSERVE_ROWS = 24;
 const DEFAULT_OBSERVE_HISTORY = 500;
-const MAX_EARLY_FRAMES_PER_CHANNEL = 512;
 
 interface PendingFramedRpc {
   readonly resolve: (value: unknown) => void;
   readonly reject: (err: Error) => void;
   readonly timer: NodeJS.Timeout;
-}
-
-interface BufferedFrame {
-  readonly kind: number;
-  readonly payload: Buffer;
 }
 
 export interface FramedTransportHandle {
@@ -58,15 +53,14 @@ export class HerdrFramedClient {
   private readonly options: HerdrFramedClientOptions;
   private readonly transport: FramedTransportHandle;
   private readonly parser: HerdrFramedParser;
+  private readonly channels = new HerdrFramedChannelRouter();
   private readonly pending = new Map<number, PendingFramedRpc>();
-  private readonly streams = new Map<number, HerdrAttachStreamHandlers>();
-  private readonly earlyFrames = new Map<number, BufferedFrame[]>();
-  private readonly closedChannels = new Set<number>();
   private readonly helloPromise: Promise<void>;
   private helloResolve: (() => void) | null = null;
   private helloReject: ((err: Error) => void) | null = null;
+  private helloTimer: NodeJS.Timeout | null = null;
+  private transportClosePromise: Promise<void> | null = null;
   private nextId = 1;
-  private pendingAttachCount = 0;
   private closed = false;
   private closeNotified = false;
 
@@ -89,10 +83,32 @@ export class HerdrFramedClient {
       onStderr: (text) => { this.options.logger.debug("herdr_framed_stderr", { text }); },
       onDisconnect: (reason) => { this.handleDisconnect(reason); },
     });
-    this.transport.write(`${JSON.stringify({ jsonrpc: "2.0", id: 0, method: "hello", params: { framed: true } })}\n`);
+    this.helloTimer = setTimeout(() => {
+      this.handleDisconnect("hello_timeout");
+    }, RPC_CALL_TIMEOUT_MS);
+    const helloLine = JSON.stringify({
+      jsonrpc: "2.0",
+      id: 0,
+      method: "hello",
+      params: { framed: true },
+    });
+    this.transport.write(`${helloLine}\n`);
+  }
+
+  private clearHelloTimer(): void {
+    if (this.helloTimer === null) return;
+    clearTimeout(this.helloTimer);
+    this.helloTimer = null;
+  }
+
+  private triggerTransportClose(): void {
+    this.transportClosePromise ??= this.transport.close().catch((err: unknown) => {
+      this.options.logger.debug("herdr_framed_transport_close_failed", { error: err });
+    });
   }
 
   private settleHello(err: Error | null): void {
+    this.clearHelloTimer();
     const resolve = this.helloResolve;
     const reject = this.helloReject;
     this.helloResolve = null;
@@ -105,7 +121,9 @@ export class HerdrFramedClient {
     try {
       const msg = parseJson(line, FramedRpcMessageSchema);
       if (msg.error !== undefined) {
-        this.settleHello(this.options.createRpcError(msg.error.code, msg.error.message, msg.error.data));
+        this.settleHello(
+          this.options.createRpcError(msg.error.code, msg.error.message, msg.error.data),
+        );
         this.handleDisconnect("hello_error");
         return;
       }
@@ -127,24 +145,7 @@ export class HerdrFramedClient {
       this.handleControlFrame(frame.payload);
       return;
     }
-    const handlers = this.streams.get(frame.channel);
-    if (handlers !== undefined) {
-      this.deliverStreamFrame(frame.channel, handlers, frame.kind, frame.payload);
-      return;
-    }
-    if (this.closedChannels.has(frame.channel)) {
-      if (frame.kind === HERDR_FRAME_CLOSE) this.closedChannels.delete(frame.channel);
-      return;
-    }
-    if (this.pendingAttachCount <= 0) return;
-    let queue = this.earlyFrames.get(frame.channel);
-    if (queue === undefined) {
-      queue = [];
-      this.earlyFrames.set(frame.channel, queue);
-    }
-    if (queue.length < MAX_EARLY_FRAMES_PER_CHANNEL) {
-      queue.push({ kind: frame.kind, payload: frame.payload });
-    }
+    this.channels.handleChannelFrame(frame);
   }
 
   private handleControlFrame(payload: Buffer): void {
@@ -156,24 +157,14 @@ export class HerdrFramedClient {
       this.pending.delete(msg.id);
       clearTimeout(entry.timer);
       if (msg.error !== undefined) {
-        entry.reject(this.options.createRpcError(msg.error.code, msg.error.message, msg.error.data));
+        entry.reject(
+          this.options.createRpcError(msg.error.code, msg.error.message, msg.error.data),
+        );
         return;
       }
       entry.resolve(msg.result);
     } catch (err: unknown) {
       this.options.logger.warn("herdr_framed_control_parse_failed", { error: err });
-    }
-  }
-
-  private deliverStreamFrame(channel: number, handlers: HerdrAttachStreamHandlers, kind: number, payload: Buffer): void {
-    if (kind === HERDR_FRAME_DATA) {
-      handlers.onData(payload);
-    } else if (kind === HERDR_FRAME_RESIZE) {
-      const dims = decodeHerdrResizePayload(payload);
-      if (dims !== null) handlers.onResize(dims.cols, dims.rows);
-    } else if (kind === HERDR_FRAME_CLOSE) {
-      this.streams.delete(channel);
-      handlers.onClose(parseHerdrCloseReason(payload));
     }
   }
 
@@ -186,67 +177,59 @@ export class HerdrFramedClient {
       entry.reject(new Error(`herdr framed connection closed: ${reason}`));
       this.pending.delete(id);
     }
-    this.earlyFrames.clear();
-    this.closedChannels.clear();
-    for (const [channel, handlers] of [...this.streams.entries()]) {
-      this.streams.delete(channel);
-      handlers.onClose("disconnected");
-    }
+    this.channels.disconnectAll();
     if (!this.closeNotified) {
       this.closeNotified = true;
       this.options.onClose?.(reason);
     }
+    this.triggerTransportClose();
   }
 
   private sendFrame(channel: number, kind: number, payload: Buffer): void {
-    if (!this.closed) this.transport.write(encodeHerdrFrame(channel, kind, payload));
-  }
-
-  private sendCredit(channel: number, bytes: number): void {
-    if (bytes > 0 && !this.closed) this.sendFrame(channel, HERDR_FRAME_CREDIT, encodeHerdrCreditPayload(bytes));
-  }
-
-  private detachChannel(channel: number): void {
-    this.streams.delete(channel);
-    this.earlyFrames.delete(channel);
-    this.closedChannels.add(channel);
-    this.sendFrame(channel, HERDR_FRAME_CLOSE, Buffer.alloc(0));
-  }
-
-  private registerStream(channel: number, handlers: HerdrAttachStreamHandlers): void {
-    if (this.closed) { handlers.onClose("disconnected"); return; }
-    this.streams.set(channel, handlers);
-    const early = this.earlyFrames.get(channel);
-    if (early === undefined) return;
-    this.earlyFrames.delete(channel);
-    for (const frame of early) {
-      if (!this.streams.has(channel)) break;
-      this.deliverStreamFrame(channel, handlers, frame.kind, frame.payload);
+    if (!this.closed) {
+      this.transport.write(encodeHerdrFrame(channel, kind, payload));
     }
   }
 
-  private releasePendingAttach(): void {
-    this.pendingAttachCount = Math.max(0, this.pendingAttachCount - 1);
-    if (this.pendingAttachCount === 0) this.earlyFrames.clear();
+  private sendCredit(channel: number, bytes: number): void {
+    if (bytes > 0 && !this.closed) {
+      this.sendFrame(channel, HERDR_FRAME_CREDIT, encodeHerdrCreditPayload(bytes));
+    }
   }
 
-  private async call<T>(method: string, params: Record<string, unknown>, schema: z.ZodType<T>): Promise<T> {
+  private async call<T>(
+    method: string,
+    params: Record<string, unknown>,
+    schema: z.ZodType<T>,
+  ): Promise<T> {
     this.options.assertMethodAllowed(method);
     await this.helloPromise;
     if (this.closed) throw new Error("herdr framed client is closed");
     const id = this.nextId;
     this.nextId += 1;
-    const payload = Buffer.from(JSON.stringify({ jsonrpc: "2.0", id, method, params }), "utf8");
+    const payload = Buffer.from(
+      JSON.stringify({ jsonrpc: "2.0", id, method, params }),
+      "utf8",
+    );
     return new Promise<T>((resolve, reject) => {
       const timer = setTimeout(() => {
         this.pending.delete(id);
         reject(new Error(`herdr framed RPC timeout: ${method}`));
+        this.handleDisconnect(`rpc_timeout:${method}`);
       }, RPC_CALL_TIMEOUT_MS);
       this.pending.set(id, {
         timer,
-        resolve(raw: unknown): void {
+        resolve: (raw: unknown): void => {
           const parsed = schema.safeParse(raw);
-          if (!parsed.success) { reject(new Error(`Invalid herdr framed RPC result for ${method}: ${parsed.error.message}`)); return; }
+          if (!parsed.success) {
+            reject(
+              new Error(
+                `Invalid herdr framed RPC result for ${method}: ${parsed.error.message}`,
+              ),
+            );
+            this.handleDisconnect(`rpc_invalid_result:${method}`);
+            return;
+          }
           resolve(parsed.data);
         },
         reject,
@@ -256,50 +239,45 @@ export class HerdrFramedClient {
   }
 
   async attachObserve(params: HerdrAttachObserveParams): Promise<HerdrAttachSession> {
-    this.pendingAttachCount += 1;
+    this.channels.beginPendingAttach();
     let attached: z.infer<typeof FramedAttachResultSchema>;
     try {
       attached = await this.call(
         "terminal.attach",
-        { terminal: params.terminal, cols: DEFAULT_OBSERVE_COLS, rows: DEFAULT_OBSERVE_ROWS, history: params.history ?? DEFAULT_OBSERVE_HISTORY, observe: true, resize_notifications: true },
+        {
+          terminal: params.terminal,
+          cols: DEFAULT_OBSERVE_COLS,
+          rows: DEFAULT_OBSERVE_ROWS,
+          history: params.history ?? DEFAULT_OBSERVE_HISTORY,
+          observe: true,
+          resize_notifications: true,
+        },
         FramedAttachResultSchema,
       );
     } catch (err: unknown) {
-      this.releasePendingAttach();
+      this.channels.releasePendingAttach();
       throw err;
     }
-    let bound = false;
-    let sessionClosed = false;
-    let remoteClosed = false;
-    const { channel } = attached;
-    return {
+    return this.channels.createAttachSession({
+      channel: attached.channel,
       cols: attached.terminal.cols,
       rows: attached.terminal.rows,
       state: attached.terminal.state,
-      bind: (handlers: HerdrAttachStreamHandlers): void => {
-        if (bound || sessionClosed) return;
-        bound = true;
-        this.registerStream(channel, {
-          onData: handlers.onData,
-          onResize: handlers.onResize,
-          onClose: (reason) => { remoteClosed = true; handlers.onClose(reason); },
-        });
-        this.releasePendingAttach();
-      },
-      sendCredit: (bytes: number): void => { if (!sessionClosed && !remoteClosed) this.sendCredit(channel, bytes); },
-      close: (): void => {
-        if (sessionClosed) return;
-        sessionClosed = true;
-        if (!bound) this.releasePendingAttach();
-        if (!remoteClosed) this.detachChannel(channel);
-      },
-    };
+      isConnectionClosed: () => this.closed,
+      sendCredit: (ch, bytes) => { this.sendCredit(ch, bytes); },
+      sendClose: (ch) => { this.sendFrame(ch, HERDR_FRAME_CLOSE, Buffer.alloc(0)); },
+    });
   }
 
-  isClosed(): boolean { return this.closed; }
+  isClosed(): boolean {
+    return this.closed;
+  }
 
   async close(): Promise<void> {
     this.handleDisconnect("caller_closed");
-    await this.transport.close();
+    this.triggerTransportClose();
+    if (this.transportClosePromise !== null) {
+      await this.transportClosePromise;
+    }
   }
 }
