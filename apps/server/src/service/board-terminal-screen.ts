@@ -21,26 +21,8 @@ import {
   type ResolvedMachineTarget,
 } from "./board-reconciler.ts";
 import type { BoardEventBus } from "./event-bus.ts";
-import {
-  PlainTerminalRegistry,
-  ProjectLineageTracker,
-  applyPreparedTerminalToBoard,
-  buildDecoratedOwnerProjects,
-  reconcileOtherProjectTerminals,
-  type PrepareTerminalResult,
-  type PreparedTerminal,
-} from "./plain-terminal-registry.ts";
 import type { WatchTerminalScreenResult } from "./terminal-screen-stream.ts";
-
-export {
-  PlainTerminalRegistry,
-  ProjectLineageTracker,
-  applyPreparedTerminalToBoard,
-  buildDecoratedOwnerProjects,
-  reconcileOtherProjectTerminals,
-  type PrepareTerminalResult,
-  type PreparedTerminal,
-};
+import type { PlainTerminalRegistry } from "./plain-terminal-registry.ts";
 
 export interface BoardServiceOptions {
   readonly herdrClient: HerdrClientPort;
