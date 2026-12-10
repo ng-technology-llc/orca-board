@@ -29,7 +29,6 @@ import {
   type BoardSessionSetup,
   type PendingCodeAttempt,
 } from "./use-board-session.ts";
-import { useFrontGateController } from "./front-gate/use-front-gate.ts";
 import { useQuestionsController } from "./questions/use-questions.ts";
 import { BoardHeader } from "./agents/BoardHeader.tsx";
 import {
@@ -101,7 +100,6 @@ function createSelectionHandlers(params: {
   readonly projects: readonly ProjectGroup[];
   readonly markRead: (agent: AgentSummary) => void;
   readonly refreshQuestions: () => void;
-  readonly refreshBlocked: () => void;
   readonly setSelection: (next: BoardSelection | null) => void;
 }) {
   return {
@@ -126,10 +124,6 @@ function createSelectionHandlers(params: {
       params.setSelection({ kind: "questions", focusAgentId });
       params.refreshQuestions();
     },
-    openBlocked: (): void => {
-      params.setSelection({ kind: "blocked" });
-      params.refreshBlocked();
-    },
   };
 }
 
@@ -149,7 +143,6 @@ function useBoardRuntimeState(props: BoardRuntimeProps) {
     props.session.credentialStore.clear();
     props.session.boardStore.clearAll();
     props.session.questionStore.clearAll();
-    props.session.frontGateStore.clearAll();
     props.session.queryClient.clear();
     setSelection(null); setToken(null); setBannerError("UNAUTHORIZED");
   };
@@ -168,36 +161,28 @@ function useBoardRuntimeState(props: BoardRuntimeProps) {
     apiBundle: props.session.apiBundle, questionStore: props.session.questionStore,
     onUnauthorized: handleUnauthorized, onVersionMismatch: handleVersionMismatch,
   });
-  const frontGateController = useFrontGateController({
-    token, frontGateSyncTrigger: snapshot.frontGateSyncTrigger,
-    apiBundle: props.session.apiBundle, frontGateStore: props.session.frontGateStore,
-    onUnauthorized: handleUnauthorized, onVersionMismatch: handleVersionMismatch,
-  });
   useBoardEffectsBundle({
     props, token, pendingAttempt, setPendingAttempt, setNowMs,
     triggerExchange, onUnauthorized: handleUnauthorized, onVersionMismatch: handleVersionMismatch,
   });
   const nav = createSelectionHandlers({
     projects: snapshot.projects, markRead,
-    refreshQuestions: questionsController.refresh, refreshBlocked: frontGateController.refreshBlocked, setSelection,
+    refreshQuestions: questionsController.refresh, setSelection,
   });
   return {
     token, pendingAttempt, bannerError, setBannerError, versionMismatch,
     nowMs, snapshot, selection, setSelection, markRead, markingIds,
-    questionsController, frontGateController, ...nav, handleUnauthorized, handleVersionMismatch,
+    questionsController, ...nav, handleUnauthorized, handleVersionMismatch,
   };
 }
 
 function BoardRuntime(props: BoardRuntimeProps): ReactElement {
   const state = useBoardRuntimeState(props);
-  const fg = state.frontGateController.snapshot;
   const hasDetailOpen = state.token !== null && state.selection !== null;
   const pendingQuestionCount = state.questionsController.snapshot.hasLoaded
     ? state.questionsController.snapshot.totalCount
     : (state.snapshot.hintPendingQuestionCount ?? 0);
-  const pendingBlockedCount = fg.hasLoadedBlocked ? fg.pendingCount : (state.snapshot.hintPendingBlockedCount ?? 0);
   const toggleQuestions = (): void => { if (state.selection?.kind === "questions") state.setSelection(null); else state.openQuestions(null); };
-  const toggleBlocked = (): void => { if (state.selection?.kind === "blocked") state.setSelection(null); else state.openBlocked(); };
 
   return (
     <div className={`board-shell${hasDetailOpen ? " board-shell--detail-open" : ""}`}>
@@ -206,7 +191,6 @@ function BoardRuntime(props: BoardRuntimeProps): ReactElement {
         connectionState={state.snapshot.connectionState}
         totalAgentCount={state.snapshot.totalAgentCount} waitingAgentCount={state.snapshot.waitingAgentCount}
         pendingQuestionCount={pendingQuestionCount} isQuestionsOpen={state.selection?.kind === "questions"} onOpenQuestions={toggleQuestions}
-        pendingBlockedCount={pendingBlockedCount} isBlockedOpen={state.selection?.kind === "blocked"} onOpenBlocked={toggleBlocked}
         onToggleLocale={props.onToggleLocale}
       />
       <BoardAlerts
@@ -218,14 +202,14 @@ function BoardRuntime(props: BoardRuntimeProps): ReactElement {
         <BoardMainView
           locale={props.locale} apiBundle={props.session.apiBundle}
           ownerSendClient={props.session.ownerSendClient} conversationStreamAdapter={props.session.conversationStreamAdapter}
-          questionsController={state.questionsController} frontGateController={state.frontGateController}
+          questionsController={state.questionsController}
           isExchanging={state.token === null && state.pendingAttempt !== null}
           isAuthenticated={state.token !== null} versionMismatch={state.versionMismatch}
           snapshot={state.snapshot} referenceNowMs={state.nowMs + state.snapshot.serverTimeOffsetMs}
           markingAgentIds={state.markingIds} selection={state.selection}
           onMarkRead={state.markRead} onSelectAgent={state.selectAgent}
           onSelectAgentById={state.selectAgentById} onSelectTerminal={state.selectTerminal}
-          onOpenQuestions={state.openQuestions} onOpenBlocked={state.openBlocked}
+          onOpenQuestions={state.openQuestions}
           onClearSelection={() => { state.setSelection(null); }}
           onUnauthorized={state.handleUnauthorized} onVersionMismatch={state.handleVersionMismatch}
         />

@@ -14,10 +14,6 @@ import {
   type LocationHistoryLike,
 } from "./pairing/auth.ts";
 import { createBoardStore, type BoardStore } from "./agents/board-store.ts";
-import {
-  createFrontGateStore,
-  type FrontGateStore,
-} from "./front-gate/front-gate-store.ts";
 import { createQuestionStore, type QuestionStore } from "./questions/question-store.ts";
 import {
   createOrpcConversationStreamAdapter,
@@ -41,7 +37,6 @@ export interface BoardSessionOptions {
   readonly credentialStore?: CredentialStore;
   readonly boardStore?: BoardStore;
   readonly questionStore?: QuestionStore;
-  readonly frontGateStore?: FrontGateStore;
   readonly queryClient?: QueryClient;
   readonly locationHistory?: LocationHistoryLike;
 }
@@ -60,7 +55,6 @@ export interface BoardSessionSetup {
   readonly credentialStore: CredentialStore;
   readonly boardStore: BoardStore;
   readonly questionStore: QuestionStore;
-  readonly frontGateStore: FrontGateStore;
   readonly queryClient: QueryClient;
   readonly apiBundle: BoardApiClientBundle;
   readonly ownerSendClient: OwnerSendClient;
@@ -123,7 +117,6 @@ export function initBoardSession(
   const credentialStore = options.credentialStore ?? createBrowserCredentialStore();
   const boardStore = options.boardStore ?? createBoardStore();
   const questionStore = options.questionStore ?? createQuestionStore();
-  const frontGateStore = options.frontGateStore ?? createFrontGateStore();
   const queryClient = options.queryClient ?? createDefaultQueryClient();
   const locationTarget =
     options.locationHistory ?? (typeof window !== "undefined" ? window : undefined);
@@ -137,7 +130,6 @@ export function initBoardSession(
     credentialStore,
     boardStore,
     questionStore,
-    frontGateStore,
     queryClient,
     ...clients,
     tokenHolder,

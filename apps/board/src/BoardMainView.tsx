@@ -12,9 +12,7 @@ import type { BoardStoreSnapshot } from "./agents/board-store.ts";
 import type { ConversationStreamAdapter } from "./conversation/session/conversation-stream.ts";
 import { formatBoardApiError } from "./agents/labels.ts";
 import type { OwnerSendClient } from "./conversation/composer/owner-send-client.ts";
-import type { FrontGateController } from "./front-gate/use-front-gate.ts";
 import type { QuestionsController } from "./questions/use-questions.ts";
-import { BlockedListView } from "./front-gate/BlockedListView.tsx";
 import { ConversationView } from "./conversation/messages/ConversationView.tsx";
 import { ProjectSection } from "./agents/ProjectSection.tsx";
 import { QuestionInboxView } from "./questions/QuestionInboxView.tsx";
@@ -23,8 +21,7 @@ import { PlainTerminalDetailView } from "./terminals/TerminalScreenView.tsx";
 export type BoardSelection =
   | { readonly kind: "agent"; readonly agentId: AgentId }
   | { readonly kind: "terminal"; readonly terminalId: TerminalId }
-  | { readonly kind: "questions"; readonly focusAgentId: AgentId | null }
-  | { readonly kind: "blocked" };
+  | { readonly kind: "questions"; readonly focusAgentId: AgentId | null };
 
 export interface BoardAlertsProps {
   readonly locale: Locale;
@@ -87,7 +84,6 @@ export interface BoardMainViewProps {
   readonly ownerSendClient: OwnerSendClient;
   readonly conversationStreamAdapter: ConversationStreamAdapter;
   readonly questionsController: QuestionsController;
-  readonly frontGateController: FrontGateController;
   readonly isExchanging: boolean;
   readonly isAuthenticated: boolean;
   readonly versionMismatch: boolean;
@@ -100,42 +96,26 @@ export interface BoardMainViewProps {
   readonly onSelectAgentById: (agentId: AgentId) => void;
   readonly onSelectTerminal: (terminal: PlainTerminalSummary) => void;
   readonly onOpenQuestions: (focusAgentId?: AgentId | null) => void;
-  readonly onOpenBlocked: () => void;
   readonly onClearSelection: () => void;
   readonly onUnauthorized: () => void;
   readonly onVersionMismatch: () => void;
 }
 
-function PendingSummaryBars(props: {
+function PendingQuestionsBar(props: {
   readonly locale: Locale;
   readonly pendingQuestions: number;
-  readonly pendingBlocked: number;
   readonly onOpenQuestions: () => void;
-  readonly onOpenBlocked: () => void;
-}): ReactElement {
+}): ReactElement | null {
+  if (props.pendingQuestions <= 0) return null;
   return (
-    <>
-      {props.pendingBlocked > 0 ? (
-        <div className="pending-blocked-bar" data-testid="pending-blocked-bar" role="status">
-          <span className="pending-blocked-bar-text">
-            {t(props.locale, "blocked.banner_pending_summary", { count: props.pendingBlocked })}
-          </span>
-          <button type="button" className="danger-solid-button" data-testid="pending-blocked-bar-button" onClick={props.onOpenBlocked}>
-            {t(props.locale, "blocked.go_view_button")}
-          </button>
-        </div>
-      ) : null}
-      {props.pendingQuestions > 0 ? (
-        <div className="pending-questions-bar" data-testid="pending-questions-bar" role="status">
-          <span className="pending-questions-bar-text">
-            {t(props.locale, "questions.banner_pending_summary", { count: props.pendingQuestions })}
-          </span>
-          <button type="button" className="primary-button" data-testid="pending-questions-bar-button" onClick={props.onOpenQuestions}>
-            {t(props.locale, "questions.go_answer_button")}
-          </button>
-        </div>
-      ) : null}
-    </>
+    <div className="pending-questions-bar" data-testid="pending-questions-bar" role="status">
+      <span className="pending-questions-bar-text">
+        {t(props.locale, "questions.banner_pending_summary", { count: props.pendingQuestions })}
+      </span>
+      <button type="button" className="primary-button" data-testid="pending-questions-bar-button" onClick={props.onOpenQuestions}>
+        {t(props.locale, "questions.go_answer_button")}
+      </button>
+    </div>
   );
 }
 
@@ -146,12 +126,10 @@ function BoardProjectList(props: BoardMainViewProps): ReactElement {
   return (
     <div className="project-list-stack">
       {props.selection === null ? (
-        <PendingSummaryBars
+        <PendingQuestionsBar
           locale={props.locale}
           pendingQuestions={props.questionsController.snapshot.totalCount}
-          pendingBlocked={props.frontGateController.snapshot.pendingCount}
           onOpenQuestions={() => { props.onOpenQuestions(null); }}
-          onOpenBlocked={props.onOpenBlocked}
         />
       ) : null}
       <div className="project-grid" data-testid="project-list">
@@ -173,14 +151,6 @@ function BoardDetailStage(props: {
   readonly selection: BoardSelection;
 }): ReactElement {
   const { main, selection } = props;
-  if (selection.kind === "blocked") {
-    return (
-      <BlockedListView
-        locale={main.locale} controller={main.frontGateController}
-        projects={main.snapshot.projects} referenceNowMs={main.referenceNowMs} onBack={main.onClearSelection}
-      />
-    );
-  }
   if (selection.kind === "questions") {
     return (
       <QuestionInboxView
@@ -223,12 +193,10 @@ export function BoardMainView(props: BoardMainViewProps): ReactElement {
   if (props.snapshot.projects.length === 0 && props.selection === null) {
     return (
       <div className="project-list-stack">
-        <PendingSummaryBars
+        <PendingQuestionsBar
           locale={props.locale}
           pendingQuestions={props.questionsController.snapshot.totalCount}
-          pendingBlocked={props.frontGateController.snapshot.pendingCount}
           onOpenQuestions={() => { props.onOpenQuestions(null); }}
-          onOpenBlocked={props.onOpenBlocked}
         />
         <StateCard testId="board-empty" title={t(props.locale, "board.empty_title")} body={t(props.locale, "board.empty_body")} />
       </div>

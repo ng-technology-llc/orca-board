@@ -42,8 +42,6 @@ export interface BoardStoreSnapshot {
   readonly totalTerminalCount: number;
   readonly questionsSyncTrigger: number;
   readonly hintPendingQuestionCount: number | null;
-  readonly frontGateSyncTrigger: number;
-  readonly hintPendingBlockedCount: number | null;
 }
 
 export interface BoardStore {
@@ -69,8 +67,6 @@ const EMPTY_SNAPSHOT: BoardStoreSnapshot = {
   totalTerminalCount: 0,
   questionsSyncTrigger: 0,
   hintPendingQuestionCount: null,
-  frontGateSyncTrigger: 0,
-  hintPendingBlockedCount: null,
 };
 
 type DurableBoardEvent = Exclude<
@@ -186,17 +182,6 @@ class BoardStoreImpl extends ObservableState<BoardStoreSnapshot> implements Boar
     return "applied";
   }
 
-  private applyFrontGateChanged(serverTime: string, pendingCount: number, localNowMs: number): BoardEventApplyStatus {
-    this.setSnapshot({
-      ...this.snapshot,
-      serverTimeOffsetMs: computeServerOffset(serverTime, localNowMs, this.snapshot.serverTimeOffsetMs),
-      frontGateSyncTrigger: this.snapshot.frontGateSyncTrigger + 1,
-      hintPendingBlockedCount: pendingCount,
-      errorCode: null,
-    });
-    return "applied";
-  }
-
   private applyDurableEvent(event: DurableBoardEvent, nextDurableSeq: number | null, localNowMs: number): BoardEventApplyStatus {
     const previousAgent =
       event.kind === "agent_upserted"
@@ -220,7 +205,7 @@ class BoardStoreImpl extends ObservableState<BoardStoreSnapshot> implements Boar
   }
 
   applyEvent(event: Segment6BoardEvent, localNowMs: number = Date.now()): BoardEventApplyStatus {
-    if (event.kind === "isolation_changed") {
+    if (event.kind === "isolation_changed" || event.kind === "front_gate_changed") {
       return "ignored";
     }
     const decision = shouldApplySegment6BoardEvent(event, this.snapshot.lastAppliedDurableSeq);
@@ -228,9 +213,6 @@ class BoardStoreImpl extends ObservableState<BoardStoreSnapshot> implements Boar
     if (!decision.apply) return "ignored";
     if (event.kind === "questions_changed") {
       return this.applyQuestionsChanged(event.serverTime, event.pendingCount, localNowMs);
-    }
-    if (event.kind === "front_gate_changed") {
-      return this.applyFrontGateChanged(event.serverTime, event.pendingCount, localNowMs);
     }
     if (event.kind === "agent_activity") {
       return this.applyEphemeralAgentPatch(event.agentId, event.serverTime, localNowMs, false, (a) =>
@@ -269,7 +251,6 @@ class BoardStoreImpl extends ObservableState<BoardStoreSnapshot> implements Boar
       connectionState: state,
       disconnectedSinceMs,
       questionsSyncTrigger: becameConnected ? this.snapshot.questionsSyncTrigger + 1 : this.snapshot.questionsSyncTrigger,
-      frontGateSyncTrigger: becameConnected ? this.snapshot.frontGateSyncTrigger + 1 : this.snapshot.frontGateSyncTrigger,
       ...(state === "connected" ? { errorCode: null } : {}),
     });
   }
