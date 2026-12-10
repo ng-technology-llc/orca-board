@@ -13,7 +13,7 @@ import { expect, it } from "vitest";
 const REPO_ROOT = resolve(import.meta.dirname, "../..");
 const ENTRY = join(REPO_ROOT, "tools/quality/check-style-tokens.ts");
 const WORK_PREFIX = join(tmpdir(), "orca-acceptance-324-cli-");
-const TOKENS_PATH = "apps/board/src/styles/tokens.css";
+const TOKENS_PATH = "apps/board/src/shared/tokens.css";
 const BASE_TOKENS = [":root {", "  --color-text-primary: #0f172a;", "  --space-2: 8px;", "}"];
 
 interface FixtureFile {
