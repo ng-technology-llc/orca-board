@@ -2,18 +2,13 @@ import {
   AgentIdSchema,
   TerminalIdSchema,
   type AgentId,
-  type AgentProvider,
   type MachineCode,
-  type TerminalId,
 } from "@orca-board/contract";
-import type { HerdrSnapshotPayload, HerdrTerminal } from "../adapters/herdr-types.ts";
-import type { ProjectResolverPort } from "../adapters/project-resolver.ts";
+import type { HerdrSnapshotPayload } from "../adapters/herdr-types.ts";
 import type { StoragePort } from "../adapters/sqlite-store.ts";
-import { buildScopedIds, isLocalMachineCode, parseHerdrAddress, type TerminalParentLabels } from "./board-helpers.ts";
+import { isLocalMachineCode } from "./board-helpers.ts";
 import type { MachineRegistry, PublishedEntry } from "./board-machine-registry.ts";
-import { isRetainedCrashTerminal, resolveTerminalOwnProject, type ResolvedMachineTarget } from "./board-reconciler.ts";
-import type { PlainTerminalRegistry, PrepareTerminalResult, PreparedTerminal, ProjectLineageTracker } from "./plain-terminal-registry.ts";
-import type { StatusClearTracker } from "./status-clear-tracker.ts";
+import type { PlainTerminalRegistry } from "./plain-terminal-registry.ts";
 
 const REMOTE_LIST_SAFE_DURATION_MS = 2500;
 
@@ -126,80 +121,4 @@ export function pruneMissingAfterSnapshotForBoard(
   for (const agentId of collectSnapshotPruneTargets(params)) {
     params.removeMissing(agentId);
   }
-}
-
-export async function prepareSnapshotTerminalForBoard(params: {
-  readonly terminal: HerdrTerminal;
-  readonly machines: MachineRegistry;
-  readonly statusClearTracker: StatusClearTracker;
-  readonly terminalsByAddress: Map<string, HerdrTerminal>;
-  readonly isRecognizedAgent: (terminal: HerdrTerminal) => boolean;
-  readonly prepareTerminal: (terminal: HerdrTerminal) => Promise<PrepareTerminalResult>;
-  readonly seenAgentIds: Set<AgentId>;
-  readonly liveAgentIds: Set<AgentId>;
-  readonly seenMachines: Set<MachineCode>;
-  readonly preparedList: PreparedTerminal[];
-}): Promise<void> {
-  const { terminal } = params;
-  const info = params.machines.resolveForAddress(terminal.address);
-  if (info !== null && params.statusClearTracker.shouldDeferSnapshot(terminal, () => params.isRecognizedAgent(terminal))) {
-    params.terminalsByAddress.set(terminal.address, terminal);
-    const deferredId = buildScopedIds(info.machineCode, parseHerdrAddress(terminal.address).rawLocalId).agentId;
-    params.seenAgentIds.add(deferredId);
-    if (terminal.state === "live") params.liveAgentIds.add(deferredId);
-    params.seenMachines.add(info.machineCode);
-    return;
-  }
-  const result = await params.prepareTerminal(terminal);
-  if (result.status === "unknown_machine") return;
-  const agentId = result.status === "removed" ? result.agentId : result.prepared.agentId;
-  params.seenAgentIds.add(agentId);
-  if (terminal.state === "live") params.liveAgentIds.add(agentId);
-  const resolved = info ?? params.machines.resolveForAddress(terminal.address);
-  if (resolved !== null) params.seenMachines.add(resolved.machineCode);
-  if (result.status === "active") params.preparedList.push(result.prepared);
-}
-
-export async function prepareTerminalForBoard(params: {
-  readonly terminal: HerdrTerminal;
-  readonly getMachineInfo: (address: string) => ResolvedMachineTarget | null;
-  readonly syncAndGetMachineInfo: (address: string) => Promise<ResolvedMachineTarget | null>;
-  readonly terminalsByAddress: Map<string, HerdrTerminal>;
-  readonly addressByAgentId: Map<AgentId, string>;
-  readonly preRestartAgentIds: Set<AgentId>;
-  readonly statusClearTracker: StatusClearTracker;
-  readonly machines: MachineRegistry;
-  readonly recognizeProvider: (terminal: HerdrTerminal, agentId: AgentId) => AgentProvider | null;
-  readonly nowDate: Date;
-  readonly crashedAgentRetentionHours: number;
-  readonly projectResolver: ProjectResolverPort;
-  readonly lineage: ProjectLineageTracker;
-  readonly onFinishedRemove: (agentId: AgentId, terminalId: TerminalId) => void;
-}): Promise<PrepareTerminalResult> {
-  const { terminal } = params;
-  const syncMachineInfo = params.getMachineInfo(terminal.address);
-  const machineInfo = syncMachineInfo !== null ? syncMachineInfo : await params.syncAndGetMachineInfo(terminal.address);
-  if (machineInfo === null) return { status: "unknown_machine" };
-  const { agentId, terminalId } = buildScopedIds(machineInfo.machineCode, parseHerdrAddress(terminal.address).rawLocalId);
-  const prevAddr = params.addressByAgentId.get(agentId);
-  if (prevAddr !== undefined && prevAddr !== terminal.address) {
-    params.statusClearTracker.cancel(prevAddr);
-    params.terminalsByAddress.delete(prevAddr);
-  }
-  params.terminalsByAddress.set(terminal.address, terminal);
-  params.addressByAgentId.set(agentId, terminal.address);
-  params.preRestartAgentIds.delete(agentId);
-  const parentLabels: TerminalParentLabels = params.machines.extractParentLabels(terminal, machineInfo.machineCode);
-  const provider = params.recognizeProvider(terminal, agentId);
-  const finishedRemove =
-    terminal.state === "finished" &&
-    (provider === null || !isRetainedCrashTerminal({ terminal, nowDate: params.nowDate, crashedAgentRetentionHours: params.crashedAgentRetentionHours }));
-  if (finishedRemove) {
-    params.lineage.delete(terminalId);
-    params.onFinishedRemove(agentId, terminalId);
-    return { status: "removed", agentId };
-  }
-  const ownProject = await resolveTerminalOwnProject({ terminal, machineInfo, projectResolver: params.projectResolver });
-  params.lineage.set(terminalId, ownProject, parentLabels.parentTerminalId);
-  return { status: "active", prepared: { terminal, machineInfo, agentId, terminalId, parentLabels, provider } };
 }

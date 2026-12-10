@@ -14,7 +14,7 @@ import { createNoopLogger } from "../adapters/logger.ts";
 import { createSqliteStore } from "../adapters/sqlite-store.ts";
 import { createBoardService } from "./board-service.ts";
 import { createBoardEventBus } from "./event-bus.ts";
-import { resolveEffectiveProject } from "./plain-terminal-registry.ts";
+import { resolveEffectiveProject } from "./board-project-grouping.ts";
 
 const PROJECT_ID = RemoteRepoProjectIdSchema.parse("repo:0123456789abcdef01234567");
 

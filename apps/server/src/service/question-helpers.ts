@@ -7,6 +7,7 @@ import {
   type ClaudePermissionHookOutput,
   type PendingQuestion,
   type PermissionSuggestionPayload,
+  type ProjectKind,
   type ProjectQuestionGroup,
   type QuestionId,
   type ResolvedQuestionAnswer,
@@ -251,6 +252,7 @@ export function groupQuestionsByProject(
     string,
     {
       readonly projectId: PendingQuestion["projectId"];
+      readonly projectKind: ProjectKind | null;
       readonly projectName: string | null;
       readonly questions: PendingQuestion[];
     }
@@ -263,6 +265,7 @@ export function groupQuestionsByProject(
     } else {
       byProject.set(key, {
         projectId: q.projectId,
+        projectKind: q.projectKind ?? null,
         projectName: q.projectName,
         questions: [q],
       });
@@ -271,6 +274,7 @@ export function groupQuestionsByProject(
   return [...byProject.values()]
     .map((group) => ({
       projectId: group.projectId,
+      projectKind: group.projectKind,
       projectName: group.projectName,
       oldestAskedAt: group.questions[0]?.askedAt ?? new Date(0).toISOString(),
       questions: group.questions,

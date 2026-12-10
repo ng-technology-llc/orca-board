@@ -1,0 +1,239 @@
+import {
+  TerminalIdSchema,
+  type AgentId,
+  type MachineCode,
+  type TerminalId,
+} from "@orca-board/contract";
+import type { HerdrFactEvent, HerdrSnapshotPayload, HerdrTerminal } from "../adapters/herdr-types.ts";
+import {
+  emitBoardLifecycle,
+  publishAgentOnBoard,
+  removeAgentFromBoard,
+  removeMachineFromBoard,
+  type BoardRuntimeState,
+} from "./board-agent-publishing.ts";
+import { applyFactEventToTerminal, buildScopedIds, parseHerdrAddress } from "./board-helpers.ts";
+import { reconcileOtherProjectTerminals } from "./board-project-grouping.ts";
+import {
+  collectConnectedMachines,
+  pruneMissingAfterSnapshotForBoard,
+} from "./board-snapshot-pruner.ts";
+import {
+  applyPreparedTerminalToBoard,
+  prepareSnapshotTerminalForBoard,
+  prepareTerminalForBoard,
+  type PrepareTerminalResult,
+  type PreparedTerminal,
+} from "./board-terminal-reconcile.ts";
+import { projectAgentTerminal } from "./board-terminal-screen.ts";
+
+export function syncOtherProjectsOnBoard(
+  state: BoardRuntimeState,
+  excludeTerminalId?: TerminalId,
+): void {
+  reconcileOtherProjectTerminals({
+    ...(excludeTerminalId !== undefined ? { excludeTerminalId } : {}),
+    ownProjects: state.lineage.ownProjects,
+    parentTerminalIds: state.lineage.parentIds,
+    publishedByAgentId: state.publishedByAgentId,
+    activitiesByAgentId: state.activitiesByAgentId,
+    plainTerminals: state.plainTerminals,
+    projectsById: state.projectsById,
+    store: state.options.store,
+    eventBus: state.eventBus,
+    nowIso: state.now().toISOString(),
+    publishAgent: (summary, project, activity) => {
+      publishAgentOnBoard(state, summary, project, activity);
+    },
+  });
+}
+
+function prepareTerminalOnBoard(
+  state: BoardRuntimeState,
+  terminal: HerdrTerminal,
+): Promise<PrepareTerminalResult> {
+  return prepareTerminalForBoard({
+    terminal,
+    getMachineInfo: (address) => state.machines.resolveForAddress(address),
+    syncAndGetMachineInfo: state.syncAndGetMachineInfo,
+    terminalsByAddress: state.terminalsByAddress,
+    addressByAgentId: state.addressByAgentId,
+    preRestartAgentIds: state.preRestartAgentIds,
+    statusClearTracker: state.statusClearTracker,
+    machines: state.machines,
+    recognizeProvider: state.recognizeProvider,
+    nowDate: state.now(),
+    crashedAgentRetentionHours: state.options.crashedAgentRetentionHours,
+    projectResolver: state.options.projectResolver,
+    lineage: state.lineage,
+    logger: state.options.logger,
+    onFinishedRemove: (agentId, terminalId) => {
+      removeAgentFromBoard(state, agentId, true, false);
+      state.plainTerminals.remove(terminalId, state.eventBus, state.now().toISOString());
+      emitBoardLifecycle(state, { kind: "terminal_finished", agentId });
+    },
+  });
+}
+
+function applyPreparedOnBoard(state: BoardRuntimeState, prepared: PreparedTerminal): void {
+  applyPreparedTerminalToBoard({
+    prepared,
+    lineage: state.lineage,
+    plainTerminals: state.plainTerminals,
+    publishedByAgentId: state.publishedByAgentId,
+    projectsById: state.projectsById,
+    store: state.options.store,
+    eventBus: state.eventBus,
+    nowDate: state.now(),
+    crashedAgentRetentionHours: state.options.crashedAgentRetentionHours,
+    ...(state.options.homeDir !== undefined ? { homeDir: state.options.homeDir } : {}),
+    projectAgent: projectAgentTerminal,
+    removeAgent: (id, del) => {
+      removeAgentFromBoard(state, id, del, false);
+    },
+    publishAgent: (summary, project, activity) => {
+      publishAgentOnBoard(state, summary, project, activity);
+    },
+    emitFinished: (agentId) => {
+      emitBoardLifecycle(state, { kind: "terminal_finished", agentId });
+    },
+  });
+}
+
+export async function syncMachinesFromHerdrOnBoard(state: BoardRuntimeState): Promise<boolean> {
+  if (!state.options.herdrClient.isConnected()) return false;
+  const rawMachines = await state.options.herdrClient.listMachines();
+  const diff = state.machines.sync(rawMachines, state.now().toISOString(), true);
+  state.options.logger.registerRemoteMachines(diff.sanitizerEntries);
+  for (const code of diff.removedCodes) removeMachineFromBoard(state, code);
+  return diff.reconnectedCodes.length > 0 || diff.renamedCodes.length > 0;
+}
+
+export async function reconcileSingleTerminalOnBoard(
+  state: BoardRuntimeState,
+  terminal: HerdrTerminal,
+): Promise<AgentId | null> {
+  const result = await prepareTerminalOnBoard(state, terminal);
+  if (result.status === "unknown_machine") return null;
+  if (result.status === "removed") {
+    syncOtherProjectsOnBoard(state);
+    return result.agentId;
+  }
+  applyPreparedOnBoard(state, result.prepared);
+  syncOtherProjectsOnBoard(state, result.prepared.terminalId);
+  return result.prepared.agentId;
+}
+
+function pruneMissingAfterSnapshotOnState(params: {
+  readonly state: BoardRuntimeState;
+  readonly snapshot: HerdrSnapshotPayload;
+  readonly seenAgentIds: ReadonlySet<AgentId>;
+  readonly seenMachines: ReadonlySet<MachineCode>;
+}): void {
+  const { state } = params;
+  pruneMissingAfterSnapshotForBoard({
+    snapshot: params.snapshot,
+    seenAgentIds: params.seenAgentIds,
+    seenMachines: params.seenMachines,
+    publishedByAgentId: state.publishedByAgentId,
+    preRestartAgentIds: state.preRestartAgentIds,
+    addressByAgentId: state.addressByAgentId,
+    plainTerminals: state.plainTerminals,
+    store: state.options.store,
+    machines: state.machines,
+    removeMissing: (agentId) => {
+      removeAgentFromBoard(state, agentId, true, true);
+      state.plainTerminals.remove(
+        TerminalIdSchema.parse(agentId),
+        state.eventBus,
+        state.now().toISOString(),
+      );
+    },
+  });
+}
+
+export async function applySnapshotToBoard(
+  state: BoardRuntimeState,
+  snapshot: HerdrSnapshotPayload,
+): Promise<void> {
+  state.machines.setLocalCore(snapshot.localCore);
+  if (snapshot.machines.length > 0 || snapshot.source !== "missed") {
+    const diff = state.machines.sync(
+      snapshot.machines,
+      state.now().toISOString(),
+      snapshot.source !== "missed",
+    );
+    state.options.logger.registerRemoteMachines(diff.sanitizerEntries);
+    for (const code of diff.removedCodes) removeMachineFromBoard(state, code);
+  }
+  const seenAgentIds = new Set<AgentId>();
+  const liveAgentIds = new Set<AgentId>();
+  const seenMachines = new Set<MachineCode>();
+  const preparedList: PreparedTerminal[] = [];
+  for (const terminal of snapshot.terminals) {
+    await prepareSnapshotTerminalForBoard({
+      terminal,
+      machines: state.machines,
+      statusClearTracker: state.statusClearTracker,
+      terminalsByAddress: state.terminalsByAddress,
+      logger: state.options.logger,
+      isRecognizedAgent: state.isRecognizedAgent,
+      prepareTerminal: (t) => prepareTerminalOnBoard(state, t),
+      seenAgentIds,
+      liveAgentIds,
+      seenMachines,
+      preparedList,
+    });
+  }
+  pruneMissingAfterSnapshotOnState({ state, snapshot, seenAgentIds, seenMachines });
+  for (const prepared of preparedList) applyPreparedOnBoard(state, prepared);
+  syncOtherProjectsOnBoard(state);
+  emitBoardLifecycle(state, {
+    kind: "snapshot_reconciled",
+    liveAgentIds,
+    connectedMachines: collectConnectedMachines({ snapshot, seenMachines, machines: state.machines }),
+    isInitial: snapshot.source === "initial",
+  });
+  state.preRestartAgentIds.clear();
+  state.pruneExpiredCrashes();
+}
+
+export async function applyFactEventToBoard(
+  state: BoardRuntimeState,
+  event: HerdrFactEvent,
+): Promise<void> {
+  if (event.terminal === null) return;
+  if (event.type === "removed") {
+    state.statusClearTracker.cancel(event.terminal);
+    const info = state.machines.resolveForAddress(event.terminal);
+    if (info !== null) {
+      const ids = buildScopedIds(info.machineCode, parseHerdrAddress(event.terminal).rawLocalId);
+      removeAgentFromBoard(state, ids.agentId, true, true);
+      emitBoardLifecycle(state, { kind: "terminal_finished", agentId: ids.agentId });
+      state.plainTerminals.remove(ids.terminalId, state.eventBus, state.now().toISOString());
+      syncOtherProjectsOnBoard(state);
+    }
+    state.terminalsByAddress.delete(event.terminal);
+    return;
+  }
+  const updated = applyFactEventToTerminal(state.terminalsByAddress.get(event.terminal), event);
+  if (updated === null) {
+    const info = event.type === "finished" ? state.machines.resolveForAddress(event.terminal) : null;
+    if (info !== null) {
+      const { agentId } = buildScopedIds(
+        info.machineCode,
+        parseHerdrAddress(event.terminal).rawLocalId,
+      );
+      emitBoardLifecycle(state, { kind: "terminal_finished", agentId });
+    }
+    return;
+  }
+  const deferred = state.statusClearTracker.tryDeferEvent(event.type, updated, () =>
+    state.isRecognizedAgent(updated),
+  );
+  if (deferred) {
+    state.terminalsByAddress.set(event.terminal, updated);
+    return;
+  }
+  await reconcileSingleTerminalOnBoard(state, updated);
+}
