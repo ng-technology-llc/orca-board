@@ -100,6 +100,7 @@ export interface BoardMainViewProps {
   readonly versionMismatch: boolean;
   readonly isWideViewport: boolean;
   readonly sidebarHeader: ReactElement | null;
+  readonly alertsNode?: ReactElement | null;
   readonly snapshot: BoardStoreSnapshot;
   readonly referenceNowMs: number;
   readonly selection: BoardSelection | null;
@@ -154,7 +155,7 @@ function BoardProjectList(props: BoardProjectListProps): ReactElement {
 
   return (
     <div className="project-list-stack">
-      {props.selection === null ? (
+      {!props.isSidebar && props.selection === null ? (
         <PendingQuestionsBar
           locale={props.locale}
           pendingQuestions={props.questionsController.snapshot.totalCount}
@@ -280,9 +281,6 @@ export function BoardMainView(props: BoardMainViewProps): ReactElement {
   if (!props.isWideViewport && props.selection === null) {
     return <BoardProjectList {...sharedListProps} isSidebar={false} />;
   }
-  if (props.snapshot.projects.length === 0 && props.selection !== null) {
-    return <BoardDetailStage main={props} selection={props.selection} />;
-  }
   return (
     <div className="board-workspace" data-testid="board-workspace">
       <aside ref={sidebarRef} className="board-sidebar">
@@ -290,6 +288,7 @@ export function BoardMainView(props: BoardMainViewProps): ReactElement {
         <BoardProjectList {...sharedListProps} isSidebar />
       </aside>
       <div className="board-detail-stage">
+        {props.alertsNode ?? null}
         {props.selection === null
           ? <BoardProjectList {...sharedListProps} isSidebar={false} />
           : <BoardDetailStage main={props} selection={props.selection} />}

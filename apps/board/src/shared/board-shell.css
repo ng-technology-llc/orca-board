@@ -285,7 +285,7 @@ body {
 }
 
 .alert-banner-message::before {
-  content: "▲";
+  content: "▲" / "";
   margin-right: var(--space-sm);
 }
 
@@ -397,6 +397,16 @@ body {
 }
 
 .board-shell--offline .status-badge,
+.board-shell--offline .agent-unreported-hint {
+  color: var(--color-text-muted);
+}
+
+.board-shell--offline .machine-tag--offline {
+  color: var(--color-text-muted);
+  border-color: var(--color-border-subtle);
+}
+
+.board-shell--offline .machine-unreachable-tag,
 .board-shell--offline .project-waiting-badge,
 .board-shell--offline .summary-pill--waiting,
 .board-shell--offline .nav-questions-button--pending,
@@ -409,8 +419,4 @@ body {
 .board-shell--offline .project-section--waiting {
   border-color: var(--color-border-subtle);
   box-shadow: none;
-}
-
-.board-shell--offline .agent-unreported-hint {
-  color: var(--color-text-muted);
 }
