@@ -30,6 +30,12 @@ function localizedReasonAndHintForZodIssue(
   issue: z.core.$ZodIssue,
   translate: CliTranslator,
 ): { readonly reason: string; readonly hint: string } {
+  if (field === "hub") {
+    return {
+      reason: translate(CLI_DETAIL_I18N_KEYS.CONFIG_REASON_REMOVED_HUB_SECTION),
+      hint: translate(CLI_DETAIL_I18N_KEYS.CONFIG_HINT_REMOVED_HUB_SECTION),
+    };
+  }
   if (field === "server.host") {
     return {
       reason: translate(CLI_DETAIL_I18N_KEYS.CONFIG_REASON_INVALID_HOST),

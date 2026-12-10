@@ -36,15 +36,19 @@ const VALID_BASE = {
   },
 };
 
-it("allows unknown backend-only top-level sections while strictly validating shared sections", () => {
+it("allows unknown backend-only top-level sections while rejecting removed [hub] section", () => {
   const withExtras = {
     ...VALID_BASE,
-    hub: { unknown_backend_setting: 45 },
+    isolation: { ai_account_machine: "m1" },
     front_gate: { extra: true },
   };
   expect(SharedMergedConfigSchema.safeParse(withExtras).success).toBe(true);
-  expect(SharedOverrideConfigSchema.safeParse({ hub: { a: 1 }, server: { port: 0 } }).success).toBe(
-    true,
+  expect(
+    SharedOverrideConfigSchema.safeParse({ front_gate: { a: 1 }, server: { port: 0 } }).success,
+  ).toBe(true);
+  expect(SharedMergedConfigSchema.safeParse({ ...VALID_BASE, hub: {} }).success).toBe(false);
+  expect(SharedOverrideConfigSchema.safeParse({ hub: { stuck_alarm_minutes: 45 } }).success).toBe(
+    false,
   );
 });
 

@@ -52,7 +52,6 @@ export interface ServerConfig {
   readonly server: RawConfig["server"];
   readonly herdr: RawConfig["herdr"];
   readonly logging: RawConfig["logging"];
-  readonly hub: RawConfig["hub"];
   readonly frontGate: RawConfig["front_gate"] & {
     readonly privateGitleaksConfigPath: string;
     readonly memosToken: string | null;
@@ -121,6 +120,9 @@ function hintForZodIssue(issue: z.core.$ZodIssue): string {
     return `Set server.port to an integer between 0 and 65535 (or use ${ORCA_PORT_ENV}).`;
   }
   if (issue.code === "unrecognized_keys") {
+    if (issue.path.length === 0 && issue.keys.includes("hub")) {
+      return "The [hub] section has been removed; remove the [hub] section from config.toml.";
+    }
     return `Remove unknown keys (${issue.keys.join(", ")}) or check spelling against defaults.toml.`;
   }
   return "Check the expected type and allowed range in defaults.toml.";
@@ -259,7 +261,6 @@ export function loadServerConfig(options?: LoadConfigOptions): ServerConfig {
     server: validated.data.server,
     herdr: validated.data.herdr,
     logging: validated.data.logging,
-    hub: validated.data.hub,
     frontGate: {
       ...validated.data.front_gate,
       privateGitleaksConfigPath:

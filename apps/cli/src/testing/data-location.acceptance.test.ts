@@ -118,7 +118,6 @@ interface ConfigCase {
 }
 
 const CONFIG_CASES: readonly ConfigCase[] = [
-  { name: "D7 [hub] is accepted", configToml: "[hub]\nstuck_alarm_minutes = 45\n", outcome: "ok", checkConnect: true },
   { name: "D7 [front_gate] is accepted", configToml: '[front_gate]\ngh_bin = "gh"\nprotected_branches = ["main"]\n', outcome: "ok", checkConnect: true },
   { name: "D7 [providers] is accepted", configToml: "[providers.agy]\nenabled = false\n", outcome: "ok", checkConnect: true },
   { name: "D7 [isolation] is accepted", configToml: '[isolation]\nai_account_machine = "m1"\n', outcome: "ok", checkConnect: true },

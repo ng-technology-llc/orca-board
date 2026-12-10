@@ -6,7 +6,6 @@ import {
   ServerSectionSchema,
   refineSharedHerdrSection,
   type KnownCommandRule,
-  type ModelAssignmentConfig,
 } from "@orca-board/contract";
 import {
   findTomlPathLine,
@@ -18,7 +17,6 @@ export {
   findTomlPathLine,
   mergeRawConfigObjects,
   type KnownCommandRule,
-  type ModelAssignmentConfig,
 };
 
 const ProviderCommandConfigSchema = z.strictObject({
@@ -26,7 +24,6 @@ const ProviderCommandConfigSchema = z.strictObject({
   launch_command: z.array(z.string().min(1).max(200)).min(1).max(24).optional(),
   quota_command: z.array(z.string().min(1).max(200)).min(1).max(24).optional(),
 });
-export type ProviderCommandConfig = z.infer<typeof ProviderCommandConfigSchema>;
 
 const ProvidersSectionSchema = z.strictObject({
   claude_code: ProviderCommandConfigSchema.optional(),
@@ -36,25 +33,6 @@ const ProvidersSectionSchema = z.strictObject({
 
 const IsolationSectionSchema = z.strictObject({
   ai_account_machine: z.string().min(1).max(120).optional(),
-});
-
-const MergeGateRequiredCheckSchema = z.strictObject({
-  name: z.string().trim().min(1).max(200),
-  event: z.string().trim().min(1).max(100),
-});
-export type MergeGateRequiredCheck = z.infer<typeof MergeGateRequiredCheckSchema>;
-
-const HubSectionSchema = z.strictObject({
-  stuck_alarm_minutes: z.number().int().min(1).max(1440),
-  max_wakes_per_role: z.number().int().min(1).max(1000),
-  role_timeout_minutes: z.number().int().min(1).max(2880),
-  max_bypass_turns_per_role: z.number().int().min(1).max(100),
-  max_rework_rounds: z.number().int().min(1).max(20),
-  max_fast_track_rework_rounds: z.number().int().min(1).max(10),
-  max_audit_rounds: z.number().int().min(1).max(10),
-  reconcile_timeout_ms: z.number().int().min(1000).max(120000),
-  concurrency_wait_warn_ms: z.number().int().min(1000).max(86400000),
-  merge_gate_required_checks: z.array(MergeGateRequiredCheckSchema).min(1).max(50),
 });
 
 const FrontGateSectionSchema = z.strictObject({
@@ -83,7 +61,6 @@ export const RawConfigSchema = z
     server: ServerSectionSchema,
     herdr: HerdrSectionSchema,
     logging: LoggingSectionSchema,
-    hub: HubSectionSchema,
     front_gate: FrontGateSectionSchema,
     models: z.array(ModelAssignmentSchema).optional(),
     providers: ProvidersSectionSchema.optional(),
@@ -98,7 +75,6 @@ export const PartialOverrideConfigSchema = z.strictObject({
   server: ServerSectionSchema.partial().optional(),
   herdr: HerdrSectionSchema.partial().optional(),
   logging: LoggingSectionSchema.partial().optional(),
-  hub: HubSectionSchema.partial().optional(),
   front_gate: FrontGateSectionSchema.partial().optional(),
   models: z.array(ModelAssignmentSchema).optional(),
   providers: ProvidersSectionSchema.partial().optional(),
