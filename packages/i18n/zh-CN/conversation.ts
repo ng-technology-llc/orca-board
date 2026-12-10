@@ -54,7 +54,7 @@ export const zhCnConversation = {
   "conversation.unreadable_notice": { other: "有 {count} 段看不懂，去终端看" },
   "conversation.composer_placeholder": "给 {name} 发话...",
   "conversation.composer_aria": "输入要发给 {name} 的话",
-  "conversation.composer_working_hint": "AI 正在干活，发出的话会直接送进终端。",
+  "conversation.composer_working_hint": "AI 正在处理中，发出的话会直接送进终端。",
   "conversation.composer_send": "发送",
   "conversation.composer_sending": "发送中...",
   "conversation.composer_retry_send": "重试发送",
@@ -73,7 +73,7 @@ export const zhCnConversation = {
   "conversation.lock_waiting_login":
     "AI 正在等你登录，发话框已锁住，请回到终端完成登录。",
   "conversation.lock_unreported":
-    "这个 AI 当前不报状态，看不出它是不是在等你，发话框已锁住。请去终端发话，或重开这个 AI 恢复报状态。",
+    "这个 AI 当前状态未知，看不出它是不是在等你，发话框已锁住。请去终端发话，或重开这个 AI 恢复报状态。",
   "conversation.lock_error": "这个 AI 已出错或退出，不能再发话。",
   "conversation.lock_unreachable": "这个 AI 所在的电脑当前连不上，暂时不能发话。",
   "conversation.lock_previous_session":

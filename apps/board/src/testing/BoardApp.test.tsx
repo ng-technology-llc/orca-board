@@ -284,18 +284,18 @@ it("exchanges hash one-time code, clears URL, renders grouped agents, marks read
   ]);
   expect(screen.getByText("等你 · 要批准")).toBeTruthy();
   expect(screen.getByText("15 分钟")).toBeTruthy();
-  expect(screen.getByText("有新回复")).toBeTruthy();
+  expect(screen.getByText("待查看")).toBeTruthy();
 
   await user.click(
     within(overview).getByRole("button", { name: "打开 claude-reply 的对话" }),
   );
   await waitFor(() => {
-    assertSidebarRowStatus("agent-row-m1:t1", "seen", "空着");
+    assertSidebarRowStatus("agent-row-m1:t1", "seen", "完成");
   });
 
   await user.click(screen.getByTestId("locale-toggle"));
   assertSidebarRowStatus("agent-row-m1:t2", "waiting", "Waiting · Approval");
-  assertSidebarRowStatus("agent-row-m1:t1", "seen", "Idle");
+  assertSidebarRowStatus("agent-row-m1:t1", "seen", "Done");
   expect(seenHeaders.every((v) => v === CONTRACT_VERSION)).toBe(true);
 });
 

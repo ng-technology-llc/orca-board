@@ -257,7 +257,7 @@ async function verifyLocksAndMobileFlows(page: Page): Promise<void> {
 
   await page.getByTestId("agent-open-m1:t3").click();
   await page.getByTestId("composer-lock-banner").waitFor({ state: "visible" });
-  expect(await page.getByTestId("composer-lock-banner").textContent()).toContain("不报状态");
+  expect(await page.getByTestId("composer-lock-banner").textContent()).toContain("未知");
   await page.getByTestId("detail-back-button").click();
 
   await page.getByTestId("locale-toggle").click();

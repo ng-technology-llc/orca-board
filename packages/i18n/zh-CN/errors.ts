@@ -46,7 +46,7 @@ export const zhCnErrors = {
   "errors.hint.verify_session_id": "请先列出该 AI 的历史会话编号，确认目标会话归属该 AI。",
   "errors.hint.verify_output_id": "请重新读取对话块获取最新的输出引用编号后再打开。",
   "errors.hint.reset_cursor": "不要自行构造或跨目标复用游标，请省略游标重新拉取最新一页。",
-  "errors.hint.wait_for_sendable_status": "仅在干活、有新回复或空着时允许操作；若在等你或状态不明请先由交办人处理。",
+  "errors.hint.wait_for_sendable_status": "仅在处理中、待查看或完成时允许操作；若在等你或状态未知请先由交办人处理。",
   "errors.hint.verify_agent_status": "请先检查该 AI 当前是否仍在运行，已崩溃退出的终端无需叫停。",
   "errors.hint.reupload_image": "请重新为当前目标 AI 上传图片并获取新的图片编号后再发送。",
   "errors.hint.shrink_image": "请压缩图片至单张 8 MiB 以内后再上传。",

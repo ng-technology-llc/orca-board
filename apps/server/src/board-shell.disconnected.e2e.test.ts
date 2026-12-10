@@ -20,7 +20,7 @@ const TERMINALS: readonly ShellTerminal[] = [
   { address: "t6", name: "beta-quiet", project: "beta-repo", status: "unreported" },
   { address: "t7", name: "beta-waiting", project: "beta-repo", status: "blocked" },
 ];
-const STATUS_NAMES = ["等你 · 要批准", "等你 · 要回答", "等你 · 要登录", "在干活", "有新回复", "出错", "空着", "不报状态"];
+const STATUS_NAMES = ["等你 · 要批准", "等你 · 要回答", "等你 · 要登录", "处理中", "待查看", "出错", "完成", "未知"];
 const WAITING_BADGE = /^\d+ 个等你$/u;
 
 const PaintSchema = z.array(z.object({ key: z.string(), colors: z.array(z.string()) }));
