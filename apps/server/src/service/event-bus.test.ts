@@ -4,7 +4,7 @@ import {
   RemoteRepoProjectIdSchema,
   TerminalIdSchema,
   type AgentId,
-  type Segment6BoardEvent,
+  type Segment5BoardEvent,
 } from "@orca-board/contract";
 import { expect, it } from "vitest";
 import { createSqliteStore } from "../adapters/sqlite-store.ts";
@@ -62,7 +62,7 @@ it("emits initial snapshot, replays in-window events + live activities, and resy
 
   const ac2 = new AbortController();
   const iter2 = bus.subscribe(1, source, ac2.signal);
-  const replayed: Segment6BoardEvent[] = [];
+  const replayed: Segment5BoardEvent[] = [];
   for (let i = 0; i < 3; i += 1) {
     const next = await iter2.next();
     if (next.done !== true) replayed.push(next.value);
@@ -130,7 +130,7 @@ it("flushes already-buffered durable events before ending stream on closeAllSubs
   bus.publishDurable(makeUpsertedDraft("m1:t11", "idle"), null);
   bus.closeAllSubscribers();
 
-  const drained: Segment6BoardEvent[] = [];
+  const drained: Segment5BoardEvent[] = [];
   for await (const ev of iter) {
     drained.push(ev);
   }

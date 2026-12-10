@@ -6,7 +6,7 @@ import {
   type ProjectGroup,
   type ProjectId,
   type ProjectSummary,
-  type Segment6BoardEvent,
+  type Segment5BoardEvent,
 } from "@orca-board/contract";
 
 export function extractProjectSummary(group: ProjectGroup): ProjectSummary {
@@ -88,13 +88,12 @@ export function computeServerOffset(
 
 export function durableEventAffectsQuestions(
   event: Exclude<
-    Segment6BoardEvent,
+    Segment5BoardEvent,
     {
       readonly kind:
         | "agent_activity"
         | "conversation_updated"
-        | "questions_changed"
-        | "front_gate_changed";
+        | "questions_changed";
     }
   >,
   previousAgent: AgentSummary | undefined,

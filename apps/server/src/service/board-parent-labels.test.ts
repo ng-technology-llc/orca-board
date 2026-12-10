@@ -2,7 +2,7 @@ import {
   LOCAL_MACHINE_CODE,
   MachineCodeSchema,
   deriveLocalProjectId,
-  type Segment6BoardEvent,
+  type Segment5BoardEvent,
 } from "@orca-board/contract";
 import { expect, it } from "vitest";
 import { fakeHcExecResult } from "../adapters/herdr-exec-test-fixture.ts";
@@ -270,7 +270,7 @@ it("emits upserts on plain & AI label changes, deduplicates identical labels, an
   const stream = h.board.subscribeEvents(undefined, ac.signal);
   expect((await stream.next()).value?.kind).toBe("snapshot");
 
-  const nextFrame = async (): Promise<Segment6BoardEvent> => {
+  const nextFrame = async (): Promise<Segment5BoardEvent> => {
     const item = await stream.next();
     if (item.done === true) throw new Error("stream ended early");
     return item.value;

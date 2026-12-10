@@ -16,7 +16,7 @@ const HttpBackendUrlSchema = z
  * Credential file written by `stageRoleAssets` / `stageHookAssets` into
  * `ORCA_TOKEN_FILE` (`role-credential.json` / `hook-credential.json`).
  * Shared between server writers and CLI readers so both sides enforce the exact
- * same schema and carry `backendUrl` for front-gate CLI calls.
+ * same schema and carry `backendUrl` for CLI calls.
  */
 export const StagedCredentialFileSchema = z.strictObject({
   token: BearerTokenSchema,

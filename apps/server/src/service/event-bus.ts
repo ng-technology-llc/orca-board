@@ -3,14 +3,10 @@ import {
   type AgentActivityEvent,
   type AgentId,
   type ConversationUpdatedEvent,
-  type FrontGateBlockId,
-  type FrontGateChangedEvent,
-  type IsolationChangedEvent,
-  type IsolationStatusOutput,
   type ProjectGroup,
   type QuestionId,
   type QuestionsChangedEvent,
-  type Segment6BoardEvent,
+  type Segment5BoardEvent,
   type SnapshotEvent,
 } from "@orca-board/contract";
 import type {
@@ -32,7 +28,7 @@ interface SnapshotSource {
 }
 
 interface SubscriberQueue {
-  readonly buffer: Segment6BoardEvent[];
+  readonly buffer: Segment5BoardEvent[];
   notify: (() => void) | null;
   closed: boolean;
 }
@@ -52,25 +48,19 @@ export interface BoardEventBus {
     questionId: QuestionId | null,
     pendingCount: number,
   ): QuestionsChangedEvent;
-  publishFrontGateChanged(
-    changeKind: FrontGateChangedEvent["changeKind"],
-    blockId: FrontGateBlockId | null,
-    pendingCount: number,
-  ): FrontGateChangedEvent;
-  publishIsolationChanged(status: IsolationStatusOutput): IsolationChangedEvent;
   getLatestSeq(): number;
   subscribe(
     afterSeq: number | undefined,
     source: SnapshotSource,
     signal?: AbortSignal,
-  ): AsyncGenerator<Segment6BoardEvent, void, void>;
+  ): AsyncGenerator<Segment5BoardEvent, void, void>;
   closeAllSubscribers(): void;
 }
 
 function hydrateLiveActivity(
   persisted: DurableBoardEvent,
   liveActivity: string | null | undefined,
-): Segment6BoardEvent {
+): Segment5BoardEvent {
   if (persisted.kind === "agent_upserted" && liveActivity !== undefined) {
     return {
       ...persisted,
@@ -84,7 +74,7 @@ function hydrateLiveActivity(
 }
 
 function shouldEmitQueuedEvent(
-  event: Segment6BoardEvent,
+  event: Segment5BoardEvent,
   watermarkSeq: number,
 ): boolean {
   if (event.kind === "snapshot") {
@@ -93,16 +83,14 @@ function shouldEmitQueuedEvent(
   if (
     event.kind === "agent_activity" ||
     event.kind === "conversation_updated" ||
-    event.kind === "questions_changed" ||
-    event.kind === "front_gate_changed" ||
-    event.kind === "isolation_changed"
+    event.kind === "questions_changed"
   ) {
     return event.seq >= watermarkSeq;
   }
   return event.seq > watermarkSeq;
 }
 
-function isDurableSequenceEvent(event: Segment6BoardEvent): boolean {
+function isDurableSequenceEvent(event: Segment5BoardEvent): boolean {
   return (
     event.kind === "agent_upserted" ||
     event.kind === "agent_removed" ||
@@ -143,7 +131,7 @@ class BoardEventBusImpl implements BoardEventBus {
     this.now = options.now ?? (() => new Date());
   }
 
-  private pushToAll(event: Segment6BoardEvent): void {
+  private pushToAll(event: Segment5BoardEvent): void {
     for (const sub of this.subscribers) {
       if (sub.closed) {
         continue;
@@ -210,18 +198,6 @@ class BoardEventBusImpl implements BoardEventBus {
     return event;
   }
 
-  publishFrontGateChanged(changeKind: FrontGateChangedEvent["changeKind"], blockId: FrontGateBlockId | null, pendingCount: number): FrontGateChangedEvent {
-    const event: FrontGateChangedEvent = { kind: "front_gate_changed", seq: this.options.store.getEventRetentionBounds().latestSeq, serverTime: this.now().toISOString(), pendingCount, changeKind, blockId };
-    this.pushToAll(event);
-    return event;
-  }
-
-  publishIsolationChanged(status: IsolationStatusOutput): IsolationChangedEvent {
-    const event: IsolationChangedEvent = { kind: "isolation_changed", seq: this.options.store.getEventRetentionBounds().latestSeq, serverTime: this.now().toISOString(), status };
-    this.pushToAll(event);
-    return event;
-  }
-
   getLatestSeq(): number {
     return this.options.store.getEventRetentionBounds().latestSeq;
   }
@@ -230,7 +206,7 @@ class BoardEventBusImpl implements BoardEventBus {
     afterSeq: number | undefined,
     source: SnapshotSource,
   ): {
-    readonly frames: readonly Segment6BoardEvent[];
+    readonly frames: readonly Segment5BoardEvent[];
     readonly watermarkSeq: number;
   } {
     const bounds = this.options.store.getEventRetentionBounds();
@@ -257,7 +233,7 @@ class BoardEventBusImpl implements BoardEventBus {
       replayAfter,
       bounds.latestSeq,
     );
-    const frames: Segment6BoardEvent[] = [...replayed];
+    const frames: Segment5BoardEvent[] = [...replayed];
     const activities = source.getLiveActivities();
     for (const [agentId, activity] of activities.entries()) {
       frames.push({
@@ -275,7 +251,7 @@ class BoardEventBusImpl implements BoardEventBus {
     afterSeq: number | undefined,
     source: SnapshotSource,
     signal?: AbortSignal,
-  ): AsyncGenerator<Segment6BoardEvent, void, void> {
+  ): AsyncGenerator<Segment5BoardEvent, void, void> {
     const queue: SubscriberQueue = { buffer: [], notify: null, closed: false };
     this.subscribers.add(queue);
     try {

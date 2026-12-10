@@ -28,7 +28,6 @@ import {
   ResolvedQuestionAnswerSchema,
   SubmitQuestionAnswerPayloadSchema,
 } from "./question-types.ts";
-import { RoleIsolationModeSchema } from "../front-gate/isolation.ts";
 import { AgentProviderSchema } from "../shared/vocabulary.ts";
 
 export const PendingQuestionSchema = z
@@ -229,7 +228,6 @@ export const LaunchAgentInputSchema = z.strictObject({
   name: LaunchTerminalNameSchema.optional(),
   isWorkerRole: z.boolean().default(false),
   hookBackendUrl: z.url().max(512).optional(),
-  allowUnisolatedFallback: z.boolean().optional(),
 });
 export type LaunchAgentInput = z.infer<typeof LaunchAgentInputSchema>;
 
@@ -241,6 +239,5 @@ export const LaunchAgentOutputSchema = z.strictObject({
   provider: LaunchableProviderSchema,
   hookInstalled: z.boolean(),
   credentialExpiresAt: IsoTimestampSchema.nullable(),
-  isolationMode: RoleIsolationModeSchema.optional(),
 });
 export type LaunchAgentOutput = z.infer<typeof LaunchAgentOutputSchema>;

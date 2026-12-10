@@ -1,13 +1,12 @@
 // #349 验收测试（第 1、2 条）共用的假后台、假实时事件流和翻页、查字样的办法。
 // 只从外面看：看板（测试里经公开入口 ../index.ts 渲染）显示出的整页文字，看板经全局 fetch 发出去的每个请求，
-// 以及看板向事件流重新订阅了几次（当成漏了事件去重新同步，就会重新订阅）。
-// 不注入任何请求客户端，看板用它默认的请求层，全局 fetch 换成记账的假后台；
-// 假后台照旧回答拦下列表（有 3 条待放行），实时事件流里也照旧会来 front_gate_changed（拦下数非零）。
+// 以及看板向事件流重新订阅了几次。
+// 不注入任何请求客户端，看板用它默认的请求层，全局 fetch 换成记账的假后台。
 import {
   ListQuestionsOutputSchema,
-  Segment6BoardEventSchema,
+  Segment5BoardEventSchema,
   type ConversationEvent,
-  type Segment6BoardEvent,
+  type Segment5BoardEvent,
   type TerminalScreenStreamEvent,
 } from "@orca-board/contract";
 import { screen, waitFor, within } from "@testing-library/react";
@@ -23,11 +22,7 @@ const BASE_URL = "http://127.0.0.1:47130";
 const SERVER_TIME = "2026-12-09T10:00:00.000Z";
 const REPO_ID = "repo:3493493493493493";
 
-// 字样取自现在（#349 开工前）的 packages/i18n/zh-CN/blocked.ts、en/blocked.ts；board.ts 里没有拦下相关的字样。
-// 顶栏按钮：blocked.nav_button「拦下」/「Blocked」，nav_count「{count} blocked」，nav_button_aria「打开前台拦下列表」/「Open front-gate blocked list」；
-// 横条：blocked.banner_pending_summary「前台拦下了 {count} 条待处理的外发请求」/「Front gate blocked {count} outbound requests pending action」，
-//       blocked.go_view_button「去查看」/「View blocked」；
-// 拦下页：blocked.view_title「前台拦下列表」/「Front-Gate Blocked Items」，页内「放行这一次」「已放行」「不可放行」等。
+// 字样取自 #349 开工前已删拦下页词典（blocked.*）：顶栏按钮、横条与拦下页的中英文文案。
 const FORBIDDEN_WORDING: readonly RegExp[] = [
   /拦下/u,
   /放行/u,
@@ -43,7 +38,6 @@ export const AGENTS = [
   { id: "m1:t1", name: "waiting-claude", provider: "claude_code", status: "waiting", waitingKind: "approval", activity: "Approve npm install" },
   { id: "m1:t2", name: "busy-agy", provider: "agy", status: "working", waitingKind: null, activity: "Refactor tests" },
 ] as const;
-export const LATE_AGENT = { id: "m1:t3", name: "late-worker", provider: "claude_code", status: "working", waitingKind: null, activity: "Fresh start" } as const;
 const TERMINAL = {
   id: "m1:t9", machineCode: "m1", machineLabel: null, projectId: REPO_ID, name: "dev-shell",
   parentTerminalId: null, roleLabel: null, groupLabel: null,
@@ -51,7 +45,7 @@ const TERMINAL = {
 } as const;
 const PROJECT_SUMMARY = { kind: "remote_repo", id: REPO_ID, machineCode: null, name: "gate-free" } as const;
 
-type AgentFixture = (typeof AGENTS)[number] | typeof LATE_AGENT;
+type AgentFixture = (typeof AGENTS)[number];
 
 function agentSummary(agent: AgentFixture) {
   return {
@@ -61,8 +55,8 @@ function agentSummary(agent: AgentFixture) {
   };
 }
 
-function makeSnapshot(seq: number, withProjects: boolean): Segment6BoardEvent {
-  return Segment6BoardEventSchema.parse({
+function makeSnapshot(seq: number, withProjects: boolean): Segment5BoardEvent {
+  return Segment5BoardEventSchema.parse({
     kind: "snapshot",
     seq,
     serverTime: SERVER_TIME,
@@ -73,26 +67,14 @@ function makeSnapshot(seq: number, withProjects: boolean): Segment6BoardEvent {
   });
 }
 
-export function frontGateChanged(seq: number, pendingCount: number): Segment6BoardEvent {
-  return Segment6BoardEventSchema.parse({
-    kind: "front_gate_changed", seq, serverTime: SERVER_TIME, pendingCount, changeKind: "blocked", blockId: null,
-  });
-}
-
-export function questionsChanged(seq: number, pendingCount: number): Segment6BoardEvent {
-  return Segment6BoardEventSchema.parse({
+export function questionsChanged(seq: number, pendingCount: number): Segment5BoardEvent {
+  return Segment5BoardEventSchema.parse({
     kind: "questions_changed", seq, serverTime: SERVER_TIME, pendingCount, changeKind: "registered", questionId: null,
   });
 }
 
-export function agentUpserted(seq: number, agent: AgentFixture): Segment6BoardEvent {
-  return Segment6BoardEventSchema.parse({
-    kind: "agent_upserted", seq, serverTime: SERVER_TIME, project: PROJECT_SUMMARY, agent: agentSummary(agent),
-  });
-}
-
-export function agentActivity(seq: number, agentId: string, activity: string): Segment6BoardEvent {
-  return Segment6BoardEventSchema.parse({ kind: "agent_activity", seq, serverTime: SERVER_TIME, agentId, activity });
+export function agentActivity(seq: number, agentId: string, activity: string): Segment5BoardEvent {
+  return Segment5BoardEventSchema.parse({ kind: "agent_activity", seq, serverTime: SERVER_TIME, agentId, activity });
 }
 
 const LOGIN_QUESTION = {
@@ -162,10 +144,6 @@ function jsonResponse(body: unknown): Response {
 
 function answer(method: string, path: string): Response {
   if (method === "GET" && path === "/api/questions") return jsonResponse(QUESTIONS_RESPONSE);
-  // 后台在下一张单之前还留着拦下接口：照旧回答「有 3 条待放行」。
-  if (method === "GET" && path === "/api/front-gate/blocked") {
-    return jsonResponse({ serverTime: SERVER_TIME, pendingCount: 3, items: [] });
-  }
   const conversation = /^\/api\/agents\/([^/]+)\/conversation$/u.exec(path);
   if (method === "GET" && conversation !== null) {
     return jsonResponse({
@@ -206,7 +184,7 @@ function createMemoryStorage(): StorageLike {
 export interface BoardHarness {
   readonly props: BoardAppProps;
   readonly requests: readonly RecordedRequest[];
-  readonly feeds: ReadonlyArray<EventFeed<Segment6BoardEvent>>;
+  readonly feeds: ReadonlyArray<EventFeed<Segment5BoardEvent>>;
 }
 
 // 换上假时钟（照常走，也能快进）和假后台，备好看板的入参；渲染由测试自己做。
@@ -216,10 +194,10 @@ export function createBoardHarness(options: { readonly withProjects: boolean }):
   const requests = stubBackend();
   const credentialStore = createBrowserCredentialStore(createMemoryStorage());
   credentialStore.write("tok-board-device");
-  const feeds: Array<EventFeed<Segment6BoardEvent>> = [];
+  const feeds: Array<EventFeed<Segment5BoardEvent>> = [];
   const eventStreamAdapter: EventStreamAdapter = {
     subscribeEvents: (...args) => {
-      const feed = new EventFeed<Segment6BoardEvent>(args[1].signal);
+      const feed = new EventFeed<Segment5BoardEvent>(args[1].signal);
       feeds.push(feed);
       feed.push(makeSnapshot(feeds.length, options.withProjects));
       return Promise.resolve(feed.items());
@@ -246,7 +224,7 @@ export function createBoardHarness(options: { readonly withProjects: boolean }):
   return { props, requests, feeds };
 }
 
-export function firstFeed(board: BoardHarness): EventFeed<Segment6BoardEvent> {
+export function firstFeed(board: BoardHarness): EventFeed<Segment5BoardEvent> {
   const feed = board.feeds[0];
   if (feed === undefined) throw new Error("the board never subscribed to the live event stream");
   return feed;
@@ -276,16 +254,14 @@ export function forbiddenWordingOnPage(where: string): string[] {
   });
 }
 
-// 等看板把开头的数据都拿到：问题数已显示；再喂一条 front_gate_changed（拦下数非零），
-// 用紧跟其后的一条普通事件确认它已被看板处理过。
-export async function loadWithNonZeroBlockedCount(board: BoardHarness): Promise<void> {
+// 等看板把开头的数据都拿到：问题数已显示，并用一条普通活动事件确认实时流生效。
+export async function loadWithPendingQuestions(board: BoardHarness): Promise<void> {
   await screen.findByTestId(`agent-row-${AGENTS[0].id}`);
   await screen.findByTestId("nav-questions-count");
-  firstFeed(board).push(frontGateChanged(1, 2));
-  firstFeed(board).push(agentActivity(1, AGENTS[1].id, "Marker after gate event"));
+  firstFeed(board).push(agentActivity(1, AGENTS[1].id, "Marker after initial load"));
   await waitFor(() => {
-    if (!screen.getByTestId(`agent-row-${AGENTS[1].id}`).textContent.includes("Marker after gate event")) {
-      throw new Error("the event after front_gate_changed has not been applied yet");
+    if (!screen.getByTestId(`agent-row-${AGENTS[1].id}`).textContent.includes("Marker after initial load")) {
+      throw new Error("the activity event has not been applied yet");
     }
   });
   await settle();
@@ -341,6 +317,6 @@ export async function switchToEnglish(): Promise<void> {
 
 export function blockedRequests(requests: readonly RecordedRequest[]): string[] {
   return requests
-    .filter((r) => r.path.includes("/front-gate/blocked"))
+    .filter((r) => r.path.includes("/blocked"))
     .map((r) => `${r.method} ${r.path}`);
 }

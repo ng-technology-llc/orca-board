@@ -1,7 +1,6 @@
 import {
   LOCAL_MACHINE_CODE,
   type AgentId,
-  type AgentIsolationMode,
   type AgentProvider,
   type AgentSummary,
   type MachineCode,
@@ -107,15 +106,6 @@ export function buildRestoredProject(
   return null;
 }
 
-/**
- * Fail-closed agent isolation mode resolution: hub role runtime records have
- * been removed, so all agents resolve to `owner_account_manual` until
- * `isolationMode` is removed in the AI-account cleanup ticket.
- */
-export function resolveAuthoritativeAgentIsolationMode(): AgentIsolationMode {
-  return "owner_account_manual";
-}
-
 export async function projectFinishedTerminal(params: {
   readonly terminal: HerdrTerminal;
   readonly machineInfo: ResolvedMachineTarget;
@@ -161,13 +151,12 @@ export async function projectFinishedTerminal(params: {
     lastName: displayName,
     updatedAt: nowIso,
   });
-  const isolationMode = resolveAuthoritativeAgentIsolationMode();
   const summary: AgentSummary = {
     id: params.agentId, terminalId: params.terminalId, machineCode: params.machineInfo.machineCode,
     machineLabel: params.machineInfo.hcMachineName, projectId: project.id, name: displayName,
     ...params.parentLabels,
     provider: params.provider, status: "error", waitingKind: null, statusSince: crashedAtIso,
-    activity: null, turnSeq: params.terminal.turn, isolationMode,
+    activity: null, turnSeq: params.terminal.turn,
   };
   return { action: "publish", summary, project, activity: null };
 }
@@ -184,7 +173,6 @@ function buildLiveSummary(params: {
   readonly statusSince: string;
   readonly activity: string | null;
   readonly turnSeq: number;
-  readonly isolationMode: AgentIsolationMode;
 }): AgentSummary {
   const base = {
     id: params.agentId,
@@ -198,7 +186,6 @@ function buildLiveSummary(params: {
     statusSince: params.statusSince,
     activity: params.activity,
     turnSeq: params.turnSeq,
-    isolationMode: params.isolationMode,
   };
   return params.computed.status === "waiting"
     ? { ...base, status: "waiting", waitingKind: params.computed.waitingKind }
@@ -243,7 +230,6 @@ export async function projectLiveTerminal(params: {
     agentId: params.agentId, terminalId: params.terminalId, parentLabels: params.parentLabels, machineInfo: params.machineInfo,
     project, displayName, provider: params.provider, computed, statusSince, activity,
     turnSeq: params.terminal.turn,
-    isolationMode: resolveAuthoritativeAgentIsolationMode(),
   });
   return { action: "publish", summary, project, activity };
 }

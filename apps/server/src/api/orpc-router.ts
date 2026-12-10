@@ -1,12 +1,12 @@
 import {
-  Segment6BoardEventSchema,
+  Segment5BoardEventSchema,
   SubscribeEventsInputSchema,
   contract,
   defineProcedure,
   segment3Contract,
   segment5Contract,
   type Identity,
-  type Segment6BoardEvent,
+  type Segment5BoardEvent,
 } from "@orca-board/contract";
 import { ORPCError, eventIterator, implement, withEventMeta } from "@orpc/server";
 import type { AgentActionService } from "../service/agent-action-service.ts";
@@ -47,7 +47,7 @@ const serverEventsSubscribeProcedure = defineProcedure({
   cli: { exposeToAiCli: false },
 })
   .input(SubscribeEventsInputSchema)
-  .output(eventIterator(Segment6BoardEventSchema));
+  .output(eventIterator(Segment5BoardEventSchema));
 
 const serverContract = {
   agents: {
@@ -199,7 +199,7 @@ function buildRouter(options: CreateOrpcRouterOptions) {
         input,
         context,
         signal,
-      }): AsyncGenerator<Segment6BoardEvent, void, void> {
+      }): AsyncGenerator<Segment5BoardEvent, void, void> {
         const afterSeq = parseOptionalAfterSeq(input.afterSeq, context.lastEventIdHeader);
         for await (const event of options.boardService.subscribeEvents(afterSeq, signal ?? context.signal)) {
           yield withEventMeta(event, { id: String(event.seq) });

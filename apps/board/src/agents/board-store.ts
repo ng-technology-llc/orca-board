@@ -1,12 +1,12 @@
 import {
-  shouldApplySegment6BoardEvent,
+  shouldApplySegment5BoardEvent,
   type AgentId,
   type AgentSummary,
   type PlainTerminalSummary,
   type ProjectGroup,
   type ProjectId,
   type ProjectSummary,
-  type Segment6BoardEvent,
+  type Segment5BoardEvent,
   type SnapshotEvent,
   type TerminalId,
 } from "@orca-board/contract";
@@ -47,7 +47,7 @@ export interface BoardStoreSnapshot {
 export interface BoardStore {
   getSnapshot(): BoardStoreSnapshot;
   subscribe(listener: () => void): () => void;
-  applyEvent(event: Segment6BoardEvent, localNowMs?: number): BoardEventApplyStatus;
+  applyEvent(event: Segment5BoardEvent, localNowMs?: number): BoardEventApplyStatus;
   resetCursorForResync(): void;
   setConnectionState(state: BoardConnectionState, localNowMs?: number): void;
   setError(code: BoardApiErrorCode | null): void;
@@ -70,14 +70,12 @@ const EMPTY_SNAPSHOT: BoardStoreSnapshot = {
 };
 
 type DurableBoardEvent = Exclude<
-  Segment6BoardEvent,
+  Segment5BoardEvent,
   {
     readonly kind:
       | "agent_activity"
       | "conversation_updated"
-      | "questions_changed"
-      | "front_gate_changed"
-      | "isolation_changed";
+      | "questions_changed";
   }
 >;
 
@@ -204,11 +202,8 @@ class BoardStoreImpl extends ObservableState<BoardStoreSnapshot> implements Boar
     return "applied";
   }
 
-  applyEvent(event: Segment6BoardEvent, localNowMs: number = Date.now()): BoardEventApplyStatus {
-    if (event.kind === "isolation_changed" || event.kind === "front_gate_changed") {
-      return "ignored";
-    }
-    const decision = shouldApplySegment6BoardEvent(event, this.snapshot.lastAppliedDurableSeq);
+  applyEvent(event: Segment5BoardEvent, localNowMs: number = Date.now()): BoardEventApplyStatus {
+    const decision = shouldApplySegment5BoardEvent(event, this.snapshot.lastAppliedDurableSeq);
     if (decision.resync) return "resync_required";
     if (!decision.apply) return "ignored";
     if (event.kind === "questions_changed") {

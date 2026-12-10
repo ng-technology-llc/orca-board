@@ -1,10 +1,9 @@
-import { AgentIdSchema, TerminalIdSchema, type AgentId, type AgentSummary, type FrontGateBlockId, type FrontGateChangedEvent, type Identity, type IsolationStatusOutput, type ListAgentsOutput, type MachineCode, type ProjectGroup, type ProjectSummary, type QuestionId, type QuestionsChangedEvent, type Segment6BoardEvent, type TerminalId } from "@orca-board/contract";
+import { AgentIdSchema, TerminalIdSchema, type AgentId, type AgentSummary, type Identity, type ListAgentsOutput, type MachineCode, type ProjectGroup, type ProjectSummary, type QuestionId, type QuestionsChangedEvent, type Segment5BoardEvent, type TerminalId } from "@orca-board/contract";
 import type { HerdrFactEvent, HerdrSnapshotPayload, HerdrTerminal } from "../adapters/herdr-types.ts";
 import { createActivityThrottler, type ActivityThrottler } from "./activity-throttler.ts";
 import { recognizeAgentProvider } from "./agent-recognition.ts";
 import { applyFactEventToTerminal, buildScopedIds, durableSummaryEquals, filterProjectGroupsForIdentity, parseHerdrAddress, projectSummaryEquals } from "./board-helpers.ts";
 import { MachineRegistry, loadActiveCrashEntries, type MachineRuntimeInfo, type PublishedEntry } from "./board-machine-registry.ts";
-import { resolveAuthoritativeAgentIsolationMode } from "./board-reconciler.ts";
 import { collectConnectedMachines, collectSnapshotPruneTargets } from "./board-snapshot-pruner.ts";
 import { PlainTerminalRegistry, buildDecoratedOwnerProjects, executeReadTerminalScreen, handlePlainTerminalReconcile, lookupAgentRuntime, lookupTerminalRuntime, projectAgentTerminal, type AgentLifecycleEvent, type AgentLifecycleListener, type AgentRuntimeTarget, type BoardService, type BoardServiceOptions, type MarkReadResult, type ReadTerminalScreenResult, type TerminalRuntimeTarget } from "./board-terminal-screen.ts";
 import { createStatusClearTracker, type StatusClearTracker } from "./status-clear-tracker.ts";
@@ -279,7 +278,7 @@ class BoardServiceImpl implements BoardService {
     return { ok: true, output: { agentId, readUpToTurn: nextRead, status: nextSummary.status, changed } };
   }
 
-  subscribeEvents(afterSeq: number | undefined, signal?: AbortSignal): AsyncGenerator<Segment6BoardEvent, void, void> {
+  subscribeEvents(afterSeq: number | undefined, signal?: AbortSignal): AsyncGenerator<Segment5BoardEvent, void, void> {
     return this.options.eventBus.subscribe(afterSeq, { getSnapshotProjects: () => this.buildOwnerProjectGroups(), getLiveActivities: () => new Map(this.activitiesByAgentId) }, signal);
   }
   listMachineStates(): readonly MachineRuntimeInfo[] { return this.machines.list(); }
@@ -303,14 +302,6 @@ class BoardServiceImpl implements BoardService {
     this.options.eventBus.publishConversationUpdated(agentId, conversationSeq);
   }
   notifyQuestionsChanged(changeKind: QuestionsChangedEvent["changeKind"], questionId: QuestionId | null, pendingCount: number): void { this.options.eventBus.publishQuestionsChanged(changeKind, questionId, pendingCount); }
-  notifyFrontGateChanged(changeKind: FrontGateChangedEvent["changeKind"], blockId: FrontGateBlockId | null, pendingCount: number): void { this.options.eventBus.publishFrontGateChanged(changeKind, blockId, pendingCount); }
-  refreshAgentIsolation(agentId: AgentId): void {
-    const entry = this.publishedByAgentId.get(agentId);
-    if (entry === undefined) return;
-    const nextMode = resolveAuthoritativeAgentIsolationMode();
-    if (entry.summary.isolationMode !== nextMode) this.publishIfChanged({ ...entry.summary, isolationMode: nextMode }, entry.project, this.activitiesByAgentId.get(agentId) ?? null);
-  }
-  notifyIsolationChanged(status: IsolationStatusOutput): void { this.options.eventBus.publishIsolationChanged(status); }
   onAgentLifecycleChange(listener: AgentLifecycleListener): () => void { this.lifecycleListeners.add(listener); return () => { this.lifecycleListeners.delete(listener); }; }
   readTerminalScreen(terminalId: TerminalId, lines?: number): Promise<ReadTerminalScreenResult> { return executeReadTerminalScreen({ target: this.getTerminalRuntime(terminalId), terminalId, lines, herdrClient: this.options.herdrClient, now: this.now }); }
   watchTerminalScreen(terminalId: TerminalId, signal?: AbortSignal): Promise<WatchTerminalScreenResult> { return executeWatchTerminalScreen({ target: this.getTerminalRuntime(terminalId), terminalId, herdrClient: this.options.herdrClient, signal }); }
