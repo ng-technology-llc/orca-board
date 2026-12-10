@@ -143,6 +143,7 @@ function BoardProjectList(props: BoardMainViewProps): ReactElement {
         {sections.map((section) => (
           <ProjectSection
             key={section.project.id} locale={props.locale} section={section}
+            isSidebar={props.selection !== null}
             referenceNowMs={props.referenceNowMs} markingAgentIds={props.markingAgentIds}
             selectedAgentId={selectedAgentId} selectedTerminalId={selectedTerminalId}
             onMarkRead={props.onMarkRead} onSelectAgent={props.onSelectAgent} onSelectTerminal={props.onSelectTerminal}

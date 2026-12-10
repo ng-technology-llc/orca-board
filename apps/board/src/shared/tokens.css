@@ -112,8 +112,10 @@
   --size-tree-guide-width: 12px;
   --size-tree-guide-stroke: 1px;
 
-  /* Sidebar row truncation targets (self-defined for 300-360px sidebar so depth-3 names remain legible alongside role/group tags) */
+  /* Sidebar row truncation targets (self-defined for 300-360px sidebar so depth-3 names keep >=48px alongside role/group tags & read button) */
   --size-label-tag-min-width: 18px;
   --size-label-tag-max-width: 84px;
   --size-sidebar-name-max-width: 140px;
+  --size-sidebar-status-max-width: 72px;
+  --size-sidebar-read-hint-max-width: 48px;
 }

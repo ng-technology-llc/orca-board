@@ -2,6 +2,7 @@ import type { PlainTerminalSummary } from "@orca-board/contract";
 import { t, type Locale, type LocalizedText } from "@orca-board/i18n";
 import { memo, type KeyboardEvent, type ReactElement } from "react";
 import {
+  focusEnclosingTreeItem,
   formatTerminalLabelSummary,
   TerminalLabelTags,
   TreeGuides,
@@ -97,8 +98,9 @@ function PlainTerminalRowView(props: PlainTerminalRowProps): ReactElement {
         tabIndex={-1}
         className={`plain-terminal-row${selected ? " plain-terminal-row--selected" : ""}`}
         aria-label={formatOpenTerminalAriaLabel(locale, terminal)}
-        onClick={() => {
+        onClick={(event) => {
           onFocusRow?.();
+          focusEnclosingTreeItem(event.currentTarget);
           onSelect(terminal);
         }}
       >

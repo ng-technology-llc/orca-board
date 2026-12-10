@@ -411,7 +411,7 @@
 }
 
 .board-sidebar .terminal-label-tag {
-  flex: 0 12 auto;
+  flex: 0 20 auto;
   min-width: var(--size-label-tag-min-width);
   padding: 0 var(--space-2xs);
 }
@@ -422,21 +422,31 @@
 }
 
 .board-sidebar .agent-cell--status {
-  flex-shrink: 0;
+  flex: 0 4 auto;
+  min-width: 0;
+  max-width: var(--size-sidebar-status-max-width);
   display: inline-flex;
   align-items: center;
+  overflow: hidden;
 }
 
 .board-sidebar .status-badge {
-  padding: 0 var(--space-xs);
+  padding: 0 var(--space-2xs);
   font-size: var(--font-size-xs);
   line-height: var(--line-height-tight);
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .board-sidebar .agent-cell--activity {
   flex: 1 1 0;
   min-width: 0;
   overflow: hidden;
+}
+
+.board-sidebar .agent-cell--activity:not(:has(.agent-activity-text, .agent-unreported-hint)) {
+  display: none;
 }
 
 .board-sidebar .agent-activity-stack {
@@ -457,6 +467,11 @@
 
 .board-sidebar .agent-read-hint {
   align-self: center;
+  flex: 0 6 auto;
+  min-width: 0;
+  max-width: var(--size-sidebar-read-hint-max-width);
+  overflow: hidden;
+  text-overflow: ellipsis;
   margin: 0;
   padding: 0 var(--space-xs);
   font-size: var(--font-size-xs);

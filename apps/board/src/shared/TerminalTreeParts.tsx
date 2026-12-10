@@ -21,6 +21,13 @@ export function TreeGuides(props: TreeGuidesProps): ReactElement | null {
   );
 }
 
+export function focusEnclosingTreeItem(element: HTMLElement): void {
+  const treeItem = element.closest('[role="treeitem"]');
+  if (treeItem instanceof HTMLElement) {
+    treeItem.focus();
+  }
+}
+
 export function formatTerminalLabelSummary(
   locale: Locale,
   roleLabel: string | null,
