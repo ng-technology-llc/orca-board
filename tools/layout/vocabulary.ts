@@ -25,14 +25,12 @@ interface LayerEntryRegistration {
  */
 export const FEATURE_VOCABULARY: readonly FeatureTerm[] = [
   { name: "agents", glossaryTerm: null, description: "AI 实例清单、运行状态与动作控制" },
-  { name: "ai-account", glossaryTerm: "AI 账号", description: "隔离给 AI 使用的系统账号与代理" },
   { name: "api-definition", glossaryTerm: null, description: "跨端接口清单、契约定义与错误码；命令工具里：按接口定义生成命令行参数" },
   { name: "config", glossaryTerm: null, description: "共享配置文件合并与端口解析" },
   { name: "conversation", glossaryTerm: "对话", description: "交办人与 AI 之间的对话流与展示" },
   { name: "credentials", glossaryTerm: null, description: "本机凭证文件格式与读写校验" },
   { name: "env", glossaryTerm: null, description: "子进程环境变量过滤与清理" },
   { name: "files", glossaryTerm: null, description: "本机文件哈希与本机文件读写操作" },
-  { name: "front-gate", glossaryTerm: "前台", description: "对外发请求的防泄露与放行入口" },
   { name: "gh", glossaryTerm: null, description: "GitHub CLI 命令参数解析与外发策略校验" },
   { name: "git", glossaryTerm: null, description: "Git 命令参数校验、只读命令执行与变更范围提取" },
   { name: "leak-guard", glossaryTerm: "防泄露", description: "防泄露扫描、载荷构造与受保护路径判定" },

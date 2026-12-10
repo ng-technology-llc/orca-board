@@ -60,14 +60,14 @@ async function checkWithViolations(pkg: string, feature: string): Promise<Violat
   };
 }
 
-// leak-scan 的功能文件夹由工人按内容定：取 src/ 下第一个功能文件夹；还没分文件夹时用词表里的 front-gate。
+// leak-scan 的功能文件夹由工人按内容定：取 src/ 下第一个功能文件夹；还没分文件夹时用词表里的 leak-guard。
 async function firstFeatureDir(pkg: string): Promise<string> {
   const src = join(REPO_ROOT, pkg, "src");
   const dirs = (await readdir(src, { withFileTypes: true }))
     .filter((entry) => entry.isDirectory() && !["shared", "testing", "node_modules"].includes(entry.name))
     .map((entry) => entry.name)
     .sort();
-  return dirs[0] ?? "front-gate";
+  return dirs[0] ?? "leak-guard";
 }
 
 it("第 4 条：packages/ 下每个包都登记在 tools/layout/opened-blocks.ts 的已打开块清单里", async () => {

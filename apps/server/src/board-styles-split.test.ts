@@ -1,7 +1,6 @@
 // #322 验收：看板样式按功能区拆进各功能文件夹以后一直成立的几条——
 // 第 1 条（入口 styles.css 只有 @import；shared/tokens.css 在；别的 .css 都在已有的功能文件夹
 // 或 shared/ 里；index.html 只引 styles.css）、第 2 条（每份 .css 不超过 600 行）、第 4 条里「tokens.css 只有一块 :root」。
-//（注：#349 已删掉拦下页和 apps/board/src/front-gate/ 目录，故不再检查 front-gate/front-gate.css。）
 // 第 3 条（接起来跟原文件逐条一样）、第 4 条「一字不差」、第 5 条（构建结果跟主干一样）判单时比，不留在仓库里。
 // 放在后台这边：要读文件，看板目录不许引 Node 内置模块（vitest 下 .css 用 ?raw 也读成空串）；tools/ 是受保护路径。
 import { existsSync, readdirSync, readFileSync } from "node:fs";

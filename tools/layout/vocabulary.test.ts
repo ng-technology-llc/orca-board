@@ -31,10 +31,9 @@ it("三张词表全部为合法小写连字符词、无重名且不与禁止技�
   }
 });
 
-it("功能词表正确映射 GLOSSARY 中文正式词且保留主流叫法 front-gate / ai-account", () => {
+it("功能词表正确映射 GLOSSARY 中文正式词", () => {
   const byName = new Map(FEATURE_VOCABULARY.map((entry) => [entry.name, entry]));
-  expect(byName.get("front-gate")?.glossaryTerm).toBe("前台");
-  expect(byName.get("ai-account")?.glossaryTerm).toBe("AI 账号");
+  expect(byName.get("leak-guard")?.glossaryTerm).toBe("防泄露");
   expect(byName.get("conversation")?.glossaryTerm).toBe("对话");
   expect(byName.get("questions")?.glossaryTerm).toBe("问题");
   expect(byName.get("terminals")?.glossaryTerm).toBe("终端");

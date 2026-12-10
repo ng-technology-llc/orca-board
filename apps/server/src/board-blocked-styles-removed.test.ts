@@ -2,7 +2,7 @@
 // 拦下页、顶栏「拦下」按钮、「有待放行」横条删掉以后，只给它们用的样式和取值也要一起删。
 // 下面的类名是开工前（主干 a4e0078）这三处界面在 className 里用过、且写在看板 .css 里的；
 // 仍有别的界面（看板非测试源码）在用的照常保留，没人用了的就不该还写在 .css 里。
-// 取值表 shared/tokens.css 同理：开工前只有 front-gate/front-gate.css 引用的取值，没人再 var() 引用就不该还在。
+// 取值表 shared/tokens.css 同理：开工前只有拦下页样式引用的取值，没人再 var() 引用就不该还在。
 // 放在后台这边：要读文件，看板目录不许引 Node 内置模块（vitest 下 .css 用 ?raw 也读成空串）。
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -28,7 +28,7 @@ const DELETED_UI_CLASSES: readonly string[] = [
   "summary-pill", "summary-pill--danger",
 ];
 
-const FRONT_GATE_ONLY_TOKENS: readonly string[] = ["--color-danger-badge-bg"];
+const BLOCKED_ONLY_TOKENS: readonly string[] = ["--color-danger-badge-bg"];
 
 function listFiles(dir: string, accept: (name: string) => boolean): string[] {
   if (!existsSync(dir)) return [];
@@ -80,7 +80,7 @@ it("#349 第 4 条：拦下页、顶栏「拦下」按钮、「有待放行」�
 
 it("#349 第 4 条：取值表里开工前只给拦下页样式用的取值，没有别处 var() 引用了就不再定义", () => {
   const everything = [productSource, ...cssFiles.map((f) => f.css)].join("\n");
-  const leftovers = FRONT_GATE_ONLY_TOKENS.filter((token) => {
+  const leftovers = BLOCKED_ONLY_TOKENS.filter((token) => {
     const defined = new RegExp(`${escapeRe(token)}\\s*:`, "u").test(everything);
     const used = new RegExp(`var\\(\\s*${escapeRe(token)}\\s*[,)]`, "u").test(everything);
     return defined && !used;
