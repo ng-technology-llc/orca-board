@@ -7,6 +7,7 @@ import { MachineRegistry, loadActiveCrashEntries, type MachineRuntimeInfo, type 
 import { projectFinishedTerminal, projectLiveTerminal, resolveAuthoritativeAgentIsolationMode } from "./board-reconciler.ts";
 import { PlainTerminalRegistry, buildDecoratedOwnerProjects, executeReadTerminalScreen, handlePlainTerminalReconcile, lookupAgentRuntime, lookupTerminalRuntime, type AgentLifecycleEvent, type AgentLifecycleListener, type AgentRuntimeTarget, type BoardService, type BoardServiceOptions, type MarkReadResult, type ReadTerminalScreenResult, type TerminalRuntimeTarget } from "./board-terminal-screen.ts";
 import { createStatusClearTracker, type StatusClearTracker } from "./status-clear-tracker.ts";
+import { executeWatchTerminalScreen, type WatchTerminalScreenResult } from "./terminal-screen-stream.ts";
 
 export type { AgentLifecycleEvent, AgentLifecycleListener, AgentRuntimeTarget, BoardService, ReadTerminalScreenResult };
 
@@ -315,6 +316,7 @@ class BoardServiceImpl implements BoardService {
   notifyIsolationChanged(status: IsolationStatusOutput): void { this.options.eventBus.publishIsolationChanged(status); }
   onAgentLifecycleChange(listener: AgentLifecycleListener): () => void { this.lifecycleListeners.add(listener); return () => { this.lifecycleListeners.delete(listener); }; }
   readTerminalScreen(terminalId: TerminalId, lines?: number): Promise<ReadTerminalScreenResult> { return executeReadTerminalScreen({ target: this.getTerminalRuntime(terminalId), terminalId, lines, herdrClient: this.options.herdrClient, now: this.now }); }
+  watchTerminalScreen(terminalId: TerminalId, signal?: AbortSignal): Promise<WatchTerminalScreenResult> { return executeWatchTerminalScreen({ target: this.getTerminalRuntime(terminalId), terminalId, herdrClient: this.options.herdrClient, signal }); }
 }
 
 export function createBoardService(options: BoardServiceOptions): BoardService { return new BoardServiceImpl(options); }

@@ -228,6 +228,26 @@ export interface HerdrInterruptParams {
   readonly timeoutSeconds?: number;
 }
 
+export interface HerdrAttachObserveParams {
+  readonly terminal: string;
+  readonly history?: number;
+}
+
+export interface HerdrAttachStreamHandlers {
+  readonly onData: (payload: Buffer) => void;
+  readonly onResize: (cols: number, rows: number) => void;
+  readonly onClose: (reason: string) => void;
+}
+
+export interface HerdrAttachSession {
+  readonly cols: number | undefined;
+  readonly rows: number | undefined;
+  readonly state: "live" | "finished" | undefined;
+  bind(handlers: HerdrAttachStreamHandlers): void;
+  sendCredit(bytes: number): void;
+  close(): void;
+}
+
 export interface HerdrClientPort {
   start(handlers: HerdrClientHandlers): Promise<void>;
   listTerminals(all?: boolean): Promise<HerdrListResult>;
@@ -236,6 +256,7 @@ export interface HerdrClientPort {
   readTerminalScreen?(params: HerdrReadParams): Promise<HerdrReadResult>;
   putTerminalFile?(params: HerdrPutParams): Promise<HerdrPutResult>;
   interruptTerminal?(params: HerdrInterruptParams): Promise<HerdrInterruptResult>;
+  attachTerminalObserve?(params: HerdrAttachObserveParams): Promise<HerdrAttachSession>;
   isConnected(): boolean;
   close(): Promise<void>;
 }

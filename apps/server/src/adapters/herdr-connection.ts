@@ -89,29 +89,15 @@ type ParseLineOutcome =
   | { readonly ok: false; readonly reason: string };
 
 function parseIncomingLine(line: string): ParseLineOutcome {
-  try {
-    return { ok: true, message: parseJson(line, JsonRpcMessageSchema) };
-  } catch (err: unknown) {
-    const reason = err instanceof Error ? err.message : String(err);
-    return { ok: false, reason };
-  }
+  try { return { ok: true, message: parseJson(line, JsonRpcMessageSchema) }; }
+  catch (err: unknown) { return { ok: false, reason: err instanceof Error ? err.message : String(err) }; }
 }
 
-function terminateChild(child: ChildStdio): Promise<void> {
+function terminateHerdrChild(child: ChildStdio): Promise<void> {
   return new Promise((resolveDone) => {
-    if (child.exitCode !== null || child.signalCode !== null) {
-      resolveDone();
-      return;
-    }
-    const forceTimer = setTimeout(() => {
-      if (child.exitCode === null && child.signalCode === null) {
-        child.kill("SIGKILL");
-      }
-    }, 1000);
-    child.once("close", () => {
-      clearTimeout(forceTimer);
-      resolveDone();
-    });
+    if (child.exitCode !== null || child.signalCode !== null) { resolveDone(); return; }
+    const forceTimer = setTimeout(() => { if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL"); }, 1000);
+    child.once("close", () => { clearTimeout(forceTimer); resolveDone(); });
     child.stdin.end();
     child.kill("SIGTERM");
   });
@@ -300,7 +286,7 @@ class HerdrConnectionImpl implements HerdrConnection {
       );
     }
     this.rl.close();
-    await terminateChild(this.child);
+    await terminateHerdrChild(this.child);
   }
 }
 
@@ -310,4 +296,28 @@ export function openHerdrConnection(options: HerdrConnectionOptions): HerdrConne
 
 export function openHerdrDispatchConnection(options: HerdrConnectionOptions): HerdrConnection {
   return new HerdrConnectionImpl(options, true);
+}
+
+export interface HerdrRawTransport {
+  write(chunk: Buffer | string): void;
+  close(): Promise<void>;
+}
+
+export interface HerdrRawTransportCallbacks {
+  readonly onStdout: (chunk: Buffer) => void;
+  readonly onStderr: (text: string) => void;
+  readonly onDisconnect: (reason: string) => void;
+}
+
+export function openHerdrRawTransport(
+  options: { readonly bin: string; readonly env?: Readonly<Record<string, string | undefined>> },
+  callbacks: HerdrRawTransportCallbacks,
+): HerdrRawTransport {
+  const child = spawn(options.bin, ["connect"], { stdio: ["pipe", "pipe", "pipe"], env: buildScrubbedSubprocessEnv(options.env ?? process.env) });
+  child.stdout.on("data", (chunk: Buffer) => { callbacks.onStdout(chunk); });
+  child.stderr.on("data", (chunk: Buffer) => { const text = chunk.toString("utf8").trim(); if (text.length > 0) callbacks.onStderr(text); });
+  child.stdin.on("error", (err) => { callbacks.onDisconnect(`stdin:${err.message}`); });
+  child.on("error", (err) => { callbacks.onDisconnect(`spawn:${err.message}`); });
+  child.on("close", (code, signal) => { callbacks.onDisconnect(`code=${String(code)} signal=${String(signal)}`); });
+  return { write: (chunk) => { child.stdin.write(chunk); }, close: () => terminateHerdrChild(child) };
 }
