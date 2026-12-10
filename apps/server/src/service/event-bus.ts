@@ -202,6 +202,25 @@ class BoardEventBusImpl implements BoardEventBus {
     return this.options.store.getEventRetentionBounds().latestSeq;
   }
 
+  private buildSnapshotFrames(
+    reason: SnapshotEvent["reason"],
+    latestSeq: number,
+    serverTime: string,
+    source: SnapshotSource,
+  ): {
+    readonly frames: readonly Segment5BoardEvent[];
+    readonly watermarkSeq: number;
+  } {
+    const snapshot: SnapshotEvent = {
+      kind: "snapshot",
+      seq: latestSeq,
+      serverTime,
+      reason,
+      projects: [...source.getSnapshotProjects()],
+    };
+    return { frames: [snapshot], watermarkSeq: latestSeq };
+  }
+
   private buildInitialFrames(
     afterSeq: number | undefined,
     source: SnapshotSource,
@@ -218,22 +237,23 @@ class BoardEventBusImpl implements BoardEventBus {
     const serverTime = this.now().toISOString();
 
     if (action === "initial_snapshot" || action === "resync_snapshot") {
-      const snapshot: SnapshotEvent = {
-        kind: "snapshot",
-        seq: bounds.latestSeq,
+      return this.buildSnapshotFrames(
+        action === "initial_snapshot" ? "initial" : "resync",
+        bounds.latestSeq,
         serverTime,
-        reason: action === "initial_snapshot" ? "initial" : "resync",
-        projects: [...source.getSnapshotProjects()],
-      };
-      return { frames: [snapshot], watermarkSeq: bounds.latestSeq };
+        source,
+      );
     }
 
     const replayAfter = afterSeq ?? 0;
-    const replayed = this.options.store.listBoardEventsAfter(
+    const replay = this.options.store.replayBoardEventsAfter(
       replayAfter,
       bounds.latestSeq,
     );
-    const frames: Segment5BoardEvent[] = [...replayed];
+    if (!replay.ok) {
+      return this.buildSnapshotFrames("resync", bounds.latestSeq, serverTime, source);
+    }
+    const frames: Segment5BoardEvent[] = [...replay.events];
     const activities = source.getLiveActivities();
     for (const [agentId, activity] of activities.entries()) {
       frames.push({

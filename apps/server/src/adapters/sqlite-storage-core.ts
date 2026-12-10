@@ -18,6 +18,7 @@ import {
   MachineRowSchema,
   mapAgentRow,
   type AuthenticatedCredential,
+  type BoardEventReplayResult,
   type DurableBoardEvent,
   type DurableBoardEventDraft,
   type EventRetentionBounds,
@@ -297,6 +298,13 @@ export class SqliteStorage implements StoragePort {
     upToSeq?: number,
   ): readonly DurableBoardEvent[] {
     return this.authEvents.listBoardEventsAfter(afterSeq, upToSeq);
+  }
+
+  replayBoardEventsAfter(
+    afterSeq: number,
+    upToSeq?: number,
+  ): BoardEventReplayResult {
+    return this.authEvents.replayBoardEventsAfter(afterSeq, upToSeq);
   }
 
   pruneBoardEvents(params: {
