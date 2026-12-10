@@ -30,6 +30,10 @@
   line-height: var(--line-height-tight);
 }
 
+.stop-confirm-popover:focus {
+  outline: none;
+}
+
 .stop-confirm-hint {
   min-width: 0;
   flex: 0 1 auto;
@@ -94,22 +98,19 @@
   color: var(--color-danger-fg);
 }
 
-.inline-error-text {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-xs);
-  margin: 0;
-  font-size: var(--font-size-sm);
-  color: var(--color-danger-fg);
-}
-
-.inline-error-icon {
+.stop-error-icon {
   flex-shrink: 0;
   line-height: 1;
 }
 
-.inline-error-icon::before {
+.stop-error-icon::before {
   content: "▲";
+}
+
+.inline-error-text {
+  margin: var(--space-xs) 0 0;
+  font-size: var(--font-size-sm);
+  color: var(--color-danger-fg);
 }
 
 /* Sessions drawer */

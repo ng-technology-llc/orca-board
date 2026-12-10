@@ -67,6 +67,7 @@ function ConversationHeaderBar(props: {
   readonly apiBundle: BoardApiClientBundle;
   readonly agentId: AgentId;
   readonly agent: AgentSummary | null;
+  readonly viewingSessionId: string | null;
   readonly sessionsOpen: boolean;
   readonly manualTerminalMode: boolean;
   readonly onBack: () => void;
@@ -100,6 +101,7 @@ function ConversationHeaderBar(props: {
           </button>
         ) : null}
         <InterruptControl
+          key={`${agentId}:${props.viewingSessionId ?? "current"}`}
           locale={locale} apiBundle={props.apiBundle} agent={agent}
           onUnauthorized={props.onUnauthorized} onVersionMismatch={props.onVersionMismatch}
         />
@@ -208,16 +210,14 @@ export function ConversationView(props: ConversationViewProps): ReactElement {
   });
   const openTerminal = (): void => { setManualTerminalMode(true); };
   const backToCurrent = (): void => { conv.selectSession(null); };
-  const openQuestionsForAgent =
-    props.onOpenQuestions !== undefined
-      ? (): void => { props.onOpenQuestions?.(agentId); }
-      : undefined;
+  const openQuestions = props.onOpenQuestions;
+  const openQuestionsForAgent = openQuestions !== undefined ? (): void => { openQuestions(agentId); } : undefined;
 
   return (
     <section className="conversation-view" data-testid="conversation-view">
       <ConversationHeaderBar
         locale={locale} apiBundle={apiBundle} agentId={agentId} agent={agent}
-        sessionsOpen={conv.sessionsOpen} manualTerminalMode={manualTerminalMode}
+        viewingSessionId={conv.viewingSessionId} sessionsOpen={conv.sessionsOpen} manualTerminalMode={manualTerminalMode}
         onBack={props.onBack} onToggleSessions={conv.toggleSessions}
         onToggleTerminalMode={() => { setManualTerminalMode((prev) => !prev); }}
         onUnauthorized={onUnauthorized} onVersionMismatch={onVersionMismatch}

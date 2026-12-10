@@ -21,6 +21,7 @@ import {
   type BoardApiErrorCode,
 } from "../../shared/api-client.ts";
 import { formatBoardApiError, formatInterruptOutcomeLabel } from "../../agents/labels.ts";
+import { useClampedPopover } from "./popover-clamp.ts";
 
 export interface InterruptControlProps {
   readonly locale: Locale;
@@ -68,56 +69,6 @@ function StopConfirmActions(props: {
   );
 }
 
-function clampPopoverElement(popover: HTMLElement, clampTop: boolean): void {
-  const view = popover.closest(".conversation-view");
-  if (view === null) return;
-  const vr = view.getBoundingClientRect();
-  if (vr.width <= 0) return;
-  const parsedGap = Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--space-md"));
-  const gap = Number.isFinite(parsedGap) && parsedGap > 0 ? parsedGap : 8;
-  const safeLeft = Math.max(gap, vr.left + gap);
-  const safeRight = Math.min(window.innerWidth - gap, vr.right - gap);
-  const maxWidth = Math.max(0, safeRight - safeLeft);
-  popover.style.maxWidth = `${String(maxWidth)}px`;
-  popover.style.right = "0px";
-  if (clampTop) popover.style.transform = "";
-  const pr = popover.getBoundingClientRect();
-  const shift = pr.left < safeLeft ? -(safeLeft - pr.left) : pr.right > safeRight ? pr.right - safeRight : 0;
-  if (shift !== 0) popover.style.right = `${String(shift)}px`;
-  if (clampTop && pr.top < vr.top + 1) {
-    const dy = Math.ceil(vr.top + 1 - pr.top);
-    popover.style.transform = `translateY(calc(-50% + ${String(dy)}px))`;
-  }
-}
-
-function useClampedPopover<T extends HTMLElement>(
-  active: boolean,
-  depKey: string | null,
-  clampTop: boolean,
-): RefObject<T | null> {
-  const popoverRef = useRef<T | null>(null);
-  useLayoutEffect(() => {
-    const el = popoverRef.current;
-    if (!active || el === null) return;
-    clampPopoverElement(el, clampTop);
-    let rafId = 0;
-    const schedule = (): void => {
-      cancelAnimationFrame(rafId);
-      rafId = requestAnimationFrame(() => { clampPopoverElement(el, clampTop); });
-    };
-    const view = el.closest(".conversation-view");
-    const ro = view !== null && typeof ResizeObserver !== "undefined" ? new ResizeObserver(schedule) : null;
-    if (ro !== null && view !== null) ro.observe(view);
-    window.addEventListener("resize", schedule);
-    return () => {
-      cancelAnimationFrame(rafId);
-      ro?.disconnect();
-      window.removeEventListener("resize", schedule);
-    };
-  }, [active, depKey, clampTop]);
-  return popoverRef;
-}
-
 function StopConfirmDialog(props: {
   readonly locale: Locale;
   readonly agentName: string;
@@ -134,10 +85,16 @@ function StopConfirmDialog(props: {
       props.onCancel();
     }
   };
+  const handleConfirm = (): void => {
+    const popover = popoverRef.current;
+    if (popover !== null && popover.contains(document.activeElement)) popover.focus();
+    props.onConfirm();
+  };
 
   return (
     <div
       ref={popoverRef}
+      tabIndex={-1}
       className="stop-confirm-popover"
       role="alertdialog"
       aria-label={t(props.locale, "conversation.stop_confirm_title", { name: props.agentName })}
@@ -156,30 +113,73 @@ function StopConfirmDialog(props: {
         locale={props.locale}
         submitting={props.submitting}
         onCancel={props.onCancel}
-        onConfirm={props.onConfirm}
+        onConfirm={handleConfirm}
       />
     </div>
   );
 }
 
-function useFocusReturnOnCancel(
+function useInterruptFocusReturn(
+  controlRef: RefObject<HTMLDivElement | null>,
   confirming: boolean,
-): React.RefObject<HTMLButtonElement | null> {
+  pending: boolean,
+): RefObject<HTMLButtonElement | null> {
   const stopButtonRef = useRef<HTMLButtonElement | null>(null);
   const wasConfirmingRef = useRef<boolean>(false);
+  const hadFocusInsideRef = useRef<boolean>(false);
 
   useEffect(() => {
+    if (!confirming) return;
+    hadFocusInsideRef.current = controlRef.current !== null && controlRef.current.contains(document.activeElement);
+    const onFocusIn = (event: FocusEvent): void => {
+      hadFocusInsideRef.current =
+        event.target instanceof Node && controlRef.current?.contains(event.target) === true;
+    };
+    document.addEventListener("focusin", onFocusIn, true);
+    return () => { document.removeEventListener("focusin", onFocusIn, true); };
+  }, [controlRef, confirming]);
+
+  useLayoutEffect(() => {
     if (confirming) {
       wasConfirmingRef.current = true;
       return;
     }
-    if (wasConfirmingRef.current) {
+    if (!pending && wasConfirmingRef.current) {
       wasConfirmingRef.current = false;
-      stopButtonRef.current?.focus();
+      if (hadFocusInsideRef.current) stopButtonRef.current?.focus();
     }
-  }, [confirming]);
+  }, [confirming, pending]);
 
   return stopButtonRef;
+}
+
+function useFeedbackAutoDismiss(params: {
+  readonly controlRef: RefObject<HTMLDivElement | null>;
+  readonly hasOutcome: boolean;
+  readonly hasError: boolean;
+  readonly onClearOutcome: () => void;
+  readonly onClearAll: () => void;
+}): void {
+  const { controlRef, hasOutcome, hasError, onClearOutcome, onClearAll } = params;
+  useEffect(() => {
+    if (!hasOutcome && !hasError) return;
+    const onPointerDown = (event: PointerEvent): void => {
+      if (event.target instanceof Node && controlRef.current?.contains(event.target) === true) return;
+      onClearAll();
+    };
+    document.addEventListener("pointerdown", onPointerDown, true);
+    return () => { document.removeEventListener("pointerdown", onPointerDown, true); };
+  }, [controlRef, hasOutcome, hasError, onClearAll]);
+
+  useEffect(() => {
+    if (!hasOutcome) return;
+    const onFocusIn = (event: FocusEvent): void => {
+      if (event.target instanceof Node && controlRef.current?.contains(event.target) === true) return;
+      onClearOutcome();
+    };
+    document.addEventListener("focusin", onFocusIn, true);
+    return () => { document.removeEventListener("focusin", onFocusIn, true); };
+  }, [controlRef, hasOutcome, onClearOutcome]);
 }
 
 function InterruptFeedback(props: {
@@ -202,7 +202,7 @@ function InterruptFeedback(props: {
       ) : null}
       {props.errorCode !== null ? (
         <span className="stop-error-popover-text" data-testid="stop-error" role="alert">
-          <span className="inline-error-icon" aria-hidden="true" />
+          <span className="stop-error-icon" aria-hidden="true" />
           <span>{formatBoardApiError(props.locale, props.errorCode)}</span>
         </span>
       ) : null}
@@ -217,6 +217,7 @@ export function InterruptControl(
   const [confirming, setConfirming] = useState<boolean>(false);
   const [outcome, setOutcome] = useState<InterruptOutcome | null>(null);
   const [errorCode, setErrorCode] = useState<BoardApiErrorCode | null>(null);
+  const controlRef = useRef<HTMLDivElement | null>(null);
 
   const interruptMutation = useMutation(
     apiBundle.orpc.agents.interrupt.mutationOptions({
@@ -231,9 +232,11 @@ export function InterruptControl(
     }),
   );
 
-  const cancelConfirm = (): void => { if (!interruptMutation.isPending) setConfirming(false); };
-  const stopButtonRef = useFocusReturnOnCancel(confirming);
-
+  const stopButtonRef = useInterruptFocusReturn(controlRef, confirming, interruptMutation.isPending);
+  useFeedbackAutoDismiss({
+    controlRef, hasOutcome: !confirming && outcome !== null, hasError: !confirming && errorCode !== null,
+    onClearOutcome: () => { setOutcome(null); }, onClearAll: () => { setOutcome(null); setErrorCode(null); },
+  });
   if (agent === null) return null;
   const canInterrupt = agent.status !== "error" && isAgentMachineReachable(agent);
   const confirmStop = (): void => {
@@ -242,17 +245,13 @@ export function InterruptControl(
     setOutcome(null);
     interruptMutation.mutate({ agentId: agent.id, confirmed: true });
   };
-
   return (
-    <div className="interrupt-control">
+    <div ref={controlRef} className="interrupt-control">
       <button
-        ref={stopButtonRef}
-        type="button"
+        ref={stopButtonRef} type="button" data-testid="stop-agent-button"
         className={confirming ? "danger-outline-button stop-agent-button--hidden" : "danger-outline-button"}
-        data-testid="stop-agent-button"
         disabled={!canInterrupt || interruptMutation.isPending}
-        tabIndex={confirming ? -1 : undefined}
-        aria-hidden={confirming || undefined}
+        tabIndex={confirming ? -1 : undefined} aria-hidden={confirming || undefined}
         onClick={() => { setOutcome(null); setErrorCode(null); setConfirming(true); }}
       >
         {interruptMutation.isPending ? t(locale, "conversation.stop_stopping") : t(locale, "conversation.stop_button")}
@@ -260,7 +259,7 @@ export function InterruptControl(
       {confirming ? (
         <StopConfirmDialog
           locale={locale} agentName={agent.name} submitting={interruptMutation.isPending}
-          onCancel={cancelConfirm} onConfirm={confirmStop}
+          onCancel={() => { if (!interruptMutation.isPending) setConfirming(false); }} onConfirm={confirmStop}
         />
       ) : (
         <InterruptFeedback locale={locale} outcome={outcome} errorCode={errorCode} />
