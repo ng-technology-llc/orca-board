@@ -80,6 +80,7 @@ function makeFakeBoardHarness(opts?: {
     readTerminalScreen: (terminalId) => Promise.resolve({
       ok: true, output: { terminalId, serverTime: "2026-12-07T06:00:00.000Z", cols: 120, rows: 40, content: "FALLBACK TERMINAL PROMPT", incomplete: false, incompleteReason: null },
     }),
+    watchTerminalScreen: (terminalId) => Promise.resolve({ ok: false, code: "TERMINAL_NOT_FOUND", terminalId }),
   };
   return { boardService, emit: (ev: AgentLifecycleEvent) => { for (const fn of listeners) fn(ev); } };
 }

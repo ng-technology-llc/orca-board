@@ -79,6 +79,7 @@ function makeLaunchFixture(opts?: { readonly failRun?: boolean }) {
     getAgentRuntime: () => null, getTerminalRuntime: () => null, notifyConversationUpdated: () => undefined,
     onAgentLifecycleChange: (fn) => { listeners.add(fn); return () => { listeners.delete(fn); }; },
     readTerminalScreen: (terminalId) => Promise.resolve({ ok: false, code: "TERMINAL_NOT_FOUND", terminalId }),
+    watchTerminalScreen: (terminalId) => Promise.resolve({ ok: false, code: "TERMINAL_NOT_FOUND", terminalId }),
   };
   const service = createAgentLaunchService({
     authService, boardService, herdrClient, herdrDispatch, store, logger,

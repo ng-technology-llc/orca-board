@@ -63,7 +63,7 @@ function makeTailHarness(locate: () => Promise<SessionLocateResult>) {
     pruneExpiredCrashesOnce: vi.fn(), getAgentRuntime: (id) => (id === AGENT_1 ? runtime : null),
     getTerminalRuntime: vi.fn(), notifyConversationUpdated: vi.fn(),
     onAgentLifecycleChange: (fn) => { listeners.add(fn); return () => { listeners.delete(fn); }; },
-    readTerminalScreen: vi.fn(),
+    readTerminalScreen: vi.fn(), watchTerminalScreen: vi.fn(),
   };
   const service = createConversationService({
     boardService, herdrClient, store, sessionLocator: { locate }, logger: createNoopLogger(),

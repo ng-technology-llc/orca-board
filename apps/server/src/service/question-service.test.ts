@@ -92,6 +92,7 @@ function makeHarness(overrides?: {
     readTerminalScreen: (terminalId) => Promise.resolve({
       ok: true, output: { terminalId, serverTime: new Date(nowMs).toISOString(), cols: 120, rows: 40, content: "", incomplete: false, incompleteReason: null },
     }),
+    watchTerminalScreen: (terminalId) => Promise.resolve({ ok: false, code: "TERMINAL_NOT_FOUND", terminalId }),
   };
   const conv = overrides?.conversationBlocks !== undefined
     ? makeFakeConversationService(overrides.conversationBlocks, () => new Date(nowMs).toISOString())

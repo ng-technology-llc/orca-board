@@ -86,7 +86,7 @@ function makeHarness(params: {
     pruneExpiredCrashesOnce: vi.fn(), getAgentRuntime: (id) => (id === params.runtime.summary.id ? params.runtime : null),
     getTerminalRuntime: vi.fn(), notifyConversationUpdated: vi.fn(),
     onAgentLifecycleChange: (fn) => { listeners.add(fn); return () => { listeners.delete(fn); }; },
-    readTerminalScreen: vi.fn(),
+    readTerminalScreen: vi.fn(), watchTerminalScreen: vi.fn(),
   };
   const conversationService = createConversationService({
     boardService, herdrClient, store,

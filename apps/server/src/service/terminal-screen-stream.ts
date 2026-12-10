@@ -194,7 +194,8 @@ async function buildFinishedTerminalStream(params: {
     try {
       const readRes = await params.herdrClient.readTerminalScreen({ terminal: params.hcAddress, lines: 0 });
       if (readRes.text.length > 0) {
-        events.push({ kind: "output", data: Buffer.from(readRes.text, "utf8").toString("base64") });
+        const normalized = readRes.text.replace(/\r?\n/gu, "\r\n");
+        events.push({ kind: "output", data: Buffer.from(normalized, "utf8").toString("base64") });
       }
     } catch (err: unknown) {
       if (extractHerdrRpcErrorKind(err) !== "not_found") {
