@@ -30,7 +30,12 @@ it("drops all hub_ and per-task accounting tables when upgrading from v14 while 
       VALUES ('m1:wg-1', '2026-12-09T00:00:00.000Z');
     `);
 
-    const upgrade = runSqliteMigrations({ db, dbFile: ":memory:", backupsDir: "" });
+    const upgrade = runSqliteMigrations({
+      db,
+      dbFile: ":memory:",
+      backupsDir: "",
+      migrations: SQLITE_MIGRATIONS.filter((m) => m.version <= 15),
+    });
     expect(upgrade.fromVersion).toBe(14);
     expect(upgrade.appliedVersions).toEqual([15]);
     expect(listUserTables(db).filter((t) => t.startsWith("hub_"))).toEqual([]);
