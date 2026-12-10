@@ -1,0 +1,106 @@
+import { describe, expect, it } from "vitest";
+import { readTextFileIfExists } from "../testing/board-files-test-fixture.ts";
+import {
+  composite,
+  contrastRatio,
+  parseCssColor,
+  relativeLuminance,
+  type Rgba,
+} from "../testing/color-contrast-test-fixture.ts";
+import { parseCss, resolveVars } from "../testing/css-declarations-test-fixture.ts";
+
+// #323 2、3：按小单里固定的名字读取值表 apps/board/src/shared/tokens.css；取值里引用别的变量的先解开再算。
+// 只认不在 @media/@supports 等条件块里的声明，同名后写的为准。
+// 半透明的颜色按浏览器的叠法算：页面底色叠在白底上，面板底色叠在页面底色上，
+// 状态底色叠在面板底色上，文字颜色叠在它所在的底色上。
+const TOKENS_SOURCE = readTextFileIfExists(new URL("./tokens.css", import.meta.url));
+
+const WHITE: Rgba = { r: 1, g: 1, b: 1, a: 1 };
+const MIN_CONTRAST = 4.5;
+const MAX_BG_LUMINANCE = 0.05;
+const MAX_BODY_FONT_PX = 13;
+const ROOT_FONT_PX = 16;
+const STATUSES = ["waiting", "working", "reply", "error", "idle", "unreported"] as const;
+const TEXT_TOKENS = ["--color-text-primary", "--color-text-secondary", "--color-text-muted"] as const;
+const BG_TOKENS = ["--color-bg-page", "--color-bg-surface"] as const;
+
+interface TokenTable {
+  readonly custom: ReadonlyMap<string, string>;
+  readonly colorScheme: readonly string[];
+}
+
+function readTokens(): TokenTable {
+  if (TOKENS_SOURCE === undefined) throw new Error("apps/board/src/shared/tokens.css 不在");
+  const unconditional = parseCss(TOKENS_SOURCE).declarations.filter((d) => d.atRules.length === 0);
+  return {
+    custom: new Map(unconditional.filter((d) => d.property.startsWith("--")).map((d) => [d.property, d.value])),
+    colorScheme: unconditional.filter((d) => d.property === "color-scheme").map((d) => d.value),
+  };
+}
+
+function tokenValue(tokens: TokenTable, name: string): string {
+  const raw = tokens.custom.get(name);
+  if (raw === undefined) throw new Error(`tokens.css 没定义 ${name}`);
+  return resolveVars(raw, tokens.custom);
+}
+
+function tokenColor(tokens: TokenTable, name: string): Rgba {
+  return parseCssColor(tokenValue(tokens, name));
+}
+
+function backgroundColor(tokens: TokenTable, name: (typeof BG_TOKENS)[number]): Rgba {
+  const page = composite(tokenColor(tokens, "--color-bg-page"), WHITE);
+  return name === "--color-bg-page" ? page : composite(tokenColor(tokens, "--color-bg-surface"), page);
+}
+
+function round(value: number): number {
+  return Math.round(value * 1000) / 1000;
+}
+
+function toPx(value: string): number {
+  const match = /^(-?[\d.]+)(px|rem|pt)$/u.exec(value.trim());
+  if (match === null) throw new Error(`--font-size-body 的值 "${value}" 换算不了（请用 px、rem 或 pt）`);
+  const factor = new Map([["px", 1], ["rem", ROOT_FONT_PX], ["pt", 4 / 3]]).get(match[2] ?? "px") ?? 1;
+  return Number(match[1]) * factor;
+}
+
+describe("#323 2 深色：取值表 tokens.css", () => {
+  it("#323 2 tokens.css 里 color-scheme: dark", () => {
+    const tokens = readTokens();
+    const schemes = tokens.colorScheme.map((v) => v.trim().toLowerCase().replace(/\s+/gu, " "));
+    expect(schemes.at(-1), `color-scheme 声明：${JSON.stringify(schemes)}`).toMatch(/^(?:only dark|dark only|dark)$/u);
+  });
+
+  it.each(BG_TOKENS)("#323 2 %s 的相对亮度不超过 0.05", (name) => {
+    const tokens = readTokens();
+    const luminance = relativeLuminance(backgroundColor(tokens, name));
+    expect(round(luminance), `${name}: ${tokenValue(tokens, name)}`).toBeLessThanOrEqual(MAX_BG_LUMINANCE);
+  });
+
+  it.each(TEXT_TOKENS.flatMap((text) => BG_TOKENS.map((bg) => [text, bg] as const)))(
+    "#323 2 %s 对 %s 的对比度不低于 4.5:1",
+    (text, bg) => {
+      const tokens = readTokens();
+      const background = backgroundColor(tokens, bg);
+      const ratio = contrastRatio(composite(tokenColor(tokens, text), background), background);
+      expect(ratio, `${text}: ${tokenValue(tokens, text)}，${bg}: ${tokenValue(tokens, bg)}`).toBeGreaterThanOrEqual(MIN_CONTRAST);
+    },
+  );
+
+  it.each(STATUSES)("#323 2 --color-status-%s-fg 对它的 bg 对比度不低于 4.5:1", (status) => {
+    const tokens = readTokens();
+    const fgName = `--color-status-${status}-fg`;
+    const bgName = `--color-status-${status}-bg`;
+    const background = composite(tokenColor(tokens, bgName), backgroundColor(tokens, "--color-bg-surface"));
+    const ratio = contrastRatio(composite(tokenColor(tokens, fgName), background), background);
+    expect(ratio, `${fgName}: ${tokenValue(tokens, fgName)}，${bgName}: ${tokenValue(tokens, bgName)}`).toBeGreaterThanOrEqual(MIN_CONTRAST);
+  });
+});
+
+describe("#323 3 密排：正文字号", () => {
+  it("#323 3 --font-size-body 不大于 13px（rem 按根字号 16px 换算）", () => {
+    const tokens = readTokens();
+    const value = tokenValue(tokens, "--font-size-body");
+    expect(toPx(value), `--font-size-body: ${value}`).toBeLessThanOrEqual(MAX_BODY_FONT_PX);
+  });
+});
