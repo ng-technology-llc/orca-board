@@ -3,15 +3,15 @@
   display: inline-flex;
   align-items: center;
   gap: var(--space-sm);
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
 }
 
 .stop-confirm-bar {
-  display: inline-flex;
+  display: inline-grid;
+  grid-template-columns: minmax(0, auto) auto;
   align-items: center;
-  gap: var(--space-sm);
-  flex-wrap: nowrap;
-  padding: var(--space-px) var(--space-sm);
+  gap: var(--space-xs);
+  padding: var(--space-px) var(--space-xs);
   border-radius: var(--radius-md);
   background: var(--color-bg-raised);
   border: 1px solid var(--color-danger-border);
@@ -20,7 +20,17 @@
   line-height: var(--line-height-tight);
 }
 
+.stop-confirm-text {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-xs);
+  min-width: 0;
+  overflow: hidden;
+}
+
 .stop-confirm-label {
+  flex: 0 1 auto;
+  min-width: 0;
   font-weight: 600;
   white-space: nowrap;
   overflow: hidden;
@@ -29,16 +39,20 @@
 }
 
 .stop-confirm-hint {
+  flex: 0 1000 auto;
+  min-width: 0;
   font-size: var(--font-size-xs);
   color: var(--color-text-secondary);
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .stop-confirm-actions {
   display: inline-flex;
   align-items: center;
   gap: var(--space-xs);
-  flex-shrink: 0;
+  flex: 0 0 auto;
 }
 
 .stop-confirm-action-button {
@@ -48,65 +62,72 @@
 }
 
 .conversation-header {
-  container-type: inline-size;
-  container-name: conversation-header;
+  height: var(--size-detail-header-height);
+  flex-wrap: nowrap;
+  gap: var(--space-xs);
+  padding: var(--space-sm) var(--space-md);
+  overflow: clip;
+}
+
+.conversation-header .detail-header-left,
+.conversation-header .detail-header-right,
+.conversation-header .interrupt-control {
+  display: contents;
+}
+
+.conversation-header .detail-back-button {
+  flex: 0 0 auto;
+  line-height: var(--line-height-tight);
+}
+
+.conversation-header .conversation-title-group {
+  flex: 1 1 auto;
+  min-width: var(--size-detail-title-min-width);
+  flex-wrap: nowrap;
+  gap: var(--space-xs);
+  overflow: hidden;
 }
 
 .conversation-header .detail-title {
-  min-width: min(var(--size-detail-title-min-width), max-content);
+  flex: 0 1 auto;
+  min-width: var(--size-detail-title-min-width);
+  line-height: var(--line-height-tight);
 }
 
-@container conversation-header (max-width: 1000px) {
-  .stop-confirm-bar {
-    position: relative;
-  }
-
-  .stop-confirm-hint {
-    position: absolute;
-    width: var(--space-px);
-    height: var(--space-px);
-    padding: 0;
-    margin: 0;
-    overflow: hidden;
-    clip-path: inset(50%);
-    white-space: nowrap;
-  }
+.conversation-header .terminal-label-tag {
+  flex: 0 10000 auto;
+  min-width: 0;
+  max-width: var(--size-label-tag-max-width);
 }
 
-@container conversation-header (max-width: 840px) {
-  .detail-header-right {
-    gap: var(--space-xs);
-  }
-
-  .detail-header-right > button,
-  .danger-outline-button {
-    font-size: var(--font-size-xs);
-    line-height: var(--line-height-tight);
-    padding: var(--space-xs) var(--space-sm);
-  }
-
-  .stop-confirm-bar {
-    gap: var(--space-xs);
-    padding: var(--space-px) var(--space-xs);
-  }
-
-  .stop-confirm-label {
-    position: absolute;
-    width: var(--space-px);
-    height: var(--space-px);
-    clip-path: inset(50%);
-  }
-
-  .stop-confirm-action-button {
-    padding: var(--space-2xs) var(--space-xs);
-    font-size: var(--font-size-xs);
-  }
+.conversation-header .conversation-provider-meta,
+.conversation-header .status-badge {
+  flex: 0 100 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
-@container conversation-header (max-width: 660px) {
-  .detail-header-right:has(.stop-confirm-bar) > button {
-    display: none;
-  }
+.conversation-header .detail-header-right > button {
+  flex: 0 100 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  line-height: var(--line-height-tight);
+}
+
+.conversation-header .stop-confirm-bar {
+  flex: 0 1000 auto;
+  min-width: auto;
+}
+
+.conversation-header .danger-outline-button {
+  flex: 0 0 auto;
+  line-height: var(--line-height-tight);
+}
+
+.conversation-header:has(.stop-confirm-bar) .detail-header-right > button {
+  display: none;
 }
 
 .stop-outcome-text {
