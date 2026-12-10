@@ -9,7 +9,6 @@ import { afterAll, afterEach, beforeAll, expect, it } from "vitest";
 import { z } from "zod";
 import { CHROMIUM_LAUNCH_ARGS, resolveBoardBrowserExecutable } from "./board-browser-test-fixture.ts";
 import { mintBoardLoginCode } from "./board-composer-review-test-fixture.ts";
-import { settleFrames } from "./board-composer-test-fixture.ts";
 import { createSeg3E2eFixture } from "./board-seg3-test-fixture.ts";
 import { startServer } from "./index.ts";
 
@@ -192,7 +191,7 @@ it("审查复现 6-1：叫停成功或失败时若焦点已在发话框则不抢
   expect(focusAfterInsideConfirm, "焦点未离开浮层时确认后回到叫停按钮").toBe("stop-agent-button");
 });
 
-it("审查复现 6-2：叫停结果与报错浮层能通过焦点离开、点别处、切会话收起（报错留到点别处，不一直盖住回到当前会话）", async () => {
+it("审查复现 6-2：叫停结果与报错浮层在焦点离开、点别处、切会话时都收起（报错也不留在页面上挡住回到当前会话）", async () => {
   await runWithBoard("orca-board-dismiss-", "isolated-dismiss", async (page) => {
     await installSessionMockRoutes(page);
     let failInterrupt = false;
@@ -218,8 +217,11 @@ it("审查复现 6-2：叫停结果与报错浮层能通过焦点离开、点别
     await page.getByTestId("stop-confirm-button").click();
     await page.getByTestId("stop-error").waitFor({ state: "visible" });
     await page.evaluate('document.querySelector(\'[data-testid="composer-textarea"]\').focus()');
-    await settleFrames(page);
-    expect(await page.getByTestId("stop-error").isVisible(), "叫停报错可留到用户点别处为止").toBe(true);
+    await expect.poll(() => page.getByTestId("stop-error").isVisible(), { message: "焦点离开后叫停报错收起", timeout: 2_000 }).toBe(false);
+
+    await page.getByTestId("stop-agent-button").click();
+    await page.getByTestId("stop-confirm-button").click();
+    await page.getByTestId("stop-error").waitFor({ state: "visible" });
     await page.getByTestId("conversation-scroll").click();
     await expect.poll(() => page.getByTestId("stop-error").isVisible(), { message: "点页面别处后叫停报错收起", timeout: 2_000 }).toBe(false);
 
@@ -230,9 +232,52 @@ it("审查复现 6-2：叫停结果与报错浮层能通过焦点离开、点别
     await page.getByTestId("stop-confirm-button").click();
     await page.getByTestId("stop-error").waitFor({ state: "visible" });
     await page.evaluate('document.querySelector(\'[data-testid="back-to-current-session-button"]\').focus()');
+    await expect.poll(() => page.getByTestId("stop-error").isVisible(), { message: "焦点移到回到当前会话时报错收起且不再遮挡", timeout: 2_000 }).toBe(false);
     await page.keyboard.press("Enter");
-    await expect.poll(() => page.getByTestId("stop-error").isVisible(), { message: "切回当前会话后叫停报错收起", timeout: 2_000 }).toBe(false);
     await page.getByTestId("back-to-current-session-button").waitFor({ state: "hidden" });
     await page.getByText("History message #55").waitFor({ state: "visible" });
   });
+});
+
+it("审查复现 7-1：叫停请求挂起时切会话再切回，不重挂载控件（只发 1 次叫停、仍在进行中、失败后报错可见）", async () => {
+  let interruptCount = 0;
+  let prevPendingDisabled = false;
+  let currentPendingDisabled = false;
+  let errorVisibleAfterSwitch = false;
+
+  await runWithBoard("orca-board-pending-switch-", "isolated-pending-switch", async (page) => {
+    await installSessionMockRoutes(page);
+    const gate = makeGate();
+    await page.route((url) => decodeURIComponent(url.pathname) === "/api/agents/m1:t1/interrupt", async (route) => {
+      interruptCount += 1;
+      gate.markHit();
+      await gate.waitRelease();
+      await fulfillInterruptError(route);
+    });
+
+    await page.getByTestId("stop-agent-button").click();
+    await page.getByTestId("stop-confirm-button").click();
+    await gate.waitHit();
+
+    await page.getByTestId("sessions-toggle-button").click();
+    await page.getByTestId("session-item-sess-prev-1").click();
+    await page.getByTestId("back-to-current-session-button").waitFor({ state: "visible" });
+    const pendingBtnOnPrev = page.getByTestId("stop-confirm-button").or(page.getByTestId("stop-agent-button")).filter({ visible: true });
+    prevPendingDisabled = await pendingBtnOnPrev.isDisabled();
+
+    await page.getByTestId("back-to-current-session-button").click();
+    await page.getByText("History message #55").waitFor({ state: "visible" });
+    const pendingBtnBack = page.getByTestId("stop-confirm-button").or(page.getByTestId("stop-agent-button")).filter({ visible: true });
+    currentPendingDisabled = await pendingBtnBack.isDisabled();
+    expect(await pendingBtnBack.textContent()).toContain("叫停中");
+
+    gate.release();
+    await page.getByTestId("stop-error").waitFor({ state: "visible", timeout: 2_000 });
+    errorVisibleAfterSwitch = await page.getByTestId("stop-error").isVisible();
+  });
+
+  expect(interruptCount, "整个过程只发 1 次叫停").toBe(1);
+  expect(prevPendingDisabled, "切到历史会话后叫停键仍处于禁用进行中").toBe(true);
+  expect(currentPendingDisabled, "切回当前会话后叫停键仍处于禁用进行中").toBe(true);
+  expect(errorVisibleAfterSwitch, "切会话回来后第一次叫停失败的报错仍可见").toBe(true);
 });
