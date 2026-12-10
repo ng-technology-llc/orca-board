@@ -1,4 +1,5 @@
 import { parseJson } from "@orca-board/contract";
+import { stripAgyUserWrappers } from "@orca-board/host-runtime";
 import { z } from "zod";
 import type { AgyFullField, OutputSourceRef } from "./conversation-types.ts";
 import {
@@ -30,17 +31,7 @@ export const AgyStepSchema = z.object({
 
 export type AgyStep = z.infer<typeof AgyStepSchema>;
 
-const USER_REQUEST_TAG_RE = /<USER_REQUEST>\s*([\s\S]*?)\s*<\/USER_REQUEST>/iu;
-const STRIPPED_SYSTEM_TAGS_RE =
-  /<(?:ADDITIONAL_METADATA|USER_SETTINGS_CHANGE|SYSTEM_MESSAGE|EPHEMERAL_MESSAGE)[^>]*>[\s\S]*?<\/(?:ADDITIONAL_METADATA|USER_SETTINGS_CHANGE|SYSTEM_MESSAGE|EPHEMERAL_MESSAGE)>/giu;
-
-export function stripAgyUserWrappers(rawContent: string): string {
-  const match = USER_REQUEST_TAG_RE.exec(rawContent);
-  if (match?.[1] !== undefined) {
-    return match[1].trim();
-  }
-  return rawContent.replace(STRIPPED_SYSTEM_TAGS_RE, "").trim();
-}
+export { stripAgyUserWrappers };
 
 function extractAgyFullField(
   step: AgyStep,

@@ -2,6 +2,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { GithubRepoSlugSchema } from "@orca-board/contract";
+import { createOwnerQuoteMatcher } from "@orca-board/leak-scan";
 import { afterEach, expect, it } from "vitest";
 import { createGitBareRepoAdapter } from "../../adapters/front-gate/git-bare-repo-adapter.ts";
 import { createGitleaksAdapter } from "../../adapters/front-gate/gitleaks-adapter.ts";
@@ -22,7 +23,6 @@ import {
   initTempGitWorkspace,
 } from "./git-bundle-gitleaks.integration-helper.ts";
 import { createFiveCategoryLeakScanner } from "./leak-scanner.ts";
-import { createOwnerQuoteMatcher } from "./owner-quote-matcher.ts";
 
 const OWNER_QUOTE = "所有经前台发出的代码改动和提交说明都必须逐提交通过五类检查，绝不许拆行绕过";
 const cleanups: Array<() => void> = [];

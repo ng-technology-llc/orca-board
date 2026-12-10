@@ -5,6 +5,7 @@ import {
   type GitBranchName,
   type ProjectId,
 } from "@orca-board/contract";
+import { createOwnerQuoteMatcher } from "@orca-board/leak-scan";
 import { afterEach, expect, it } from "vitest";
 import type {
   BareCommitInspection,
@@ -21,7 +22,6 @@ import type { AuthenticatedCredential } from "../auth-service.ts";
 import { createFrontGateService } from "./front-gate-service.ts";
 import { isCommitAllNoreply } from "./git-policy-checker.ts";
 import { createFiveCategoryLeakScanner } from "./leak-scanner.ts";
-import { createOwnerQuoteMatcher } from "./owner-quote-matcher.ts";
 
 const PROJECT_A: ProjectId = RemoteRepoProjectIdSchema.parse("repo:aaaaaaaaaaaaaaaaaaaaaaaa");
 const PROJECT_B: ProjectId = RemoteRepoProjectIdSchema.parse("repo:bbbbbbbbbbbbbbbbbbbbbbbb");
