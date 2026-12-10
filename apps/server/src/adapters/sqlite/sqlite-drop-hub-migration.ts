@@ -1,0 +1,22 @@
+export const MIGRATION_V15_DROP_HUB_TABLES_SQL = `
+  DROP TABLE IF EXISTS hub_scope_locks;
+  DROP TABLE IF EXISTS hub_counter_groups;
+  DROP TABLE IF EXISTS hub_retiring_role_instances;
+  DROP TABLE IF EXISTS hub_task_token_cursors;
+  DROP TABLE IF EXISTS hub_task_accounting;
+  DROP TABLE IF EXISTS hub_account_fallback_blacklist;
+  DROP TABLE IF EXISTS hub_role_instances;
+  DROP TABLE IF EXISTS hub_alerts;
+  DROP TABLE IF EXISTS hub_reconcile_meta;
+  DROP TABLE IF EXISTS hub_alarms;
+  DROP TABLE IF EXISTS hub_roles;
+  DROP TABLE IF EXISTS hub_inbox_messages;
+  DROP TABLE IF EXISTS hub_wake_locks;
+  DROP TABLE IF EXISTS hub_rule_counters;
+  DROP TABLE IF EXISTS hub_liaisons;
+  DROP TABLE IF EXISTS hub_sub_tasks;
+  DROP TABLE IF EXISTS hub_work_groups;
+  DROP TABLE IF EXISTS hub_known_facts;
+  DROP TABLE IF EXISTS hub_terminal_watermarks;
+  DROP TABLE IF EXISTS hub_events;
+`;
