@@ -77,6 +77,7 @@ export const enBoard = defineTranslation<typeof zhCnBoard>()({
   "board.status_idle": "Idle",
   "board.status_unreported": "Unreported",
   "board.mark_read_hint": "Click to mark as read",
+  "board.mark_read_hint_compact": "Read",
   "board.mark_read_aria": "Mark {name} as read",
   "board.marking_read": "Marking...",
   "board.unreported_hint":

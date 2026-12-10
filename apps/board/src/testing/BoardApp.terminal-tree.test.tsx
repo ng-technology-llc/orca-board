@@ -183,3 +183,38 @@ it("supports WAI-ARIA Tree View roving tabindex and arrow/enter keyboard navigat
   expect(toggleBtn.getAttribute("aria-expanded")).toBe("false");
   expect(screen.queryByTestId("plain-terminal-row-m1:t10")).toBeNull();
 });
+
+it("keeps arrow, home, and end keyboard navigation working immediately after mouse clicking a row or toggle", async () => {
+  const user = userEvent.setup();
+  setupTreeBoard({ sendAttempts: 0, interruptCalls: 0, markReadCalls: 0, uploadedImages: 0 });
+
+  await waitFor(() => {
+    expect(screen.getByTestId("agent-open-m1:t1")).toBeTruthy();
+  });
+
+  await user.click(screen.getByTestId("agent-open-m1:t1"));
+  await waitFor(() => {
+    expect(screen.getByTestId("board-workspace")).toBeTruthy();
+  });
+
+  await user.keyboard("{ArrowDown}");
+  const toggleBtn = screen.getByTestId(`plain-terminals-toggle-${PROJECT_ID}`);
+  const toggleRow = toggleBtn.closest('[role="treeitem"]');
+  expect(document.activeElement).toBe(toggleRow);
+  expect(toggleRow?.getAttribute("tabindex")).toBe("0");
+
+  await user.click(toggleBtn);
+  expect(toggleBtn.getAttribute("aria-expanded")).toBe("true");
+  expect(screen.getByTestId("plain-terminal-row-m1:t10")).toBeTruthy();
+
+  await user.keyboard("{ArrowUp}");
+  expect(document.activeElement).toBe(screen.getByTestId("agent-row-m1:t1"));
+
+  await user.click(
+    screen.getByRole("button", { name: "查看终端 dev-shell 的画面（角色：runner）" }),
+  );
+  await user.keyboard("{End}");
+  expect(document.activeElement).toBe(screen.getByTestId("plain-terminal-row-m1:t10"));
+  await user.keyboard("{Home}");
+  expect(document.activeElement).toBe(screen.getByTestId("plain-terminal-row-m1:t9"));
+});

@@ -7,17 +7,24 @@ import type {
 import { t, type Locale } from "@orca-board/i18n";
 import {
   memo,
+  useEffect,
   useMemo,
   useRef,
   useState,
   type KeyboardEvent,
   type ReactElement,
 } from "react";
-import { TreeGuides, type TreeGuide } from "../shared/TerminalTreeParts.tsx";
+import {
+  focusEnclosingTreeItem,
+  TreeGuides,
+  type TreeGuide,
+} from "../shared/TerminalTreeParts.tsx";
 import { PlainTerminalRow } from "../terminals/PlainTerminalsSection.tsx";
 import { AgentRow } from "./AgentRow.tsx";
 import {
+  findSelectedRowIndex,
   flattenProjectTreeRows,
+  resolveActiveRowKey,
   resolveTreeKeyAction,
   type FlatTreeRow,
   type TreeKeyAction,
@@ -27,6 +34,7 @@ import type { ProjectTreeSection } from "./terminal-tree.ts";
 export interface ProjectSectionProps {
   readonly locale: Locale;
   readonly section: ProjectTreeSection;
+  readonly isSidebar?: boolean;
   readonly referenceNowMs: number;
   readonly markingAgentIds: ReadonlySet<AgentId>;
   readonly selectedAgentId: AgentId | null;
@@ -66,8 +74,9 @@ function PlainToggleRow(props: {
         className={`plain-terminals-toggle${props.isProjectRoot ? "" : " tree-plain-toggle"}`}
         aria-expanded={props.expanded}
         data-testid={`plain-terminals-toggle-${props.toggleId}`}
-        onClick={() => {
+        onClick={(event) => {
           props.onFocusRow();
+          focusEnclosingTreeItem(event.currentTarget);
           props.onToggle(props.toggleId);
         }}
       >
@@ -89,6 +98,7 @@ function PlainToggleRow(props: {
 function TreeRowItem(props: {
   readonly locale: Locale;
   readonly row: FlatTreeRow;
+  readonly compact: boolean;
   readonly referenceNowMs: number;
   readonly markingAgentIds: ReadonlySet<AgentId>;
   readonly selectedAgentId: AgentId | null;
@@ -117,7 +127,7 @@ function TreeRowItem(props: {
     return (
       <AgentRow
         locale={locale} agent={agent} depth={row.depth} guides={row.guides}
-        referenceNowMs={props.referenceNowMs}
+        compact={props.compact} referenceNowMs={props.referenceNowMs}
         isMarkingRead={props.markingAgentIds.has(agent.id)}
         isSelected={props.selectedAgentId === agent.id}
         tabIndex={props.tabIndex} onFocusRow={props.onFocusRow}
@@ -163,44 +173,6 @@ function ProjectHeader(props: {
   );
 }
 
-function resolveActiveRowKey(
-  rows: readonly FlatTreeRow[],
-  focusedRowKey: string | null,
-  selectedAgentId: AgentId | null,
-  selectedTerminalId: TerminalId | null,
-): string | null {
-  if (focusedRowKey !== null && rows.some((r) => r.key === focusedRowKey)) return focusedRowKey;
-  const selected = rows.find(
-    (r) =>
-      r.kind === "terminal" &&
-      ((r.node.item.kind === "agent" && r.node.item.agent.id === selectedAgentId) ||
-        (r.node.item.kind === "plain" && r.node.item.terminal.id === selectedTerminalId)),
-  );
-  return selected?.key ?? rows[0]?.key ?? null;
-}
-
-function dispatchTreeAction(
-  action: TreeKeyAction,
-  handlers: {
-    readonly focusIndex: (rowKey: string, index: number) => void;
-    readonly togglePlainGroup: (toggleId: string) => void;
-    readonly onSelectAgent: (agent: AgentSummary) => void;
-    readonly onSelectTerminal: (terminal: PlainTerminalSummary) => void;
-  },
-): void {
-  if (action.type === "focus") {
-    handlers.focusIndex(action.rowKey, action.index);
-    return;
-  }
-  if (action.type === "toggle") {
-    handlers.togglePlainGroup(action.toggleId);
-    return;
-  }
-  if (action.row.kind === "plain_toggle") handlers.togglePlainGroup(action.row.toggleId);
-  else if (action.row.node.item.kind === "agent") handlers.onSelectAgent(action.row.node.item.agent);
-  else handlers.onSelectTerminal(action.row.node.item.terminal);
-}
-
 function ProjectTableHeader(props: {
   readonly locale: Locale;
   readonly hasAgents: boolean;
@@ -229,27 +201,59 @@ function focusTreeChild(list: HTMLUListElement | null, index: number): void {
   if (target instanceof HTMLElement) target.focus();
 }
 
+function dispatchTreeAction(
+  action: TreeKeyAction,
+  handlers: {
+    readonly focusIndex: (rowKey: string, index: number) => void;
+    readonly togglePlainGroup: (toggleId: string) => void;
+    readonly onSelectAgent: (agent: AgentSummary) => void;
+    readonly onSelectTerminal: (terminal: PlainTerminalSummary) => void;
+  },
+): void {
+  if (action.type === "focus") {
+    handlers.focusIndex(action.rowKey, action.index);
+  } else if (action.type === "toggle") {
+    handlers.togglePlainGroup(action.toggleId);
+  } else if (action.row.kind === "plain_toggle") {
+    handlers.togglePlainGroup(action.row.toggleId);
+  } else if (action.row.node.item.kind === "agent") {
+    handlers.onSelectAgent(action.row.node.item.agent);
+  } else {
+    handlers.onSelectTerminal(action.row.node.item.terminal);
+  }
+}
+
+function useRestoreSidebarFocus(
+  isSidebar: boolean,
+  selectedIndex: number,
+  treeRef: { readonly current: HTMLUListElement | null },
+): void {
+  useEffect(() => {
+    if (!isSidebar || selectedIndex < 0) return;
+    if (document.activeElement === null || document.activeElement === document.body) {
+      focusTreeChild(treeRef.current, selectedIndex);
+    }
+  }, [isSidebar, selectedIndex, treeRef]);
+}
+
 function ProjectSectionView(props: ProjectSectionProps): ReactElement {
-  const { locale, section, onSelectAgent, onSelectTerminal } = props;
+  const { locale, section, isSidebar = false, onSelectAgent, onSelectTerminal } = props;
   const [expandedToggleIds, setExpandedToggleIds] = useState<ReadonlySet<string>>(() => new Set());
   const [focusedRowKey, setFocusedRowKey] = useState<string | null>(null);
   const treeRef = useRef<HTMLUListElement>(null);
 
-  const rows = useMemo(
-    () => flattenProjectTreeRows(section, expandedToggleIds),
-    [section, expandedToggleIds],
-  );
-  const activeRowKey = resolveActiveRowKey(
-    rows, focusedRowKey, props.selectedAgentId, props.selectedTerminalId,
-  );
+  const rows = useMemo(() => flattenProjectTreeRows(section, expandedToggleIds), [section, expandedToggleIds]);
+  const selectedIndex = findSelectedRowIndex(rows, props.selectedAgentId, props.selectedTerminalId);
+  const activeRowKey = resolveActiveRowKey(rows, focusedRowKey, selectedIndex);
+  useRestoreSidebarFocus(isSidebar, selectedIndex, treeRef);
+
   const togglePlainGroup = (toggleId: string): void => {
     setExpandedToggleIds((prev) => toggleIdInSet(prev, toggleId));
   };
 
   const handleKeyDown = (index: number, event: KeyboardEvent<HTMLLIElement>): void => {
-    if (event.target !== event.currentTarget) return;
     const action = resolveTreeKeyAction(rows, index, event.key);
-    if (action === null) return;
+    if (action === null || (action.type === "activate" && event.target !== event.currentTarget)) return;
     event.preventDefault();
     dispatchTreeAction(action, {
       focusIndex: (rowKey, targetIndex) => {
@@ -277,9 +281,9 @@ function ProjectSectionView(props: ProjectSectionProps): ReactElement {
         >
           {rows.map((row, index) => (
             <TreeRowItem
-              key={row.key} locale={locale} row={row} referenceNowMs={props.referenceNowMs}
-              markingAgentIds={props.markingAgentIds} selectedAgentId={props.selectedAgentId}
-              selectedTerminalId={props.selectedTerminalId}
+              key={row.key} locale={locale} row={row} compact={isSidebar}
+              referenceNowMs={props.referenceNowMs} markingAgentIds={props.markingAgentIds}
+              selectedAgentId={props.selectedAgentId} selectedTerminalId={props.selectedTerminalId}
               tabIndex={row.key === activeRowKey ? 0 : -1}
               onFocusRow={() => { setFocusedRowKey(row.key); }}
               onKeyDownRow={(event) => { handleKeyDown(index, event); }}

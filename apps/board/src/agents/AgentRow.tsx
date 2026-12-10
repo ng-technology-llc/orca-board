@@ -6,6 +6,7 @@ import { t, type Locale, type LocalizedText } from "@orca-board/i18n";
 import { memo, type KeyboardEvent, type ReactElement } from "react";
 import { formatStatusDuration } from "../shared/duration.ts";
 import {
+  focusEnclosingTreeItem,
   formatTerminalLabelSummary,
   TerminalLabelTags,
   TreeGuides,
@@ -18,6 +19,7 @@ export interface AgentRowProps {
   readonly agent: AgentSummary;
   readonly depth?: number;
   readonly guides?: readonly TreeGuide[];
+  readonly compact?: boolean;
   readonly referenceNowMs: number;
   readonly isMarkingRead: boolean;
   readonly isSelected: boolean;
@@ -125,10 +127,14 @@ function AgentRowCells(props: {
 
 function AgentRowView(props: AgentRowProps): ReactElement {
   const {
-    locale, agent, depth = 0, guides = [], referenceNowMs, isMarkingRead,
+    locale, agent, depth = 0, guides = [], compact = false, referenceNowMs, isMarkingRead,
     isSelected, tabIndex = -1, onFocusRow, onKeyDownRow, onMarkRead, onSelectAgent,
   } = props;
   const canMarkRead = agent.status === "new_reply";
+  const markReadAria = t(locale, "board.mark_read_aria", { name: agent.name });
+  const markReadLabel = compact
+    ? t(locale, "board.mark_read_hint_compact")
+    : t(locale, "board.mark_read_hint");
 
   return (
     <li
@@ -150,8 +156,9 @@ function AgentRowView(props: AgentRowProps): ReactElement {
           className="agent-row agent-row--actionable"
           data-testid={`agent-open-${agent.id}`}
           aria-label={formatOpenAgentAriaLabel(locale, agent)}
-          onClick={() => {
+          onClick={(event) => {
             onFocusRow?.();
+            focusEnclosingTreeItem(event.currentTarget);
             onSelectAgent(agent);
           }}
         >
@@ -168,12 +175,11 @@ function AgentRowView(props: AgentRowProps): ReactElement {
             tabIndex={-1}
             className="agent-read-hint"
             disabled={isMarkingRead}
-            aria-label={t(locale, "board.mark_read_aria", { name: agent.name })}
+            title={markReadAria}
+            aria-label={markReadAria}
             onClick={() => { onMarkRead(agent); }}
           >
-            {isMarkingRead
-              ? t(locale, "board.marking_read")
-              : t(locale, "board.mark_read_hint")}
+            {isMarkingRead ? t(locale, "board.marking_read") : markReadLabel}
           </button>
         ) : null}
       </div>

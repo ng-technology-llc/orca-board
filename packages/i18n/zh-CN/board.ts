@@ -67,6 +67,7 @@ export const zhCnBoard = {
   "board.status_idle": "空着",
   "board.status_unreported": "不报状态",
   "board.mark_read_hint": "点一下标为看过",
+  "board.mark_read_hint_compact": "已读",
   "board.mark_read_aria": "将 {name} 标为看过",
   "board.marking_read": "标记中...",
   "board.unreported_hint": "启动时错过上报，重开这个 AI 即可恢复报状态",

@@ -1,3 +1,4 @@
+import type { AgentId, TerminalId } from "@orca-board/contract";
 import type { TreeGuide } from "../shared/TerminalTreeParts.tsx";
 import type { ProjectTreeSection, TerminalTreeNode } from "./terminal-tree.ts";
 
@@ -192,4 +193,26 @@ export function resolveTreeKeyAction(
     default:
       return null;
   }
+}
+
+export function findSelectedRowIndex(
+  rows: readonly FlatTreeRow[],
+  selectedAgentId: AgentId | null,
+  selectedTerminalId: TerminalId | null,
+): number {
+  return rows.findIndex(
+    (r) =>
+      r.kind === "terminal" &&
+      ((r.node.item.kind === "agent" && r.node.item.agent.id === selectedAgentId) ||
+        (r.node.item.kind === "plain" && r.node.item.terminal.id === selectedTerminalId)),
+  );
+}
+
+export function resolveActiveRowKey(
+  rows: readonly FlatTreeRow[],
+  focusedRowKey: string | null,
+  selectedIndex: number,
+): string | null {
+  if (focusedRowKey !== null && rows.some((r) => r.key === focusedRowKey)) return focusedRowKey;
+  return rows[selectedIndex]?.key ?? rows[0]?.key ?? null;
 }
