@@ -15,7 +15,7 @@ orca-board 只做 herdr-core 上面薄薄一层网页：herdr-core 能显示的�
 1. **两个 Herdr 分清**：体感（快捷键、深色密排、左栏怎么排）照交办人在用的 Herdr 终端版（0.9.5，不接 herdr-core）；接 herdr-core 的技术做法照桌面版 Herdr（herdr-app，Apache-2.0，它才是 herdr-core 的客户端）。
 2. **看板**：在现有看板和后台上改，不重做。后台经 `hc connect` 收快照和变化（第 41 条），左栏用终端的 `parent` 画「谁开了谁」的树（后台的 herdr 类型要补上 `parent`）。
    - 「看过」照 ADR 0013 记在后台，同时写终端标签 `herdr.seen=<turn>`，让 herdr-app 也看得到；只往大里写，读到别人写的取较大的，没有标签的终端用后台自己的记录。
-   - 实时终端画面（第 71 条）：只看、不改终端尺寸，跟着 herdr-core 的尺寸画。`terminal.attach` 要分帧连接和流控，浏览器那头照第 31 条只用 SSE；具体走 `terminal.attach` 还是按事件重读 `terminal.read`、浏览器用哪个终端模拟组件，先在看板那块做原型比完再定（见「考虑过的做法」）。
+   - 实时终端画面（第 71 条）：只看、不改终端尺寸，跟着 herdr-core 的尺寸画。`terminal.attach` 要分帧连接和流控，浏览器那头照第 31 条只用 SSE；结论已定（2026-12-10 补，原为「具体走 `terminal.attach` 还是按事件重读 `terminal.read`、浏览器用哪个终端模拟组件，先在看板那块做原型比完再定」，见「考虑过的做法」）：后台走 `terminal.attach`（只看：固定传 `observe: true` 与 `resize_notifications: true`），通过分帧连接和随 SSE 下游拉取回发 `CREDIT` 的流控，经 `terminals.watchScreen` 只看 SSE 画面流推给浏览器（出处：#314 原型比较、PR #338）；浏览器端用 `@xterm/headless`（`apps/board/package.json` 已接入，配 `@xterm/addon-unicode11`）只做 VT100/ANSI 解析，看板用静态样式变量加 CSSOM 自己画终端画面，不用 `@xterm/xterm` 自带渲染，为的是不放宽 CSP（保持 `style-src 'self'`，见 ADR 0014；几种画法比较与审查改用 `@xterm/headless` 见 #328 评论，做法见 PR #356）。
    - 已经做好、交办人在用的看对话、问题集中答留着照用；第 46–49 条定的手机、提醒、集中答怎么做照旧，只是往后排（第 71 条）。
 3. **第一版**只做第 71 条列的基础功能，其余往后排，做完一样给交办人看一样（第 3、71 条）。样式冲突时以深色、密排为准，颜色字号只认一份取值表。
 4. **团队**（第 69 条）：第一层对接、调度、验收；第二层每块活一个工作组（负责人、工人、审查）。产品和开发用同一套；没有工单不干活、标准写在外面、汇报附证据照旧。
@@ -36,7 +36,9 @@ orca-board 只做 herdr-core 上面薄薄一层网页：herdr-core 能显示的�
 - **两张表放 herdr-core 自带的模板和文档（`hc templates`、`doc.get` / `doc.set`）**：现成，但格式要跟着 herdr-core 的版本走，也没有本项目三层配置的校验和报错。不选。
 - **不写引擎，但留一个很薄的巡检命令专门查卡死、重发交接**：多一个常驻的东西；对接每小时醒一次已经覆盖，出过事再加。不选。
 - **两张结构化的表管骨架、章程管节点里面（选这个）**：借 n8n 的「节点进出固定」、CrewAI 的角色和任务两份配置、MetaGPT 的「每个角色交固定格式的东西」；执行全靠 herdr-core 现成能力，不写引擎。
-- **实时画面两条路（看板那块做原型比完再定）**：`terminal.attach` 收原始字节流，实时、省重复传输，但要分帧连接、回流控、处理浏览器跟不上；按 herdr-core 的事件重读 `terminal.read`，简单、不用流控，但整屏重传、有延迟。浏览器端在 xterm.js（MIT）和跟 herdr-core 同源的 ghostty-web 里选。
+- **实时画面两条路（2026-12-10 补定，原为「看板那块做原型比完再定」；选 `terminal.attach` 经 SSE + `@xterm/headless` 解析、看板自己画）**：
+  - **传输路线（选 `terminal.attach`，不选 `events.subscribe` + `terminal.read`；见 #314、PR #338）**：`terminal.attach` 收原始字节流，实时、省重复传输，但要分帧连接、回流控、处理浏览器跟不上；原型实测（#314）表明，固定传 `observe: true` 与 `resize_notifications: true` 后终端尺寸全程不变（`113×37`），颜色与样式全保，帧提交延迟中位约 8.89 ms（最大 30.81 ms，远低于 1 秒目标），后台只看 SSE 接口 `terminals.watchScreen` 经下游拉取回发 `CREDIT` 反压（PR #338），也与 `herdr-app`（v0.1.21 全走 `terminal.attach`）一致。不选按 herdr-core 事件重读 `terminal.read`：虽然简单、不用流控，但 `terminal.read` 只回纯文本、丢失所有 ANSI 颜色和样式，且 `events.subscribe` 只推事实变化不推普通标准输出（无事件时不更新，补 250 ms 轮询后延迟跳至中位 149.67 ms / 最大 228.21 ms 且整屏重传）。
+  - **浏览器端组件与画法（最终选 `@xterm/headless` 解析 + CSSOM 自绘，不选 `ghostty-web` 与 `@xterm/xterm` 自带渲染；见 #314、#328、PR #356）**：原型阶段（#314）对比了同为 MIT、零运行时依赖且颜色都对的 `@xterm/xterm@6.0.0` 与 `ghostty-web@0.4.0`（当时曾推荐 `@xterm/xterm`）；不选 `ghostty-web` 是因为其打包 gzip 体积约为 `@xterm/xterm` 的 2.2 倍（`185.13 kB` 对 `83.98 kB`，内联约 `423 kB` WASM）、帧提交更慢（中位 27.30 ms 对 8.89 ms），且源码核实 `0.4.0` 存在 `onRender` 未触发及空闲时常驻 60 fps `requestAnimationFrame` 循环的问题。正式落到看板时因 ADR 0014 要求保持严格 CSP（`style-src 'self'`，不放宽），实测对比了 4 种画法（#328 评论）：`@xterm/xterm` 默认 `DomRenderer` 会插 `<style>` 并对真彩调 `setAttribute("style", ...)` 触发 CSP 拦截；`@xterm/addon-webgl` 仍插 `Viewport` 样式且无 GPU 无头 Chromium 下 WebGL 上下文为 `null`；`@xterm/addon-canvas` 已在 xterm.js 6.0 移除且 `0.7.0` 仅兼容 `^5.0.0`；改为不调 `term.open()`、只用 VT100/ANSI 解析与 `buffer.active` 再用静态 CSS（`tokens.css`）加 CSSOM 自己画则 0 条 CSP 违规。第 1 轮审查后进一步从 `@xterm/xterm` 切换为更轻量的 `@xterm/headless@6.0.0`（MIT，解压 1.96 MB 对 5.92 MB，无 DOM/Canvas 渲染代码，配 `@xterm/addon-unicode11`，见 #328 评论与 PR #356）。
 
 ## 参考
 
