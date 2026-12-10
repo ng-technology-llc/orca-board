@@ -10,6 +10,7 @@ import {
   resolveMergeBase,
   syncBaseProtectedConfigs,
 } from "./ci-guards/pr-policy/base-config-sync.ts";
+import { resolveEffectiveBaseRef } from "./ci-guards/pr-policy/effective-base.ts";
 import { parseFlagArgs, requirePositiveIntFlag } from "./ci-guards/pr-policy/cli-args.ts";
 import { fetchApiFieldDiffs } from "./ci-guards/github/github-actions-api.ts";
 import {
@@ -138,7 +139,12 @@ async function runEvaluateLocal(
 ): Promise<void> {
   const cwd = values.get("cwd") ?? process.cwd();
   const ctx = await resolveLocalEvalContext(cwd, values);
-  const mergeBaseSha = await resolveMergeBase(cwd, ctx.baseRef, ctx.headRef);
+  const effectiveBaseRef = await resolveEffectiveBaseRef({
+    cwd,
+    recordedBaseRef: ctx.baseRef,
+    prHeadRef: ctx.headRef,
+  });
+  const mergeBaseSha = await resolveMergeBase(cwd, effectiveBaseRef, ctx.headRef);
   const changedFiles = await listGitDiffChangedFiles(cwd, mergeBaseSha, ctx.headRef);
   const [packageJsonDiffs, pnpmWorkspaceDiff] = await Promise.all([
     collectLocalPackageJsonDiffs({
@@ -165,7 +171,7 @@ async function runEvaluateLocal(
   await writeGitHubOutputs({
     mode: evaluation.mode,
     is_bug: String(evaluation.isBug),
-    base_sha: ctx.baseRef,
+    base_sha: effectiveBaseRef,
     merge_base_sha: mergeBaseSha,
     head_sha: ctx.headRef,
     linked_issues: evaluation.linkedIssueNumbers.join(","),
