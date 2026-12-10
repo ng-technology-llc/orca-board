@@ -5,7 +5,6 @@ import {
 } from "@orca-board/contract";
 import { t, type Locale } from "@orca-board/i18n";
 import {
-  useLayoutEffect,
   useRef,
   type ClipboardEvent,
   type DragEvent,
@@ -16,6 +15,7 @@ import type { BoardApiClientBundle } from "../../shared/api-client.ts";
 import { extractClipboardImageFiles } from "./image-attachments.ts";
 import { formatBoardApiError } from "../../agents/labels.ts";
 import type { OwnerSendClient } from "./owner-send-client.ts";
+import { useAutoGrowTextarea } from "./use-auto-grow-textarea.ts";
 import {
   useComposerController,
   type ComposerController,
@@ -43,37 +43,6 @@ export interface MessageComposerProps {
   readonly onVersionMismatch: () => void;
 }
 
-const MAX_TEXTAREA_HEIGHT_PX = 180;
-
-function syncTextareaHeight(el: HTMLTextAreaElement): void {
-  el.style.height = "auto";
-  if (el.scrollHeight <= 0) return;
-  const nextHeight = Math.min(el.scrollHeight, MAX_TEXTAREA_HEIGHT_PX);
-  el.style.height = `${String(nextHeight)}px`;
-  el.style.overflowY = el.scrollHeight > MAX_TEXTAREA_HEIGHT_PX ? "auto" : "hidden";
-}
-
-function useAutoGrowTextarea(text: string): React.RefObject<HTMLTextAreaElement | null> {
-  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
-
-  useLayoutEffect(() => {
-    const el = textareaRef.current;
-    if (el !== null) syncTextareaHeight(el);
-  }, [text]);
-
-  useLayoutEffect(() => {
-    const el = textareaRef.current;
-    if (el === null || typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(() => {
-      syncTextareaHeight(el);
-    });
-    observer.observe(el);
-    return () => { observer.disconnect(); };
-  }, []);
-
-  return textareaRef;
-}
-
 function AddImageIcon(): ReactElement {
   return (
     <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth={1.75} strokeLinecap="round" aria-hidden="true">
@@ -90,6 +59,36 @@ function SendArrowIcon(): ReactElement {
   );
 }
 
+function SendingSpinnerIcon(): ReactElement {
+  return (
+    <svg className="composer-send-spinner" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth={1.85} strokeLinecap="round" aria-hidden="true">
+      <path d="M8 2.5A5.5 5.5 0 1 1 2.5 8" />
+    </svg>
+  );
+}
+
+function ComposerSendButton(props: {
+  readonly locale: Locale;
+  readonly sending: boolean;
+  readonly canSubmit: boolean;
+}): ReactElement {
+  const label = props.sending
+    ? t(props.locale, "conversation.composer_sending")
+    : t(props.locale, "conversation.composer_send");
+  return (
+    <button
+      type="submit"
+      className={`composer-send-button${props.sending ? " composer-send-button--sending" : ""}`}
+      data-testid="composer-send-button"
+      aria-label={label}
+      title={label}
+      disabled={!props.canSubmit}
+    >
+      {props.sending ? <SendingSpinnerIcon /> : <SendArrowIcon />}
+    </button>
+  );
+}
+
 function ComposerInputBar(props: {
   readonly locale: Locale;
   readonly agentName: string;
@@ -98,7 +97,7 @@ function ComposerInputBar(props: {
 }): ReactElement {
   const { locale, agentName, isLocked, ctrl } = props;
   const fileInputRef = useRef<HTMLInputElement | null>(null);
-  const textareaRef = useAutoGrowTextarea(ctrl.text);
+  const { textareaRef, measureRef, widthProbeRef } = useAutoGrowTextarea(ctrl.text);
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>): void => {
     if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
       event.preventDefault();
@@ -132,22 +131,20 @@ function ComposerInputBar(props: {
       >
         <AddImageIcon />
       </button>
-      <textarea
-        ref={textareaRef}
-        className="composer-textarea" data-testid="composer-textarea" rows={1}
-        value={ctrl.text} disabled={isLocked || ctrl.sending}
-        placeholder={t(locale, "conversation.composer_placeholder", { name: agentName })}
-        aria-label={t(locale, "conversation.composer_aria", { name: agentName })}
-        onChange={(e) => { ctrl.setText(e.currentTarget.value); }}
-        onKeyDown={onKeyDown} onPaste={onPaste}
-      />
-      <button
-        type="submit" className="composer-send-button" data-testid="composer-send-button"
-        aria-label={ctrl.sending ? t(locale, "conversation.composer_sending") : t(locale, "conversation.composer_send")}
-        disabled={!ctrl.canSubmit}
-      >
-        <SendArrowIcon />
-      </button>
+      <div className="composer-textarea-wrap">
+        <div ref={widthProbeRef} className="composer-width-probe" aria-hidden="true" />
+        <textarea ref={measureRef} className="composer-textarea composer-textarea--measure" rows={1} readOnly tabIndex={-1} aria-hidden="true" />
+        <textarea
+          ref={textareaRef}
+          className="composer-textarea" data-testid="composer-textarea" rows={1}
+          value={ctrl.text} disabled={isLocked || ctrl.sending}
+          placeholder={t(locale, "conversation.composer_placeholder", { name: agentName })}
+          aria-label={t(locale, "conversation.composer_aria", { name: agentName })}
+          onChange={(e) => { ctrl.setText(e.currentTarget.value); }}
+          onKeyDown={onKeyDown} onPaste={onPaste}
+        />
+      </div>
+      <ComposerSendButton locale={locale} sending={ctrl.sending} canSubmit={ctrl.canSubmit} />
     </div>
   );
 }

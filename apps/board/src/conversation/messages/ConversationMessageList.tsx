@@ -143,6 +143,34 @@ function scrollElementToBottom(
   onScrolledChange(el.scrollTop > 0);
 }
 
+function useStickyBottomOnResize(params: {
+  readonly scrollRef: React.RefObject<HTMLDivElement | null>;
+  readonly nearBottomRef: React.RefObject<boolean>;
+  readonly initialScrolledRef: React.RefObject<boolean>;
+  readonly onScrolledChange: (scrolled: boolean) => void;
+}): void {
+  const { scrollRef, nearBottomRef, initialScrolledRef, onScrolledChange } = params;
+  useLayoutEffect(() => {
+    const el = scrollRef.current;
+    if (el === null || typeof ResizeObserver === "undefined") return;
+    let prevWidth = el.clientWidth;
+    let prevHeight = el.clientHeight;
+    const observer = new ResizeObserver(() => {
+      const nextWidth = el.clientWidth;
+      const nextHeight = el.clientHeight;
+      if (nextHeight > 0 && (nextHeight !== prevHeight || nextWidth !== prevWidth)) {
+        if (initialScrolledRef.current && nearBottomRef.current) {
+          scrollElementToBottom(el, nearBottomRef, onScrolledChange);
+        }
+        prevWidth = nextWidth;
+        prevHeight = nextHeight;
+      }
+    });
+    observer.observe(el);
+    return () => { observer.disconnect(); };
+  }, [initialScrolledRef, nearBottomRef, onScrolledChange, scrollRef]);
+}
+
 interface ScrollEffectsParams {
   readonly scrollRef: React.RefObject<HTMLDivElement | null>;
   readonly anchorRef: React.RefObject<ScrollAnchorSnapshot | null>;
@@ -159,6 +187,8 @@ function useScrollEffects(params: ScrollEffectsParams): void {
   const lastForceNonceRef = useRef<number>(0);
   const lastAppendVersionRef = useRef<number>(0);
   const lastPrependVersionRef = useRef<number>(0);
+
+  useStickyBottomOnResize({ scrollRef, nearBottomRef, initialScrolledRef, onScrolledChange });
 
   useLayoutEffect(() => {
     const el = scrollRef.current;

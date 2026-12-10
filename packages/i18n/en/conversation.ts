@@ -89,6 +89,7 @@ export const enConversation = defineTranslation<typeof zhCnConversation>()({
     "Viewing a previous session. Switch back to the current session to send messages.",
   "conversation.stop_button": "Stop",
   "conversation.stop_confirm_title": "Stop {name}?",
+  "conversation.stop_confirm_hint": "Keeps process",
   "conversation.stop_confirm_body":
     "This sends the stop key to the terminal without killing the process.",
   "conversation.stop_confirm_action": "Confirm stop",

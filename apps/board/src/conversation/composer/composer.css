@@ -253,6 +253,31 @@
   cursor: not-allowed;
 }
 
+.composer-send-button--sending:disabled {
+  background: var(--color-accent-bg);
+  color: var(--color-accent);
+  cursor: progress;
+}
+
+.composer-send-spinner {
+  animation: composer-send-spin 0.8s linear infinite;
+}
+
+@keyframes composer-send-spin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .composer-send-spinner {
+    animation: none;
+  }
+}
+
 .sr-only-input {
   position: absolute;
   width: 1px;
@@ -264,8 +289,26 @@
   border: 0;
 }
 
+.composer-textarea-wrap {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  display: flex;
+}
+
+.composer-width-probe {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 0;
+  pointer-events: none;
+  visibility: hidden;
+}
+
 .composer-textarea {
   flex: 1;
+  width: 100%;
   min-width: 0;
   resize: none;
   border: 0;
@@ -279,6 +322,20 @@
   font-size: var(--font-size-body);
   line-height: var(--line-height-body);
   overflow-y: hidden;
+}
+
+.composer-textarea--measure {
+  position: absolute;
+  top: 0;
+  left: 0;
+  flex: none;
+  height: 0;
+  min-height: 0;
+  max-height: none;
+  overflow-y: hidden;
+  visibility: hidden;
+  pointer-events: none;
+  z-index: -1;
 }
 
 .composer-textarea::placeholder {
