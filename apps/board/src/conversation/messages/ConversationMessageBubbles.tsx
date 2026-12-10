@@ -126,7 +126,7 @@ export function OwnerMessageView(
   return (
     <article className="chat-message chat-message--owner" data-testid={`block-owner-${block.id}`}>
       <span className="chat-role-label sr-only">{t(locale, "conversation.role_owner")}</span>
-      <div className="chat-bubble chat-bubble--owner">
+      <div className="chat-owner-bubble">
         {block.text.length > 0 ? (
           <p className="message-paragraph">{t(locale, "conversation.raw_text", { text: block.text })}</p>
         ) : null}
@@ -152,7 +152,7 @@ export function TrackedOutboundBubble(props: {
   return (
     <article className="chat-message chat-message--owner" data-testid={`outbound-msg-${message.messageId}`}>
       <span className="chat-role-label sr-only">{t(locale, "conversation.role_owner")}</span>
-      <div className="chat-bubble chat-bubble--owner chat-bubble--pending">
+      <div className="chat-owner-bubble">
         {message.text.length > 0 ? (
           <p className="message-paragraph">{t(locale, "conversation.raw_text", { text: message.text })}</p>
         ) : null}

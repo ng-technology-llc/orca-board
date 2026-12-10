@@ -13,7 +13,7 @@
   top: 0;
   left: 0;
   right: 0;
-  height: 24px;
+  height: var(--space-2xl);
   background: linear-gradient(to bottom, var(--color-bg-surface), transparent);
   pointer-events: none;
   opacity: 0;
@@ -69,6 +69,8 @@
 
 .sr-only {
   position: absolute;
+  top: 0;
+  left: 0;
   width: 1px;
   height: 1px;
   padding: 0;
@@ -81,6 +83,7 @@
 }
 
 .chat-message {
+  position: relative;
   display: flex;
   flex-direction: column;
   gap: var(--space-xs);
@@ -96,7 +99,7 @@
   align-items: flex-start;
 }
 
-.chat-bubble.chat-bubble--owner {
+.chat-owner-bubble {
   max-width: 72%;
   border: 0;
   border-radius: var(--radius-xl) var(--radius-xl) var(--radius-sm) var(--radius-xl);
@@ -105,7 +108,7 @@
 }
 
 @media (max-width: 767px) {
-  .chat-bubble.chat-bubble--owner {
+  .chat-owner-bubble {
     max-width: 80%;
   }
 }
@@ -250,7 +253,10 @@
   font-family: var(--font-mono);
   font-weight: 650;
   color: var(--color-text-primary);
-  flex-shrink: 0;
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
 }
 
@@ -281,7 +287,7 @@
 .tool-summary-text {
   color: var(--color-text-muted);
   font-size: var(--font-size-sm);
-  flex: 1 1 auto;
+  flex: 1 1 0%;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
