@@ -301,3 +301,18 @@
   outline: 2px solid var(--color-accent);
   outline-offset: -1px;
 }
+
+.board-sidebar .team-group-item--root-collapsed {
+  background: transparent;
+}
+
+.board-sidebar .team-group-row {
+  gap: var(--space-xs);
+  padding: 0 var(--space-md);
+  font-size: var(--font-size-sm);
+  line-height: var(--line-height-tight);
+}
+
+.board-sidebar .team-group-content {
+  padding: var(--space-2xs) 0;
+}

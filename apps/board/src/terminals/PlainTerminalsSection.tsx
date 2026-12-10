@@ -6,6 +6,7 @@ import {
   formatSidebarRowAriaLabel,
   formatSidebarRowTitle,
   formatTerminalLabelSummary,
+  resolveTreeRowLabels,
   SidebarStatusDot,
   TerminalLabelTags,
   TreeGuides,
@@ -19,6 +20,7 @@ export interface PlainTerminalRowProps {
   readonly depth?: number;
   readonly guides?: readonly TreeGuide[];
   readonly inCollapsedRootGroup?: boolean;
+  readonly suppressGroupLabel?: boolean;
   readonly selected: boolean;
   readonly tabIndex?: number;
   readonly onFocusRow?: () => void;
@@ -28,21 +30,25 @@ export interface PlainTerminalRowProps {
 
 function formatOpenTerminalAriaLabel(
   locale: Locale,
-  terminal: PlainTerminalSummary,
+  name: string,
+  roleLabel: string | null,
+  groupLabel: string | null,
 ): LocalizedText {
-  const labels = formatTerminalLabelSummary(locale, terminal.roleLabel, terminal.groupLabel);
+  const labels = formatTerminalLabelSummary(locale, roleLabel, groupLabel);
   if (labels !== null) {
-    return t(locale, "board.open_terminal_with_labels_aria", { name: terminal.name, labels });
+    return t(locale, "board.open_terminal_with_labels_aria", { name, labels });
   }
-  return t(locale, "board.open_terminal_aria", { name: terminal.name });
+  return t(locale, "board.open_terminal_aria", { name });
 }
 
 function PlainTerminalMain(props: {
   readonly locale: Locale;
   readonly terminal: PlainTerminalSummary;
   readonly guides: readonly TreeGuide[];
+  readonly roleLabel: string | null;
+  readonly groupLabel: string | null;
 }): ReactElement {
-  const { locale, terminal, guides } = props;
+  const { locale, terminal, guides, roleLabel, groupLabel } = props;
   return (
     <span className="plain-terminal-main">
       <TreeGuides guides={guides} />
@@ -52,8 +58,8 @@ function PlainTerminalMain(props: {
         </span>
         <TerminalLabelTags
           locale={locale}
-          roleLabel={terminal.roleLabel}
-          groupLabel={terminal.groupLabel}
+          roleLabel={roleLabel}
+          groupLabel={groupLabel}
         />
         {terminal.command !== null ? (
           <code className="plain-terminal-command">
@@ -94,56 +100,78 @@ function PlainTerminalOverviewMeta(props: {
   );
 }
 
+function PlainTerminalButton(props: {
+  readonly locale: Locale;
+  readonly terminal: PlainTerminalSummary;
+  readonly isSidebar: boolean;
+  readonly selected: boolean;
+  readonly guides: readonly TreeGuide[];
+  readonly roleLabel: string | null;
+  readonly groupLabel: string | null;
+  readonly rowTitle: LocalizedText | undefined;
+  readonly titleText: LocalizedText | null;
+  readonly readonlyText: LocalizedText;
+  readonly onClickRow: (element: HTMLElement) => void;
+}): ReactElement {
+  return (
+    <button
+      type="button"
+      tabIndex={-1}
+      className={`plain-terminal-row${props.selected && !props.isSidebar ? " plain-terminal-row--selected" : ""}`}
+      title={props.rowTitle}
+      aria-label={formatOpenTerminalAriaLabel(props.locale, props.terminal.name, props.roleLabel, props.groupLabel)}
+      onClick={(event) => { props.onClickRow(event.currentTarget); }}
+    >
+      <PlainTerminalMain
+        locale={props.locale} terminal={props.terminal} guides={props.guides}
+        roleLabel={props.roleLabel} groupLabel={props.groupLabel}
+      />
+      {props.isSidebar ? (
+        <span className="agent-cell agent-cell--status">
+          <SidebarStatusDot locale={props.locale} kind="seen" name={props.terminal.name} />
+        </span>
+      ) : (
+        <PlainTerminalOverviewMeta titleText={props.titleText} readonlyText={props.readonlyText} />
+      )}
+    </button>
+  );
+}
+
 function PlainTerminalRowView(props: PlainTerminalRowProps): ReactElement {
   const {
     locale, terminal, isSidebar, depth = 0, guides = [], inCollapsedRootGroup = false,
-    selected, tabIndex = -1, onFocusRow, onKeyDownRow, onSelect,
+    suppressGroupLabel = false, selected, tabIndex = -1, onFocusRow, onKeyDownRow, onSelect,
   } = props;
   const titleText =
     terminal.title !== null && terminal.title.length > 0
       ? t(locale, "board.plain_terminal_title", { title: terminal.title })
       : null;
   const readonlyText = t(locale, "board.plain_terminal_readonly");
-  const labelSummary = formatTerminalLabelSummary(locale, terminal.roleLabel, terminal.groupLabel);
+  const rowLabels = resolveTreeRowLabels(locale, terminal.roleLabel, terminal.groupLabel, suppressGroupLabel);
+  const labelSummary = formatTerminalLabelSummary(locale, rowLabels.roleLabel, rowLabels.groupLabel);
   const rowTitle = isSidebar
-    ? formatSidebarRowTitle(locale, readonlyText, terminal.roleLabel, terminal.groupLabel)
+    ? formatSidebarRowTitle(locale, readonlyText, rowLabels.roleLabel, rowLabels.groupLabel)
     : (labelSummary ?? undefined);
 
   return (
     <li
       className={`plain-terminal-item${inCollapsedRootGroup ? " plain-terminal-item--root-collapsed" : ""}${selected ? " plain-terminal-item--selected" : ""}`}
-      role="treeitem"
-      aria-level={depth + 1}
-      aria-selected={selected}
-      aria-label={isSidebar ? formatSidebarRowAriaLabel(locale, terminal.name, readonlyText, terminal.roleLabel, terminal.groupLabel) : undefined}
-      tabIndex={tabIndex}
-      data-terminal-id={terminal.id}
-      data-testid={`plain-terminal-row-${terminal.id}`}
-      onFocus={onFocusRow}
-      onKeyDown={onKeyDownRow}
+      role="treeitem" aria-level={depth + 1} aria-selected={selected}
+      aria-label={isSidebar ? formatSidebarRowAriaLabel(locale, terminal.name, readonlyText, rowLabels.roleLabel, rowLabels.groupLabel) : undefined}
+      tabIndex={tabIndex} data-terminal-id={terminal.id} data-testid={`plain-terminal-row-${terminal.id}`}
+      onFocus={onFocusRow} onKeyDown={onKeyDownRow}
     >
       <div className="agent-row-container" title={isSidebar ? rowTitle : undefined}>
-        <button
-          type="button"
-          tabIndex={-1}
-          className={`plain-terminal-row${selected && !isSidebar ? " plain-terminal-row--selected" : ""}`}
-          title={rowTitle}
-          aria-label={formatOpenTerminalAriaLabel(locale, terminal)}
-          onClick={(event) => {
+        <PlainTerminalButton
+          locale={locale} terminal={terminal} isSidebar={isSidebar} selected={selected}
+          guides={guides} roleLabel={rowLabels.roleLabel} groupLabel={rowLabels.groupLabel}
+          rowTitle={rowTitle} titleText={titleText} readonlyText={readonlyText}
+          onClickRow={(el) => {
             onFocusRow?.();
-            focusEnclosingTreeItem(event.currentTarget);
+            focusEnclosingTreeItem(el);
             onSelect(terminal);
           }}
-        >
-          <PlainTerminalMain locale={locale} terminal={terminal} guides={guides} />
-          {isSidebar ? (
-            <span className="agent-cell agent-cell--status">
-              <SidebarStatusDot locale={locale} kind="seen" name={terminal.name} />
-            </span>
-          ) : (
-            <PlainTerminalOverviewMeta titleText={titleText} readonlyText={readonlyText} />
-          )}
-        </button>
+        />
       </div>
     </li>
   );

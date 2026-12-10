@@ -5,7 +5,7 @@ import { LOCAL_PROJECT, OFFLINE_MACHINE, ONLINE_MACHINE, withRowStylesBoard } fr
 // #399 验收标准 4、5：总览的项目卡、机器标签、角色和组标签。在真浏览器里打开看板（1280×800）停在总览（什么都没选），
 // 收起的地方都点开；左栏要量的再点 quiet-ai 打开。造的快照见 board-row-styles-test-fixture.ts 开头：
 //   demo-repo 里 deep-ai 在等人（要批准）；remote-ai 在连得上的机器 box2；offline-shell 在连不上的机器 box3；
-//   lead-ai 带角色 lead、组 core，busy-ai 带角色 worker。
+//   lead-ai 带角色 planner、组 core，busy-ai 带角色 coder。
 // 机器标签按它显示的机器名找：同一行里只包着这段文字的最外层元素。
 
 const isTransparent = (color: string): boolean => color === "transparent" || /^rgba\(.*,\s*0\)$/u.test(color);
@@ -64,8 +64,8 @@ it("#399 标准 5 角色、组标签：总览和左栏里，每个角色标签�
     await board.open("quiet-ai");
     const sidebar = await readLabelTags(board.page, "sidebar");
     const describe = (tags: typeof overview): string[] => tags.map((t) => `${t.key}=${t.text}`).sort();
-    expect({ 总览: describe(overview), 左栏: describe(sidebar) }, "lead-ai 的 role=lead、group=core 和 busy-ai 的 role=worker 在总览和左栏都看得到")
-      .toEqual({ 总览: ["group=core", "role=lead", "role=worker"], 左栏: ["group=core", "role=lead", "role=worker"] });
+    expect({ 总览: describe(overview), 左栏: describe(sidebar) }, "lead-ai 的 role=planner、group=core 和 busy-ai 的 role=coder 在总览和左栏都看得到")
+      .toEqual({ 总览: ["group=core", "role=coder", "role=planner"], 左栏: ["group=core", "role=coder", "role=planner"] });
     const wrong = [...overview.map((t) => ({ ...t, where: "总览" })), ...sidebar.map((t) => ({ ...t, where: "左栏" }))]
       .filter((t) => t.radii.length !== 4 || t.radii.some((r) => Math.abs(r - radiusSm) >= 0.01))
       .map((t) => `${t.where} ${t.key}=${t.text}: ${t.radii.join("/")}px`);

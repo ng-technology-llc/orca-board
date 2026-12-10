@@ -1,36 +1,19 @@
+import type { AgentId, ProjectGroup, ProjectId, TerminalId } from "@orca-board/contract";
 import {
-  compareAgentSummaries,
-  comparePlainTerminalSummaries,
-  type AgentId,
-  type AgentSummary,
-  type PlainTerminalSummary,
-  type ProjectGroup,
-  type ProjectId,
-  type TerminalId,
-} from "@orca-board/contract";
+  buildTreeEntriesAndRawParents,
+  collectNonBaseTerminals,
+  compareTerminalEntries,
+  type GroupEntry,
+  type TerminalEntry,
+  type TreeEntry,
+} from "./team-tree-roles.ts";
 
-type TerminalTreeItem =
-  | {
-      readonly kind: "agent";
-      readonly terminalId: TerminalId;
-      readonly projectId: ProjectId;
-      readonly parentTerminalId: TerminalId | null;
-      readonly agent: AgentSummary;
-    }
-  | {
-      readonly kind: "plain";
-      readonly terminalId: TerminalId;
-      readonly projectId: ProjectId;
-      readonly parentTerminalId: TerminalId | null;
-      readonly terminal: PlainTerminalSummary;
-    };
-
-export interface TerminalTreeNode {
-  readonly item: TerminalTreeItem;
+interface BaseTreeNode<TItem> {
+  readonly item: TItem;
   readonly depth: number;
   readonly containsAgent: boolean;
-  readonly visibleChildren: readonly TerminalTreeNode[];
-  readonly collapsedPlainChildren: readonly TerminalTreeNode[];
+  readonly visibleChildren: readonly AnyTreeNode[];
+  readonly collapsedPlainChildren: readonly AnyTreeNode[];
   readonly collapsedPlainCount: number;
   readonly subtreeTerminalCount: number;
   readonly subtreeAgentCount: number;
@@ -39,10 +22,16 @@ export interface TerminalTreeNode {
   readonly subtreePlainCount: number;
 }
 
+export type TerminalTreeNode = BaseTreeNode<TerminalEntry>;
+
+type TeamGroupTreeNode = BaseTreeNode<GroupEntry>;
+
+export type AnyTreeNode = TerminalTreeNode | TeamGroupTreeNode;
+
 export interface ProjectTreeSection {
   readonly project: ProjectGroup;
-  readonly visibleRoots: readonly TerminalTreeNode[];
-  readonly collapsedPlainRoots: readonly TerminalTreeNode[];
+  readonly visibleRoots: readonly AnyTreeNode[];
+  readonly collapsedPlainRoots: readonly AnyTreeNode[];
   readonly collapsedPlainCount: number;
   readonly waitingCount: number;
   readonly earliestWaitingSince: string | null;
@@ -60,71 +49,69 @@ function minTimestamp(a: string | null, b: string | null): string | null {
   return a <= b ? a : b;
 }
 
-function compareTreeItems(a: TerminalTreeItem, b: TerminalTreeItem): number {
-  if (a.kind !== b.kind) return a.kind === "agent" ? -1 : 1;
-  if (a.kind === "agent" && b.kind === "agent") return compareAgentSummaries(a.agent, b.agent);
-  if (a.kind === "plain" && b.kind === "plain") {
-    return comparePlainTerminalSummaries(a.terminal, b.terminal);
+function compareWaitingOrder(
+  aWaitingSince: string | null,
+  bWaitingSince: string | null,
+): number {
+  const aWaiting = aWaitingSince !== null;
+  const bWaiting = bWaitingSince !== null;
+  if (aWaiting !== bWaiting) return aWaiting ? -1 : 1;
+  if (aWaitingSince !== null && bWaitingSince !== null && aWaitingSince !== bWaitingSince) {
+    return compareText(aWaitingSince, bWaitingSince);
   }
   return 0;
 }
 
-function compareProjectTreeSections(a: ProjectTreeSection, b: ProjectTreeSection): number {
-  const aWaiting = a.earliestWaitingSince !== null;
-  const bWaiting = b.earliestWaitingSince !== null;
-  if (aWaiting !== bWaiting) return aWaiting ? -1 : 1;
-  if (
-    a.earliestWaitingSince !== null &&
-    b.earliestWaitingSince !== null &&
-    a.earliestWaitingSince !== b.earliestWaitingSince
-  ) {
-    return compareText(a.earliestWaitingSince, b.earliestWaitingSince);
+function compareGroupNodes(a: TeamGroupTreeNode, b: TeamGroupTreeNode): number {
+  const waitDiff = compareWaitingOrder(a.earliestWaitingSince, b.earliestWaitingSince);
+  return waitDiff !== 0 ? waitDiff : compareText(a.item.groupName, b.item.groupName);
+}
+
+function compareTreeNodes(a: AnyTreeNode, b: AnyTreeNode): number {
+  if (a.item.kind === "group" && b.item.kind === "group") {
+    return compareGroupNodes(
+      { ...a, item: a.item },
+      { ...b, item: b.item },
+    );
   }
+  if (a.item.kind === "group") return b.item.kind === "agent" ? 1 : -1;
+  if (b.item.kind === "group") return a.item.kind === "agent" ? -1 : 1;
+  return compareTerminalEntries(a.item, b.item);
+}
+
+function compareProjectTreeSections(a: ProjectTreeSection, b: ProjectTreeSection): number {
+  const waitDiff = compareWaitingOrder(a.earliestWaitingSince, b.earliestWaitingSince);
+  if (waitDiff !== 0) return waitDiff;
   const nameDiff = compareText(a.project.name, b.project.name);
   return nameDiff !== 0 ? nameDiff : compareText(a.project.id, b.project.id);
 }
 
-function collectItems(projects: readonly ProjectGroup[]): Map<TerminalId, TerminalTreeItem> {
-  const itemsById = new Map<TerminalId, TerminalTreeItem>();
-  for (const project of projects) {
-    for (const agent of project.agents) {
-      itemsById.set(agent.terminalId, {
-        kind: "agent", terminalId: agent.terminalId, projectId: agent.projectId,
-        parentTerminalId: agent.parentTerminalId, agent,
-      });
-    }
-    for (const terminal of project.terminals ?? []) {
-      if (itemsById.has(terminal.id)) continue;
-      itemsById.set(terminal.id, {
-        kind: "plain", terminalId: terminal.id, projectId: terminal.projectId,
-        parentTerminalId: terminal.parentTerminalId, terminal,
-      });
-    }
-  }
-  return itemsById;
-}
-
 function pickCycleRoot(
-  cycleIds: readonly TerminalId[],
-  itemsById: ReadonlyMap<TerminalId, TerminalTreeItem>,
-): TerminalId | null {
-  let best: TerminalTreeItem | null = null;
-  for (const id of cycleIds) {
-    const item = itemsById.get(id);
-    if (item !== undefined && (best === null || compareTreeItems(item, best) < 0)) best = item;
+  cycleKeys: readonly string[],
+  entriesByKey: ReadonlyMap<string, TreeEntry>,
+): string | null {
+  let bestKey: string | null = null;
+  let bestEntry: TerminalEntry | null = null;
+  for (const key of cycleKeys) {
+    const entry = entriesByKey.get(key);
+    if (entry === undefined || entry.kind === "group") continue;
+    if (bestEntry === null || compareTerminalEntries(entry, bestEntry) < 0) {
+      bestKey = key;
+      bestEntry = entry;
+    }
   }
-  return best === null ? null : best.terminalId;
+  return bestKey;
 }
 
 function breakCycleFrom(
-  startId: TerminalId,
-  parents: Map<TerminalId, TerminalId | null>,
-  state: Map<TerminalId, 0 | 1 | 2>,
-  itemsById: ReadonlyMap<TerminalId, TerminalTreeItem>,
+  startKey: string,
+  parents: Map<string, string | null>,
+  state: Map<string, 0 | 1 | 2>,
+  entriesByKey: ReadonlyMap<string, TreeEntry>,
 ): void {
-  const path: TerminalId[] = [];
-  const pathIndex = new Map<TerminalId, number>();
-  let current: TerminalId | null = startId;
+  const path: string[] = [];
+  const pathIndex = new Map<string, number>();
+  let current: string | null = startKey;
   while (current !== null && (state.get(current) ?? 0) === 0) {
     pathIndex.set(current, path.length);
     path.push(current);
@@ -132,30 +119,15 @@ function breakCycleFrom(
     current = parents.get(current) ?? null;
   }
   if (current !== null && state.get(current) === 1) {
-    const rootId = pickCycleRoot(path.slice(pathIndex.get(current) ?? 0), itemsById);
-    if (rootId !== null) parents.set(rootId, null);
+    const rootKey = pickCycleRoot(path.slice(pathIndex.get(current) ?? 0), entriesByKey);
+    if (rootKey !== null) parents.set(rootKey, null);
   }
-  for (const id of path) state.set(id, 2);
+  for (const key of path) state.set(key, 2);
 }
 
-function resolveEffectiveParents(
-  itemsById: ReadonlyMap<TerminalId, TerminalTreeItem>,
-): Map<TerminalId, TerminalId | null> {
-  const parents = new Map<TerminalId, TerminalId | null>();
-  for (const [id, item] of itemsById) {
-    const pid = item.parentTerminalId;
-    parents.set(id, pid !== null && pid !== id && itemsById.has(pid) ? pid : null);
-  }
-  const state = new Map<TerminalId, 0 | 1 | 2>();
-  for (const id of itemsById.keys()) {
-    if ((state.get(id) ?? 0) === 0) breakCycleFrom(id, parents, state, itemsById);
-  }
-  return parents;
-}
-
-function partitionNodes(nodes: readonly TerminalTreeNode[]) {
-  const visible: TerminalTreeNode[] = [];
-  const collapsedPlain: TerminalTreeNode[] = [];
+function partitionNodes(nodes: readonly AnyTreeNode[]) {
+  const visible: AnyTreeNode[] = [];
+  const collapsedPlain: AnyTreeNode[] = [];
   let collapsedPlainCount = 0;
   let terminalCount = 0;
   let agentCount = 0;
@@ -181,17 +153,26 @@ function partitionNodes(nodes: readonly TerminalTreeNode[]) {
 }
 
 function buildNode(
-  id: TerminalId,
+  key: string,
   depth: number,
-  itemsById: ReadonlyMap<TerminalId, TerminalTreeItem>,
-  childrenByParent: ReadonlyMap<TerminalId, readonly TerminalId[]>,
-): TerminalTreeNode {
-  const item = itemsById.get(id);
-  if (item === undefined) throw new Error(`Missing terminal tree item: ${id}`);
-  const children = (childrenByParent.get(id) ?? [])
-    .map((childId) => buildNode(childId, depth + 1, itemsById, childrenByParent))
-    .sort((a, b) => compareTreeItems(a.item, b.item));
+  entriesByKey: ReadonlyMap<string, TreeEntry>,
+  childrenByParent: ReadonlyMap<string, readonly string[]>,
+): AnyTreeNode {
+  const item = entriesByKey.get(key);
+  if (item === undefined) throw new Error(`Missing terminal tree item: ${key}`);
+  const children = (childrenByParent.get(key) ?? [])
+    .map((childKey) => buildNode(childKey, depth + 1, entriesByKey, childrenByParent))
+    .sort(compareTreeNodes);
   const s = partitionNodes(children);
+  if (item.kind === "group") {
+    return {
+      item, depth, containsAgent: s.agentCount > 0,
+      visibleChildren: s.visible, collapsedPlainChildren: s.collapsedPlain,
+      collapsedPlainCount: s.collapsedPlainCount, subtreeTerminalCount: s.terminalCount,
+      subtreeAgentCount: s.agentCount, subtreeWaitingCount: s.waitingCount,
+      earliestWaitingSince: s.earliestWaitingSince, subtreePlainCount: s.plainCount,
+    };
+  }
   const subtreeAgentCount = s.agentCount + (item.kind === "agent" ? 1 : 0);
   const isWaiting = item.kind === "agent" && item.agent.status === "waiting";
   const selfWaitingSince = isWaiting ? item.agent.statusSince : null;
@@ -205,43 +186,48 @@ function buildNode(
   };
 }
 
-function indexTreeEdges(itemsById: ReadonlyMap<TerminalId, TerminalTreeItem>): {
-  readonly childrenByParent: ReadonlyMap<TerminalId, readonly TerminalId[]>;
-  readonly rootsByProject: ReadonlyMap<ProjectId, readonly TerminalId[]>;
+function indexTreeEdges(projects: readonly ProjectGroup[]): {
+  readonly entriesByKey: ReadonlyMap<string, TreeEntry>;
+  readonly childrenByParent: ReadonlyMap<string, readonly string[]>;
+  readonly rootsByProject: ReadonlyMap<ProjectId, readonly string[]>;
 } {
-  const effectiveParents = resolveEffectiveParents(itemsById);
-  const childrenByParent = new Map<TerminalId, TerminalId[]>();
-  const rootsByProject = new Map<ProjectId, TerminalId[]>();
-  for (const [id, item] of itemsById) {
-    const parentId = effectiveParents.get(id) ?? null;
-    const map = parentId === null ? rootsByProject : childrenByParent;
-    const key = parentId === null ? item.projectId : parentId;
-    const list = map.get(key);
-    if (list === undefined) map.set(key, [id]);
-    else list.push(id);
+  const itemsById = collectNonBaseTerminals(projects);
+  const { entriesByKey, parents } = buildTreeEntriesAndRawParents(itemsById);
+  const state = new Map<string, 0 | 1 | 2>();
+  for (const key of entriesByKey.keys()) {
+    if ((state.get(key) ?? 0) === 0) breakCycleFrom(key, parents, state, entriesByKey);
   }
-  return { childrenByParent, rootsByProject };
+
+  const childrenByParent = new Map<string, string[]>();
+  const rootsByProject = new Map<ProjectId, string[]>();
+  for (const [key, entry] of entriesByKey) {
+    const parentKey = parents.get(key) ?? null;
+    const map = parentKey === null ? rootsByProject : childrenByParent;
+    const bucketKey = parentKey === null ? entry.projectId : parentKey;
+    const list = map.get(bucketKey);
+    if (list === undefined) map.set(bucketKey, [key]);
+    else list.push(key);
+  }
+  return { entriesByKey, childrenByParent, rootsByProject };
 }
 
 /**
- * Builds the board-wide "who spawned whom" terminal forest grouped by root
- * project and ordered by post-tree waiting status (oldest waiting first, then
- * project name/id). Cross-project children attach under their parent's project
- * tree, missing parents become roots in their own project, and cycles are
- * broken deterministically so every terminal appears exactly once.
+ * Builds the board-wide sidebar forest per project: team-role terminals
+ * (`liaison`, `dispatcher`, `lead`, `worker`/`worker.*`, `reviewer`, `verifier`)
+ * attach by role hierarchy with synthetic group rows, `base` terminals are
+ * hidden and unwrapped, and non-team terminals attach by `parentTerminalId`.
  */
 export function buildTerminalTree(
   projects: readonly ProjectGroup[],
 ): readonly ProjectTreeSection[] {
-  const itemsById = collectItems(projects);
-  const { childrenByParent, rootsByProject } = indexTreeEdges(itemsById);
+  const { entriesByKey, childrenByParent, rootsByProject } = indexTreeEdges(projects);
   const sections: ProjectTreeSection[] = [];
   for (const project of projects) {
-    const rootIds = rootsByProject.get(project.id);
-    if (rootIds === undefined || rootIds.length === 0) continue;
-    const roots = rootIds
-      .map((id) => buildNode(id, 0, itemsById, childrenByParent))
-      .sort((a, b) => compareTreeItems(a.item, b.item));
+    const rootKeys = rootsByProject.get(project.id);
+    if (rootKeys === undefined || rootKeys.length === 0) continue;
+    const roots = rootKeys
+      .map((key) => buildNode(key, 0, entriesByKey, childrenByParent))
+      .sort(compareTreeNodes);
     const s = partitionNodes(roots);
     sections.push({
       project, visibleRoots: s.visible, collapsedPlainRoots: s.collapsedPlain,
@@ -258,14 +244,12 @@ export type TreeSelectionTarget =
   | { readonly kind: "agent"; readonly agentId: AgentId }
   | { readonly kind: "terminal"; readonly terminalId: TerminalId };
 
-function nodeContainsSelection(
-  node: TerminalTreeNode,
-  target: TreeSelectionTarget,
-): boolean {
-  if (target.kind === "agent" && node.item.kind === "agent") {
-    if (node.item.agent.id === target.agentId) return true;
-  } else if (target.kind === "terminal" && node.item.kind === "plain") {
-    if (node.item.terminal.id === target.terminalId) return true;
+function nodeContainsSelection(node: AnyTreeNode, target: TreeSelectionTarget): boolean {
+  const { item } = node;
+  if (target.kind === "agent" && item.kind === "agent") {
+    if (item.agent.id === target.agentId) return true;
+  } else if (target.kind === "terminal" && item.kind === "plain") {
+    if (item.terminal.id === target.terminalId) return true;
   }
   return (
     node.visibleChildren.some((child) => nodeContainsSelection(child, target)) ||

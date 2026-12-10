@@ -78,11 +78,15 @@ function makeProject(
 }
 
 function formatRows(rows: readonly FlatTreeRow[]): readonly string[] {
-  return rows.map((r) =>
-    r.kind === "terminal"
-      ? `${r.node.item.terminalId}@${String(r.depth)}:${r.guides.join(",")}`
-      : `toggle(${r.toggleId},${String(r.count)})@${String(r.depth)}:${r.guides.join(",")}`,
-  );
+  return rows.map((r) => {
+    if (r.kind === "terminal") {
+      return `${r.node.item.terminalId}@${String(r.depth)}:${r.guides.join(",")}`;
+    }
+    if (r.kind === "team_group") {
+      return `group(${r.groupName})@${String(r.depth)}:${r.guides.join(",")}`;
+    }
+    return `toggle(${r.toggleId},${String(r.count)})@${String(r.depth)}:${r.guides.join(",")}`;
+  });
 }
 
 const ALPHA_ID = "local:m1:aaaaaaaaaaaaaaaa";

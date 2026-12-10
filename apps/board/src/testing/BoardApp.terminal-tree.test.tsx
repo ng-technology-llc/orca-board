@@ -131,17 +131,19 @@ it("clicks nested AI row and hosting plain terminal row, sets aria-selected, and
 
   await waitFor(() => {
     const overview = screen.getByTestId("project-list");
-    expect(within(overview).getByTestId("plain-terminal-row-m1:t9")).toBeTruthy();
+    expect(within(overview).getByTestId(`plain-terminals-toggle-${PROJECT_ID}`)).toBeTruthy();
     expect(within(overview).getByTestId("agent-row-m1:t1")).toBeTruthy();
   });
 
   await user.click(
-    within(screen.getByTestId("project-list")).getByRole("button", { name: "打开 child-claude 的对话（角色：worker，分组：squad-1）" }),
+    within(screen.getByTestId("project-list")).getByRole("button", { name: "打开 child-claude 的对话（角色：工人）" }),
   );
   await waitFor(() => {
     expect(screen.getByText("All done!")).toBeTruthy();
   });
   expect(screen.getByTestId("agent-row-m1:t1").getAttribute("aria-selected")).toBe("true");
+
+  await user.click(screen.getByTestId(`plain-terminals-toggle-${PROJECT_ID}`));
   expect(screen.getByTestId("plain-terminal-row-m1:t9").getAttribute("aria-selected")).toBe("false");
 
   await user.click(
@@ -174,7 +176,8 @@ it("supports WAI-ARIA Tree View roving tabindex and arrow/enter keyboard navigat
   expect(tree.children.length).toBe(initialItems.length);
   expect(initialItems.filter((el) => el.getAttribute("tabindex") === "0")).toHaveLength(1);
 
-  within(sidebar).getByTestId("plain-terminal-row-m1:t9").focus();
+  const groupRow = within(sidebar).getByRole("treeitem", { name: "工作组：squad-1" });
+  groupRow.focus();
   await user.keyboard("{ArrowRight}");
   expect(document.activeElement).toBe(within(sidebar).getByTestId("agent-row-m1:t1"));
 
@@ -186,7 +189,7 @@ it("supports WAI-ARIA Tree View roving tabindex and arrow/enter keyboard navigat
 
   screen.getByTestId("agent-row-m1:t1").focus();
   await user.keyboard("{ArrowLeft}");
-  expect(document.activeElement).toBe(screen.getByTestId("plain-terminal-row-m1:t9"));
+  expect(document.activeElement).toBe(groupRow);
 
   await user.keyboard("{ArrowDown}{ArrowDown}");
   const toggleBtn = screen.getByTestId(`plain-terminals-toggle-${PROJECT_ID}`);
@@ -195,15 +198,17 @@ it("supports WAI-ARIA Tree View roving tabindex and arrow/enter keyboard navigat
 
   await user.keyboard("{ArrowRight}");
   expect(toggleBtn.getAttribute("aria-expanded")).toBe("true");
+  expect(screen.getByTestId("plain-terminal-row-m1:t9")).toBeTruthy();
   expect(screen.getByTestId("plain-terminal-row-m1:t10")).toBeTruthy();
 
   await user.keyboard("{ArrowRight}");
-  expect(document.activeElement).toBe(screen.getByTestId("plain-terminal-row-m1:t10"));
+  expect(document.activeElement).toBe(screen.getByTestId("plain-terminal-row-m1:t9"));
 
   await user.keyboard("{ArrowLeft}");
   expect(document.activeElement).toBe(toggleBtn.closest('[role="treeitem"]'));
   await user.keyboard("{ArrowLeft}");
   expect(toggleBtn.getAttribute("aria-expanded")).toBe("false");
+  expect(screen.queryByTestId("plain-terminal-row-m1:t9")).toBeNull();
   expect(screen.queryByTestId("plain-terminal-row-m1:t10")).toBeNull();
 });
 
@@ -239,7 +244,7 @@ it("keeps arrow, home, and end keyboard navigation working immediately after mou
   await user.keyboard("{End}");
   expect(document.activeElement).toBe(screen.getByTestId("plain-terminal-row-m1:t10"));
   await user.keyboard("{Home}");
-  expect(document.activeElement).toBe(screen.getByTestId("plain-terminal-row-m1:t9"));
+  expect(document.activeElement).toBe(screen.getByRole("treeitem", { name: "工作组：squad-1" }));
 });
 
 it("keeps a collapsed plain group expanded and keyboard usable after clicking its terminal from overview", async () => {
@@ -270,7 +275,7 @@ it("keeps a collapsed plain group expanded and keyboard usable after clicking it
   expect(document.activeElement).toBe(selectedRow);
 
   await user.keyboard("{Home}");
-  expect(document.activeElement).toBe(screen.getByTestId("plain-terminal-row-m1:t9"));
+  expect(document.activeElement).toBe(screen.getByRole("treeitem", { name: "工作组：squad-1" }));
   await user.keyboard("{End}");
   expect(document.activeElement).toBe(selectedRow);
 });

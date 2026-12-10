@@ -7,9 +7,9 @@ import {
   isAllowedSpacing,
   parseCss,
   SPACING_PROPERTY_RE,
-} from "./css-declarations-test-fixture.ts";
-import { readTextFile } from "./board-files-test-fixture.ts";
-import { scanHtml, scanScript, type SourceChunk } from "./source-scan-test-fixture.ts";
+} from "../testing/css-declarations-test-fixture.ts";
+import { readTextFile } from "../testing/board-files-test-fixture.ts";
+import { scanHtml, scanScript, type SourceChunk } from "../testing/source-scan-test-fixture.ts";
 
 // #323 1：apps/board/ 下的 .css、.ts、.tsx、.html（测试文件、src/testing/、构建产物和依赖除外），
 // 取值表 shared/tokens.css 以外，颜色、字号、间距只引用取值表，且不定义自定义属性。
@@ -22,7 +22,7 @@ const BOARD_FILE_KEYS = Object.keys(
     "!../../src/testing/**",
   ]),
 );
-const GLOB_BASE = "file:///apps/board/src/testing/";
+const GLOB_BASE = "file:///apps/board/src/shared/";
 const TOKENS_PATH = "apps/board/src/shared/tokens.css";
 
 interface ScannedDeclaration {
