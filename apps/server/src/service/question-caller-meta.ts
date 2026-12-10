@@ -19,7 +19,10 @@ import type { StoragePort } from "../adapters/sqlite-store.ts";
 import type { AuthenticatedCredential } from "./auth-service.ts";
 import type { BoardService } from "./board-service.ts";
 import type { ConversationService } from "./conversation-service.ts";
+import { questionAgentNameOf, questionAgentNameOfRecord, type QuestionAgentNameFields } from "./question-agent-name.ts";
 import type { ObservedReadOnlyReason } from "./question-observed-builder.ts";
+
+const NO_AGENT_NAME: QuestionAgentNameFields = { agentName: null, agentDefaultFolderName: null };
 
 export interface QuestionServiceOptions {
   readonly boardService: BoardService;
@@ -63,6 +66,7 @@ export interface ResolvedCallerMetadata {
   readonly ok: true;
   readonly agentId: AgentId | null;
   readonly agentName: string | null;
+  readonly agentDefaultFolderName: string | null;
   readonly provider: PendingQuestion["provider"];
   readonly machineCode: PendingQuestion["machineCode"];
   readonly machineLabel: string | null;
@@ -160,7 +164,7 @@ function resolveStandaloneMetadata(
   return {
     ok: true,
     agentId: identity.agentId,
-    agentName: runtime?.summary.name ?? persisted?.lastName ?? null,
+    ...(questionAgentNameOf(runtime?.summary) ?? questionAgentNameOfRecord(persisted) ?? NO_AGENT_NAME),
     provider: runtime?.summary.provider ?? persisted?.provider ?? "claude_code",
     machineCode: identity.machineCode,
     machineLabel: runtime?.summary.machineLabel ?? null,
@@ -196,7 +200,7 @@ function resolveRoleMetadata(
   return {
     ok: true,
     agentId: auth.boundAgentId,
-    agentName: boundRuntime?.summary.name ?? identity.role,
+    ...(questionAgentNameOf(boundRuntime?.summary) ?? { agentName: identity.role, agentDefaultFolderName: null }),
     provider: boundRuntime?.summary.provider ?? null,
     machineCode: identity.machineCode,
     machineLabel: boundRuntime?.summary.machineLabel ?? null,

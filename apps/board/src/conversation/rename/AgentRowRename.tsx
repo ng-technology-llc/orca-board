@@ -6,7 +6,7 @@ import {
   TreeGuides,
   resolveAgentDotKind,
   type TreeGuide,
-} from "../terminals/TerminalTreeParts.tsx";
+} from "../../terminals/TerminalTreeParts.tsx";
 
 export interface AgentRowRenameState {
   readonly editing: boolean;

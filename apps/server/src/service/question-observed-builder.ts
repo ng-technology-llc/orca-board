@@ -12,6 +12,7 @@ import { extractObservedQuestionFromBlocks } from "../adapters/observed-question
 import { scrubHomePaths } from "../adapters/path-scrubber.ts";
 import type { BoardService } from "./board-service.ts";
 import type { ConversationService } from "./conversation-service.ts";
+import { questionAgentNameFields, questionAgentNameProps } from "./question-agent-name.ts";
 import { makeObservedQuestionId } from "./question-helpers.ts";
 
 export type ObservedReadOnlyReason =
@@ -103,7 +104,7 @@ function buildObservedLoginQuestion(
   readOnlyIds.set(id, "login_on_machine");
   return {
     id, questionNumber, source: "observed", answerableOnBoard: false, kind: "login",
-    agentId: agent.id, agentName: agent.name, provider: agent.provider,
+    agentId: agent.id, ...questionAgentNameProps(questionAgentNameFields(agent)), provider: agent.provider,
     machineCode: agent.machineCode, machineLabel: agent.machineLabel,
     projectId: agent.projectId, projectName, isWorkerRole: false,
     askedAt: agent.statusSince,
@@ -151,7 +152,7 @@ async function buildObservedAgentQuestion(params: {
   }
   const base = {
     id, questionNumber, source: "observed" as const, answerableOnBoard: false,
-    agentId: agent.id, agentName: agent.name, provider: agent.provider,
+    agentId: agent.id, ...questionAgentNameProps(questionAgentNameFields(agent)), provider: agent.provider,
     machineCode: agent.machineCode, machineLabel: agent.machineLabel,
     projectId: agent.projectId, projectName, isWorkerRole: false, askedAt: agent.statusSince,
     ...(fallbackScreen !== null ? { observedFallbackScreen: fallbackScreen } : {}),

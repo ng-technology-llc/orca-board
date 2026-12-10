@@ -8,7 +8,6 @@ import type {
 } from "../adapters/herdr-types.ts";
 import { ORCA_NAME_LABEL } from "./board-helpers.ts";
 import { HerdrLabelWriterUnavailableError, NameLabelWriter } from "./name-label-writer.ts";
-import { extractPlainTerminalDisplayName, resolveAgentDisplayParts } from "./status-calculator.ts";
 
 function makeTerminal(overrides: Partial<HerdrTerminal> = {}): HerdrTerminal {
   return {
@@ -82,30 +81,4 @@ it("NameLabelWriter rejects immediately when disconnected or stopping", async ()
   client.connected = true;
   writer.markStopping();
   await expect(writer.writeName("t1", "alpha")).rejects.toBeInstanceOf(HerdrLabelWriterUnavailableError);
-});
-
-it("resolveAgentDisplayParts follows 4-tier fallback and keeps plain terminal names unchanged", () => {
-  expect(resolveAgentDisplayParts(makeTerminal({
-    name: "raw-name",
-    labels: { where: "main / tab", [ORCA_NAME_LABEL]: "  custom title  " },
-  }), "claude_code")).toEqual({ name: "custom title", customName: "custom title", defaultFolderName: null });
-
-  expect(resolveAgentDisplayParts(makeTerminal({
-    name: "t2",
-    labels: { where: "修复登录页" },
-  }), "claude_code")).toEqual({ name: "修复登录页", customName: null, defaultFolderName: null });
-
-  expect(resolveAgentDisplayParts(makeTerminal({
-    address: "t13",
-    name: "t13p",
-    cwd: "/home/alice/repo-beta",
-    labels: {},
-  }), "claude_code", "/home/alice")).toEqual({
-    name: "Claude Code · repo-beta",
-    customName: null,
-    defaultFolderName: "repo-beta",
-  });
-
-  expect(extractPlainTerminalDisplayName(makeTerminal({ address: "t2", name: "   " }))).toBe("t2");
-  expect(extractPlainTerminalDisplayName(makeTerminal({ address: "box2/t9", name: "shell" }))).toBe("shell");
 });

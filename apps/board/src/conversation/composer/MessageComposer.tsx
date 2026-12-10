@@ -194,6 +194,17 @@ function ComposerBelowNotices(props: {
   );
 }
 
+function handleComposerDrop(
+  event: DragEvent<HTMLFormElement>,
+  ctrl: { readonly addFiles: (files: readonly File[]) => void },
+): void {
+  const dropped = extractClipboardImageFiles(event.dataTransfer);
+  if (dropped.length > 0) {
+    event.preventDefault();
+    ctrl.addFiles(dropped);
+  }
+}
+
 export function MessageComposer(props: MessageComposerProps): ReactElement {
   const { locale, agent } = props;
   const lockInfo = getComposerLockInfo(locale, agent, props.viewingPreviousSession);
@@ -208,21 +219,18 @@ export function MessageComposer(props: MessageComposerProps): ReactElement {
     onVersionMismatch: props.onVersionMismatch,
   });
 
-  const handleDrop = (event: DragEvent<HTMLFormElement>): void => {
-    const dropped = extractClipboardImageFiles(event.dataTransfer);
-    if (dropped.length > 0) {
-      event.preventDefault();
-      ctrl.addFiles(dropped);
-    }
-  };
-
   return (
     <form
       className={`message-composer${isLocked ? " message-composer--locked" : ""}`}
       data-testid="message-composer"
-      onDragOver={(e) => { if (!isLocked) e.preventDefault(); }}
-      onDrop={handleDrop}
-      onSubmit={(e) => { e.preventDefault(); ctrl.send(); }}
+      onDragOver={(e) => {
+        if (!isLocked) e.preventDefault();
+      }}
+      onDrop={(e) => { handleComposerDrop(e, ctrl); }}
+      onSubmit={(e) => {
+        e.preventDefault();
+        ctrl.send();
+      }}
     >
       <div className="composer-inner">
         {lockInfo !== null ? (
