@@ -225,6 +225,13 @@ function parseRealGhFlags(helpText: string): { readonly valLong: readonly string
   return { valLong, boolLong };
 }
 
+function assertUsageRepoPosMode(key: string, repoPosMode: 0 | 1 | 2 | undefined, text: string): void {
+  const usageLine = /^USAGE\n\s+([^\n]+)/mu.exec(text)?.[1]?.trim() ?? "";
+  const usageHasUrl = /<urls?>/u.test(usageLine);
+  if (repoPosMode === 2) expect(usageHasUrl, `${key} 标为 repoPosMode=2 但 USAGE 不含 <url>`).toBe(true);
+  if (repoPosMode === 0 && key !== "gist:view") expect(usageHasUrl, `${key} 标为 repoPosMode=0 但 USAGE 含 <url>`).toBe(false);
+}
+
 async function verifyGhTableAgainstRealHelp(
   ghBin: string,
   keys: readonly string[],
@@ -246,6 +253,7 @@ async function verifyGhTableAgainstRealHelp(
     expect(text, `真 gh ${group} ${action} --help 应返回完整帮助`).toMatch(/^USAGE$/mu);
     const tuple = table[key];
     expect(tuple, `缺少生成表项：${key}`).toBeDefined();
+    assertUsageRepoPosMode(key, tuple?.[4], text);
     const boolLongSet = new Set((tuple?.[0] ?? "").split(" ").filter(Boolean));
     const valLongSet = new Set((tuple?.[1] ?? "").split(" ").filter(Boolean));
     const real = parseRealGhFlags(text);

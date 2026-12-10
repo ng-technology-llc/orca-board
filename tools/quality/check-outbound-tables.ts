@@ -190,8 +190,8 @@ async function main(): Promise<void> {
     extraFlagsMap: EXTRA_GH_READ_FLAGS,
     headerLines: [
       "// Compact tuple per safe gh read subcommand: [boolLong, valLong, boolShort, valShort, repoPosMode]",
-      "// repoPosMode: 0 = no positional repo slug (still inspects URLs), 1 = positional repo slug at index 0 (only 1 repo allowed)",
-      "export type CompactGhReadRuleTuple = readonly [string, string, string, string, 0 | 1];",
+      "// repoPosMode: 0 = no positional repo, 1 = positional repo slug at index 0, 2 = positional resource URL overrides GH_REPO",
+      "export type CompactGhReadRuleTuple = readonly [string, string, string, string, 0 | 1 | 2];",
     ],
     exportName: "GENERATED_GH_READ_RULES",
   });

@@ -120,10 +120,23 @@ export function scanArgsWithDoubleDash(
   }
 }
 
-export function collectPositionalUrlRepos(positionals: readonly string[], rawRepos: string[]): void {
-  for (const pos of positionals) {
-    if (/^https?:\/\//iu.test(pos.trim())) rawRepos.push(pos);
+export type PositionalUrlRepoMode = "none" | "single" | "all";
+
+const HTTP_URL_RE = /^https?:\/\//iu;
+
+export function partitionPositionalUrlRepos(
+  positionals: readonly string[],
+  mode: PositionalUrlRepoMode,
+): { readonly overrideRepos: readonly string[]; readonly auxiliaryRepos: readonly string[] } {
+  const urls = positionals.filter((pos) => HTTP_URL_RE.test(pos.trim()));
+  if (urls.length === 0) return { overrideRepos: [], auxiliaryRepos: [] };
+  if (mode === "single" && positionals.length === 1 && urls.length === 1) {
+    return { overrideRepos: urls, auxiliaryRepos: [] };
   }
+  if (mode === "all" && positionals.length > 0 && urls.length === positionals.length) {
+    return { overrideRepos: urls, auxiliaryRepos: [] };
+  }
+  return { overrideRepos: [], auxiliaryRepos: urls };
 }
 
 export function scanLeadingGhFlags(

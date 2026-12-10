@@ -150,16 +150,19 @@ export const EXTRA_SUBCMD_FLAGS: Readonly<Record<string, ExtraSubcmdFlagOverride
   },
 };
 
-export const GH_READ_SUBCOMMANDS: ReadonlyArray<readonly [string, string, 0 | 1]> = [
+// repoPosMode: 0 = no positional repo, 1 = positional repo slug at index 0, 2 = positional resource URL overrides GH_REPO
+export type GhRepoPosMode = 0 | 1 | 2;
+
+export const GH_READ_SUBCOMMANDS: ReadonlyArray<readonly [string, string, GhRepoPosMode]> = [
   ["auth", "login", 0], ["auth", "logout", 0], ["auth", "refresh", 0],
   ["auth", "setup-git", 0], ["auth", "status", 0], ["auth", "switch", 0], ["auth", "token", 0],
   ["cache", "list", 0],
   ["config", "get", 0], ["config", "list", 0],
   ["gist", "clone", 0], ["gist", "list", 0], ["gist", "view", 0],
-  ["issue", "list", 0], ["issue", "status", 0], ["issue", "view", 0],
+  ["issue", "list", 0], ["issue", "status", 0], ["issue", "view", 2],
   ["label", "list", 0],
-  ["pr", "checkout", 0], ["pr", "checks", 0], ["pr", "diff", 0],
-  ["pr", "list", 0], ["pr", "status", 0], ["pr", "view", 0],
+  ["pr", "checkout", 2], ["pr", "checks", 2], ["pr", "diff", 2],
+  ["pr", "list", 0], ["pr", "status", 0], ["pr", "view", 2],
   ["project", "list", 0], ["project", "view", 0],
   ["release", "download", 0], ["release", "list", 0], ["release", "verify", 0],
   ["release", "verify-asset", 0], ["release", "view", 0],
@@ -179,18 +182,18 @@ export const EXTRA_GH_READ_FLAGS: Readonly<Record<string, ExtraSubcmdFlagOverrid
 // Remote write subcommands that carry no free-form outbound text (verified
 // against real `gh <group> <action> --help`). All entries are single-repo
 // operations protected by `-R/--repo` and positional URL checks.
-export const GH_NO_TEXT_WRITE_SUBCOMMANDS: ReadonlyArray<readonly [string, string, 0 | 1]> = [
+export const GH_NO_TEXT_WRITE_SUBCOMMANDS: ReadonlyArray<readonly [string, string, GhRepoPosMode]> = [
   ["cache", "delete", 0],
-  ["issue", "delete", 0],
-  ["issue", "lock", 0],
-  ["issue", "pin", 0],
-  ["issue", "unlock", 0],
-  ["issue", "unpin", 0],
+  ["issue", "delete", 2],
+  ["issue", "lock", 2],
+  ["issue", "pin", 2],
+  ["issue", "unlock", 2],
+  ["issue", "unpin", 2],
   ["label", "delete", 0],
-  ["pr", "lock", 0],
-  ["pr", "ready", 0],
-  ["pr", "unlock", 0],
-  ["pr", "update-branch", 0],
+  ["pr", "lock", 2],
+  ["pr", "ready", 2],
+  ["pr", "unlock", 2],
+  ["pr", "update-branch", 2],
   ["release", "delete", 0],
   ["release", "delete-asset", 0],
   ["run", "cancel", 0],

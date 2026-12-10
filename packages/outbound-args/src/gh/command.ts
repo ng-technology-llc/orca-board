@@ -84,6 +84,7 @@ function repoFields(repo: VerifiedTargetRepo): VerifiedTargetRepo {
 
 function checkRepoOrDeny(params: {
   readonly rawRepos: readonly string[];
+  readonly auxiliaryRepos?: readonly string[];
   readonly hostnames?: readonly string[];
   readonly options: AnalyzeGhOptions | undefined;
   readonly summary?: string;
@@ -92,6 +93,7 @@ function checkRepoOrDeny(params: {
   | { readonly ok: false; readonly decision: GhCommandDecision } {
   const checked = verifyGhTargetRepo({
     rawRepos: params.rawRepos,
+    ...(params.auxiliaryRepos !== undefined ? { auxiliaryRepos: params.auxiliaryRepos } : {}),
     ...(params.hostnames !== undefined ? { hostnames: params.hostnames } : {}),
     ...(params.options?.env !== undefined ? { env: params.options.env } : {}),
     ...(params.options?.boundRepo !== undefined ? { boundRepo: params.options.boundRepo } : {}),
@@ -200,7 +202,7 @@ function evaluateStandardRule(params: {
   if (scanned.unrecognizedFlag !== undefined) {
     return { kind: "deny", code: "unrecognized_flag", detail: scanned.unrecognizedFlag, summary };
   }
-  const repoCheck = checkRepoOrDeny({ rawRepos: scanned.rawRepos, options, summary });
+  const repoCheck = checkRepoOrDeny({ rawRepos: scanned.rawRepos, auxiliaryRepos: scanned.auxiliaryRepos, options, summary });
   if (!repoCheck.ok) return repoCheck.decision;
   if (!scanned.isOutbound) return { kind: "passthrough", group, action, restArgs: rest, ...repoFields(repoCheck) };
   return {
@@ -231,12 +233,7 @@ function evaluatePassthroughRuleSubcommand(params: {
   if (!scan.ok) {
     return { kind: "deny", code: scan.code, detail: scan.detail, summary };
   }
-  const repoCheck = checkRepoOrDeny({
-    rawRepos: [...leadingRepos, ...scan.rawRepos],
-    hostnames: scan.hostnames,
-    options,
-    summary,
-  });
+  const repoCheck = checkRepoOrDeny({ rawRepos: [...leadingRepos, ...scan.rawRepos], auxiliaryRepos: scan.auxiliaryRepos, hostnames: scan.hostnames, options, summary });
   return repoCheck.ok
     ? { kind: "passthrough", group, action, restArgs: rest, ...repoFields(repoCheck) }
     : repoCheck.decision;

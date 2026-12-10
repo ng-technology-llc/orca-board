@@ -1,8 +1,8 @@
 import {
-  collectPositionalUrlRepos,
   extractShortClusterTail,
   matchBooleanLongFlag,
   matchValueFlag,
+  partitionPositionalUrlRepos,
   scanArgsWithDoubleDash,
 } from "./flags.ts";
 import type { FlagSpec, GhFileRefItem, GhInlineTextItem, SubcommandRule } from "./rules.ts";
@@ -20,6 +20,7 @@ export interface StandardRuleScanOutput {
   readonly inlineTexts: readonly GhInlineTextItem[];
   readonly fileRefs: readonly GhFileRefItem[];
   readonly rawRepos: readonly string[];
+  readonly auxiliaryRepos: readonly string[];
   readonly readsStdin: boolean;
   readonly fillsFromGit: boolean;
   readonly baseBranch?: string;
@@ -232,7 +233,11 @@ export function scanStandardGhRule(
     (arg) => { state.positionals.push(arg); },
     (i, arg) => stepStandardArg(rest, i, arg, rule, state),
   );
-  collectPositionalUrlRepos(state.positionals, state.rawRepos);
+  const partitioned = partitionPositionalUrlRepos(
+    state.positionals,
+    rule.positionalUrlRepoMode ?? "none",
+  );
+  state.rawRepos.push(...partitioned.overrideRepos);
   if (rule.positionalFilesAfterFirst === true && state.positionals.length > 1) {
     collectReleasePositionalAssets(state);
   }
@@ -243,6 +248,7 @@ export function scanStandardGhRule(
     inlineTexts: state.inlineTexts,
     fileRefs: state.fileRefs,
     rawRepos: state.rawRepos,
+    auxiliaryRepos: partitioned.auxiliaryRepos,
     readsStdin: state.readsStdin,
     fillsFromGit: state.fillsFromGit,
     ...(state.baseBranch !== undefined ? { baseBranch: state.baseBranch } : {}),

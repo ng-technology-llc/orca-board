@@ -1,3 +1,5 @@
+import type { PositionalUrlRepoMode } from "./flags.ts";
+
 export type GhPayloadLabelKind =
   | "flag"
   | "endpoint"
@@ -33,6 +35,7 @@ export interface SubcommandRule {
   readonly supportsFill?: boolean;
   readonly supportsAttach?: boolean;
   readonly positionalFilesAfterFirst?: boolean;
+  readonly positionalUrlRepoMode?: PositionalUrlRepoMode;
   readonly otherValueLong?: readonly string[];
   readonly otherValueShort?: readonly string[];
   readonly boolLong?: readonly string[];
@@ -65,6 +68,7 @@ const ISSUE_EDIT_RULE: SubcommandRule = {
   textFlags: TITLE_BODY_TEXT_FLAGS,
   fileFlag: BODY_FILE_FLAG,
   supportsAttach: true,
+  positionalUrlRepoMode: "all",
   otherValueLong: [
     "--repo", "--add-assignee", "--add-blocked-by", "--add-blocking", "--add-label",
     "--add-project", "--add-sub-issue", "--milestone", "--parent", "--remove-assignee",
@@ -81,6 +85,7 @@ const COMMENT_SUBCOMMAND_RULE: SubcommandRule = {
   textFlags: [{ label: "--body", long: ["--body"], short: ["b"] }],
   fileFlag: BODY_FILE_FLAG,
   supportsAttach: true,
+  positionalUrlRepoMode: "single",
   otherValueLong: ["--repo"],
   otherValueShort: ["R"],
   boolLong: ["--create-if-none", "--delete-last", "--edit-last", "--editor", "--web", "--yes"],
@@ -110,6 +115,7 @@ const PR_EDIT_RULE: SubcommandRule = {
   textFlags: TITLE_BODY_TEXT_FLAGS,
   fileFlag: BODY_FILE_FLAG,
   supportsAttach: true,
+  positionalUrlRepoMode: "single",
   otherValueLong: [
     "--repo", "--add-assignee", "--add-label", "--add-project", "--add-reviewer",
     "--base", "--milestone", "--remove-assignee", "--remove-label", "--remove-project", "--remove-reviewer",
@@ -123,6 +129,7 @@ const PR_REVIEW_RULE: SubcommandRule = {
   requireFlagMatch: false,
   textFlags: [{ label: "--body", long: ["--body"], short: ["b"] }],
   fileFlag: BODY_FILE_FLAG,
+  positionalUrlRepoMode: "single",
   otherValueLong: ["--repo"],
   otherValueShort: ["R"],
   boolLong: ["--approve", "--comment", "--request-changes"],
@@ -156,6 +163,7 @@ export const STANDARD_GH_RULES: Readonly<Record<string, SubcommandRule>> = {
   "issue:close": {
     requireFlagMatch: true,
     textFlags: COMMENT_TEXT_FLAG,
+    positionalUrlRepoMode: "single",
     otherValueLong: ["--repo", "--duplicate-of", "--reason"],
     otherValueShort: ["R", "r"],
     boolLong: [],
@@ -164,6 +172,7 @@ export const STANDARD_GH_RULES: Readonly<Record<string, SubcommandRule>> = {
   "issue:reopen": {
     requireFlagMatch: true,
     textFlags: COMMENT_TEXT_FLAG,
+    positionalUrlRepoMode: "single",
     otherValueLong: ["--repo"],
     otherValueShort: ["R"],
     boolLong: [],
@@ -176,6 +185,7 @@ export const STANDARD_GH_RULES: Readonly<Record<string, SubcommandRule>> = {
   "pr:close": {
     requireFlagMatch: true,
     textFlags: COMMENT_TEXT_FLAG,
+    positionalUrlRepoMode: "single",
     otherValueLong: ["--repo"],
     otherValueShort: ["R"],
     boolLong: ["--delete-branch"],
@@ -184,6 +194,7 @@ export const STANDARD_GH_RULES: Readonly<Record<string, SubcommandRule>> = {
   "pr:reopen": {
     requireFlagMatch: true,
     textFlags: COMMENT_TEXT_FLAG,
+    positionalUrlRepoMode: "single",
     otherValueLong: ["--repo"],
     otherValueShort: ["R"],
     boolLong: [],
@@ -196,6 +207,7 @@ export const STANDARD_GH_RULES: Readonly<Record<string, SubcommandRule>> = {
       { label: "--body", long: ["--body"], short: ["b"] },
     ],
     fileFlag: BODY_FILE_FLAG,
+    positionalUrlRepoMode: "single",
     otherValueLong: ["--repo", "--author-email", "--match-head-commit"],
     otherValueShort: ["R", "A"],
     boolLong: ["--admin", "--auto", "--delete-branch", "--disable-auto", "--merge", "--rebase", "--squash"],

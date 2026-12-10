@@ -122,3 +122,60 @@ it("带自由文字或跨仓风险的写子命令不在无文字写清单中，�
     ).toMatchObject({ kind: "deny", code: "unrecognized_subcommand" });
   }
 });
+
+it("审查回归：不从位置链接取仓库的无文字写命令，位置含绑定仓库链接时仍必须核对 GH_REPO", () => {
+  const boundPrUrl = `https://github.com/${BOUND_REPO}/pull/1`;
+  const boundIssueUrl = `https://github.com/${BOUND_REPO}/issues/1`;
+  const otherEnv = { GH_REPO: "other/x" };
+
+  // run / label / workflow / cache / release 类无文字写命令不从位置链接取仓库，无 -R 时必须核对 GH_REPO
+  const mustRejectWithEnvRepo: ReadonlyArray<readonly string[]> = [
+    ["run", "rerun", boundPrUrl, "--job", "456"],
+    ["run", "cancel", boundPrUrl],
+    ["run", "delete", boundPrUrl],
+    ["label", "delete", boundIssueUrl, "--yes"],
+    ["workflow", "disable", boundIssueUrl],
+    ["workflow", "enable", boundIssueUrl],
+    ["cache", "delete", boundIssueUrl],
+    ["release", "delete", boundIssueUrl, "--yes"],
+    ["release", "delete-asset", boundIssueUrl, "app.tar.gz", "--yes"],
+    // 即使真从链接取仓的命令，首位不是链接（数字+尾随链接）也不能跳过 GH_REPO
+    ["issue", "pin", "1", boundIssueUrl],
+    ["pr", "ready", "1", boundPrUrl],
+  ];
+
+  for (const args of mustRejectWithEnvRepo) {
+    expect(
+      analyzeGhCommand(args, { boundRepo: BOUND_REPO, env: otherEnv }),
+      `无 -R 且 GH_REPO 越界时不得被位置链接骗过：gh ${args.join(" ")}`,
+    ).toMatchObject({ kind: "deny", code: "repo_mismatch" });
+  }
+
+  // 显式传 -R 指向绑定仓库时覆盖 GH_REPO，照常放行
+  expect(
+    analyzeGhCommand(["run", "rerun", "123", "--job", "456", "-R", BOUND_REPO], {
+      boundRepo: BOUND_REPO,
+      env: otherEnv,
+    }),
+  ).toMatchObject({ kind: "passthrough" });
+
+  // 真从位置链接取仓库的 issue / pr 无文字写命令，唯一位置参数为绑定仓库链接时可代替 GH_REPO
+  const urlOverridesEnvRepo: ReadonlyArray<readonly string[]> = [
+    ["issue", "delete", boundIssueUrl, "--yes"],
+    ["issue", "lock", boundIssueUrl, "-r", "resolved"],
+    ["issue", "pin", boundIssueUrl],
+    ["issue", "unlock", boundIssueUrl],
+    ["issue", "unpin", boundIssueUrl],
+    ["pr", "lock", boundPrUrl, "-r", "spam"],
+    ["pr", "ready", boundPrUrl],
+    ["pr", "unlock", boundPrUrl],
+    ["pr", "update-branch", boundPrUrl, "--rebase"],
+  ];
+
+  for (const args of urlOverridesEnvRepo) {
+    expect(
+      analyzeGhCommand(args, { boundRepo: BOUND_REPO, env: otherEnv }),
+      `从位置链接取仓库的命令在唯一位置为绑定仓库链接时可代替 GH_REPO：gh ${args.join(" ")}`,
+    ).toMatchObject({ kind: "passthrough" });
+  }
+});
