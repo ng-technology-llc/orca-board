@@ -46,10 +46,18 @@ it("allows unknown backend-only top-level sections while rejecting removed [hub]
   expect(
     SharedOverrideConfigSchema.safeParse({ front_gate: { a: 1 }, server: { port: 0 } }).success,
   ).toBe(true);
-  expect(SharedMergedConfigSchema.safeParse({ ...VALID_BASE, hub: {} }).success).toBe(false);
-  expect(SharedOverrideConfigSchema.safeParse({ hub: { stuck_alarm_minutes: 45 } }).success).toBe(
-    false,
-  );
+  const mergedHub = SharedMergedConfigSchema.safeParse({ ...VALID_BASE, hub: {} });
+  const mergedHubIssue = mergedHub.success ? undefined : mergedHub.error.issues[0];
+  expect(mergedHub.success).toBe(false);
+  expect(mergedHubIssue?.path).toEqual(["hub"]);
+  expect(mergedHubIssue?.message).toContain("[hub]");
+  expect(mergedHubIssue?.message).toMatch(/\bremove\b/iu);
+
+  const overrideHub = SharedOverrideConfigSchema.safeParse({ hub: { stuck_alarm_minutes: 45 } });
+  const overrideHubIssue = overrideHub.success ? undefined : overrideHub.error.issues[0];
+  expect(overrideHub.success).toBe(false);
+  expect(overrideHubIssue?.path).toEqual(["hub"]);
+  expect(overrideHubIssue?.message).toContain("[hub]");
 });
 
 it("rejects invalid shared sections and reconnect_max_ms < reconnect_initial_ms", () => {

@@ -1,8 +1,14 @@
 import { expect, it } from "vitest";
 import {
+  HOST_RUNTIME_CAPABILITY_RULE,
   TEST_DIR_PATH_PATTERN,
   buildSharedBoundaryRules,
 } from "./depcruise-rules.ts";
+
+it("HOST_RUNTIME_CAPABILITY_RULE 覆盖整个 packages/host-runtime 且不对 .test.ts 开豁免", () => {
+  expect(HOST_RUNTIME_CAPABILITY_RULE.from.path).toBe("^packages/host-runtime/");
+  expect(HOST_RUNTIME_CAPABILITY_RULE.from.pathNot).toBeUndefined();
+});
 
 it("为已打开块生成根锚定的 shared 边界规则（含包、后台三层与 tools）", () => {
   const rules = buildSharedBoundaryRules([

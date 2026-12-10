@@ -17,6 +17,16 @@ export interface ContractMetadataViolation {
   readonly message: string;
 }
 
+/**
+ * Exhaustive allowlist of procedures permitted to use `auth: "one_time_code"`
+ * without a bearer token (ADR 0014). Adding any other unauthenticated endpoint
+ * is rejected by `validateContractMetadata`.
+ */
+const REGISTERED_ONE_TIME_CODE_PROCEDURES: ReadonlySet<string> = new Set([
+  "auth.exchangeCode",
+  "pairing.exchange",
+]);
+
 function hasFourFieldErrorDataShape(schema: unknown): boolean {
   if (!(schema instanceof z.ZodType)) {
     return false;
@@ -248,6 +258,12 @@ function validateSingleProcedure(
     });
   } else if (parsedAccess.data.auth !== "bearer") {
     unauthenticatedProcedures.push(entry.keyPath);
+    if (!REGISTERED_ONE_TIME_CODE_PROCEDURES.has(entry.keyPath)) {
+      violations.push({
+        procedure: entry.keyPath,
+        message: `Procedure "${entry.keyPath}" uses unregistered auth="one_time_code"; ADR 0014 only allows registered exchange procedures (auth.exchangeCode, pairing.exchange)`,
+      });
+    }
   }
   validateProcedureCli(
     entry.keyPath,

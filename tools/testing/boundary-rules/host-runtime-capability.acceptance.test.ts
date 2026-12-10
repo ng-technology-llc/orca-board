@@ -1,4 +1,4 @@
-// #188 验收预写：第 4 条。host-runtime 不起进程、不联网、不连数据库靠 check:deps 的三条能力白名单规则；
+// #188 验收预写：第 4 条。host-runtime 不起进程、不联网、不连数据库靠 check:deps 的 host-runtime 能力规则；
 // 这里核对它确实在规则管辖内且不在任何一条的白名单里，并且包只露一个入口。
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -19,17 +19,17 @@ function hostRuntimeSourcePaths(): string[] {
     : [];
 }
 
-const RuleFromSchema = z.object({ path: z.string(), pathNot: z.string() });
+const RuleFromSchema = z.object({ path: z.string(), pathNot: z.string().optional() });
 
 it("criterion 4: host-runtime source is governed by the no-subprocess / no-network / no-database rules and is on none of their allowlists", () => {
   const files = hostRuntimeSourcePaths();
   expect(files.length).toBeGreaterThan(0);
   const from = RuleFromSchema.parse(HOST_RUNTIME_CAPABILITY_RULE.from);
   const governed = new RegExp(from.path, "u");
-  const allowlist = new RegExp(from.pathNot, "u");
+  const allowlist = from.pathNot !== undefined ? new RegExp(from.pathNot, "u") : null;
   const ruleName = HOST_RUNTIME_CAPABILITY_RULE.name ?? "host-runtime-no-subprocess-network-db";
   const exempted = files
-    .filter((file) => !governed.test(file) || allowlist.test(file))
+    .filter((file) => !governed.test(file) || (allowlist !== null && allowlist.test(file)))
     .map((file) => `${ruleName}: ${file}`);
   expect(exempted).toEqual([]);
 });
