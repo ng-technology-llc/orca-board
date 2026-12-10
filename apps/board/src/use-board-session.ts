@@ -1,6 +1,6 @@
 import type { AgentId, AgentSummary } from "@orca-board/contract";
 import { QueryClient, useMutation } from "@tanstack/react-query";
-import { useState } from "react";
+import { useRef } from "react";
 import {
   classifyApiError,
   createBoardApiClient,
@@ -196,48 +196,35 @@ export function useExchangeCodeAction(
 export function useMarkReadAction(
   params: UseBoardActionsParams,
 ): (agent: AgentSummary) => void {
-  const [markingIds, setMarkingIds] = useState<ReadonlySet<AgentId>>(
-    () => new Set(),
-  );
-  const { mutate } = useMutation(
+  const markingIdsRef = useRef<Set<AgentId>>(new Set());
+  const { mutateAsync } = useMutation(
     params.session.apiBundle.orpc.agents.markRead.mutationOptions(),
   );
 
-  const clearMarking = (agentId: AgentId): void => {
-    setMarkingIds((prev) => {
-      const next = new Set(prev);
-      next.delete(agentId);
-      return next;
-    });
+  const handleMarkReadError = (err: unknown): void => {
+    const code = classifyApiError(err);
+    if (code === "UNAUTHORIZED") {
+      params.onUnauthorized();
+    } else if (code === "CONTRACT_VERSION_MISMATCH") {
+      params.onVersionMismatch();
+    } else {
+      params.onError(code);
+    }
   };
 
   const markRead = (agent: AgentSummary): void => {
-    if (markingIds.has(agent.id)) {
+    if (markingIdsRef.current.has(agent.id)) {
       return;
     }
-    setMarkingIds((prev) => new Set(prev).add(agent.id));
-    mutate(
-      {
-        agentId: agent.id,
-        ...(agent.turnSeq >= 1 ? { upToTurn: agent.turnSeq } : {}),
-      },
-      {
-        onSuccess: () => {
-          clearMarking(agent.id);
-        },
-        onError: (err: unknown) => {
-          clearMarking(agent.id);
-          const code = classifyApiError(err);
-          if (code === "UNAUTHORIZED") {
-            params.onUnauthorized();
-          } else if (code === "CONTRACT_VERSION_MISMATCH") {
-            params.onVersionMismatch();
-          } else {
-            params.onError(code);
-          }
-        },
-      },
-    );
+    markingIdsRef.current.add(agent.id);
+    void mutateAsync({
+      agentId: agent.id,
+      ...(agent.turnSeq >= 1 ? { upToTurn: agent.turnSeq } : {}),
+    })
+      .catch(handleMarkReadError)
+      .finally(() => {
+        markingIdsRef.current.delete(agent.id);
+      });
   };
 
   return markRead;

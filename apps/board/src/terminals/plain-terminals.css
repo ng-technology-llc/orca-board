@@ -129,10 +129,10 @@
 }
 
 .board-sidebar .plain-terminal-row {
-  width: auto;
+  width: 100%;
   flex: 1 1 0;
   min-width: 0;
-  padding: 0 0 0 var(--space-md);
+  padding: 0 var(--space-md);
   gap: var(--space-xs);
   font-size: var(--font-size-sm);
   line-height: var(--line-height-tight);

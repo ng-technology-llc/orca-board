@@ -174,7 +174,7 @@ export function SidebarStatusDot(props: SidebarStatusDotProps): ReactElement {
       <button
         type="button"
         tabIndex={-1}
-        className="status-dot status-dot--unseen status-dot--button"
+        className="status-dot status-dot--unseen status-dot--button status-dot--overlay"
         data-status-dot="unseen"
         aria-label={t(props.locale, "board.mark_read_dot_aria", { name: props.name })}
         title={t(props.locale, "board.mark_read_dot_title")}

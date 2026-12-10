@@ -94,7 +94,11 @@ it("resolves Space to mark_read only on new_reply rows and maps agent statuses t
   if (section === undefined) return;
   const rows = flattenProjectTreeRows(section, new Set());
   expect(resolveTreeKeyAction(rows, 0, " ")).toBeNull();
-  expect(resolveTreeKeyAction(rows, 1, " ")).toEqual({ type: "mark_read", agent: reply });
+  expect(resolveTreeKeyAction(rows, 1, " ")).toBeNull();
+  expect(resolveTreeKeyAction(rows, 1, " ", { allowMarkRead: true })).toEqual({
+    type: "mark_read",
+    agent: reply,
+  });
 
   expect(resolveAgentDotKind("waiting")).toBe("waiting");
   expect(resolveAgentDotKind("error")).toBe("waiting");
