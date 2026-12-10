@@ -12,7 +12,6 @@ import {
 import { z } from "zod";
 import { SqliteAuthAndEventRepo } from "./sqlite-auth-events.ts";
 import { SqliteConversationSessionRepo } from "./sqlite-conversation-sessions.ts";
-import { SqliteIsolationRepo, type IsolationStoragePort } from "./sqlite-isolation.ts";
 import { runSqliteMigrations, type MigrationRunResult, type SqliteMigration } from "./sqlite-migrations.ts";
 import {
   AgentRecordRowSchema,
@@ -97,7 +96,6 @@ export function openMigratedSqliteDb(options: CreateSqliteStoreOptions): OpenedS
 }
 
 export class SqliteStorage implements StoragePort {
-  readonly isolation: IsolationStoragePort;
   private readonly db: DatabaseSync;
   private readonly isMemory: boolean;
   private readonly authEvents: SqliteAuthAndEventRepo;
@@ -110,7 +108,6 @@ export class SqliteStorage implements StoragePort {
     this.migrationResult = params.migrationResult;
     this.authEvents = new SqliteAuthAndEventRepo(params.db);
     this.sessions = new SqliteConversationSessionRepo(params.db);
-    this.isolation = new SqliteIsolationRepo(params.db);
   }
 
   getMigrationResult(): MigrationRunResult {

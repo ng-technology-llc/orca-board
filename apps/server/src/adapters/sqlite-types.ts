@@ -24,7 +24,6 @@ import {
   type TerminalUpsertedEvent,
 } from "@orca-board/contract";
 import { z } from "zod";
-import type { IsolationStoragePort } from "./sqlite-isolation.ts";
 import type { MigrationRunResult } from "./sqlite-migrations.ts";
 
 const CREDENTIAL_ORIGINS = [
@@ -142,7 +141,6 @@ export interface EventRetentionBounds {
 }
 
 export interface StoragePort {
-  readonly isolation: IsolationStoragePort;
   getMigrationResult(): MigrationRunResult;
   listMachines(): readonly StoredMachine[];
   ensureMachineCode(params: {
