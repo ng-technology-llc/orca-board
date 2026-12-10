@@ -1,6 +1,6 @@
 import {
   AgentIdSchema, LOCAL_MACHINE_CODE,
-  type AgentId, type AgentSummary, type FrontGateBlockId, type FrontGateChangedEvent,
+  type AgentId, type AgentProvider, type AgentSummary, type FrontGateBlockId, type FrontGateChangedEvent,
   type Identity, type IsolationStatusOutput, type ListAgentsOutput, type MachineCode, type MarkAgentReadOutput,
   type ProjectSummary, type QuestionId,
   type QuestionsChangedEvent, type ReadTerminalScreenOutput,
@@ -12,9 +12,14 @@ import type { HerdrClientPort, HerdrTerminal } from "../adapters/herdr-types.ts"
 import type { ServerLogger } from "../adapters/logger.ts";
 import type { ProjectResolverPort } from "../adapters/project-resolver.ts";
 import type { StoragePort } from "../adapters/sqlite-store.ts";
-import { isLocalMachineCode } from "./board-helpers.ts";
+import { isLocalMachineCode, type TerminalParentLabels } from "./board-helpers.ts";
 import type { MachineRegistry, MachineRuntimeInfo, PublishedEntry } from "./board-machine-registry.ts";
-import type { ResolvedMachineTarget } from "./board-reconciler.ts";
+import {
+  projectFinishedTerminal,
+  projectLiveTerminal,
+  type ReconcileOutcome,
+  type ResolvedMachineTarget,
+} from "./board-reconciler.ts";
 import type { BoardEventBus } from "./event-bus.ts";
 import {
   PlainTerminalRegistry,
@@ -156,6 +161,47 @@ export function lookupTerminalRuntime(params: {
     hcAddress,
     machineInfo: resolveRuntimeMachineTarget(params.machines, machineCode, hcAddress),
   };
+}
+
+export function projectAgentTerminal(params: {
+  readonly terminal: HerdrTerminal;
+  readonly machineInfo: ResolvedMachineTarget;
+  readonly agentId: AgentId;
+  readonly terminalId: TerminalId;
+  readonly parentLabels: TerminalParentLabels;
+  readonly provider: AgentProvider;
+  readonly prevSummary: AgentSummary | undefined;
+  readonly nowDate: Date;
+  readonly crashedAgentRetentionHours: number;
+  readonly projectResolver: ProjectResolverPort;
+  readonly store: StoragePort;
+}): Promise<ReconcileOutcome> {
+  if (params.terminal.state === "finished") {
+    return projectFinishedTerminal({
+      terminal: params.terminal,
+      machineInfo: params.machineInfo,
+      agentId: params.agentId,
+      terminalId: params.terminalId,
+      parentLabels: params.parentLabels,
+      provider: params.provider,
+      nowDate: params.nowDate,
+      crashedAgentRetentionHours: params.crashedAgentRetentionHours,
+      projectResolver: params.projectResolver,
+      store: params.store,
+    });
+  }
+  return projectLiveTerminal({
+    terminal: params.terminal,
+    machineInfo: params.machineInfo,
+    agentId: params.agentId,
+    terminalId: params.terminalId,
+    parentLabels: params.parentLabels,
+    provider: params.provider,
+    prevSummary: params.prevSummary,
+    nowIso: params.nowDate.toISOString(),
+    projectResolver: params.projectResolver,
+    store: params.store,
+  });
 }
 
 function clampDimension(raw: number | undefined, fallback: number): number {

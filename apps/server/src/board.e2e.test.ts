@@ -81,7 +81,7 @@ function writeFakeHcScript(params: {
     "let subscribed = false;",
     "const rl = createInterface({ input: process.stdin });",
     "rl.on('line', (line) => {",
-    "  if (!line.trim()) return;",
+    "  if (!line.trim() || subscribed) return;",
     "  const { id, method } = JSON.parse(line);",
     "  if (method === 'events.subscribe') {",
     "    subscribed = true;",

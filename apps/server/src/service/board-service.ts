@@ -2,16 +2,16 @@ import { AgentIdSchema, TerminalIdSchema, type AgentId, type AgentSummary, type 
 import type { HerdrFactEvent, HerdrSnapshotPayload, HerdrTerminal } from "../adapters/herdr-types.ts";
 import { createActivityThrottler, type ActivityThrottler } from "./activity-throttler.ts";
 import { recognizeAgentProvider } from "./agent-recognition.ts";
-import { applyFactEventToTerminal, buildScopedIds, durableSummaryEquals, filterProjectGroupsForIdentity, isLocalMachineCode, parseHerdrAddress, projectSummaryEquals } from "./board-helpers.ts";
+import { applyFactEventToTerminal, buildScopedIds, durableSummaryEquals, filterProjectGroupsForIdentity, parseHerdrAddress, projectSummaryEquals } from "./board-helpers.ts";
 import { MachineRegistry, loadActiveCrashEntries, type MachineRuntimeInfo, type PublishedEntry } from "./board-machine-registry.ts";
-import { projectFinishedTerminal, projectLiveTerminal, resolveAuthoritativeAgentIsolationMode } from "./board-reconciler.ts";
-import { PlainTerminalRegistry, buildDecoratedOwnerProjects, executeReadTerminalScreen, handlePlainTerminalReconcile, lookupAgentRuntime, lookupTerminalRuntime, type AgentLifecycleEvent, type AgentLifecycleListener, type AgentRuntimeTarget, type BoardService, type BoardServiceOptions, type MarkReadResult, type ReadTerminalScreenResult, type TerminalRuntimeTarget } from "./board-terminal-screen.ts";
+import { resolveAuthoritativeAgentIsolationMode } from "./board-reconciler.ts";
+import { collectConnectedMachines, collectSnapshotPruneTargets } from "./board-snapshot-pruner.ts";
+import { PlainTerminalRegistry, buildDecoratedOwnerProjects, executeReadTerminalScreen, handlePlainTerminalReconcile, lookupAgentRuntime, lookupTerminalRuntime, projectAgentTerminal, type AgentLifecycleEvent, type AgentLifecycleListener, type AgentRuntimeTarget, type BoardService, type BoardServiceOptions, type MarkReadResult, type ReadTerminalScreenResult, type TerminalRuntimeTarget } from "./board-terminal-screen.ts";
 import { createStatusClearTracker, type StatusClearTracker } from "./status-clear-tracker.ts";
 import { executeWatchTerminalScreen, type WatchTerminalScreenResult } from "./terminal-screen-stream.ts";
 
 export type { AgentLifecycleEvent, AgentLifecycleListener, AgentRuntimeTarget, BoardService, ReadTerminalScreenResult };
 
-const REMOTE_LIST_SAFE_DURATION_MS = 2500;
 const DEFAULT_STATUS_CLEAR_GRACE_MS = 1000;
 
 class BoardServiceImpl implements BoardService {
@@ -116,9 +116,19 @@ class BoardServiceImpl implements BoardService {
       return agentId;
     }
     this.plainTerminals.remove(terminalId, this.options.eventBus, this.now().toISOString());
-    const nowDate = this.now();
-    const shared = { terminal, machineInfo, agentId, terminalId, parentLabels, provider, projectResolver: this.options.projectResolver, store: this.options.store };
-    const outcome = terminal.state === "finished" ? await projectFinishedTerminal({ ...shared, nowDate, crashedAgentRetentionHours: this.options.crashedAgentRetentionHours }) : await projectLiveTerminal({ ...shared, prevSummary: this.publishedByAgentId.get(agentId)?.summary, nowIso: nowDate.toISOString() });
+    const outcome = await projectAgentTerminal({
+      terminal,
+      machineInfo,
+      agentId,
+      terminalId,
+      parentLabels,
+      provider,
+      prevSummary: this.publishedByAgentId.get(agentId)?.summary,
+      nowDate: this.now(),
+      crashedAgentRetentionHours: this.options.crashedAgentRetentionHours,
+      projectResolver: this.options.projectResolver,
+      store: this.options.store,
+    });
     if (outcome.action === "remove") this.removeByAgentId(agentId, outcome.deletePersisted, false);
     else this.publishIfChanged(outcome.summary, outcome.project, outcome.activity);
     if (terminal.state === "finished") this.emitLifecycle({ kind: "terminal_finished", agentId });
@@ -143,32 +153,20 @@ class BoardServiceImpl implements BoardService {
     if (prevActivity !== activity) this.throttler.schedule(decorated.id, activity, decorated.status !== "working");
   }
 
-  private canPruneMissingMachine(code: MachineCode, snapshot: HerdrSnapshotPayload, seenMachines: ReadonlySet<MachineCode>): boolean {
-    if (isLocalMachineCode(code)) return true;
-    const info = this.machines.getByCode(code);
-    if (info === undefined || info.state !== "connected") return false;
-    return seenMachines.has(code) || (snapshot.source !== "missed" && snapshot.listDurationMs !== undefined && snapshot.listDurationMs < REMOTE_LIST_SAFE_DURATION_MS);
-  }
-
-  private resolveMissingMachineCode(agentId: AgentId): MachineCode | undefined {
-    const known = this.publishedByAgentId.get(agentId)?.summary.machineCode
-      ?? this.plainTerminals.get(TerminalIdSchema.parse(agentId))?.summary.machineCode
-      ?? this.options.store.getAgentRecord(agentId)?.machineCode;
-    if (known !== undefined) return known;
-    const addr = this.addressByAgentId.get(agentId);
-    return addr !== undefined ? this.machines.resolveForAddress(addr)?.machineCode : undefined;
-  }
-
   private pruneMissingAfterSnapshot(snapshot: HerdrSnapshotPayload, seenAgentIds: ReadonlySet<AgentId>, seenMachines: ReadonlySet<MachineCode>): void {
-    const candidates = new Set<AgentId>([...this.publishedByAgentId.keys(), ...this.preRestartAgentIds, ...this.addressByAgentId.keys(), ...[...this.plainTerminals.keys()].map((t) => AgentIdSchema.parse(t))]);
     const nowIso = this.now().toISOString();
-    for (const agentId of candidates) {
-      if (seenAgentIds.has(agentId)) continue;
-      const code = this.resolveMissingMachineCode(agentId);
-      if (code !== undefined && this.canPruneMissingMachine(code, snapshot, seenMachines)) {
-        this.removeByAgentId(agentId, true, true);
-        this.plainTerminals.remove(TerminalIdSchema.parse(agentId), this.options.eventBus, nowIso);
-      }
+    const targets = collectSnapshotPruneTargets({
+      snapshot, seenAgentIds, seenMachines,
+      publishedByAgentId: this.publishedByAgentId,
+      preRestartAgentIds: this.preRestartAgentIds,
+      addressByAgentId: this.addressByAgentId,
+      plainTerminals: this.plainTerminals,
+      store: this.options.store,
+      machines: this.machines,
+    });
+    for (const agentId of targets) {
+      this.removeByAgentId(agentId, true, true);
+      this.plainTerminals.remove(TerminalIdSchema.parse(agentId), this.options.eventBus, nowIso);
     }
   }
 
@@ -202,8 +200,7 @@ class BoardServiceImpl implements BoardService {
     const seenMachines = new Set<MachineCode>();
     for (const terminal of snapshot.terminals) await this.reconcileSnapshotTerminal(terminal, seenAgentIds, liveAgentIds, seenMachines);
     this.pruneMissingAfterSnapshot(snapshot, seenAgentIds, seenMachines);
-    const connectedMachines = new Set<MachineCode>(["m1"]);
-    for (const m of this.machines.list()) if (this.canPruneMissingMachine(m.machineCode, snapshot, seenMachines)) connectedMachines.add(m.machineCode);
+    const connectedMachines = collectConnectedMachines({ snapshot, seenMachines, machines: this.machines });
     this.emitLifecycle({ kind: "snapshot_reconciled", liveAgentIds, connectedMachines, isInitial: snapshot.source === "initial" });
     this.preRestartAgentIds.clear();
     this.pruneExpiredCrashesOnce();

@@ -104,7 +104,7 @@ function applyLabelsPatch(existing: HerdrTerminal, data: unknown): HerdrTerminal
   if (parsed.data.record !== undefined) {
     return {
       ...parsed.data.record,
-      parent: parsed.data.record.parent ?? existing.parent ?? null,
+      parent: parsed.data.record.parent ?? existing.parent,
     };
   }
   return { ...existing, labels: parsed.data.labels };

@@ -101,6 +101,10 @@ const SummaryDisplayTextSchema = z.string().min(1).max(120);
 
 export const SharedTerminalSummaryFields = {
   machineCode: MachineCodeSchema,
+  /**
+   * Owner-only display label for the machine (e.g. hc machine name on the board).
+   * Never embedded in IDs and always null for restricted non-owner callers.
+   */
   machineLabel: SummaryDisplayTextSchema.nullable(),
   projectId: ProjectIdSchema,
   name: SummaryDisplayTextSchema,

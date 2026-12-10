@@ -52,9 +52,7 @@ export const HerdrTerminalSchema = z.object({
   records: z.record(z.string(), HerdrStatusSchema).optional(),
   foreground: HerdrForegroundSchema.nullable().optional(),
 });
-export type HerdrTerminal = Omit<z.infer<typeof HerdrTerminalSchema>, "parent"> & {
-  readonly parent?: string | null | undefined;
-};
+export type HerdrTerminal = z.infer<typeof HerdrTerminalSchema>;
 
 const HerdrMachineStateSchema = z.enum([
   "connecting",
@@ -82,11 +80,7 @@ export const HerdrListResultSchema = z.object({
   hidden_finished: z.number().int().nonnegative(),
   machines: z.array(HerdrMachineViewSchema),
 });
-export interface HerdrListResult {
-  readonly terminals: readonly HerdrTerminal[];
-  readonly hidden_finished: number;
-  readonly machines: readonly HerdrMachineView[];
-}
+export type HerdrListResult = z.infer<typeof HerdrListResultSchema>;
 
 export const HerdrMachineListResultSchema = z.object({
   machines: z.array(HerdrMachineViewSchema),
