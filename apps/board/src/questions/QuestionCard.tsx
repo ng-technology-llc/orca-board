@@ -60,34 +60,23 @@ function LoginQuestionBody(props: {
   );
 }
 
-function QuestionCardBadges(props: {
-  readonly locale: Locale;
-  readonly question: PendingQuestion;
-}): ReactElement {
-  const { locale, question } = props;
+function QuestionStatusMark(props: { readonly isDanger: boolean }): ReactElement {
   return (
-    <div className="question-card-badges">
-      <span className="question-number-badge">
-        {t(locale, "questions.number_label", { number: question.questionNumber })}
-      </span>
-      <span className={`question-kind-badge question-kind-badge--${question.kind}`}>
-        {formatQuestionKindLabel(locale, question.kind)}
-      </span>
-      {question.kind === "login" ? (
-        <span className="question-mode-badge question-mode-badge--login">
-          {t(locale, "questions.source_login_only_badge")}
-        </span>
-      ) : !question.answerableOnBoard ? (
-        <span className="question-mode-badge question-mode-badge--terminal" data-testid={`question-terminal-badge-${question.id}`}>
-          {t(locale, "questions.source_terminal_only_badge")}
-        </span>
-      ) : null}
-      {question.isWorkerRole ? (
-        <span className="question-mode-badge question-mode-badge--worker">
-          {t(locale, "questions.worker_role_badge")}
-        </span>
-      ) : null}
-    </div>
+    <svg
+      className={`question-status-icon${props.isDanger ? " question-status-icon--danger" : ""}`}
+      viewBox="0 0 12 12"
+      aria-hidden="true"
+    >
+      {props.isDanger ? (
+        <path
+          d="M6 1.2L11.2 10.4H0.8L6 1.2ZM5.25 4.2V7.3H6.75V4.2H5.25ZM5.25 8.1V9.5H6.75V8.1H5.25Z"
+          fill="currentColor"
+          fillRule="evenodd"
+        />
+      ) : (
+        <circle cx="6" cy="6" r="4.25" fill="currentColor" />
+      )}
+    </svg>
   );
 }
 
@@ -95,38 +84,70 @@ function QuestionCardHeader(props: {
   readonly locale: Locale;
   readonly question: PendingQuestion;
   readonly referenceNowMs: number;
-  readonly onOpenAgentConversation?: (agentId: AgentId) => void;
 }): ReactElement {
-  const { locale, question, referenceNowMs, onOpenAgentConversation } = props;
+  const { locale, question, referenceNowMs } = props;
   const machineDisplay = question.machineLabel ?? question.machineCode;
-  const agentId = question.agentId;
 
   return (
     <header className="question-card-header">
-      <QuestionCardBadges locale={locale} question={question} />
-      <div className="question-card-meta">
-        <span className="question-agent-label">
-          {question.agentName !== null
-            ? t(locale, "questions.raw_text", { text: question.agentName })
-            : t(locale, "questions.agent_unknown")}
+      <QuestionStatusMark isDanger={question.kind === "login"} />
+      <span className="question-number-label">
+        {t(locale, "questions.number_label", { number: question.questionNumber })}
+      </span>
+      <span className="question-agent-label">
+        {question.agentName !== null
+          ? t(locale, "questions.raw_text", { text: question.agentName })
+          : t(locale, "questions.agent_unknown")}
+      </span>
+      <span className="machine-tag">{t(locale, "board.machine_label", { label: machineDisplay })}</span>
+      <span className="question-duration">{formatStatusDuration(locale, question.askedAt, referenceNowMs)}</span>
+    </header>
+  );
+}
+
+function QuestionCardFooter(props: {
+  readonly locale: Locale;
+  readonly question: PendingQuestion;
+  readonly onOpenAgentConversation?: (agentId: AgentId) => void;
+}): ReactElement {
+  const { locale, question, onOpenAgentConversation } = props;
+  const agentId = question.agentId;
+
+  return (
+    <footer className="question-card-footer">
+      <div className="question-card-tags">
+        <span className={`question-kind-label question-kind-label--${question.kind}`}>
+          {formatQuestionKindLabel(locale, question.kind)}
         </span>
         {question.provider !== null ? (
           <span className="question-meta-sep">{formatProviderLabel(locale, question.provider)}</span>
         ) : null}
-        <span className="machine-tag">{t(locale, "board.machine_label", { label: machineDisplay })}</span>
-        <span className="question-duration">{formatStatusDuration(locale, question.askedAt, referenceNowMs)}</span>
-        {agentId !== null && onOpenAgentConversation !== undefined ? (
-          <button
-            type="button"
-            className="link-action-button"
-            data-testid={`question-open-agent-${question.id}`}
-            onClick={() => { onOpenAgentConversation(agentId); }}
-          >
-            {t(locale, "questions.open_conversation_button")}
-          </button>
+        {question.kind === "login" ? (
+          <span className="question-mode-label question-mode-label--login">
+            {t(locale, "questions.source_login_only_badge")}
+          </span>
+        ) : !question.answerableOnBoard ? (
+          <span className="question-mode-label question-mode-label--terminal" data-testid={`question-terminal-badge-${question.id}`}>
+            {t(locale, "questions.source_terminal_only_badge")}
+          </span>
+        ) : null}
+        {question.isWorkerRole ? (
+          <span className="question-mode-label question-mode-label--worker">
+            {t(locale, "questions.worker_role_badge")}
+          </span>
         ) : null}
       </div>
-    </header>
+      {agentId !== null && onOpenAgentConversation !== undefined ? (
+        <button
+          type="button"
+          className="link-action-button question-open-agent-button"
+          data-testid={`question-open-agent-${question.id}`}
+          onClick={() => { onOpenAgentConversation(agentId); }}
+        >
+          {t(locale, "questions.open_conversation_button")}
+        </button>
+      ) : null}
+    </footer>
   );
 }
 
@@ -177,7 +198,6 @@ export function QuestionCard(props: QuestionCardProps): ReactElement {
     >
       <QuestionCardHeader
         locale={locale} question={question} referenceNowMs={props.referenceNowMs}
-        {...(props.onOpenAgentConversation !== undefined ? { onOpenAgentConversation: props.onOpenAgentConversation } : {})}
       />
       {isObservedReadOnly ? (
         <div className="question-observed-banner" data-testid={`question-observed-notice-${question.id}`} role="status">
@@ -197,6 +217,10 @@ export function QuestionCard(props: QuestionCardProps): ReactElement {
           </pre>
         </div>
       ) : null}
+      <QuestionCardFooter
+        locale={locale} question={question}
+        {...(props.onOpenAgentConversation !== undefined ? { onOpenAgentConversation: props.onOpenAgentConversation } : {})}
+      />
     </article>
   );
 }

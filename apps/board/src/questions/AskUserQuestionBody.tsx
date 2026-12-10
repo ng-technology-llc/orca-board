@@ -66,9 +66,13 @@ function AskUserOptionList(props: {
   return (
     <div className="ask-options-list">
       {item.options.map((opt, optIndex) => {
+        const isRecommended = opt.recommended === true;
         if (!answerable) {
           return (
-            <div key={opt.label} className="ask-option-readonly">
+            <div
+              key={opt.label}
+              className={`ask-option-readonly${isRecommended ? " ask-option-readonly--recommended" : ""}`}
+            >
               <AskUserOptionContent locale={locale} option={opt} />
             </div>
           );
@@ -78,7 +82,7 @@ function AskUserOptionList(props: {
           <button
             key={opt.label}
             type="button"
-            className={`ask-option-button${selected ? " ask-option-button--selected" : ""}`}
+            className={`ask-option-button${isRecommended ? " ask-option-button--recommended" : ""}${selected ? " ask-option-button--selected" : ""}`}
             data-testid={`ask-option-${questionId}-${String(itemIndex)}-${String(optIndex)}`}
             aria-pressed={selected}
             disabled={disabled}

@@ -76,16 +76,23 @@ function QuestionInboxBanners(props: {
 }): ReactElement {
   const { locale, controller } = props;
   const { feedback, errorCode } = controller.snapshot;
+  const feedbackIsError = feedback !== null && feedback.kind === "error";
 
   return (
     <>
       {feedback !== null ? (
         <div
-          className={`detail-notice detail-notice--${getFeedbackTone(feedback)}`}
+          className={
+            feedbackIsError
+              ? "question-inline-error"
+              : `detail-notice detail-notice--${getFeedbackTone(feedback)}`
+          }
           data-testid="questions-feedback-banner"
-          role={feedback.kind === "error" ? "alert" : "status"}
+          role={feedbackIsError ? "alert" : "status"}
         >
-          <span>{formatFeedbackText(locale, feedback)}</span>
+          <span className={feedbackIsError ? "question-inline-error-text" : ""}>
+            {formatFeedbackText(locale, feedback)}
+          </span>
           <button
             type="button"
             className="secondary-button"
@@ -97,8 +104,8 @@ function QuestionInboxBanners(props: {
         </div>
       ) : null}
       {errorCode !== null ? (
-        <div className="detail-notice detail-notice--error" data-testid="questions-error-banner" role="alert">
-          <span>{formatBoardApiError(locale, errorCode)}</span>
+        <div className="question-inline-error" data-testid="questions-error-banner" role="alert">
+          <span className="question-inline-error-text">{formatBoardApiError(locale, errorCode)}</span>
           <button type="button" className="secondary-button" onClick={controller.refresh}>
             {t(locale, "questions.refresh_button")}
           </button>

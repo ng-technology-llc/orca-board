@@ -48,9 +48,9 @@
   flex-direction: column;
   height: 100%;
   min-height: 0;
-  background: var(--color-bg-surface);
-  border: 1px solid var(--color-border-subtle);
-  border-radius: var(--radius-lg);
+  background: transparent;
+  border: 0;
+  border-radius: var(--radius-none);
   overflow: hidden;
 }
 
@@ -68,7 +68,40 @@
   padding: var(--space-xl);
 }
 
+.question-inline-error {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-md);
+  flex-wrap: wrap;
+  width: 100%;
+  max-width: var(--size-reading-col);
+  margin: 0 auto;
+  padding: var(--space-md) var(--space-xl);
+  background: transparent;
+  color: var(--color-danger-fg);
+  font-size: var(--font-size-body);
+  flex-shrink: 0;
+}
+
+.question-inline-error-text {
+  display: inline-flex;
+  align-items: baseline;
+  gap: var(--space-sm);
+  color: var(--color-danger-fg);
+}
+
+.question-inline-error-text::before {
+  content: "▲";
+  color: var(--color-danger-fg);
+  font-size: var(--font-size-xs);
+  flex-shrink: 0;
+}
+
 .question-empty-state {
+  width: 100%;
+  max-width: var(--size-reading-col);
+  margin: 0 auto;
   padding: var(--space-3xl) var(--space-xl);
   text-align: center;
   color: var(--color-text-secondary);
@@ -78,6 +111,9 @@
   display: flex;
   flex-direction: column;
   gap: var(--space-xl);
+  width: 100%;
+  max-width: var(--size-reading-col);
+  margin: 0 auto;
 }
 
 .question-group {
@@ -129,70 +165,94 @@
 
 .question-card-header {
   display: flex;
-  flex-direction: column;
-  gap: var(--space-sm);
-}
-
-.question-card-badges,
-.question-card-meta {
-  display: flex;
   align-items: center;
-  gap: var(--space-md);
-  flex-wrap: wrap;
+  gap: var(--space-sm);
+  flex-wrap: nowrap;
+  min-width: 0;
 }
 
-.question-number-badge {
-  font-size: var(--font-size-sm);
-  font-weight: 650;
-  color: var(--color-text-secondary);
-  background: var(--color-bg-subtle);
-  padding: var(--space-2xs) var(--space-md);
-  border-radius: var(--radius-md);
+.question-status-icon {
+  width: var(--size-status-dot);
+  height: var(--size-status-dot);
+  color: var(--color-status-waiting-fg);
+  flex-shrink: 0;
 }
 
-.question-kind-badge,
-.question-mode-badge {
+.question-status-icon--danger {
+  color: var(--color-danger-fg);
+}
+
+.question-number-label {
   font-size: var(--font-size-sm);
   font-weight: 600;
-  padding: var(--space-2xs) var(--space-md);
-  border-radius: var(--radius-full);
-}
-
-.question-kind-badge--approval,
-.question-kind-badge--ask_user {
-  background: var(--color-status-waiting-bg);
-  color: var(--color-status-waiting-fg);
-}
-
-.question-kind-badge--login {
-  background: var(--color-danger-bg);
-  color: var(--color-danger-fg);
-}
-
-.question-mode-badge--terminal {
-  background: var(--color-status-idle-bg);
-  color: var(--color-status-idle-fg);
-}
-
-.question-mode-badge--login {
-  background: var(--color-danger-bg);
-  color: var(--color-danger-fg);
-}
-
-.question-mode-badge--worker {
-  background: var(--color-status-working-bg);
-  color: var(--color-status-working-fg);
+  color: var(--color-text-muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .question-agent-label {
   font-weight: 600;
   color: var(--color-text-primary);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-.question-meta-sep,
+.question-card-header .machine-tag {
+  flex-shrink: 0;
+}
+
 .question-duration {
+  margin-left: auto;
   font-size: var(--font-size-sm);
-  color: var(--color-text-secondary);
+  color: var(--color-text-muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.question-card-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-md);
+  flex-wrap: wrap;
+  padding-top: var(--space-sm);
+  border-top: 1px solid var(--color-border-subtle);
+}
+
+.question-card-tags {
+  display: flex;
+  align-items: center;
+  gap: var(--space-md);
+  flex-wrap: wrap;
+  font-size: var(--font-size-sm);
+  color: var(--color-text-muted);
+}
+
+.question-kind-label--approval,
+.question-kind-label--ask_user {
+  color: var(--color-status-waiting-fg);
+  font-weight: 600;
+}
+
+.question-kind-label--login {
+  color: var(--color-danger-fg);
+  font-weight: 600;
+}
+
+.question-mode-label--login {
+  color: var(--color-danger-fg);
+}
+
+.question-mode-label--worker {
+  color: var(--color-status-working-fg);
+}
+
+.question-open-agent-button {
+  margin-left: auto;
 }
 
 .question-observed-banner {
@@ -397,8 +457,8 @@
   width: 100%;
   padding: var(--space-md) var(--space-lg);
   border-radius: var(--radius-md);
-  border: 1px solid var(--color-border-subtle);
-  background: var(--color-bg-surface);
+  border: 0;
+  background: var(--color-bg-raised);
   color: var(--color-text-primary);
   text-align: left;
   font-family: var(--font-sans);
@@ -409,20 +469,35 @@
   cursor: pointer;
 }
 
-.ask-option-button:hover:not(:disabled):not(.ask-option-button--selected) {
-  background: var(--color-bg-hover);
+.ask-option-button--recommended,
+.ask-option-readonly--recommended {
+  background: var(--color-accent-bg);
+  border: 1px solid var(--color-accent-border);
+}
+
+.ask-option-button:hover:not(:disabled):not(.ask-option-button--selected):not(.ask-option-button--recommended) {
+  background: var(--color-bg-raised-hover);
+}
+
+.ask-option-button--recommended:hover:not(:disabled):not(.ask-option-button--selected) {
+  background: var(--color-accent-bg-hover);
   border-color: var(--color-accent);
 }
 
 .ask-option-button--selected {
   background: var(--color-bg-selected);
-  border-color: var(--color-accent);
   box-shadow: inset 0 0 0 1px var(--color-accent);
+}
+
+.ask-option-button--recommended.ask-option-button--selected {
+  border-color: var(--color-accent);
 }
 
 .ask-option-top {
   display: flex;
   align-items: center;
+  justify-content: space-between;
+  width: 100%;
   gap: var(--space-md);
   flex-wrap: wrap;
 }
@@ -433,12 +508,14 @@
 }
 
 .ask-recommended-badge {
+  margin-left: auto;
+  flex-shrink: 0;
   font-size: var(--font-size-xs);
   font-weight: 600;
   padding: var(--space-px) var(--space-sm);
   border-radius: var(--radius-full);
-  background: var(--color-status-reply-bg);
-  color: var(--color-status-reply-fg);
+  background: var(--color-accent-bg-hover);
+  color: var(--color-accent);
 }
 
 .ask-option-desc {
