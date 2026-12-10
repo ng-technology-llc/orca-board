@@ -127,12 +127,9 @@
   --size-status-dot-slot: 16px;
   --size-status-dot: 12px;
 
-  /* Conversation reading column, note cards, composer buttons & stop confirm bar */
+  /* Conversation reading column, note cards, and composer */
   --size-reading-col: 720px;
   --size-note-max-width: 480px;
   --size-composer-btn: 32px;
   --size-composer-max-height: 180px;
-  --size-detail-header-height: 40px;
-  --size-detail-title-min-width: 48px;
-  --size-stop-confirm-label-max-width: 180px;
 }
