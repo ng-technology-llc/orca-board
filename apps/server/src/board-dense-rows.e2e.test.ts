@@ -68,6 +68,7 @@ function writeFakeHc(rootDir: string, workDir: string): string {
     "  if (!line.trim()) return;",
     "  const { id, method } = JSON.parse(line);",
     "  if (method === 'events.subscribe') return send({ jsonrpc: '2.0', id, result: { seq: 1, terminals } });",
+    "  if (method === 'hello') return send({ jsonrpc: '2.0', id, result: { core: { id: 'local-core', name: 'local-host' } } });",
     "  if (method === 'terminal.list') return send({ jsonrpc: '2.0', id, result: { terminals, hidden_finished: 0, machines: [] } });",
     "  if (method === 'machine.list') return send({ jsonrpc: '2.0', id, result: { machines: [] } });",
     "  if (method === 'terminal.read') return send({ jsonrpc: '2.0', id, result: { text: 'DENSE_ROWS_SCREEN', complete: true, how: 'screen', why: null } });",

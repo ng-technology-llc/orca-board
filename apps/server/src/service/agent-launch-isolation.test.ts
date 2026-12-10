@@ -44,7 +44,7 @@ function makeHerdrStubs(runCalls: HerdrRunParams[]): {
       runCalls.push(runParams);
       const term: HerdrTerminal = {
         address: runParams.on !== undefined ? `${runParams.on}/t5` : "t5",
-        name: runParams.name ?? null, labels: { ...(runParams.labels ?? {}) }, argv: [...runParams.argv],
+        name: runParams.name ?? null, parent: null, labels: { ...(runParams.labels ?? {}) }, argv: [...runParams.argv],
         cwd: runParams.cwd ?? "/home/orca-ai", state: "live", created_ms: Date.now(), title: "", turn: 0,
         reported: false, status: null, foreground: null,
       };

@@ -76,7 +76,7 @@ function makeHarness(opts: {
     await Promise.resolve();
     const prefix = params.on !== undefined ? `${params.on}/` : "";
     return {
-      address: `${prefix}term-${String(seq)}`, labels: params.labels ?? {}, argv: [...params.argv],
+      address: `${prefix}term-${String(seq)}`, parent: null, labels: params.labels ?? {}, argv: [...params.argv],
       cwd: params.cwd ?? dir, state: "live", created_ms: Date.parse(NOW_ISO), title: "role", turn: 0, reported: true,
     };
   });

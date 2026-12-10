@@ -38,6 +38,9 @@ function makeAgent(overrides: Record<string, unknown> = {}): AgentSummary {
     machineLabel: null,
     projectId: REMOTE_PROJECT_ID,
     name: "worker-1",
+    parentTerminalId: null,
+    roleLabel: null,
+    groupLabel: null,
     provider: "claude_code",
     status: "working",
     waitingKind: null,
@@ -58,6 +61,9 @@ function makePlainTerminal(
     machineLabel: null,
     projectId: REMOTE_PROJECT_ID,
     name: "dev-shell",
+    parentTerminalId: null,
+    roleLabel: null,
+    groupLabel: null,
     title: "zsh",
     command: "zsh",
     startedAt: TS,
@@ -144,6 +150,44 @@ describe("PlainTerminalSummarySchema negative cases", () => {
       }).success,
     ).toBe(false);
   });
+});
+
+it("validates parentTerminalId cross-machine ids and roleLabel/groupLabel length boundaries on both summaries", () => {
+  expect(
+    PlainTerminalSummarySchema.safeParse({
+      ...makePlainTerminal(),
+      parentTerminalId: "m2:t4",
+      roleLabel: "r".repeat(119),
+      groupLabel: "g".repeat(120),
+    }).success,
+  ).toBe(true);
+  expect(
+    AgentSummarySchema.safeParse({
+      ...makeAgent(),
+      parentTerminalId: "m2:t4",
+      roleLabel: "r".repeat(119),
+      groupLabel: "g".repeat(120),
+    }).success,
+  ).toBe(true);
+  for (const bad of [
+    { ...makePlainTerminal(), parentTerminalId: "t9" },
+    { ...makePlainTerminal(), parentTerminalId: "box/t9" },
+    { ...makePlainTerminal(), roleLabel: "" },
+    { ...makePlainTerminal(), roleLabel: "r".repeat(121) },
+    { ...makePlainTerminal(), groupLabel: "" },
+    { ...makePlainTerminal(), groupLabel: "g".repeat(121) },
+  ]) {
+    expect(PlainTerminalSummarySchema.safeParse(bad).success).toBe(false);
+  }
+  for (const bad of [
+    { ...makeAgent(), parentTerminalId: "box/t4" },
+    { ...makeAgent(), roleLabel: "" },
+    { ...makeAgent(), roleLabel: "r".repeat(121) },
+    { ...makeAgent(), groupLabel: "" },
+    { ...makeAgent(), groupLabel: "g".repeat(121) },
+  ]) {
+    expect(AgentSummarySchema.safeParse(bad).success).toBe(false);
+  }
 });
 
 describe("groupAndSortProjectItems and ReadTerminalScreen schemas", () => {

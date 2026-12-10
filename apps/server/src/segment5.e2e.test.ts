@@ -86,6 +86,7 @@ async function writeFakeHcForLaunch(root: string, sessionDumpFile: string, relay
     "    writeMsg({ jsonrpc: '2.0', id, result: { seq: 1, terminals: [] } });",
     "    return;",
     "  }",
+    "  if (method === 'hello') { writeMsg({ jsonrpc: '2.0', id, result: { core: { id: 'local-core', name: 'local-host' } } }); return; }",
     "  if (method === 'terminal.list') { writeMsg({ jsonrpc: '2.0', id, result: { terminals: [], hidden_finished: 0, machines: [] } }); return; }",
     "  if (method === 'machine.list') { writeMsg({ jsonrpc: '2.0', id, result: { machines: [] } }); return; }",
     "  if (method === 'terminal.run') {",

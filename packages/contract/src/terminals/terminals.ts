@@ -2,8 +2,7 @@ import { z } from "zod";
 import {
   IsoTimestampSchema,
   LOCAL_MACHINE_CODE,
-  MachineCodeSchema,
-  ProjectIdSchema,
+  SharedTerminalSummaryFields,
   TerminalIdSchema,
   isProjectCompatibleWithMachine,
   isScopedToMachine,
@@ -93,10 +92,7 @@ function checkPlainTerminalConsistency(
 export const PlainTerminalSummarySchema = z
   .strictObject({
     id: TerminalIdSchema,
-    machineCode: MachineCodeSchema,
-    machineLabel: z.string().min(1).max(120).nullable(),
-    projectId: ProjectIdSchema,
-    name: z.string().min(1).max(120),
+    ...SharedTerminalSummaryFields,
     title: SanitizedTerminalTitleSchema.nullable(),
     command: ExecutableNameSchema.nullable(),
     startedAt: IsoTimestampSchema,

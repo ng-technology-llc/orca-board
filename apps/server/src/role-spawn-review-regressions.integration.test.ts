@@ -52,7 +52,7 @@ function callApi(server: RunningServer, method: "GET" | "POST", path: string, bo
 function makeEventfulHerdr(projectDir: string, initialTerminals: readonly HerdrTerminal[] = []) {
   const terminals = new Map<string, HerdrTerminal>();
   const seed: HerdrTerminal = {
-    address: "seed-0", labels: {}, argv: ["bash"], cwd: projectDir,
+    address: "seed-0", parent: null, labels: {}, argv: ["bash"], cwd: projectDir,
     state: "live", created_ms: Date.now() - 2000, title: "shell", turn: 0, reported: true,
   };
   terminals.set(seed.address, seed);
@@ -86,7 +86,7 @@ function makeEventfulHerdr(projectDir: string, initialTerminals: readonly HerdrT
       seq += 1;
       const addr = `role-t-${String(seq)}`;
       const term: HerdrTerminal = {
-        address: addr, labels: params.labels ?? {}, argv: [...params.argv], cwd: params.cwd ?? projectDir,
+        address: addr, parent: null, labels: params.labels ?? {}, argv: [...params.argv], cwd: params.cwd ?? projectDir,
         state: "live", created_ms: Date.now(), title: params.name ?? "role", turn: 0, reported: true,
       };
       terminals.set(addr, term);
@@ -265,11 +265,13 @@ describe("PR #159 end-to-end restart backfill, crash badge, live config, and con
 
       const liveLiaisonTerm: HerdrTerminal = {
         address: liaison.terminalId.slice(3),
+        parent: null,
         labels: { "orca.managed": "1", "orca.provider": "agy", "orca.role": "liaison", "orca.isolation": "owner_account_degraded" },
         argv: ["agy"], cwd: projectDir, state: "live", created_ms: Date.now() - 500, title: "liaison", turn: 1, reported: true, status: { state: "done" },
       };
       const crashedWorkerTerm: HerdrTerminal = {
         address: firstWorker.terminalId.slice(3),
+        parent: null,
         labels: {}, argv: ["agy"], cwd: projectDir, state: "finished", exit_code: 1,
         created_ms: Date.now() - 500, finished_ms: Date.now() - 100, title: "worker", turn: 0, reported: true,
       };

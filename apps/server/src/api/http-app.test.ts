@@ -62,6 +62,7 @@ async function setupHttpFixture(overrides?: {
   const terminal: HerdrTerminal = {
     address: "t1",
     name: "claude-main",
+    parent: null,
     labels: {},
     argv: ["claude"],
     cwd: "/work/app",

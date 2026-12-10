@@ -107,19 +107,18 @@ class BoardServiceImpl implements BoardService {
     this.terminalsByAddress.set(terminal.address, terminal);
     this.addressByAgentId.set(agentId, terminal.address);
     this.preRestartAgentIds.delete(agentId);
+    const parentLabels = this.machines.extractParentLabels(terminal, machineInfo.machineCode);
     const provider = this.recognizeProviderFor(terminal, agentId);
     if (provider === null) {
       this.removeByAgentId(agentId, true, false);
       if (terminal.state === "finished") this.emitLifecycle({ kind: "terminal_finished", agentId });
-      await handlePlainTerminalReconcile({ terminal, machineInfo, terminalId, projectResolver: this.options.projectResolver, plainTerminals: this.plainTerminals, projectsById: this.projectsById, eventBus: this.options.eventBus, nowIso: this.now().toISOString(), ...(this.options.homeDir !== undefined ? { homeDir: this.options.homeDir } : {}) });
+      await handlePlainTerminalReconcile({ terminal, machineInfo, terminalId, parentLabels, projectResolver: this.options.projectResolver, plainTerminals: this.plainTerminals, projectsById: this.projectsById, eventBus: this.options.eventBus, nowIso: this.now().toISOString(), ...(this.options.homeDir !== undefined ? { homeDir: this.options.homeDir } : {}) });
       return agentId;
     }
     this.plainTerminals.remove(terminalId, this.options.eventBus, this.now().toISOString());
     const nowDate = this.now();
-    const shared = { terminal, machineInfo, agentId, terminalId, provider, projectResolver: this.options.projectResolver, store: this.options.store };
-    const outcome = terminal.state === "finished"
-      ? await projectFinishedTerminal({ ...shared, nowDate, crashedAgentRetentionHours: this.options.crashedAgentRetentionHours })
-      : await projectLiveTerminal({ ...shared, prevSummary: this.publishedByAgentId.get(agentId)?.summary, nowIso: nowDate.toISOString() });
+    const shared = { terminal, machineInfo, agentId, terminalId, parentLabels, provider, projectResolver: this.options.projectResolver, store: this.options.store };
+    const outcome = terminal.state === "finished" ? await projectFinishedTerminal({ ...shared, nowDate, crashedAgentRetentionHours: this.options.crashedAgentRetentionHours }) : await projectLiveTerminal({ ...shared, prevSummary: this.publishedByAgentId.get(agentId)?.summary, nowIso: nowDate.toISOString() });
     if (outcome.action === "remove") this.removeByAgentId(agentId, outcome.deletePersisted, false);
     else this.publishIfChanged(outcome.summary, outcome.project, outcome.activity);
     if (terminal.state === "finished") this.emitLifecycle({ kind: "terminal_finished", agentId });
@@ -192,6 +191,7 @@ class BoardServiceImpl implements BoardService {
   }
 
   private async applySnapshotInternal(snapshot: HerdrSnapshotPayload): Promise<void> {
+    this.machines.setLocalCore(snapshot.localCore);
     if (snapshot.machines.length > 0 || snapshot.source !== "missed") {
       const diff = this.machines.sync(snapshot.machines, this.now().toISOString(), snapshot.source !== "missed");
       this.options.logger.registerRemoteMachines(diff.sanitizerEntries);

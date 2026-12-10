@@ -22,7 +22,7 @@ function makeTarget(overrides?: {
 }): WatchTerminalTarget {
   const machineCode = overrides?.machineCode ?? "m1";
   const terminal: HerdrTerminal = {
-    address: "t3", name: "dev", labels: {}, argv: ["zsh"], cwd: "/work",
+    address: "t3", name: "dev", parent: null, labels: {}, argv: ["zsh"], cwd: "/work",
     state: overrides?.state ?? "live", created_ms: 1000, title: "",
     cols: overrides?.cols ?? 113, rows: overrides?.rows ?? 37, turn: 0, reported: false,
     ...(overrides?.reason !== undefined ? { reason: overrides.reason } : {}),

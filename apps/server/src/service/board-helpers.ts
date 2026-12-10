@@ -23,6 +23,12 @@ import {
   type HerdrTerminal,
 } from "../adapters/herdr-types.ts";
 
+export interface TerminalParentLabels {
+  readonly parentTerminalId: TerminalId | null;
+  readonly roleLabel: string | null;
+  readonly groupLabel: string | null;
+}
+
 export interface ParsedTerminalAddress {
   readonly hcMachineName: string | null;
   readonly rawLocalId: string;
@@ -95,7 +101,13 @@ function applyStatusPatch(existing: HerdrTerminal, data: unknown): HerdrTerminal
 function applyLabelsPatch(existing: HerdrTerminal, data: unknown): HerdrTerminal {
   const parsed = HerdrLabelsEventDataSchema.safeParse(data);
   if (!parsed.success) return existing;
-  return parsed.data.record ?? { ...existing, labels: parsed.data.labels };
+  if (parsed.data.record !== undefined) {
+    return {
+      ...parsed.data.record,
+      parent: parsed.data.record.parent ?? existing.parent ?? null,
+    };
+  }
+  return { ...existing, labels: parsed.data.labels };
 }
 
 function applyForegroundPatch(existing: HerdrTerminal, data: unknown): HerdrTerminal {
@@ -169,6 +181,9 @@ export function durableSummaryEquals(
     a.machineLabel === b.machineLabel &&
     a.projectId === b.projectId &&
     a.name === b.name &&
+    a.parentTerminalId === b.parentTerminalId &&
+    a.roleLabel === b.roleLabel &&
+    a.groupLabel === b.groupLabel &&
     a.provider === b.provider &&
     a.status === b.status &&
     a.waitingKind === b.waitingKind &&
@@ -200,6 +215,9 @@ export function plainTerminalSummaryEquals(
     a.machineLabel === b.machineLabel &&
     a.projectId === b.projectId &&
     a.name === b.name &&
+    a.parentTerminalId === b.parentTerminalId &&
+    a.roleLabel === b.roleLabel &&
+    a.groupLabel === b.groupLabel &&
     a.title === b.title &&
     a.command === b.command &&
     a.startedAt === b.startedAt &&

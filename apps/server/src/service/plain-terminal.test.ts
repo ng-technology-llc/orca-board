@@ -45,7 +45,7 @@ it("lists plain terminals owner-only with scrubbed titles, removes on exit, and 
   const store = createSqliteStore({ dbFile: ":memory:", backupsDir: "" });
   const eventBus = createBoardEventBus({ store, retentionMaxEvents: 200, retentionMaxHours: 24 });
   const plainTerm: HerdrTerminal = {
-    address: "t9", name: "shell-1", labels: {}, argv: ["zsh"], state: "live",
+    address: "t9", name: "shell-1", parent: null, labels: {}, argv: ["zsh"], state: "live",
     cwd: "/home/dev/demo", created_ms: 1700000000000, title: "zsh /home/dev/demo",
     turn: 0, reported: false, status: null,
     foreground: { name: "/usr/bin/vim", pid: 500, argv: ["vim"], cwd: "/home/dev/demo" },

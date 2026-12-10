@@ -64,6 +64,7 @@ function makeFakeBoardService(store: StoragePort, cwd: string): BoardService {
         summary: {
           id: agentId, terminalId: rec.roleInstance.terminalId, machineCode: rec.roleInstance.machineCode,
           machineLabel: null, projectId: rec.roleInstance.projectId, name: rec.roleInstance.role,
+          parentTerminalId: null, roleLabel: null, groupLabel: null,
           provider: rec.roleInstance.provider, status: "idle", waitingKind: null,
           statusSince: NOW_ISO, activity: null, turnSeq: 1,
         },
@@ -71,7 +72,7 @@ function makeFakeBoardService(store: StoragePort, cwd: string): BoardService {
         hcAddress: addr,
         machineInfo: { machineCode: rec.roleInstance.machineCode, hcMachineName: null, machineConnected: true },
         terminal: {
-          address: addr, labels: {}, argv: [], cwd, state: "live",
+          address: addr, parent: null, labels: {}, argv: [], cwd, state: "live",
           created_ms: Date.parse(NOW_ISO), title: "role", turn: 1, reported: true,
         },
       };
@@ -90,7 +91,7 @@ function createFailoverHarness(
   const runTerminal = vi.fn<HerdrDispatchPort["runTerminal"]>().mockImplementation((params) => {
     termSeq += 1;
     const terminal: HerdrTerminal = {
-      address: `term-${String(termSeq)}`, labels: params.labels ?? {}, argv: [...params.argv],
+      address: `term-${String(termSeq)}`, parent: null, labels: params.labels ?? {}, argv: [...params.argv],
       cwd: params.cwd ?? dir, state: "live", created_ms: Date.parse(NOW_ISO), title: "role", turn: 0, reported: true,
     };
     return Promise.resolve(terminal);

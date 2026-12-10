@@ -50,7 +50,7 @@ function apiFetch(server: RunningServer, token: string, method: "GET" | "POST", 
 function buildFakeHerdr(projectDir: string) {
   const liveTerminals = new Map<string, HerdrTerminal>();
   const seedTerm: HerdrTerminal = {
-    address: "seed-1", labels: {}, argv: ["bash"], cwd: projectDir,
+    address: "seed-1", parent: null, labels: {}, argv: ["bash"], cwd: projectDir,
     state: "live", created_ms: Date.now() - 1000, title: "shell", turn: 0, reported: true,
   };
   liveTerminals.set(seedTerm.address, seedTerm);
@@ -78,7 +78,7 @@ function buildFakeHerdr(projectDir: string) {
     seq += 1;
     const addr = `t-${String(seq)}`;
     const term: HerdrTerminal = {
-      address: addr, labels: params.labels ?? {}, argv: [...params.argv], cwd: params.cwd ?? projectDir,
+      address: addr, parent: null, labels: params.labels ?? {}, argv: [...params.argv], cwd: params.cwd ?? projectDir,
       state: "live", created_ms: Date.now(), title: params.name ?? "role", turn: 0, reported: true,
     };
     liveTerminals.set(addr, term);

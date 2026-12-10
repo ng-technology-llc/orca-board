@@ -51,7 +51,7 @@ export function buildBoardStub(herdr: FakeHerdr): BoardService {
       return {
         summary: {
           id: agentId, terminalId: TerminalIdSchema.parse(agentId), machineCode, machineLabel: null,
-          projectId: PROJECT_ID, name: "role", provider: "claude_code", status: "idle", waitingKind: null,
+          projectId: PROJECT_ID, name: "role", parentTerminalId: null, roleLabel: null, groupLabel: null, provider: "claude_code", status: "idle", waitingKind: null,
           statusSince: NOW_ISO, activity: null, turnSeq: 1,
         },
         project: { kind: "remote_repo", id: PROJECT_ID, machineCode: null, name: "orca-board" },

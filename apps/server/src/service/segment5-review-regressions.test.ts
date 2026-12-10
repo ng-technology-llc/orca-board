@@ -29,7 +29,7 @@ function makeRecordingDispatch(runCalls: HerdrRunParams[], opts?: { readonly rem
     runTerminal: (p) => {
       runCalls.push(p);
       const address = opts?.remotePrefix === true ? (p.on !== undefined ? `${p.on}/t9` : "t7") : "t1";
-      return Promise.resolve({ address, name: opts?.name ?? null, labels: opts?.copyLabels === true ? { ...(p.labels ?? {}) } : {}, argv: [...p.argv], cwd: "/work", state: "live", created_ms: Date.now(), title: "", turn: 0, reported: false, status: null, foreground: null });
+      return Promise.resolve({ address, name: opts?.name ?? null, parent: null, labels: opts?.copyLabels === true ? { ...(p.labels ?? {}) } : {}, argv: [...p.argv], cwd: "/work", state: "live", created_ms: Date.now(), title: "", turn: 0, reported: false, status: null, foreground: null });
     },
   };
 }
@@ -54,7 +54,7 @@ function makeFakeBoardHarness(opts?: {
   const project1 = { kind: "local" as const, id: PROJECT_1, machineCode: LOCAL_MACHINE_CODE, name: "proj-a" };
   const agentList: readonly AgentSummary[] = opts?.agents ?? [{
     id: AGENT_1, terminalId: TerminalIdSchema.parse(AGENT_1), machineCode: LOCAL_MACHINE_CODE,
-    machineLabel: null, projectId: PROJECT_1, name: "victim-claude", provider: "claude_code",
+    machineLabel: null, projectId: PROJECT_1, name: "victim-claude", parentTerminalId: null, roleLabel: null, groupLabel: null, provider: "claude_code",
     status: "waiting", waitingKind: "approval", statusSince: "2026-12-07T06:00:00.000Z", activity: "Need ok", turnSeq: 1,
   }];
   const boardService: BoardService = {
@@ -70,7 +70,7 @@ function makeFakeBoardHarness(opts?: {
       const custom = opts?.projectByAgent?.get(id);
       const proj = custom !== undefined ? { kind: "local" as const, id: custom.id, machineCode: LOCAL_MACHINE_CODE, name: custom.name } : project1;
       const terminal: HerdrTerminal = {
-        address: "t1", name: found.name, labels: { ...(opts?.terminalLabels ?? {}) }, argv: ["claude"], cwd: "/work",
+        address: "t1", name: found.name, parent: null, labels: { ...(opts?.terminalLabels ?? {}) }, argv: ["claude"], cwd: "/work",
         state: "live", created_ms: Date.parse(found.statusSince), title: "", turn: found.turnSeq, reported: true, status: null, foreground: null,
       };
       return { summary: found, project: proj, terminal, hcAddress: "t1", machineInfo: { machineCode: LOCAL_MACHINE_CODE, hcMachineName: null, machineConnected: true } };
@@ -250,8 +250,8 @@ it("Review #5 & #7: scrubs login URLs/paths and reads truncated ask_question out
   const store = createSqliteStore({ dbFile: ":memory:", backupsDir: "" });
   const h = makeFakeBoardHarness({
     agents: [
-      { id: AGENT_1, terminalId: TerminalIdSchema.parse(AGENT_1), machineCode: LOCAL_MACHINE_CODE, machineLabel: null, projectId: PROJECT_1, name: "c1", provider: "claude_code", status: "waiting", waitingKind: "approval", statusSince: "2026-12-07T05:59:50.000Z", activity: "waiting", turnSeq: 1 },
-      { id: AGENT_2, terminalId: TerminalIdSchema.parse(AGENT_2), machineCode: LOCAL_MACHINE_CODE, machineLabel: null, projectId: PROJECT_1, name: "login-ai", provider: "claude_code", status: "waiting", waitingKind: "login", statusSince: "2026-12-07T05:59:55.000Z", activity: "Open https://auth.example.invalid/device?token=xyz in /home/alice", turnSeq: 1 },
+      { id: AGENT_1, terminalId: TerminalIdSchema.parse(AGENT_1), machineCode: LOCAL_MACHINE_CODE, machineLabel: null, projectId: PROJECT_1, name: "c1", parentTerminalId: null, roleLabel: null, groupLabel: null, provider: "claude_code", status: "waiting", waitingKind: "approval", statusSince: "2026-12-07T05:59:50.000Z", activity: "waiting", turnSeq: 1 },
+      { id: AGENT_2, terminalId: TerminalIdSchema.parse(AGENT_2), machineCode: LOCAL_MACHINE_CODE, machineLabel: null, projectId: PROJECT_1, name: "login-ai", parentTerminalId: null, roleLabel: null, groupLabel: null, provider: "claude_code", status: "waiting", waitingKind: "login", statusSince: "2026-12-07T05:59:55.000Z", activity: "Open https://auth.example.invalid/device?token=xyz in /home/alice", turnSeq: 1 },
     ],
   });
   const truncBlock: ConversationBlock = {
@@ -286,7 +286,7 @@ it("Review #6: prevents black-hole answers, protects back-to-back prompts from s
   let nowMs = Date.parse("2026-12-07T06:00:00.000Z");
   const store = createSqliteStore({ dbFile: ":memory:", backupsDir: "" });
   const h = makeFakeBoardHarness({
-    agents: [{ id: AGENT_1, terminalId: TerminalIdSchema.parse(AGENT_1), machineCode: LOCAL_MACHINE_CODE, machineLabel: null, projectId: PROJECT_1, name: "c1", provider: "claude_code", status: "waiting", waitingKind: "approval", statusSince: "2026-12-07T05:59:50.000Z", activity: "waiting", turnSeq: 1 }],
+    agents: [{ id: AGENT_1, terminalId: TerminalIdSchema.parse(AGENT_1), machineCode: LOCAL_MACHINE_CODE, machineLabel: null, projectId: PROJECT_1, name: "c1", parentTerminalId: null, roleLabel: null, groupLabel: null, provider: "claude_code", status: "waiting", waitingKind: "approval", statusSince: "2026-12-07T05:59:50.000Z", activity: "waiting", turnSeq: 1 }],
   });
   const qsvc = createQuestionService({ boardService: h.boardService, store, logger: createNoopLogger(), hookIdleGraceMs: 5_000, sweepIntervalMs: 60_000, now: () => new Date(nowMs) });
   const id1: Identity = { kind: "standalone_agent", machineCode: LOCAL_MACHINE_CODE, agentId: AGENT_1 };

@@ -47,7 +47,7 @@ function makeRuntime(params?: {
   const machineCode = params?.machineCode ?? LOCAL_MACHINE_CODE;
   const isLocal = machineCode === LOCAL_MACHINE_CODE;
   const terminal: HerdrTerminal = {
-    address: "t1", name: "worker", labels: {}, argv: ["bash"],
+    address: "t1", name: "worker", parent: null, labels: {}, argv: ["bash"],
     state: "live", cwd: "/workspace/demo", created_ms: 1700000000000,
     title: "", turn: 1, reported: true, pid: 100,
     foreground: { name: "claude", pid: params?.fgPid ?? 999_999, argv: ["claude"], cwd: "/workspace/demo" },
@@ -57,6 +57,7 @@ function makeRuntime(params?: {
     summary: {
       id: agentId, terminalId: TerminalIdSchema.parse(agentId), machineCode,
       machineLabel: isLocal ? "local" : "box-b", projectId: PROJECT_ID, name: "worker",
+      parentTerminalId: null, roleLabel: null, groupLabel: null,
       provider: "claude_code", status: params?.status ?? "new_reply", waitingKind: null,
       statusSince: "2026-12-06T10:00:00.000Z", activity: null, turnSeq: 1,
     },

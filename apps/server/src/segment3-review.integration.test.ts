@@ -80,6 +80,7 @@ function writeFakeHcForMatrix(dir: string, workDir: string, livePid: number, dea
     "  if (!ln.trim()) return;",
     "  const { id, method } = JSON.parse(ln);",
     "  if (method === 'events.subscribe') return send({ jsonrpc: '2.0', id, result: { seq: 1, terminals } });",
+    "  if (method === 'hello') return send({ jsonrpc: '2.0', id, result: { core: { id: 'local-core', name: 'local-host' } } });",
     "  if (method === 'terminal.list') return send({ jsonrpc: '2.0', id, result: { terminals, hidden_finished: 0, machines: [] } });",
     "  if (method === 'machine.list') return send({ jsonrpc: '2.0', id, result: { machines: [] } });",
     "  if (method === 'terminal.read') return send({ jsonrpc: '2.0', id, result: { text: 'OK', complete: true, how: 'screen', why: null } });",

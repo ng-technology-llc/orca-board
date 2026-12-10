@@ -1,8 +1,8 @@
 {
   "info": {
     "title": "orca-board API",
-    "version": "v1-23b2e6f05f3ba498",
-    "description": "Generated from packages/contract. Every request must send x-orca-contract-version: v1-23b2e6f05f3ba498. Do not edit manually; run pnpm run generate:openapi."
+    "version": "v1-e6217daa0fe885df",
+    "description": "Generated from packages/contract. Every request must send x-orca-contract-version: v1-e6217daa0fe885df. Do not edit manually; run pnpm run generate:openapi."
   },
   "components": {
     "securitySchemes": {
@@ -240,6 +240,43 @@
                 "minLength": 1,
                 "maxLength": 120
               },
+              "parentTerminalId": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "minLength": 4,
+                    "maxLength": 136,
+                    "pattern": "^m[1-9][0-9]{0,5}:[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "roleLabel": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 120
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "groupLabel": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 120
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
               "provider": {
                 "enum": [
                   "claude_code",
@@ -305,6 +342,9 @@
               "machineLabel",
               "projectId",
               "name",
+              "parentTerminalId",
+              "roleLabel",
+              "groupLabel",
               "provider",
               "statusSince",
               "activity",
@@ -367,6 +407,43 @@
                 "type": "string",
                 "minLength": 1,
                 "maxLength": 120
+              },
+              "parentTerminalId": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "minLength": 4,
+                    "maxLength": 136,
+                    "pattern": "^m[1-9][0-9]{0,5}:[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "roleLabel": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 120
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "groupLabel": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 120
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               },
               "provider": {
                 "enum": [
@@ -435,6 +512,9 @@
               "machineLabel",
               "projectId",
               "name",
+              "parentTerminalId",
+              "roleLabel",
+              "groupLabel",
               "provider",
               "statusSince",
               "activity",
@@ -494,6 +574,43 @@
             "minLength": 1,
             "maxLength": 120
           },
+          "parentTerminalId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 4,
+                "maxLength": 136,
+                "pattern": "^m[1-9][0-9]{0,5}:[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "roleLabel": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 120
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "groupLabel": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 120
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "title": {
             "anyOf": [
               {
@@ -533,6 +650,9 @@
           "machineLabel",
           "projectId",
           "name",
+          "parentTerminalId",
+          "roleLabel",
+          "groupLabel",
           "title",
           "command",
           "startedAt"

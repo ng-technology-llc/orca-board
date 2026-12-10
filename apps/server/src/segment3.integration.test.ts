@@ -64,6 +64,7 @@ function writeFakeSeg3Hc(dir: string, workDir: string, stagedDir: string, transc
     "  if (!line.trim()) return;",
     "  const { id, method, params } = JSON.parse(line);",
     "  if (method === 'events.subscribe') return send({ jsonrpc: '2.0', id, result: { seq: 1, terminals } });",
+    "  if (method === 'hello') return send({ jsonrpc: '2.0', id, result: { core: { id: 'local-core', name: 'local-host' } } });",
     "  if (method === 'terminal.list') return send({ jsonrpc: '2.0', id, result: { terminals, hidden_finished: 0, machines: [] } });",
     "  if (method === 'machine.list') return send({ jsonrpc: '2.0', id, result: { machines: [] } });",
     "  if (method === 'terminal.read') return send({ jsonrpc: '2.0', id, result: { text: 'SCREEN_OK', complete: true, how: 'screen', why: null } });",

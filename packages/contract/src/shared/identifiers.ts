@@ -97,6 +97,18 @@ export type ProjectId = z.infer<typeof ProjectIdSchema>;
 export const WorkGroupIdSchema = createScopedIdSchema("workGroupId");
 export type WorkGroupId = z.infer<typeof WorkGroupIdSchema>;
 
+const SummaryDisplayTextSchema = z.string().min(1).max(120);
+
+export const SharedTerminalSummaryFields = {
+  machineCode: MachineCodeSchema,
+  machineLabel: SummaryDisplayTextSchema.nullable(),
+  projectId: ProjectIdSchema,
+  name: SummaryDisplayTextSchema,
+  parentTerminalId: TerminalIdSchema.nullable(),
+  roleLabel: SummaryDisplayTextSchema.nullable(),
+  groupLabel: SummaryDisplayTextSchema.nullable(),
+} as const;
+
 export function extractMachineCode(scopedId: string): string {
   const colonIdx = scopedId.indexOf(":");
   if (colonIdx <= 0) {
