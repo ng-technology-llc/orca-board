@@ -6,6 +6,7 @@ import {
 import { t, type Locale } from "@orca-board/i18n";
 import { useMutation } from "@tanstack/react-query";
 import {
+  useCallback,
   useEffect,
   useId,
   useLayoutEffect,
@@ -27,6 +28,7 @@ export interface InterruptControlProps {
   readonly locale: Locale;
   readonly apiBundle: BoardApiClientBundle;
   readonly agent: AgentSummary | null;
+  readonly sessionSwitchBus?: EventTarget;
   readonly onUnauthorized: () => void;
   readonly onVersionMismatch: () => void;
 }
@@ -155,31 +157,29 @@ function useInterruptFocusReturn(
 
 function useFeedbackAutoDismiss(params: {
   readonly controlRef: RefObject<HTMLDivElement | null>;
-  readonly hasOutcome: boolean;
-  readonly hasError: boolean;
-  readonly onClearOutcome: () => void;
+  readonly sessionSwitchBus: EventTarget | undefined;
+  readonly hasFeedback: boolean;
   readonly onClearAll: () => void;
 }): void {
-  const { controlRef, hasOutcome, hasError, onClearOutcome, onClearAll } = params;
+  const { controlRef, sessionSwitchBus, hasFeedback, onClearAll } = params;
   useEffect(() => {
-    if (!hasOutcome && !hasError) return;
-    const onPointerDown = (event: PointerEvent): void => {
-      if (event.target instanceof Node && controlRef.current?.contains(event.target) === true) return;
+    if (!hasFeedback) return;
+    const dismissIfOutside = (target: EventTarget | null): void => {
+      if (target instanceof Node && controlRef.current?.contains(target) === true) return;
       onClearAll();
     };
+    const onPointerDown = (event: PointerEvent): void => { dismissIfOutside(event.target); };
+    const onFocusIn = (event: FocusEvent): void => { dismissIfOutside(event.target); };
+    const onSessionSwitch = (): void => { onClearAll(); };
     document.addEventListener("pointerdown", onPointerDown, true);
-    return () => { document.removeEventListener("pointerdown", onPointerDown, true); };
-  }, [controlRef, hasOutcome, hasError, onClearAll]);
-
-  useEffect(() => {
-    if (!hasOutcome) return;
-    const onFocusIn = (event: FocusEvent): void => {
-      if (event.target instanceof Node && controlRef.current?.contains(event.target) === true) return;
-      onClearOutcome();
-    };
     document.addEventListener("focusin", onFocusIn, true);
-    return () => { document.removeEventListener("focusin", onFocusIn, true); };
-  }, [controlRef, hasOutcome, onClearOutcome]);
+    sessionSwitchBus?.addEventListener("switch", onSessionSwitch);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown, true);
+      document.removeEventListener("focusin", onFocusIn, true);
+      sessionSwitchBus?.removeEventListener("switch", onSessionSwitch);
+    };
+  }, [controlRef, sessionSwitchBus, hasFeedback, onClearAll]);
 }
 
 function InterruptFeedback(props: {
@@ -213,7 +213,7 @@ function InterruptFeedback(props: {
 export function InterruptControl(
   props: InterruptControlProps,
 ): ReactElement | null {
-  const { locale, apiBundle, agent, onUnauthorized, onVersionMismatch } = props;
+  const { locale, apiBundle, agent, sessionSwitchBus, onUnauthorized, onVersionMismatch } = props;
   const [confirming, setConfirming] = useState<boolean>(false);
   const [outcome, setOutcome] = useState<InterruptOutcome | null>(null);
   const [errorCode, setErrorCode] = useState<BoardApiErrorCode | null>(null);
@@ -232,17 +232,18 @@ export function InterruptControl(
     }),
   );
 
+  const clearFeedback = useCallback((): void => { setOutcome(null); setErrorCode(null); }, []);
   const stopButtonRef = useInterruptFocusReturn(controlRef, confirming, interruptMutation.isPending);
   useFeedbackAutoDismiss({
-    controlRef, hasOutcome: !confirming && outcome !== null, hasError: !confirming && errorCode !== null,
-    onClearOutcome: () => { setOutcome(null); }, onClearAll: () => { setOutcome(null); setErrorCode(null); },
+    controlRef, sessionSwitchBus,
+    hasFeedback: !confirming && (outcome !== null || errorCode !== null),
+    onClearAll: clearFeedback,
   });
   if (agent === null) return null;
   const canInterrupt = agent.status !== "error" && isAgentMachineReachable(agent);
   const confirmStop = (): void => {
     if (!canInterrupt || interruptMutation.isPending) return;
-    setErrorCode(null);
-    setOutcome(null);
+    clearFeedback();
     interruptMutation.mutate({ agentId: agent.id, confirmed: true });
   };
   return (
@@ -252,7 +253,7 @@ export function InterruptControl(
         className={confirming ? "danger-outline-button stop-agent-button--hidden" : "danger-outline-button"}
         disabled={!canInterrupt || interruptMutation.isPending}
         tabIndex={confirming ? -1 : undefined} aria-hidden={confirming || undefined}
-        onClick={() => { setOutcome(null); setErrorCode(null); setConfirming(true); }}
+        onClick={() => { clearFeedback(); setConfirming(true); }}
       >
         {interruptMutation.isPending ? t(locale, "conversation.stop_stopping") : t(locale, "conversation.stop_button")}
       </button>

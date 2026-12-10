@@ -1,6 +1,6 @@
-import type { AgentId, AgentSummary } from "@orca-board/contract";
+import type { AgentId, AgentSummary, ConversationSessionId } from "@orca-board/contract";
 import { t, type Locale } from "@orca-board/i18n";
-import { useState, type ReactElement } from "react";
+import { useCallback, useState, type ReactElement } from "react";
 import type { BoardApiClientBundle } from "../../shared/api-client.ts";
 import type { ConversationStreamAdapter } from "../session/conversation-stream.ts";
 import {
@@ -67,7 +67,7 @@ function ConversationHeaderBar(props: {
   readonly apiBundle: BoardApiClientBundle;
   readonly agentId: AgentId;
   readonly agent: AgentSummary | null;
-  readonly viewingSessionId: string | null;
+  readonly sessionSwitchBus: EventTarget;
   readonly sessionsOpen: boolean;
   readonly manualTerminalMode: boolean;
   readonly onBack: () => void;
@@ -101,8 +101,7 @@ function ConversationHeaderBar(props: {
           </button>
         ) : null}
         <InterruptControl
-          key={`${agentId}:${props.viewingSessionId ?? "current"}`}
-          locale={locale} apiBundle={props.apiBundle} agent={agent}
+          locale={locale} apiBundle={props.apiBundle} agent={agent} sessionSwitchBus={props.sessionSwitchBus}
           onUnauthorized={props.onUnauthorized} onVersionMismatch={props.onVersionMismatch}
         />
       </div>
@@ -148,6 +147,7 @@ function ConversationStageBody(props: {
   readonly agentId: AgentId;
   readonly agent: AgentSummary | null;
   readonly conv: ReturnType<typeof useConversation>;
+  readonly onSelectSession: ReturnType<typeof useConversation>["selectSession"];
   readonly manualTerminalMode: boolean;
   readonly scrollNonce: number;
   readonly onOpenTerminal: () => void;
@@ -189,12 +189,26 @@ function ConversationStageBody(props: {
       snapshot={conv.snapshot}
       forceScrollBottomNonce={props.scrollNonce}
       onLoadOlder={conv.loadOlder}
-      onOpenSession={conv.selectSession}
+      onOpenSession={props.onSelectSession}
       onOpenTerminalFallback={props.onOpenTerminal}
       onUnauthorized={props.onUnauthorized}
       onVersionMismatch={props.onVersionMismatch}
     />
   );
+}
+
+function useSessionSwitch(
+  onSelect: (sessionId: ConversationSessionId | null) => void,
+): { readonly sessionSwitchBus: EventTarget; readonly selectSession: typeof onSelect } {
+  const [sessionSwitchBus] = useState<EventTarget>(() => new EventTarget());
+  const selectSession = useCallback(
+    (sessionId: ConversationSessionId | null): void => {
+      sessionSwitchBus.dispatchEvent(new Event("switch"));
+      onSelect(sessionId);
+    },
+    [sessionSwitchBus, onSelect],
+  );
+  return { sessionSwitchBus, selectSession };
 }
 
 export function ConversationView(props: ConversationViewProps): ReactElement {
@@ -208,8 +222,9 @@ export function ConversationView(props: ConversationViewProps): ReactElement {
     onUnauthorized,
     onVersionMismatch,
   });
+  const { sessionSwitchBus, selectSession } = useSessionSwitch(conv.selectSession);
   const openTerminal = (): void => { setManualTerminalMode(true); };
-  const backToCurrent = (): void => { conv.selectSession(null); };
+  const backToCurrent = (): void => { selectSession(null); };
   const openQuestions = props.onOpenQuestions;
   const openQuestionsForAgent = openQuestions !== undefined ? (): void => { openQuestions(agentId); } : undefined;
 
@@ -217,7 +232,7 @@ export function ConversationView(props: ConversationViewProps): ReactElement {
     <section className="conversation-view" data-testid="conversation-view">
       <ConversationHeaderBar
         locale={locale} apiBundle={apiBundle} agentId={agentId} agent={agent}
-        viewingSessionId={conv.viewingSessionId} sessionsOpen={conv.sessionsOpen} manualTerminalMode={manualTerminalMode}
+        sessionSwitchBus={sessionSwitchBus} sessionsOpen={conv.sessionsOpen} manualTerminalMode={manualTerminalMode}
         onBack={props.onBack} onToggleSessions={conv.toggleSessions}
         onToggleTerminalMode={() => { setManualTerminalMode((prev) => !prev); }}
         onUnauthorized={onUnauthorized} onVersionMismatch={onVersionMismatch}
@@ -227,7 +242,7 @@ export function ConversationView(props: ConversationViewProps): ReactElement {
           locale={locale} sessions={conv.sessions}
           activeSessionId={conv.viewingSessionId ?? conv.snapshot.sessionId}
           loading={conv.sessionsLoading} errorCode={conv.sessionsError}
-          onSelectSession={conv.selectSession}
+          onSelectSession={selectSession}
         />
       ) : null}
       <ConversationStatusBanners
@@ -238,7 +253,8 @@ export function ConversationView(props: ConversationViewProps): ReactElement {
       <ConversationStageBody
         locale={locale} apiBundle={apiBundle} terminalScreenStreamAdapter={props.terminalScreenStreamAdapter}
         agentId={agentId} agent={agent}
-        conv={conv} manualTerminalMode={manualTerminalMode} scrollNonce={scrollNonce}
+        conv={conv} onSelectSession={selectSession}
+        manualTerminalMode={manualTerminalMode} scrollNonce={scrollNonce}
         onOpenTerminal={openTerminal}
         onUnauthorized={onUnauthorized} onVersionMismatch={onVersionMismatch}
       />
