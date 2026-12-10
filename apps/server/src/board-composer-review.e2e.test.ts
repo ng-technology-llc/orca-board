@@ -1,7 +1,6 @@
 import { appendFileSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { CONTRACT_VERSION, CONTRACT_VERSION_HEADER, parseJson } from "@orca-board/contract";
 import react from "@vitejs/plugin-react";
 import { chromium, type Browser, type Page } from "playwright-core";
 import { build as viteBuild } from "vite";
@@ -12,67 +11,29 @@ import {
   collectStopSweepFailures,
   createSweepSessionLocator,
   mintBoardLoginCode,
+  readDetailHeaderHeight,
+  readScrollBox,
+  readSendVisual,
+  readStopErrorClipMetrics,
+  readTerminalHeaderMetrics,
   writeReviewSweepFakeHc,
   type SweepFailure,
 } from "./board-composer-review-test-fixture.ts";
 import { settleFrames } from "./board-composer-test-fixture.ts";
 import { createSeg3E2eFixture } from "./board-seg3-test-fixture.ts";
-import { startServer, type RunningServer } from "./index.ts";
+import { startServer } from "./index.ts";
 
 const BOARD_DIR = resolve(import.meta.dirname, "../../board");
 const tempDirs: string[] = [];
 const SWEEP_WIDTHS = [...Array(129).keys()].map((i) => 320 + i * 10);
-const SHORT_NAME_WIDTHS = [320, 480, 680, 1024, 1440] as const;
 
 let sharedDistDir = "";
 let sharedBrowser: Browser | null = null;
-
-const ScrollBoxSchema = z.object({ scrollHeight: z.number(), scrollTop: z.number(), clientHeight: z.number() });
-const SendVisualSchema = z.object({ backgroundColor: z.string(), color: z.string(), cursor: z.string(), svgHtml: z.string() });
 
 function makeTempDir(prefix: string): string {
   const dir = mkdtempSync(join(tmpdir(), prefix));
   tempDirs.push(dir);
   return dir;
-}
-
-async function loginCode(server: RunningServer): Promise<string> {
-  const res = await fetch(`${server.baseUrl}/api/auth/one-time-code`, {
-    method: "POST",
-    headers: { [CONTRACT_VERSION_HEADER]: CONTRACT_VERSION, authorization: `Bearer ${server.ownerToken}` },
-  });
-  expect(res.status).toBe(200);
-  return parseJson(await res.text(), z.object({ code: z.string() })).code;
-}
-
-async function readScrollBox(page: Page): Promise<z.infer<typeof ScrollBoxSchema>> {
-  await settleFrames(page);
-  const raw: unknown = await page.evaluate(`(() => {
-    const el = document.querySelector('[data-testid="conversation-scroll"]');
-    if (!el) throw new Error("missing conversation-scroll");
-    return { scrollHeight: el.scrollHeight, scrollTop: el.scrollTop, clientHeight: el.clientHeight };
-  })()`);
-  return ScrollBoxSchema.parse(raw);
-}
-
-async function readSendVisual(page: Page): Promise<z.infer<typeof SendVisualSchema>> {
-  await settleFrames(page);
-  const raw: unknown = await page.evaluate(`(() => {
-    const btn = document.querySelector('[data-testid="composer-send-button"]');
-    if (!btn) throw new Error("missing composer-send-button");
-    const s = getComputedStyle(btn);
-    return { backgroundColor: s.backgroundColor, color: s.color, cursor: s.cursor, svgHtml: btn.querySelector("svg")?.innerHTML ?? "" };
-  })()`);
-  return SendVisualSchema.parse(raw);
-}
-
-async function readDetailHeaderHeight(page: Page): Promise<number> {
-  await settleFrames(page);
-  return z.number().parse(await page.evaluate(`(() => {
-    const header = document.querySelector(".conversation-header");
-    if (!header) throw new Error("missing .conversation-header");
-    return header.getBoundingClientRect().height;
-  })()`));
 }
 
 async function verifyMultilineScrollAndResize(page: Page, convFile: string): Promise<void> {
@@ -188,19 +149,19 @@ async function verifySendingVisualState(page: Page): Promise<void> {
   await page.getByText("Sending visual check").waitFor({ state: "visible" });
 }
 
-async function runLocaleSweep(locale: "zh-CN" | "en"): Promise<{
-  readonly longFailures: readonly SweepFailure[];
-  readonly shortFailures: readonly SweepFailure[];
-}> {
+async function runAgentWidthSweep(
+  locale: "zh-CN" | "en",
+  agentAddress: "t_long" | "t_short",
+): Promise<readonly SweepFailure[]> {
   if (sharedBrowser === null) throw new Error("browser not initialized");
-  const rootDir = makeTempDir(`orca-board-sweep-${locale}-`);
+  const rootDir = makeTempDir(`orca-board-sweep-${locale}-${agentAddress}-`);
   const convFile = join(rootDir, "sess-sweep.jsonl");
   const server = await startServer({
     boardDistDir: sharedDistDir,
     configOptions: {
       env: {
         ORCA_HOME: join(rootDir, "orca-home"), ORCA_PORT: "0", ORCA_HC_BIN: writeReviewSweepFakeHc(rootDir, join(rootDir, "repo")),
-        HC_SESSION: `isolated-sweep-${locale}`, XDG_RUNTIME_DIR: join(rootDir, "xdg-rt"), XDG_DATA_HOME: join(rootDir, "xdg-data"),
+        HC_SESSION: `isolated-sweep-${locale}-${agentAddress}`, XDG_RUNTIME_DIR: join(rootDir, "xdg-rt"), XDG_DATA_HOME: join(rootDir, "xdg-data"),
       },
     },
     sessionLocator: createSweepSessionLocator(convFile),
@@ -209,16 +170,9 @@ async function runLocaleSweep(locale: "zh-CN" | "en"): Promise<{
   const page = await context.newPage();
   try {
     await page.goto(`${server.baseUrl}/#code=${encodeURIComponent(await mintBoardLoginCode(server))}`);
-    await page.getByTestId("project-list").getByTestId("agent-open-m1:t_long").click();
+    await page.getByTestId("project-list").getByTestId(`agent-open-m1:${agentAddress}`).click();
     await page.getByText("SWEEP_READY_LINE").waitFor({ state: "visible" });
-    const longFailures = await collectStopSweepFailures(page, SWEEP_WIDTHS);
-
-    await page.setViewportSize({ width: 1440, height: 900 });
-    await page.getByTestId("detail-back-button").click();
-    await page.getByTestId("project-list").getByTestId("agent-open-m1:t_short").click();
-    await page.getByText("SWEEP_READY_LINE").waitFor({ state: "visible" });
-    const shortFailures = await collectStopSweepFailures(page, SHORT_NAME_WIDTHS);
-    return { longFailures, shortFailures };
+    return await collectStopSweepFailures(page, SWEEP_WIDTHS);
   } finally {
     await context.close();
     await server.stop();
@@ -248,50 +202,110 @@ afterEach(() => {
   }
 });
 
-it("审查复现：输入多行撑高输入框后对话仍在底部、ResizeObserver 不报错、叫停 Esc 限在确认条内且有可见提示、发送中有视觉反馈", async () => {
+async function runWithSeg3Server(
+  prefix: string,
+  sessionName: string,
+  viewport: { readonly width: number; readonly height: number },
+  fn: (page: Page, convFile: string) => Promise<void>,
+): Promise<void> {
   if (sharedBrowser === null) throw new Error("browser not initialized");
-  const rootDir = makeTempDir("orca-board-composer-review-");
+  const rootDir = makeTempDir(prefix);
   const fixture = createSeg3E2eFixture(rootDir);
   const server = await startServer({
     boardDistDir: sharedDistDir,
     configOptions: {
       env: {
         ORCA_HOME: fixture.orcaHome, ORCA_PORT: "0", ORCA_HC_BIN: fixture.fakeHcBin,
-        HC_SESSION: "isolated-board-composer-review", XDG_RUNTIME_DIR: join(rootDir, "xdg-rt"), XDG_DATA_HOME: join(rootDir, "xdg-data"),
+        HC_SESSION: sessionName, XDG_RUNTIME_DIR: join(rootDir, "xdg-rt"), XDG_DATA_HOME: join(rootDir, "xdg-data"),
       },
     },
     sessionLocator: fixture.sessionLocator,
   });
-
-  const context = await sharedBrowser.newContext({ viewport: { width: 1440, height: 900 }, locale: "zh-CN" });
+  const context = await sharedBrowser.newContext({ viewport, locale: "zh-CN" });
   const page = await context.newPage();
   try {
     await page.addInitScript(`(() => { window.__orcaWindowErrors = []; window.addEventListener("error", (e) => { window.__orcaWindowErrors.push(String(e.message || e.error || "unknown error")); }); })()`);
     const pageErrors: string[] = [];
     page.on("pageerror", (err) => { pageErrors.push(err.message); });
-
-    await page.goto(`${server.baseUrl}/#code=${encodeURIComponent(await loginCode(server))}`);
+    await page.goto(`${server.baseUrl}/#code=${encodeURIComponent(await mintBoardLoginCode(server))}`);
     await page.getByTestId("project-list").getByTestId("agent-open-m1:t1").click();
     await page.getByText("History message #55").waitFor({ state: "visible" });
-
-    await verifyMultilineScrollAndResize(page, fixture.convFile);
-    await verifyStopConfirmEscAndHint(page);
-    await verifySendingVisualState(page);
+    await fn(page, fixture.convFile);
     expect(pageErrors).toEqual([]);
   } finally {
     await context.close();
     await server.stop();
   }
+}
+
+it("审查复现：输入多行撑高输入框后对话仍在底部、ResizeObserver 不报错、叫停 Esc 限在确认条内且有可见提示、发送中有视觉反馈", async () => {
+  let completed = false;
+  await runWithSeg3Server("orca-board-composer-review-", "isolated-board-composer-review", { width: 1440, height: 900 }, async (page, convFile) => {
+    await verifyMultilineScrollAndResize(page, convFile);
+    await verifyStopConfirmEscAndHint(page);
+    await verifySendingVisualState(page);
+    completed = true;
+  });
+  expect(completed).toBe(true);
 });
 
-it("审查复现：zh-CN 320–1600px 每 10px 扫宽（带标签长名与短名），点叫停前后页头高度不变、两键在视口内、AI 名至少露 48px", async () => {
-  const { longFailures, shortFailures } = await runLocaleSweep("zh-CN");
-  expect(longFailures, "zh-CN 带标签长名 320–1600px 每 10px 扫宽失败项").toEqual([]);
-  expect(shortFailures, "zh-CN 短名字（ai）失败项").toEqual([]);
+it("审查复现：叫停失败报错完整可见且不被裁、报错后仍可重按叫停", async () => {
+  await runWithSeg3Server("orca-board-stop-err-", "isolated-board-stop-err", { width: 1440, height: 900 }, async (page) => {
+    await page.route((url) => decodeURIComponent(url.pathname) === "/api/agents/m1:t1/interrupt", (route) => route.fulfill({
+      status: 409,
+      contentType: "application/json",
+      body: JSON.stringify({
+        defined: true, status: 409, code: "AGENT_NOT_RUNNING", message: "AGENT_NOT_RUNNING",
+        data: { params: { agentId: "m1:t1" }, retryable: false, aiHint: "agent_not_running" },
+      }),
+    }));
+    for (const vp of [{ width: 1440, height: 900 }, { width: 390, height: 844 }] as const) {
+      await page.setViewportSize(vp);
+      await page.getByTestId("stop-agent-button").click();
+      await page.getByTestId("stop-confirm-button").click();
+      await page.getByTestId("stop-error").waitFor({ state: "visible" });
+      const m = await readStopErrorClipMetrics(page);
+      expect(m.rendered, `${String(vp.width)}px 报错前有 ▲`).toContain("▲");
+      expect(m.outOfViewport, `${String(vp.width)}px 报错不出视口`).toBe(false);
+      expect(m.clippedAncestors, `${String(vp.width)}px 报错不被容器裁掉`).toEqual([]);
+      expect(m.errorElScrollWidth, `${String(vp.width)}px 报错水平不被裁`).toBeLessThanOrEqual(m.errorElClientWidth + 1);
+    }
+    await page.getByTestId("stop-agent-button").click();
+    await page.getByTestId("stop-confirm-dialog").waitFor({ state: "visible" });
+    await page.keyboard.press("Escape");
+  });
 });
 
-it("审查复现：en 320–1600px 每 10px 扫宽（带标签长名与短名），点叫停前后页头高度不变、两键在视口内、AI 名至少露 48px", async () => {
-  const { longFailures, shortFailures } = await runLocaleSweep("en");
-  expect(longFailures, "en 带标签长名 320–1600px 每 10px 扫宽失败项").toEqual([]);
-  expect(shortFailures, "en 短名字（ai）失败项").toEqual([]);
+it("审查复现：窄屏实时终端画面页头与主干一致（能换行，名字、只读标、尺寸都在视口内）", async () => {
+  await runWithSeg3Server("orca-board-plain-term-", "isolated-board-plain-term", { width: 390, height: 844 }, async (page) => {
+    await page.getByTestId("detail-back-button").click();
+    const toggle = page.locator('[data-testid^="plain-terminals-toggle-"]').first();
+    if ((await toggle.getAttribute("aria-expanded")) === "false") await toggle.click();
+    await page.getByRole("button", { name: "查看终端 dev-shell 的画面" }).click();
+    await page.getByTestId("terminal-live-screen").filter({ hasText: "PLAIN_TERMINAL_SCREEN_OK" }).waitFor({ state: "visible" });
+    const th = await readTerminalHeaderMetrics(page);
+    expect(th.flexWrap, "窄屏实时终端页头应与主干一致允许换行").toBe("wrap");
+    expect(th.headerScrollWidth).toBeLessThanOrEqual(th.headerClientWidth + 1);
+    expect(th.htmlScrollWidth).toBeLessThanOrEqual(th.htmlClientWidth);
+    for (const [label, b] of [["title", th.titleBox], ["readonly", th.readonlyBox], ["dimensions", th.dimensionsBox]] as const) {
+      expect(b.left, `终端页头 ${label} 不出左屏`).toBeGreaterThanOrEqual(-0.5);
+      expect(b.right, `终端页头 ${label} 不出右屏`).toBeLessThanOrEqual(390 + 0.5);
+    }
+  });
+});
+
+it("审查复现：zh-CN 长名（带标签）320–1600px 每 10px 扫宽，浮层完整在视口内、两键可点、盖住原叫停按钮中心、页头高度差 ≤1px", async () => {
+  expect(await runAgentWidthSweep("zh-CN", "t_long")).toEqual([]);
+});
+
+it("审查复现：zh-CN 短名（ai）320–1600px 每 10px 扫宽，浮层完整在视口内、两键可点、盖住原叫停按钮中心、页头高度差 ≤1px", async () => {
+  expect(await runAgentWidthSweep("zh-CN", "t_short")).toEqual([]);
+});
+
+it("审查复现：en 长名（带标签）320–1600px 每 10px 扫宽，浮层完整在视口内、两键可点、盖住原叫停按钮中心、页头高度差 ≤1px", async () => {
+  expect(await runAgentWidthSweep("en", "t_long")).toEqual([]);
+});
+
+it("审查复现：en 短名（ai）320–1600px 每 10px 扫宽，浮层完整在视口内、两键可点、盖住原叫停按钮中心、页头高度差 ≤1px", async () => {
+  expect(await runAgentWidthSweep("en", "t_short")).toEqual([]);
 });
