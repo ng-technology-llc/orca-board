@@ -1,7 +1,7 @@
 import { ConversationBlockSchema, parseJson } from "@orca-board/contract";
 import {
+  extractClaudeSkillLoadNameFromContent,
   getClaudeRecordContent,
-  isClaudeIgnoredMetaOrSidechain,
   isClaudeOwnerRecord,
 } from "@orca-board/host-runtime";
 import { z } from "zod";
@@ -158,7 +158,16 @@ function parseClaudeRecord(
   rec: ClaudeLooseRecord,
   ctx: ParseLineContext,
 ): readonly ParsedLineEffect[] {
-  if (isClaudeIgnoredMetaOrSidechain(rec) || IGNORED_CLAUDE_TYPES.has(rec.type)) {
+  if (rec.isSidechain === true || IGNORED_CLAUDE_TYPES.has(rec.type)) {
+    return [{ kind: "ignore" }];
+  }
+  if (rec.isMeta === true) {
+    if (rec.type === "user" && rec.isCompactSummary !== true) {
+      const skillName = extractClaudeSkillLoadNameFromContent(getClaudeRecordContent(rec));
+      if (skillName !== null) {
+        return [{ kind: "attach_loaded_skill", skillName }];
+      }
+    }
     return [{ kind: "ignore" }];
   }
   if (rec.type === "ai-title" && rec.title !== undefined && rec.title.trim().length > 0) {

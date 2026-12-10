@@ -34,6 +34,7 @@ export const enConversation = defineTranslation<typeof zhCnConversation>()({
     one: "{count} image attached",
     other: "{count} images attached",
   },
+  "conversation.loaded_skill": "Loaded skill {skill}",
   "conversation.delivery_delivered": "Delivered",
   "conversation.delivery_read": "Read by AI",
   "conversation.delivery_queued": "Queued",

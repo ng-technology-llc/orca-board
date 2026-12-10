@@ -102,6 +102,7 @@ export const OwnerMessageBlockSchema = z
     imageCount: z.number().int().nonnegative(),
     truncated: z.boolean(),
     outputId: OutputRefIdSchema.nullable(),
+    loadedSkill: z.string().min(1).max(200).optional(),
     deliveryState: MessageDeliveryStateSchema.optional(),
     outboundMessageId: OutboundMessageIdSchema.optional(),
   })

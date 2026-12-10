@@ -89,14 +89,20 @@ function RichMessageText(props: {
 function OwnerMessageFooter(props: {
   readonly locale: Locale;
   readonly id: string;
+  readonly loadedSkill: string | undefined;
   readonly imageCount: number;
   readonly delivery: MessageDeliveryState | undefined;
   readonly isLastOwnerMessage: boolean;
 }): ReactElement | null {
-  const { locale, id, imageCount, delivery, isLastOwnerMessage } = props;
-  if (imageCount === 0 && delivery === undefined) return null;
+  const { locale, id, loadedSkill, imageCount, delivery, isLastOwnerMessage } = props;
+  if (loadedSkill === undefined && imageCount === 0 && delivery === undefined) return null;
   return (
     <div className="chat-message-footer">
+      {loadedSkill !== undefined ? (
+        <span className="chat-loaded-skill" data-testid={`loaded-skill-${id}`}>
+          {t(locale, "conversation.loaded_skill", { skill: loadedSkill })}
+        </span>
+      ) : null}
       {imageCount > 0 ? (
         <span className="chat-image-count">
           {t(locale, "conversation.owner_image_count", { count: imageCount })}
@@ -135,6 +141,7 @@ export function OwnerMessageView(
       <OwnerMessageFooter
         locale={locale}
         id={block.id}
+        loadedSkill={block.loadedSkill}
         imageCount={block.imageCount}
         delivery={delivery}
         isLastOwnerMessage={isLastOwnerMessage}
@@ -160,6 +167,7 @@ export function TrackedOutboundBubble(props: {
       <OwnerMessageFooter
         locale={locale}
         id={message.messageId}
+        loadedSkill={undefined}
         imageCount={message.imageCount}
         delivery={message.deliveryState}
         isLastOwnerMessage={isLastOwnerMessage}

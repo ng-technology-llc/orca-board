@@ -15,13 +15,16 @@ export {
 export { findTomlPathLine, mergeConfigRecords } from "./config/toml-merge.ts";
 export {
   extractAgyOwnerMessageFromStep,
+  extractClaudeConversationOwnerFromContent,
   extractClaudeOwnerMessageFromRecord,
   extractClaudeOwnerTextFromContent,
+  extractClaudeSkillLoadNameFromContent,
   getClaudeRecordContent,
   isAgyOwnerStep,
   isClaudeIgnoredMetaOrSidechain,
   isClaudeOwnerRecord,
   stripAgyUserWrappers,
+  type ClaudeConversationOwnerText,
 } from "./conversation/owner-message-rules.ts";
 export {
   BASE_SUBPROCESS_ENV_KEYS,

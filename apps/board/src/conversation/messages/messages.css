@@ -145,7 +145,8 @@
   color: var(--color-text-muted);
 }
 
-.chat-image-count {
+.chat-image-count,
+.chat-loaded-skill {
   color: var(--color-text-muted);
 }
 
