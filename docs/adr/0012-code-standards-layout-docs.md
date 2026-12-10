@@ -44,7 +44,7 @@
 
 - 受保护的文件：`eslint.config.ts`、`tsconfig*.json`、`vitest.config.ts`、`package.json` 的脚本、`pnpm-workspace.yaml`、`.github/`、`.githooks/`、`.gitleaks.toml`、`tools/`、验收预写的测试（快车道验收预写测试按普通紧邻测试命名，如 `xxx.test.ts` 或 `xxx.某场景.test.ts`，不走受保护的 `*.acceptance.test.*` / `acceptance/` 命名，由合入门在目标提交的 Git 树上逐文件核对封存的 `(path, mode, blobOid, sha256)` 防篡改，见 [ADR 0023](0023-fast-lane-on-hub-core.md) 第 5 节）。
 - 普通工单的 PR 用主干上的检查配置来审，碰到受保护文件直接失败。起工人时把这些文件设成只读，免得它在本地改了跑出假的通过。
-- 「检查调整」单独开单，用 PR 里的新配置审全仓，由审计判断（跟写代码的不同家），每次记进定期汇总，交办人能撤回；只有放松防泄露的检查要交办人点头（decisions 第 35 条）。
+- 「检查调整」单独开单，用 PR 里的新配置审全仓，由审计判断（跟写代码的不同家），每次记进定期汇总，交办人能撤回；只有放松防泄露的检查要交办人点头（decisions 第 35 条）。（2026-12-09 已被取代：不再由审计另起一家 AI 判断改检查，`check-adjustment` 标签留作记号，放松防泄露的检查仍要交办人点头，见 decisions 第 70 条、[ADR 0024](0024-thin-layer-and-team-on-herdr-core.md)；原文保留作历史。）
 
 ## 中英双语
 
