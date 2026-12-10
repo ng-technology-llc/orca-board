@@ -1,4 +1,4 @@
-// #320 验收预写（307-3）共用夹具：自造的 Claude Code、agy 对话各一份，外加跑 `node tools/owner-quote.ts` 的小工具。
+// #320 验收预写（307-3）共用夹具：自造的 Claude Code、agy 对话各一份，外加跑 `node tools/guard/owner-quote/owner-quote.ts` 的小工具。
 // 夹具里的交办人原话、系统提醒、工具结果、AI 回话全是编的，不读本机任何真实对话和缓存。
 //
 // 夹具摆法（跟本机真实摆法一样）：
@@ -14,7 +14,7 @@ import { createOwnerQuoteMatcher, extractOwnerMessagesFromConversation } from "@
 import { z } from "zod";
 
 const REPO_ROOT = resolve(import.meta.dirname, "../../..");
-const ENTRY = "tools/owner-quote.ts";
+const ENTRY = "tools/guard/owner-quote/owner-quote.ts";
 const CHILD_TIMEOUT_MS = 15_000;
 const CLAUDE_SESSION = "0b7e2f43-91c5-4d27-8a36-5e1c9d0f2a84";
 const AGY_SESSION = "7c3a9e15-2d48-4b6f-9e07-1f5b8c2d4a93";
@@ -200,16 +200,21 @@ export function referenceInspect(ws: Workspace, text: string): ReturnType<Return
   return matcher.inspect(text);
 }
 
-interface CliRun {
+export interface CliRun {
   readonly exitCode: number | null;
   readonly stdout: string;
   readonly stderr: string;
 }
 
-function runCli(ws: Workspace, sub: "update" | "check", stdinText: string, cacheDir: string): Promise<CliRun> {
-  const args = [ENTRY, sub, "--roots", ws.claudeRoot, "--roots", ws.agyRoot, "--cache-dir", cacheDir];
+/** 两个 --roots 加 --cache-dir，跟每个用例的夹具对上。 */
+export function rootAndCacheArgs(ws: Workspace, cacheDir: string = ws.cacheDir): string[] {
+  return ["--roots", ws.claudeRoot, "--roots", ws.agyRoot, "--cache-dir", cacheDir];
+}
+
+/** 原样跑 `node <入口> ...argv`，text 送进标准输入；不判退出码、不解析输出。 */
+export function runRaw(ws: Workspace, argv: readonly string[], stdinText: string): Promise<CliRun> {
   return new Promise((resolveRun, rejectRun) => {
-    const child = spawn(process.execPath, args, { cwd: REPO_ROOT, env: ws.env, stdio: ["pipe", "pipe", "pipe"], timeout: CHILD_TIMEOUT_MS });
+    const child = spawn(process.execPath, [ENTRY, ...argv], { cwd: REPO_ROOT, env: ws.env, stdio: ["pipe", "pipe", "pipe"], timeout: CHILD_TIMEOUT_MS });
     const out: Buffer[] = [];
     const err: Buffer[] = [];
     child.stdout.on("data", (chunk: Buffer) => out.push(chunk));
@@ -221,6 +226,28 @@ function runCli(ws: Workspace, sub: "update" | "check", stdinText: string, cache
     });
     child.stdin.end(stdinText);
   });
+}
+
+function runCli(ws: Workspace, sub: "update" | "check", stdinText: string, cacheDir: string): Promise<CliRun> {
+  return runRaw(ws, [sub, ...rootAndCacheArgs(ws, cacheDir)], stdinText);
+}
+
+/** \uXXXX 全转义（按 UTF-16 码元），upper 决定十六进制大小写。 */
+export function unicodeEscape(text: string, upper: boolean): string {
+  const units: string[] = [];
+  for (let i = 0; i < text.length; i += 1) {
+    const h = text.charCodeAt(i).toString(16).padStart(4, "0");
+    units.push(`\\u${upper ? h.toUpperCase() : h}`);
+  }
+  return units.join("");
+}
+
+/** 一句原话本身，加上其中任意连续 6 个字（按码点切）。 */
+export function quoteWindows(message: string): string[] {
+  const chars = Array.from(message);
+  const out = new Set<string>([message]);
+  for (let i = 0; i + 6 <= chars.length; i += 1) out.add(chars.slice(i, i + 6).join(""));
+  return [...out];
 }
 
 function onlyJsonLine(sub: string, run: CliRun): string {
@@ -265,8 +292,13 @@ export async function runUpdate(ws: Workspace, cacheDir: string = ws.cacheDir): 
   return parseJson(line, UpdateOutputSchema);
 }
 
+/** 把一次 `check` 的标准输出解析成那一行 {"matched","mode","scoreUnits","ms"}；不是正好一行合法 JSON 就抛错。 */
+export function parseCheckLine(run: CliRun): CheckOutcome["output"] {
+  return parseJson(onlyJsonLine("check", run), CheckOutputSchema);
+}
+
 /** 跑 `check`，把 text 从标准输入送进去；返回退出码和那一行 {"matched","mode","scoreUnits","ms"}。 */
 export async function runCheck(ws: Workspace, text: string, cacheDir: string = ws.cacheDir): Promise<CheckOutcome> {
   const run = await runCli(ws, "check", text, cacheDir);
-  return { exitCode: run.exitCode, output: parseJson(onlyJsonLine("check", run), CheckOutputSchema) };
+  return { exitCode: run.exitCode, output: parseCheckLine(run) };
 }

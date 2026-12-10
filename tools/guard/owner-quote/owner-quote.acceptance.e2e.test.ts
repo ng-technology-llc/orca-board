@@ -1,8 +1,8 @@
 // #320 验收预写（307-3）：第 1 条「建库后，夹带交办人原话的查到、只引用 AI 回话/工具结果/零星同字的查不到」。
-// 只测外面看得到的：`node tools/owner-quote.ts update|check --roots … --cache-dir …` 的退出码和那一行 JSON。
+// 只测外面看得到的：`node tools/guard/owner-quote/owner-quote.ts update|check --roots … --cache-dir …` 的退出码和那一行 JSON。
 // 夹具摆法、子进程环境见 owner-quote-test-fixture.ts。期望值用 #318 挪进 @orca-board/leak-scan 的
 // 挑话函数和原话比对（默认阈值）对同一份夹具算出来（小单「判法跟 307-1 挪过去的比对一致」）。
-// 第 5 条（本机真实耗时）由负责人量，第 6 条（check 和 CI 全绿）判单时看，都不写成测试。
+// 第 5 条（本机真实耗时）由负责人量，第 7 条（check 和 CI 全绿）判单时看，都不写成测试；第 6 条见 owner-quote.output-privacy.acceptance.e2e.test.ts。
 import { afterAll, beforeAll, expect, it } from "vitest";
 import {
   NEGATIVES,

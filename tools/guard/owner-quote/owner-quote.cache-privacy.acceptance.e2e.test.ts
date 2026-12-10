@@ -13,13 +13,14 @@ import {
   createWorkspace,
   listCacheFiles,
   ownerMessagesOf,
+  quoteWindows,
   removeWorkspace,
   runCheck,
   runUpdate,
+  unicodeEscape,
   type Workspace,
 } from "./owner-quote-test-fixture.ts";
 
-const WINDOW_CHARS = 6;
 const MAX_GAP_BYTES = 8;
 const HAN_RE = /\p{Script=Han}/u;
 
@@ -36,15 +37,6 @@ interface Needle {
   readonly bytes: Buffer;
 }
 
-function hex4(ch: string, upper: boolean): string {
-  const units: string[] = [];
-  for (let i = 0; i < ch.length; i += 1) {
-    const h = (ch.charCodeAt(i)).toString(16).padStart(4, "0");
-    units.push(`\\u${upper ? h.toUpperCase() : h}`);
-  }
-  return units.join("");
-}
-
 function utf16be(text: string): Buffer {
   const le = Buffer.from(text, "utf16le");
   const be = Buffer.alloc(le.length);
@@ -56,25 +48,17 @@ function utf16be(text: string): Buffer {
 }
 
 function encodingsOf(text: string): Needle[] {
-  const chars = Array.from(text);
   const pct = encodeURIComponent(text);
   return [
     { text, encoding: "UTF-8", bytes: Buffer.from(text, "utf8") },
     { text, encoding: "JSON.stringify", bytes: Buffer.from(JSON.stringify(text).slice(1, -1), "utf8") },
-    { text, encoding: "\\uxxxx", bytes: Buffer.from(chars.map((c) => hex4(c, false)).join(""), "utf8") },
-    { text, encoding: "\\uXXXX", bytes: Buffer.from(chars.map((c) => hex4(c, true)).join(""), "utf8") },
+    { text, encoding: "\\uxxxx", bytes: Buffer.from(unicodeEscape(text, false), "utf8") },
+    { text, encoding: "\\uXXXX", bytes: Buffer.from(unicodeEscape(text, true), "utf8") },
     { text, encoding: "UTF-16LE", bytes: Buffer.from(text, "utf16le") },
     { text, encoding: "UTF-16BE", bytes: utf16be(text) },
     { text, encoding: "percent", bytes: Buffer.from(pct, "utf8") },
     { text, encoding: "percent-lower", bytes: Buffer.from(pct.replace(/%[0-9A-F]{2}/gu, (m) => m.toLowerCase()), "utf8") },
   ];
-}
-
-function windowsOf(message: string): string[] {
-  const chars = Array.from(message);
-  const out = new Set<string>([message]);
-  for (let i = 0; i + WINDOW_CHARS <= chars.length; i += 1) out.add(chars.slice(i, i + WINDOW_CHARS).join(""));
-  return [...out];
 }
 
 function escapeLatin1(bytes: Buffer): string {
@@ -87,7 +71,7 @@ function gappedPatternsOf(window: string): { encoding: string; re: RegExp }[] {
   const chars = Array.from(window).filter((c) => c.trim().length > 0);
   const gap = `[\\s\\S]{0,${String(MAX_GAP_BYTES)}}`;
   const utf8 = chars.map((c) => escapeLatin1(Buffer.from(c, "utf8"))).join(gap);
-  const escaped = chars.map((c) => escapeLatin1(Buffer.from(hex4(c, false), "utf8"))).join(gap);
+  const escaped = chars.map((c) => escapeLatin1(Buffer.from(unicodeEscape(c, false), "utf8"))).join(gap);
   return [
     { encoding: "UTF-8 夹分隔符", re: new RegExp(utf8, "u") },
     { encoding: "\\uXXXX 夹分隔符", re: new RegExp(escaped, "iu") },
@@ -96,7 +80,7 @@ function gappedPatternsOf(window: string): { encoding: string; re: RegExp }[] {
 
 function findLeaks(files: readonly { rel: string; bytes: Buffer }[], messages: readonly string[]): string[] {
   const leaks: string[] = [];
-  for (const window of messages.flatMap(windowsOf)) {
+  for (const window of messages.flatMap(quoteWindows)) {
     const needles = encodingsOf(window);
     const patterns = gappedPatternsOf(window);
     for (const file of files) {
@@ -132,7 +116,7 @@ it("criterion 2: 搜法自检——把原话按 UTF-8、JSON 全转义、用分�
   const tokensJoined = Array.from(message).join("\u001f");
   const samples = [
     { rel: "plain", bytes: Buffer.from(`{"m":"${message}"}`, "utf8") },
-    { rel: "ascii-json", bytes: Buffer.from(Array.from(message).map((c) => hex4(c, false)).join(""), "utf8") },
+    { rel: "ascii-json", bytes: Buffer.from(unicodeEscape(message, false), "utf8") },
     { rel: "shingle-keys", bytes: Buffer.from(JSON.stringify({ [tokensJoined]: [0] }), "utf8") },
     { rel: "hash-only", bytes: Buffer.from("9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08", "utf8") },
   ];
