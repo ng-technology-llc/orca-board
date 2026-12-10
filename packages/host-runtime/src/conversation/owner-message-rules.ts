@@ -1,5 +1,3 @@
-import { z } from "zod";
-
 const CLAUDE_LOCAL_COMMAND_BLOCK_RE =
   /^\s*<(local-command-[a-z0-9-]+|command-name|command-message|command-args)\b[^>]*>[\s\S]*<\/\1>\s*$/iu;
 const CLAUDE_LOCAL_COMMAND_MULTI_BLOCK_RE =
@@ -11,10 +9,18 @@ const AGY_USER_REQUEST_TAG_RE = /<USER_REQUEST>\s*([\s\S]*?)\s*<\/USER_REQUEST>/
 const AGY_STRIPPED_SYSTEM_TAGS_RE =
   /<(?:ADDITIONAL_METADATA|USER_SETTINGS_CHANGE|SYSTEM_MESSAGE|EPHEMERAL_MESSAGE)[^>]*>[\s\S]*?<\/(?:ADDITIONAL_METADATA|USER_SETTINGS_CHANGE|SYSTEM_MESSAGE|EPHEMERAL_MESSAGE)>/giu;
 
-const ClaudeOwnerTextItemSchema = z.object({
-  type: z.string().min(1),
-  text: z.string().optional(),
-});
+function extractClaudeTextBlock(rawItem: unknown): string | null {
+  if (typeof rawItem !== "object" || rawItem === null || Array.isArray(rawItem)) {
+    return null;
+  }
+  if (!("type" in rawItem) || rawItem.type !== "text") {
+    return null;
+  }
+  if (!("text" in rawItem) || typeof rawItem.text !== "string") {
+    return null;
+  }
+  return rawItem.text;
+}
 
 interface ClaudeOwnerRecordLike {
   readonly type: string;
@@ -92,10 +98,9 @@ export function extractClaudeOwnerTextFromContent(content: unknown): string | nu
   }
   const textParts: string[] = [];
   for (const rawItem of content) {
-    const parsed = ClaudeOwnerTextItemSchema.safeParse(rawItem);
-    if (!parsed.success) continue;
-    if (parsed.data.type !== "text" || parsed.data.text === undefined) continue;
-    const cleaned = cleanClaudeOwnerText(parsed.data.text);
+    const rawText = extractClaudeTextBlock(rawItem);
+    if (rawText === null) continue;
+    const cleaned = cleanClaudeOwnerText(rawText);
     if (cleaned !== null) {
       textParts.push(cleaned);
     }
