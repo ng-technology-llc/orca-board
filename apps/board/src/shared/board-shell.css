@@ -409,9 +409,7 @@ body {
 .board-shell--offline .machine-unreachable-tag,
 .board-shell--offline .project-waiting-badge,
 .board-shell--offline .agent-waiting-mark--badge,
-.board-shell--offline .summary-pill--waiting,
-.board-shell--offline .nav-questions-button--pending,
-.board-shell--offline .nav-questions-badge {
+.board-shell--offline .summary-pill--waiting {
   background: var(--color-bg-subtle);
   color: var(--color-text-muted);
   border-color: var(--color-border-subtle);

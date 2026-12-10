@@ -74,9 +74,9 @@ export const enConversation = defineTranslation<typeof zhCnConversation>()({
   "conversation.composer_image_failed": "Upload failed",
   "conversation.composer_image_alt": "Image attachment: {name}",
   "conversation.lock_waiting_approval":
-    "AI is waiting for your approval, so input is locked to avoid accidental confirmation. Handle it in the questions view or directly in the terminal.",
+    "AI is waiting for your approval, so input is locked to avoid accidental confirmation. Handle it above or directly in the terminal.",
   "conversation.lock_waiting_answer":
-    "AI is waiting for your answer, so input is locked. Answer it in the questions view or directly in the terminal.",
+    "AI is waiting for your answer, so input is locked. Answer it above or directly in the terminal.",
   "conversation.lock_waiting_login":
     "AI is waiting for login, so input is locked. Complete login in the terminal.",
   "conversation.lock_unreported":

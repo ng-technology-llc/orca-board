@@ -4,7 +4,7 @@ import { z } from "zod";
 import { firstInMainArea, readTokenColor, withShellBoard, type ShellTerminal } from "./board-shell-test-fixture.ts";
 
 // #398 验收第 5 条：空状态，窗口 1920×1080。按已有的 data-testid 找：认证说明卡 auth-required、
-// 「加载中」board-loading、「没有运行中的 AI」board-empty、对话区空状态 conversation-empty、问题页空状态 questions-empty。
+// 「加载中」board-loading、「没有运行中的 AI」board-empty、对话区空状态 conversation-empty。
 const VIEWPORT = { width: 1920, height: 1080 } as const;
 const TERMINALS: readonly ShellTerminal[] = [{ address: "t1", name: "alpha-idle", project: "alpha-repo", status: "idle" }];
 
@@ -99,11 +99,6 @@ const BEFORE: Readonly<Record<string, Readonly<Record<string, Look>>>> = {
     还没有对话内容: { color: "--color-text-primary", fontSize: "16px", fontWeight: "600", lineHeight: "22.4px", padding: "0px 0px 0px 0px", margin: "0px 0px 8px 0px" },
     "这个 AI 刚启动还没说过话，开始对话后会实时显示在这里。": { color: "--color-text-secondary", fontSize: "13px", fontWeight: "400", lineHeight: "18.2px", padding: "0px 0px 0px 0px", margin: "0px 0px 0px 0px" },
   },
-  "questions-empty": {
-    "(整块)": { color: "--color-text-secondary", fontSize: "13px", fontWeight: "400", lineHeight: "18.2px", padding: "32px 16px 32px 16px" },
-    现在没有待答问题: { color: "--color-text-secondary", fontSize: "16px", fontWeight: "600", lineHeight: "22.4px", padding: "0px 0px 0px 0px", margin: "0px 0px 8px 0px" },
-    "当 AI 需要你批准命令、回答问题或登录时，会按等待最久排在前面、按项目分组显示在这里。": { color: "--color-text-secondary", fontSize: "13px", fontWeight: "400", lineHeight: "18.2px", padding: "0px 0px 0px 0px", margin: "0px 0px 0px 0px" },
-  },
 };
 
 async function readLooks(page: Page, testId: string): Promise<Record<string, Record<string, string>>> {
@@ -133,14 +128,11 @@ async function expectedLooks(page: Page, testId: string): Promise<Record<string,
   return expected;
 }
 
-it("#398 验收 5 空状态（防改坏，现在就该过）：1920×1080 对话区和问题页的空状态样子跟改前一样", async () => {
+it("#398 验收 5 空状态（防改坏，现在就该过）：1920×1080 对话区空状态样子跟改前一样", async () => {
   await withShellBoard(TERMINALS, async ({ openBoard }) => {
     const page = await openBoard({ viewport: VIEWPORT, locale: "zh-CN" });
     await (await firstInMainArea(page, page.getByText("alpha-idle", { exact: true }))).click();
     await page.getByTestId("conversation-empty").waitFor({ state: "visible", timeout: 5_000 });
     expect(await readLooks(page, "conversation-empty"), "对话区空状态的样子跟改前一样").toEqual(await expectedLooks(page, "conversation-empty"));
-    await page.getByTestId("nav-questions-button").filter({ visible: true }).click();
-    await page.getByTestId("questions-empty").waitFor({ state: "visible", timeout: 5_000 });
-    expect(await readLooks(page, "questions-empty"), "问题页空状态的样子跟改前一样").toEqual(await expectedLooks(page, "questions-empty"));
   });
 });

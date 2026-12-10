@@ -34,7 +34,6 @@ export interface MessageComposerProps {
   readonly viewingPreviousSession: boolean;
   readonly onBackToCurrentSession: () => void;
   readonly onOpenTerminalFallback: () => void;
-  readonly onOpenQuestions?: () => void;
   readonly onMessageSent: (
     output: SendAgentMessageOutput,
     sentText: string,
@@ -237,9 +236,6 @@ export function MessageComposer(props: MessageComposerProps): ReactElement {
             lockInfo={lockInfo}
             onBackToCurrentSession={props.onBackToCurrentSession}
             onOpenTerminalFallback={props.onOpenTerminalFallback}
-            {...(props.onOpenQuestions !== undefined
-              ? { onOpenQuestions: props.onOpenQuestions }
-              : {})}
           />
         ) : null}
         <ComposerImageStrip

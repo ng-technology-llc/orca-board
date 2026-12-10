@@ -33,7 +33,6 @@ export interface QuestionsController {
     questionId: QuestionId,
     answer: SubmitQuestionAnswerPayload,
   ) => void;
-  readonly dismissFeedback: () => void;
   readonly dismissAgentFeedback: (agentId: AgentId) => void;
 }
 
@@ -273,10 +272,6 @@ export function useQuestionsController(
     [apiBundle, questionStore, refresh],
   );
 
-  const dismissFeedback = useCallback((): void => {
-    questionStore.setFeedback(null);
-  }, [questionStore]);
-
   const dismissAgentFeedback = useCallback(
     (agentId: AgentId): void => {
       questionStore.dismissAgentFeedback(agentId);
@@ -284,5 +279,5 @@ export function useQuestionsController(
     [questionStore],
   );
 
-  return { snapshot, refresh, submitAnswer, dismissFeedback, dismissAgentFeedback };
+  return { snapshot, refresh, submitAnswer, dismissAgentFeedback };
 }

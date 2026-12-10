@@ -2,27 +2,7 @@ import { defineTranslation } from "../src/types.ts";
 import type { zhCnQuestions } from "../zh-CN/questions.ts";
 
 export const enQuestions = defineTranslation<typeof zhCnQuestions>()({
-  "questions.nav_button": "Questions",
-  "questions.nav_count": { one: "{count} question", other: "{count} questions" },
-  "questions.nav_button_aria": "Open pending questions",
-  "questions.go_answer_button": "Answer in queue",
-  "questions.banner_pending_summary": {
-    one: "{count} question waiting for your answer",
-    other: "{count} questions waiting for your answer",
-  },
-  "questions.view_title": "Pending Questions",
   "questions.refresh_button": "Refresh",
-  "questions.refreshing_button": "Refreshing...",
-  "questions.loading": "Loading pending questions...",
-  "questions.empty_title": "No pending questions",
-  "questions.empty_body":
-    "When an AI needs approval, an answer, or login, it will appear here oldest-first and grouped by project.",
-  "questions.project_unassigned": "Unassigned project",
-  "questions.project_title": "{name}",
-  "questions.project_count": {
-    one: "{count} question",
-    other: "{count} questions",
-  },
   "questions.number_label": "Question #{number}",
   "questions.kind_approval": "Approval",
   "questions.kind_ask_user": "Question",
@@ -31,7 +11,6 @@ export const enQuestions = defineTranslation<typeof zhCnQuestions>()({
   "questions.source_login_only_badge": "Log in on machine",
   "questions.worker_role_badge": "Worker role",
   "questions.agent_unknown": "Unlinked AI",
-  "questions.open_conversation_button": "View conversation",
   "questions.raw_text": "{text}",
   "questions.approval_tool_label": "Tool: {toolName}",
   "questions.approval_command_label": "Command",

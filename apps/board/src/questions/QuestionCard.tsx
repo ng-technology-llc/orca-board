@@ -1,5 +1,4 @@
 import type {
-  AgentId,
   LoginQuestionDetail,
   PendingQuestion,
   QuestionId,
@@ -19,12 +18,10 @@ export interface QuestionCardProps {
   readonly question: PendingQuestion;
   readonly referenceNowMs: number;
   readonly isSubmitting: boolean;
-  readonly isFocused: boolean;
   readonly onSubmitAnswer: (
     questionId: QuestionId,
     answer: SubmitQuestionAnswerPayload,
   ) => void;
-  readonly onOpenAgentConversation?: (agentId: AgentId) => void;
 }
 
 function formatQuestionKindLabel(locale: Locale, kind: QuestionKind): LocalizedText {
@@ -109,10 +106,8 @@ function QuestionCardHeader(props: {
 function QuestionCardFooter(props: {
   readonly locale: Locale;
   readonly question: PendingQuestion;
-  readonly onOpenAgentConversation?: (agentId: AgentId) => void;
 }): ReactElement {
-  const { locale, question, onOpenAgentConversation } = props;
-  const agentId = question.agentId;
+  const { locale, question } = props;
 
   return (
     <footer className="question-card-footer">
@@ -138,16 +133,6 @@ function QuestionCardFooter(props: {
           </span>
         ) : null}
       </div>
-      {agentId !== null && onOpenAgentConversation !== undefined ? (
-        <button
-          type="button"
-          className="link-action-button question-open-agent-button"
-          data-testid={`question-open-agent-${question.id}`}
-          onClick={() => { onOpenAgentConversation(agentId); }}
-        >
-          {t(locale, "questions.open_conversation_button")}
-        </button>
-      ) : null}
     </footer>
   );
 }
@@ -185,14 +170,14 @@ function QuestionCardBodyContent(props: {
 }
 
 export function QuestionCard(props: QuestionCardProps): ReactElement {
-  const { locale, question, isSubmitting, isFocused, onSubmitAnswer } = props;
+  const { locale, question, isSubmitting, onSubmitAnswer } = props;
   const isObservedReadOnly = !question.answerableOnBoard && question.kind !== "login";
   const fallbackScreen =
     question.kind !== "login" ? (question.observedFallbackScreen ?? null) : null;
 
   return (
     <article
-      className={`question-card${isFocused ? " question-card--focused" : ""}${isObservedReadOnly ? " question-card--readonly" : ""}`}
+      className={`question-card${isObservedReadOnly ? " question-card--readonly" : ""}`}
       data-testid={`question-card-${question.id}`}
       data-question-kind={question.kind}
       data-answerable={question.answerableOnBoard ? "true" : "false"}
@@ -218,10 +203,7 @@ export function QuestionCard(props: QuestionCardProps): ReactElement {
           </pre>
         </div>
       ) : null}
-      <QuestionCardFooter
-        locale={locale} question={question}
-        {...(props.onOpenAgentConversation !== undefined ? { onOpenAgentConversation: props.onOpenAgentConversation } : {})}
-      />
+      <QuestionCardFooter locale={locale} question={question} />
     </article>
   );
 }
