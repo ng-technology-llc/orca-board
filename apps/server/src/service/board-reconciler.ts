@@ -12,7 +12,7 @@ import type { HerdrTerminal } from "../adapters/herdr-types.ts";
 import { sanitizeExecutableName, sanitizeTerminalTitle } from "../adapters/path-scrubber.ts";
 import type { ProjectResolverPort } from "../adapters/project-resolver.ts";
 import type { StoragePort, StoredAgentRecord } from "../adapters/sqlite-store.ts";
-import type { TerminalParentLabels } from "./board-helpers.ts";
+import { parseHerdrSeenLabel, type TerminalParentLabels } from "./board-helpers.ts";
 import {
   classifyTerminalExit,
   computeLiveAgentStatus,
@@ -138,6 +138,7 @@ export async function projectFinishedTerminal(params: {
   });
   const crashedAtIso = new Date(crashMs).toISOString();
   const displayName = extractAgentDisplayName(params.terminal);
+  const labelSeenTurn = parseHerdrSeenLabel(params.terminal.labels);
   params.store.upsertAgentRecord({
     agentId: params.agentId,
     terminalId: params.terminalId,
@@ -150,6 +151,7 @@ export async function projectFinishedTerminal(params: {
     lastProjectName: project.name,
     lastName: displayName,
     updatedAt: nowIso,
+    ...(labelSeenTurn !== null ? { readUpToTurn: labelSeenTurn } : {}),
   });
   const summary: AgentSummary = {
     id: params.agentId, terminalId: params.terminalId, machineCode: params.machineInfo.machineCode,
@@ -211,11 +213,13 @@ export async function projectLiveTerminal(params: {
     machineConnected: params.machineInfo.machineConnected,
   });
   const displayName = extractAgentDisplayName(params.terminal);
+  const labelSeenTurn = parseHerdrSeenLabel(params.terminal.labels);
   const saved = params.store.upsertAgentRecord({
     agentId: params.agentId, terminalId: params.terminalId, machineCode: params.machineInfo.machineCode,
     provider: params.provider, crashedAt: null, crashExpiresAt: null,
     lastProjectId: project.id, lastProjectKind: project.kind, lastProjectName: project.name,
     lastName: displayName, updatedAt: params.nowIso,
+    ...(labelSeenTurn !== null ? { readUpToTurn: labelSeenTurn } : {}),
   });
   const computed = computeLiveAgentStatus({
     status: params.terminal.status, reported: params.terminal.reported,

@@ -5,6 +5,7 @@ import {
   HerdrInterruptResultSchema,
   HerdrPutResultSchema,
   HerdrReadResultSchema,
+  HerdrTerminalSchema,
   type HerdrExecResult,
   type HerdrInterruptParams,
   type HerdrInterruptResult,
@@ -12,6 +13,8 @@ import {
   type HerdrPutResult,
   type HerdrReadParams,
   type HerdrReadResult,
+  type HerdrSetTerminalLabelsParams,
+  type HerdrTerminal,
   type RemoteExecParams,
 } from "./herdr-types.ts";
 import { z as zod } from "zod";
@@ -267,5 +270,20 @@ export function callInterruptTerminal(
     },
     HerdrInterruptResultSchema,
     timeoutMs,
+  );
+}
+
+export function callSetTerminalLabels(
+  rpcConn: HerdrConnection,
+  params: HerdrSetTerminalLabelsParams,
+): Promise<HerdrTerminal> {
+  return rpcConn.call(
+    "terminal.label",
+    {
+      terminal: params.terminal,
+      labels: { ...params.labels },
+    },
+    HerdrTerminalSchema,
+    RPC_CALL_TIMEOUT_MS,
   );
 }

@@ -245,6 +245,11 @@ export interface HerdrAttachObserveParams {
   readonly history?: number;
 }
 
+export interface HerdrSetTerminalLabelsParams {
+  readonly terminal: string;
+  readonly labels: Readonly<Record<string, string>>;
+}
+
 export interface HerdrAttachStreamHandlers {
   readonly onData: (payload: Buffer) => void;
   readonly onResize: (cols: number, rows: number) => void;
@@ -269,6 +274,7 @@ export interface HerdrClientPort {
   putTerminalFile?(params: HerdrPutParams): Promise<HerdrPutResult>;
   interruptTerminal?(params: HerdrInterruptParams): Promise<HerdrInterruptResult>;
   attachTerminalObserve?(params: HerdrAttachObserveParams): Promise<HerdrAttachSession>;
+  setTerminalLabels?(params: HerdrSetTerminalLabelsParams): Promise<HerdrTerminal>;
   isConnected(): boolean;
   close(): Promise<void>;
 }

@@ -6,6 +6,7 @@ import { applyFactEventToTerminal, buildScopedIds, durableSummaryEquals, filterP
 import { MachineRegistry, loadActiveCrashEntries, type MachineRuntimeInfo, type PublishedEntry } from "./board-machine-registry.ts";
 import { collectConnectedMachines, collectSnapshotPruneTargets } from "./board-snapshot-pruner.ts";
 import { PlainTerminalRegistry, buildDecoratedOwnerProjects, executeReadTerminalScreen, handlePlainTerminalReconcile, lookupAgentRuntime, lookupTerminalRuntime, projectAgentTerminal, type AgentLifecycleEvent, type AgentLifecycleListener, type AgentRuntimeTarget, type BoardService, type BoardServiceOptions, type MarkReadResult, type ReadTerminalScreenResult, type TerminalRuntimeTarget } from "./board-terminal-screen.ts";
+import { SeenLabelWriter } from "./seen-label-writer.ts";
 import { createStatusClearTracker, type StatusClearTracker } from "./status-clear-tracker.ts";
 import { executeWatchTerminalScreen, type WatchTerminalScreenResult } from "./terminal-screen-stream.ts";
 
@@ -19,6 +20,7 @@ class BoardServiceImpl implements BoardService {
   private readonly throttler: ActivityThrottler;
   private readonly statusClearTracker: StatusClearTracker;
   private readonly machines: MachineRegistry;
+  private readonly seenLabelWriter: SeenLabelWriter;
   private readonly plainTerminals = new PlainTerminalRegistry();
   private readonly terminalsByAddress = new Map<string, HerdrTerminal>();
   private readonly addressByAgentId = new Map<AgentId, string>();
@@ -36,6 +38,7 @@ class BoardServiceImpl implements BoardService {
     this.options = options;
     this.now = options.now ?? (() => new Date());
     this.machines = new MachineRegistry(options.store);
+    this.seenLabelWriter = new SeenLabelWriter(options.herdrClient, options.logger);
     this.statusClearTracker = createStatusClearTracker({
       graceMs: options.statusClearGraceMs ?? DEFAULT_STATUS_CLEAR_GRACE_MS,
       onExpire: (addr) => {
@@ -249,9 +252,11 @@ class BoardServiceImpl implements BoardService {
   async stop(): Promise<void> {
     if (this.machinePollTimer !== null) { clearInterval(this.machinePollTimer); this.machinePollTimer = null; }
     if (this.crashPruneTimer !== null) { clearInterval(this.crashPruneTimer); this.crashPruneTimer = null; }
+    this.seenLabelWriter.markStopping();
     this.statusClearTracker.close();
     await this.options.herdrClient.close();
     await this.workQueue;
+    await this.seenLabelWriter.waitIdle();
     this.statusClearTracker.close();
     this.throttler.close();
     this.options.eventBus.closeAllSubscribers();
@@ -274,6 +279,8 @@ class BoardServiceImpl implements BoardService {
       changed = true;
       this.publishIfChanged(nextSummary, entry.project, this.activitiesByAgentId.get(agentId) ?? null);
     }
+    const hcAddress = this.addressByAgentId.get(agentId);
+    this.seenLabelWriter.syncOnMarkRead({ agentId, hcAddress, terminal: hcAddress !== undefined ? this.terminalsByAddress.get(hcAddress) : undefined, upToTurn });
     this.options.logger.operation("agent_marked_read", { agentId, readUpToTurn: nextRead, changed });
     return { ok: true, output: { agentId, readUpToTurn: nextRead, status: nextSummary.status, changed } };
   }
