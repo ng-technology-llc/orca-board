@@ -20,8 +20,8 @@ import { startServer, type RunningServer } from "./index.ts";
 // real browser on its overview (nothing selected); tests read the page from outside (see the measure fixture).
 //
 //   demo-repo (m1)                                    remote-repo (box2, connected)   other (box3, unreachable)
-//   lead-ai     idle        role=lead group=core       remote-ai  working              offline-shell  plain
-//   |- busy-ai   working    role=worker
+//   lead-ai     idle        role=planner group=core    remote-ai  working              offline-shell  plain
+//   |- busy-ai   working    role=coder
 //   |  `- deep-ai blocked   (aria-level 3, waiting)
 //   |- reply-ai  done, unseen
 //   `- child-shell plain (behind a per-parent toggle)
@@ -51,8 +51,8 @@ export const ONLINE_MACHINE = "box2";
 export const OFFLINE_MACHINE = "box3";
 
 const SCENARIO: readonly ScenarioTerminal[] = [
-  { address: "t1", name: "lead-ai", kind: "idle", cwd: "demo-repo", labels: { role: "lead", group: "core" } },
-  { address: "t2", name: "busy-ai", kind: "working", cwd: "demo-repo", parent: "t1", labels: { role: "worker" } },
+  { address: "t1", name: "lead-ai", kind: "idle", cwd: "demo-repo", labels: { role: "planner", group: "core" } },
+  { address: "t2", name: "busy-ai", kind: "working", cwd: "demo-repo", parent: "t1", labels: { role: "coder" } },
   { address: "t3", name: "deep-ai", kind: "blocked", cwd: "demo-repo", parent: "t2" },
   { address: "t4", name: "reply-ai", kind: "done", cwd: "demo-repo", parent: "t1" },
   { address: "t5", name: "child-shell", kind: "shell", cwd: "demo-repo", parent: "t1" },

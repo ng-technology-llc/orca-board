@@ -4,6 +4,64 @@ import type { MouseEvent, ReactElement } from "react";
 
 export type TreeGuide = "pipe" | "tee" | "elbow" | "blank";
 export type SidebarStatusDotKind = "waiting" | "working" | "unseen" | "seen";
+export type KnownTeamRoleKey =
+  | "liaison"
+  | "dispatcher"
+  | "lead"
+  | "worker"
+  | "reviewer"
+  | "verifier";
+
+const TEAM_ROLE_MESSAGE_KEYS: Readonly<
+  Record<
+    KnownTeamRoleKey,
+    | "board.team_role_liaison"
+    | "board.team_role_dispatcher"
+    | "board.team_role_lead"
+    | "board.team_role_worker"
+    | "board.team_role_reviewer"
+    | "board.team_role_verifier"
+  >
+> = {
+  liaison: "board.team_role_liaison",
+  dispatcher: "board.team_role_dispatcher",
+  lead: "board.team_role_lead",
+  worker: "board.team_role_worker",
+  reviewer: "board.team_role_reviewer",
+  verifier: "board.team_role_verifier",
+};
+
+export function parseKnownTeamRole(roleLabel: string | null): KnownTeamRoleKey | null {
+  if (roleLabel === null) return null;
+  if (
+    roleLabel === "liaison" ||
+    roleLabel === "dispatcher" ||
+    roleLabel === "lead" ||
+    roleLabel === "reviewer" ||
+    roleLabel === "verifier"
+  ) {
+    return roleLabel;
+  }
+  if (roleLabel === "worker" || roleLabel.startsWith("worker.")) {
+    return "worker";
+  }
+  return null;
+}
+
+export function resolveTreeRowLabels(
+  locale: Locale,
+  roleLabel: string | null,
+  groupLabel: string | null,
+  suppressGroupLabel: boolean,
+): {
+  readonly roleLabel: string | null;
+  readonly groupLabel: string | null;
+} {
+  const known = parseKnownTeamRole(roleLabel);
+  const displayRole = known !== null ? t(locale, TEAM_ROLE_MESSAGE_KEYS[known]) : roleLabel;
+  const displayGroup = suppressGroupLabel ? null : groupLabel;
+  return { roleLabel: displayRole, groupLabel: displayGroup };
+}
 
 export interface TreeGuidesProps {
   readonly guides: readonly TreeGuide[];

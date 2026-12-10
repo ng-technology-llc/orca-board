@@ -90,7 +90,7 @@ function buildNarrowTreeTerminals(workDir: string): readonly Record<string, unkn
   return [
     makeAiRecord(workDir, { address: "t1", name: "lead-claude", parent: null, offset: 1, labels: {}, state: "idle" }),
     makeAiRecord(workDir, { address: "t2", name: "mid-claude", parent: "t1", offset: 2, labels: { role: "coder" }, state: "idle" }),
-    makeAiRecord(workDir, { address: "t3", name: "worker-leaf-claude", parent: "t2", offset: 3, labels: { role: "reviewer", group: "squad-alpha" }, state: "waiting" }),
+    makeAiRecord(workDir, { address: "t3", name: "worker-leaf-claude", parent: "t2", offset: 3, labels: { role: "debugger", group: "squad-alpha" }, state: "waiting" }),
     makeAiRecord(workDir, { address: "t4", name: "reply-leaf-claude", parent: "t2", offset: 4, labels: { role: "tester", group: "squad-beta" }, state: "done" }),
     makeAiRecord(workDir, { address: "t5", name: "ai", parent: "t2", offset: 5, labels: { role: "coder", group: "squad-b" }, state: "waiting" }),
     {
@@ -234,7 +234,7 @@ async function verifyLocaleLayout(page: Page, locale: "zh-CN" | "en"): Promise<v
     const replyRow = await measureRow(page, "m1:t4");
     const shortRow = await measureRow(page, "m1:t5");
 
-    assertCommonRowRules(waitingRow, `${locale} ${String(widthPx)}px 等人长名`, "reviewer", "squad-alpha");
+    assertCommonRowRules(waitingRow, `${locale} ${String(widthPx)}px 等人长名`, "debugger", "squad-alpha");
     expect(waitingRow.nameWidth, `${locale} ${String(widthPx)}px 等人长名 >= 48px`).toBeGreaterThanOrEqual(MIN_LONG_NAME_WIDTH_PX);
     expect(waitingRow.role.width).toBeGreaterThan(0);
     expect(waitingRow.group.width).toBeGreaterThan(0);
@@ -253,7 +253,7 @@ async function verifyLocaleLayout(page: Page, locale: "zh-CN" | "en"): Promise<v
   const oneTagSidebarWidth = Math.round(300 - (baseRow.slotWidth - 80));
   await setSidebarWidth(page, oneTagSidebarWidth);
   const oneTagRow = await measureRow(page, "m1:t3");
-  assertCommonRowRules(oneTagRow, `${locale} 窄槽藏 group`, "reviewer", "squad-alpha");
+  assertCommonRowRules(oneTagRow, `${locale} 窄槽藏 group`, "debugger", "squad-alpha");
   expect(oneTagRow.nameWidth, `${locale} 窄槽藏 group 时名字 >= 48px`).toBeGreaterThanOrEqual(MIN_LONG_NAME_WIDTH_PX);
   expect(oneTagRow.group.width, `${locale} 放不下双标签时先藏 group`).toBe(0);
   expect(oneTagRow.role.width, `${locale} 藏 group 时保留 role 缩略`).toBeGreaterThan(0);
@@ -261,7 +261,7 @@ async function verifyLocaleLayout(page: Page, locale: "zh-CN" | "en"): Promise<v
   const noTagSidebarWidth = Math.round(300 - (baseRow.slotWidth - 60));
   await setSidebarWidth(page, noTagSidebarWidth);
   const noTagRow = await measureRow(page, "m1:t3");
-  assertCommonRowRules(noTagRow, `${locale} 极窄槽藏双标签`, "reviewer", "squad-alpha");
+  assertCommonRowRules(noTagRow, `${locale} 极窄槽藏双标签`, "debugger", "squad-alpha");
   expect(noTagRow.nameWidth, `${locale} 极窄槽藏双标签时名字 >= 48px`).toBeGreaterThanOrEqual(MIN_LONG_NAME_WIDTH_PX);
   expect(noTagRow.role.width, `${locale} 省略号也放不下时藏 role`).toBe(0);
   expect(noTagRow.group.width, `${locale} 省略号也放不下时藏 group`).toBe(0);
@@ -271,7 +271,7 @@ async function verifyLocaleLayout(page: Page, locale: "zh-CN" | "en"): Promise<v
   await page.locator('aside.board-sidebar [data-terminal-id="m1:t3"] button').click();
   const convView = page.getByTestId("conversation-view");
   await convView.waitFor({ state: "visible" });
-  await expect.poll(() => convView.locator('[data-label-key="role"]').textContent()).toContain("reviewer");
+  await expect.poll(() => convView.locator('[data-label-key="role"]').textContent()).toContain("debugger");
   await expect.poll(() => convView.locator('[data-label-key="group"]').textContent()).toContain("squad-alpha");
 
   await page.locator('aside.board-sidebar [data-terminal-id="m1:t14"] button').click();

@@ -12,7 +12,7 @@ import { terminalId, withDotBoard, type DotTerminal } from "./board-status-dots-
 //   t5 短名 ai 干活                      t8 短名 ok 干完没看         t9 长名 干活
 const LONG = "-leaf-claude-with-a-rather-long-name";
 const THIRD_LEVEL: readonly DotTerminal[] = [
-  { address: "t3", name: `worker${LONG}`, status: "blocked", parent: "t2", labels: { role: "reviewer", group: "squad-alpha" } },
+  { address: "t3", name: `worker${LONG}`, status: "blocked", parent: "t2", labels: { role: "debugger", group: "squad-alpha" } },
   { address: "t4", name: `reply${LONG}`, status: "done", parent: "t2", labels: { role: "tester", group: "squad-beta" } },
   { address: "t5", name: "ai", status: "working", parent: "t2", labels: { role: "coder", group: "squad-b" } },
   { address: "t6", name: `calm${LONG}`, status: "idle", parent: "t2", labels: { role: "planner", group: "squad-gamma" } },

@@ -1,12 +1,27 @@
-import type { AgentId, AgentSummary, TerminalId } from "@orca-board/contract";
+import type { AgentId, AgentSummary, ProjectId, TerminalId } from "@orca-board/contract";
 import type { TreeGuide } from "../shared/TerminalTreeParts.tsx";
-import type { ProjectTreeSection, TerminalTreeNode } from "./terminal-tree.ts";
+import type {
+  AnyTreeNode,
+  ProjectTreeSection,
+  TerminalTreeNode,
+} from "./terminal-tree.ts";
 
 export type FlatTreeRow =
   | {
       readonly kind: "terminal";
       readonly key: string;
       readonly node: TerminalTreeNode;
+      readonly depth: number;
+      readonly guides: readonly TreeGuide[];
+      readonly parentRowKey: string | null;
+      readonly inCollapsedRootGroup: boolean;
+      readonly suppressGroupLabel: boolean;
+    }
+  | {
+      readonly kind: "team_group";
+      readonly key: string;
+      readonly groupName: string;
+      readonly projectId: ProjectId;
       readonly depth: number;
       readonly guides: readonly TreeGuide[];
       readonly parentRowKey: string | null;
@@ -38,19 +53,65 @@ const nextAncestors = (ancestors: readonly TreeGuide[], isLast: boolean): readon
   ...ancestors, isLast ? "blank" : "pipe",
 ];
 
+function shouldSuppressGroup(node: TerminalTreeNode, enclosingGroup: string | null): boolean {
+  return enclosingGroup !== null && node.item.groupLabel === enclosingGroup;
+}
+
+function rowKeyForNode(node: AnyTreeNode): string {
+  return node.item.kind === "group"
+    ? `team-group-${node.item.groupName}`
+    : `terminal-${node.item.terminalId}`;
+}
+
+function pushNodeRow(
+  node: AnyTreeNode,
+  guides: readonly TreeGuide[],
+  parentRowKey: string | null,
+  inCollapsedRootGroup: boolean,
+  enclosingGroup: string | null,
+  out: FlatTreeRow[],
+): string {
+  const key = rowKeyForNode(node);
+  if (node.item.kind === "group") {
+    out.push({
+      kind: "team_group",
+      key,
+      groupName: node.item.groupName,
+      projectId: node.item.projectId,
+      depth: node.depth,
+      guides,
+      parentRowKey,
+      inCollapsedRootGroup,
+    });
+  } else {
+    const termNode: TerminalTreeNode = { ...node, item: node.item };
+    out.push({
+      kind: "terminal",
+      key,
+      node: termNode,
+      depth: termNode.depth,
+      guides,
+      parentRowKey,
+      inCollapsedRootGroup,
+      suppressGroupLabel: shouldSuppressGroup(termNode, enclosingGroup),
+    });
+  }
+  return key;
+}
+
 function appendPlainSubtree(
-  node: TerminalTreeNode,
+  node: AnyTreeNode,
   guides: readonly TreeGuide[],
   ancestors: readonly TreeGuide[],
   parentRowKey: string | null,
   inCollapsedRootGroup: boolean,
+  enclosingGroup: string | null,
   out: FlatTreeRow[],
 ): void {
-  const key = `terminal-${node.item.terminalId}`;
-  out.push({
-    kind: "terminal", key, node, depth: node.depth, guides,
-    parentRowKey, inCollapsedRootGroup,
-  });
+  const key = pushNodeRow(
+    node, guides, parentRowKey, inCollapsedRootGroup, enclosingGroup, out,
+  );
+  const nextGroup = node.item.kind === "group" ? node.item.groupName : enclosingGroup;
   const kids = node.collapsedPlainChildren;
   for (let i = 0; i < kids.length; i += 1) {
     const child = kids[i];
@@ -58,25 +119,23 @@ function appendPlainSubtree(
     const isLast = i === kids.length - 1;
     appendPlainSubtree(
       child, childGuide(ancestors, isLast), nextAncestors(ancestors, isLast),
-      key, inCollapsedRootGroup, out,
+      key, inCollapsedRootGroup, nextGroup, out,
     );
   }
 }
 
 function appendVisibleNode(
-  node: TerminalTreeNode,
+  node: AnyTreeNode,
   guides: readonly TreeGuide[],
   ancestors: readonly TreeGuide[],
   parentRowKey: string | null,
+  enclosingGroup: string | null,
   expandedToggleIds: ReadonlySet<string>,
   out: FlatTreeRow[],
 ): void {
-  const key = `terminal-${node.item.terminalId}`;
-  out.push({
-    kind: "terminal", key, node, depth: node.depth, guides,
-    parentRowKey, inCollapsedRootGroup: false,
-  });
-  const toggleId = node.item.terminalId;
+  const key = pushNodeRow(node, guides, parentRowKey, false, enclosingGroup, out);
+  const nextGroup = node.item.kind === "group" ? node.item.groupName : enclosingGroup;
+  const toggleId = node.item.kind === "group" ? node.item.groupKey : node.item.terminalId;
   const hasToggle = node.collapsedPlainChildren.length > 0;
   const expanded = hasToggle && expandedToggleIds.has(toggleId);
   const expandedPlains = expanded ? node.collapsedPlainChildren : [];
@@ -88,7 +147,7 @@ function appendVisibleNode(
     slot += 1;
     appendVisibleNode(
       child, childGuide(ancestors, isLast), nextAncestors(ancestors, isLast),
-      key, expandedToggleIds, out,
+      key, nextGroup, expandedToggleIds, out,
     );
   }
   if (hasToggle) {
@@ -105,15 +164,15 @@ function appendVisibleNode(
     slot += 1;
     appendPlainSubtree(
       child, childGuide(ancestors, isLast), nextAncestors(ancestors, isLast),
-      key, false, out,
+      key, false, nextGroup, out,
     );
   }
 }
 
 /**
- * Flattens an entire project tree (visible roots, per-parent plain toggles,
- * and the project-level collapsed plain roots toggle) into a single ordered
- * list of WAI-ARIA `treeitem` rows with dynamic guide slots and parent keys.
+ * Flattens an entire project tree (visible roots, team group rows, per-parent
+ * plain toggles, and the project-level collapsed plain roots toggle) into a
+ * single ordered list of WAI-ARIA `treeitem` rows.
  */
 export function flattenProjectTreeRows(
   section: ProjectTreeSection,
@@ -121,7 +180,7 @@ export function flattenProjectTreeRows(
 ): readonly FlatTreeRow[] {
   const rows: FlatTreeRow[] = [];
   for (const root of section.visibleRoots) {
-    appendVisibleNode(root, [], [], null, expandedToggleIds, rows);
+    appendVisibleNode(root, [], [], null, null, expandedToggleIds, rows);
   }
   if (section.collapsedPlainRoots.length > 0) {
     const toggleId = section.project.id;
@@ -134,7 +193,7 @@ export function flattenProjectTreeRows(
     });
     if (expanded) {
       for (const root of section.collapsedPlainRoots) {
-        appendPlainSubtree(root, [], [], toggleKey, true, rows);
+        appendPlainSubtree(root, [], [], toggleKey, true, null, rows);
       }
     }
   }
@@ -189,10 +248,11 @@ export function resolveTreeKeyAction(
     case "ArrowLeft":
       return resolveArrowLeft(rows, row);
     case "Enter":
-      return { type: "activate", row };
+      return row.kind === "team_group" ? null : { type: "activate", row };
     case " ":
       if (row.kind === "plain_toggle") return { type: "activate", row };
       if (
+        row.kind === "terminal" &&
         options?.allowMarkRead === true &&
         row.node.item.kind === "agent" &&
         row.node.item.agent.status === "new_reply"
