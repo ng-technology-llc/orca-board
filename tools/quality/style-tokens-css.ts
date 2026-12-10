@@ -154,10 +154,21 @@ function isObliqueAnglePair(tokens: readonly ValueNode[], idx: number): boolean 
   return token?.type === "word" && token.value.toLowerCase() === "oblique" && next?.type === "word" && ANGLE_UNIT_RE.test(next.value);
 }
 
+function isAllowedFontShorthandVar(fn: FunctionNode): boolean {
+  const parts = extractVarParts(fn);
+  if (parts.name === null) return false;
+  return parts.fallback.every((fb) => {
+    if (isLiteralFontSizeToken(fb)) return false;
+    return fb.type === "function" && fb.value.toLowerCase() === "var"
+      ? isAllowedFontShorthandVar(fb)
+      : true;
+  });
+}
+
 function classifyFontHeadToken(token: ValueNode): "bad" | "var" | "other" {
   if (isLiteralFontSizeToken(token)) return "bad";
   if (token.type === "function" && token.value.toLowerCase() === "var") {
-    return isAllowedFontSizeNode(token) ? "var" : "bad";
+    return isAllowedFontShorthandVar(token) ? "var" : "bad";
   }
   return "other";
 }

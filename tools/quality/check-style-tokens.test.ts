@@ -75,7 +75,9 @@ describe("style-tokens 颜色与字号 CSS 规则", () => {
     ].join("\n");
     expect(checkCssText("apps/board/src/shared/ok.css", css)).toEqual([]);
   });
+});
 
+describe("style-tokens 字号 CSS 规则", () => {
   it("校验 font-size 与 font 简写（含 font: inherit 与带字重前缀）", () => {
     expect(checkCssDeclaration("a.css", 1, "font-size", "var(--font-size-body)")).toEqual([]);
     expect(checkCssDeclaration("a.css", 1, "font-size", "initial")).toEqual([]);
@@ -102,6 +104,13 @@ describe("style-tokens 颜色与字号 CSS 规则", () => {
     expect(varStyleWeightSize[0]?.value).toBe("13px");
 
     expect(checkCssDeclaration("a.css", 7, "font", "var(--font-weight-bold) var(--font-size-sm) sans-serif")).toEqual([]);
+    expect(checkCssDeclaration("a.css", 8, "font", "var(--font-size-sm) var(--font-mono, monospace)")).toEqual([]);
+
+    const badSizeVarWithFamilyVar = checkCssDeclaration(
+      "a.css", 9, "font", "var(--font-size-sm, 12px) var(--font-mono, monospace)",
+    );
+    expect(badSizeVarWithFamilyVar).toHaveLength(1);
+    expect(badSizeVarWithFamilyVar[0]?.value).toBe("var(--font-size-sm, 12px)");
   });
 });
 
@@ -163,7 +172,9 @@ describe("style-tokens TS/TSX 与 HTML 规则", () => {
       "apps/board/src/agents/Card.tsx:5:#1a2b3c",
     ]);
   });
+});
 
+describe("style-tokens TS/TSX 断言、插值与分作用域规则", () => {
   it("插值模板里的颜色函数、类型断言与逻辑表达式内联样式、同名分作用域常量都能准确拦下", () => {
     const tsx = [
       "import type { CSSProperties } from 'react';",
@@ -176,10 +187,12 @@ describe("style-tokens TS/TSX 与 HTML 规则", () => {
       "  return <div style={s}>{bg}{border}{safeIssue}</div>;",
       "}",
       "export function Second() {",
-      "  const s = { padding: 0 } satisfies CSSProperties;",
+      "  const s = { padding: 0 };",
+      "  const sat = { margin: 8 } satisfies CSSProperties;",
       "  return (",
       "    <div style={s}>",
-      "      <span style={{ padding: 4 as const, marginTop: x ?? 6 }} />",
+      "      <div style={sat} />",
+      "      <span style={{ padding: 4 as const, marginBottom: 10 satisfies number, marginTop: x ?? 6 }} />",
       '      <span style={{ gap: (x ? undefined : undefined) || "8px" }} />',
       "      <span style={cond && { padding: 4 }} />",
       "    </div>",
@@ -188,10 +201,12 @@ describe("style-tokens TS/TSX 与 HTML 规则", () => {
     ].join("\n");
     const violations = checkTsText("apps/board/src/agents/Review.tsx", tsx);
     expect(violations.map((v) => `${String(v.line)}:${v.value}`).sort()).toEqual([
-      "14:4",
-      "14:6",
-      "15:8px",
+      "12:8",
+      "16:10",
       "16:4",
+      "16:6",
+      "17:8px",
+      "18:4",
       "3:rgba(0, 0, 0, ${...})",
       "4:hsl(${...} 50% 50%)",
       "7:4",
