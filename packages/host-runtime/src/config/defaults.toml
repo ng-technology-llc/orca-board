@@ -29,19 +29,3 @@ max_operation_files = 10
 max_usage_file_bytes = 5242880
 max_usage_files = 10
 ring_buffer_size = 200
-
-[front_gate]
-gitleaks_bin = "gitleaks"
-git_bin = "git"
-gh_bin = "gh"
-owner_quote_prose_threshold_units = 20
-owner_quote_unstripped_threshold_units = 36
-owner_quote_shingle_k = 6
-owner_quote_max_gap_tokens = 3
-max_binary_file_bytes = 524288
-max_single_file_bytes = 2097152
-max_total_diff_bytes = 10485760
-max_push_commits = 200
-protected_branches = ["main", "master"]
-tailscale_hostnames = []
-owner_emails = []

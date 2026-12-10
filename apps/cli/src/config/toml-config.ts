@@ -1,4 +1,5 @@
 import {
+  REMOVED_CONFIG_SECTION_SCHEMAS,
   SharedMergedConfigSchema,
   SharedOverrideConfigSchema,
   type SharedMergedConfig,
@@ -30,7 +31,7 @@ function localizedReasonAndHintForZodIssue(
   issue: z.core.$ZodIssue,
   translate: CliTranslator,
 ): { readonly reason: string; readonly hint: string } {
-  if (field === "hub") {
+  if (Object.hasOwn(REMOVED_CONFIG_SECTION_SCHEMAS, field)) {
     return {
       reason: issue.message,
       hint: translate(CLI_DETAIL_I18N_KEYS.CONFIG_HINT_CHECK_DEFAULTS),
