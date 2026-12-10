@@ -411,7 +411,7 @@
   cursor: pointer;
 }
 
-.ask-option-button:hover:not(:disabled) {
+.ask-option-button:hover:not(:disabled):not(.ask-option-button--selected) {
   background: var(--color-bg-hover);
   border-color: var(--color-accent);
 }

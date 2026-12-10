@@ -92,7 +92,7 @@
   transition: background-color 120ms ease, border-color 120ms ease;
 }
 
-.session-item-button:hover {
+.session-item-button:not(.session-item-button--active):hover {
   background: var(--color-bg-hover);
   border-color: var(--color-border-strong);
 }

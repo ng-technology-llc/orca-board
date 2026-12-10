@@ -51,12 +51,13 @@
   color: inherit;
 }
 
-.plain-terminal-row:hover {
+.plain-terminal-row:not(.plain-terminal-row--selected):hover {
   background: var(--color-bg-hover);
 }
 
 .plain-terminal-row--selected {
   background: var(--color-bg-selected);
+  box-shadow: inset 2px 0 0 var(--color-accent);
 }
 
 .plain-terminal-main,
