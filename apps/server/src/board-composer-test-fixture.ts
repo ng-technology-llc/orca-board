@@ -135,7 +135,7 @@ async function openConversation(browser: Browser, server: RunningServer, options
   const page = await context.newPage();
   page.setDefaultTimeout(5_000);
   await page.goto(`${server.baseUrl}/#code=${encodeURIComponent(await loginCode(server))}`);
-  await page.getByTestId(`agent-open-${COMPOSER_TERMINAL_ID}`).click();
+  await page.getByTestId("project-list").getByTestId(`agent-open-${COMPOSER_TERMINAL_ID}`).click();
   await page.getByText("COMPOSER_401_AI_LINE").waitFor({ state: "visible" });
   await page.getByTestId("composer-textarea").waitFor({ state: "visible" });
   return page;
