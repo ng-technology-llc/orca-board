@@ -4,7 +4,7 @@
 
 ## 检查范围与行为
 
-- **只拦往 GitHub 发文字的命令**：`gh issue create|comment|edit`、`gh issue close|reopen`（带 `-c`/`--comment`）、`gh pr create|comment|edit|review`、`gh pr close|reopen`（带 `-c`/`--comment`）、`gh pr merge`（带 `--body`/`--body-file`/`--subject`）、`gh release create|new|edit|upload`、`gh gist create|edit`，以及写入方法或带字段/查询参数/自定义请求头的 `gh api`。别的命令（包括只读 `gh`、`--help`、`--version`）立刻交给真 `gh`。
+- **只拦往 GitHub 发文字的命令**：`gh issue create|comment|edit`、`gh issue close|reopen`（带 `-c`/`--comment`）、`gh pr create|comment|edit|review`、`gh pr close|reopen`（带 `-c`/`--comment`）、`gh pr merge`（带 `--body`/`--body-file`/`--subject`）、`gh release create|new|edit|upload`、`gh gist create|edit`，以及写入方法或带字段/查询参数/自定义请求头的 `gh api`。别的已识别命令（只读 `gh`、不带外发文字的写命令如 `gh run rerun`/`gh run cancel`、`--help`、`--version`）经参数与绑定仓库校验后立刻交给真 `gh`；未识别的子命令、别名、扩展或参数照旧拦下。
 - **检查内容**：拼起 `--body`/`-b`、`--title`/`-t`、`--notes`/`-n`、`--comment`/`-c`、`--subject`、`--desc`/`-d`、`-f`/`-F`/`--field`/`--raw-field`、`-H`/`--header` 的值，`--fill` 对应的本地提交说明，加上 `--body-file`/`-F`/`--notes-file`/`--input`/`@文件`/`--add` 及 release 附件引用的文件内容；参数为 `-` 时读入标准输入，检查通过后再原样转交给真 `gh`。交互式用法（未指定 `-`）不会吃掉终端输入。
 - **不依赖运行时的 `HOME` 与 `PATH`**：
   - 安装脚本会从可信路径解析并探针校验真 `gh`、真 `git`（供 `--fill` 读提交说明）、`node`、`gitleaks` 和本机私人词配置的绝对路径，将检查代码及依赖打包到账号级带版本的只读独立快照目录（默认 `${XDG_DATA_HOME:-$HOME/.local/share}/orca-board-shims/releases/<版本>/`，不跟 `ORCA_HOME` 走），把全部路径与快照完整 SHA-256 写死进启动文件，运行时校验快照完整性，不直接跑主检出里的 `tools/`。

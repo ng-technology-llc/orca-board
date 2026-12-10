@@ -1,35 +1,85 @@
 import { execFile } from "node:child_process";
+import { constants as fsConstants } from "node:fs";
+import { access, open, realpath, stat } from "node:fs/promises";
+import { delimiter, join } from "node:path";
 import { expect, it } from "vitest";
 import {
+  GENERATED_GH_NO_TEXT_WRITE_RULES,
   GENERATED_GH_READ_RULES,
+  GH_NO_TEXT_WRITE_SUBCOMMANDS,
   GH_SAFE_READ_SUBCOMMANDS,
   analyzeGhCommand,
   resolveGitCommandSync,
+  type CompactGhReadRuleTuple,
 } from "../index.ts";
 
-function runHelpAsync(bin: string, args: readonly string[]): Promise<string> {
-  return new Promise((resolvePromise) => {
+const PROBE_BYTES = 4096;
+const SHIM_HINTS: Readonly<Record<"git" | "gh", readonly string[]>> = {
+  git: ["check-git-push.ts", "check-git-push.mjs", "git-push-shim.sh", "ORCA_BOARD_GIT_DEPTH", "tools/install-shims.ts"],
+  gh: ["check-outbound-github.ts", "check-outbound-github.mjs", "ORCA_BOARD_GH_SHIM", "tools/install-shims.ts"],
+};
+
+async function readFileHeadUtf8(filePath: string, size: number): Promise<string> {
+  const fh = await open(filePath, "r");
+  try {
+    const buf = Buffer.alloc(Math.min(size, PROBE_BYTES));
+    const { bytesRead } = await fh.read(buf, 0, buf.length, 0);
+    return buf.subarray(0, bytesRead).toString("utf8");
+  } finally {
+    await fh.close();
+  }
+}
+
+async function isRealNonShimBinary(candidate: string, hints: readonly string[]): Promise<boolean> {
+  try {
+    const resolved = await realpath(candidate);
+    const info = await stat(resolved);
+    if (!info.isFile()) return false;
+    await access(resolved, fsConstants.X_OK);
+    if (info.size === 0) return true;
+    const head = await readFileHeadUtf8(resolved, info.size);
+    return !(head.startsWith("#!") && hints.some((h) => head.includes(h)));
+  } catch (err: unknown) {
+    if (err !== null && typeof err === "object" && "code" in err) return false;
+    throw err;
+  }
+}
+
+async function resolveRealBin(name: "git" | "gh"): Promise<string> {
+  const envVar = name === "gh" ? "ORCA_BOARD_REAL_GH" : "ORCA_BOARD_REAL_GIT";
+  const hints = SHIM_HINTS[name];
+  const explicit = process.env[envVar]?.trim();
+  if (explicit !== undefined && explicit.length > 0 && (await isRealNonShimBinary(explicit, hints))) {
+    return explicit;
+  }
+  for (const dir of (process.env["PATH"] ?? "").split(delimiter)) {
+    if (dir.length === 0) continue;
+    const candidate = join(dir, name);
+    if (await isRealNonShimBinary(candidate, hints)) return candidate;
+  }
+  throw new Error(`未找到真 ${name} 可执行文件（已跳过替身；也可通过 ${envVar} 指定）`);
+}
+
+function runHelpAsync(bin: string, args: readonly string[], requireSuccess = false): Promise<string> {
+  return new Promise((resolvePromise, rejectPromise) => {
     const child = execFile(
       bin,
       args,
-      {
-        encoding: "utf8",
-        timeout: 4000,
-        env: { ...process.env, FILTER_BRANCH_SQUELCH_WARNING: "1" },
-      },
+      { encoding: "utf8", timeout: 4000, env: { ...process.env, FILTER_BRANCH_SQUELCH_WARNING: "1" } },
       (err, stdout, stderr) => {
-        resolvePromise(err === null ? `${stdout}\n${stderr}` : `${stdout}\n${stderr}`);
+        const combined = `${stdout}\n${stderr}`;
+        if (requireSuccess && err !== null) {
+          rejectPromise(new Error(`${bin} ${args.join(" ")} 失败：${err.message}\n${combined}`));
+          return;
+        }
+        resolvePromise(combined);
       },
     );
     child.stdin?.end();
   });
 }
 
-async function mapWithConcurrency<T, R>(
-  items: readonly T[],
-  limit: number,
-  fn: (item: T) => Promise<R>,
-): Promise<readonly R[]> {
+async function mapWithConcurrency<T, R>(items: readonly T[], limit: number, fn: (item: T) => Promise<R>): Promise<readonly R[]> {
   const results = new Array<R>(items.length);
   let nextIdx = 0;
   const worker = async (): Promise<void> => {
@@ -45,11 +95,11 @@ async function mapWithConcurrency<T, R>(
   return results;
 }
 
-async function listAllLocalGitSubcommands(): Promise<readonly string[]> {
+async function listAllLocalGitSubcommands(gitBin: string): Promise<readonly string[]> {
   const cmds = new Set<string>();
   const [helpA, listCmds] = await Promise.all([
-    runHelpAsync("git", ["help", "-a"]),
-    runHelpAsync("git", ["--list-cmds=main,others,builtins"]),
+    runHelpAsync(gitBin, ["help", "-a"]),
+    runHelpAsync(gitBin, ["--list-cmds=main,others,builtins"]),
   ]);
   for (const line of helpA.split("\n")) {
     const m = /^\s{2,4}([a-z0-9][a-z0-9-]*)\s+/u.exec(line);
@@ -62,68 +112,37 @@ async function listAllLocalGitSubcommands(): Promise<readonly string[]> {
   return [...cmds].sort();
 }
 
-interface DiscoveredExecOption {
-  readonly cmd: string;
-  readonly longFlag?: string;
-  readonly shortChar?: string;
-}
+interface DiscoveredExecOption { readonly cmd: string; readonly longFlag?: string; readonly shortChar?: string; }
 
-const EXEC_LONG_NAME_RE =
-  /^--(?:upload-pack|receive-pack|exec|extcmd|open-files-in-pager|pager|tool|ext-diff|textconv)$/u;
-const EXEC_METAVAR_RE =
-  /<(?:cmd|command|exec|pager|program|receive-pack|upload-pack|git-upload-pack|shell|tool)>/iu;
+const EXEC_LONG_NAME_RE = /^--(?:upload-pack|receive-pack|exec|extcmd|open-files-in-pager|pager|tool|ext-diff|textconv)$/u;
+const EXEC_METAVAR_RE = /<(?:cmd|command|exec|pager|program|receive-pack|upload-pack|git-upload-pack|shell|tool)>/iu;
 
-function recordDiscoveredOption(
-  found: DiscoveredExecOption[],
-  seen: Set<string>,
-  opt: DiscoveredExecOption,
-): void {
+function recordDiscoveredOption(found: DiscoveredExecOption[], seen: Set<string>, opt: DiscoveredExecOption): void {
   const key = `${opt.cmd}:${opt.longFlag ?? ""}:${opt.shortChar ?? ""}`;
   if (seen.has(key)) return;
   seen.add(key);
   found.push(opt);
 }
 
-function scanOptionLineForExec(
-  cmd: string,
-  line: string,
-  found: DiscoveredExecOption[],
-  seen: Set<string>,
-): void {
+function scanOptionLineForExec(cmd: string, line: string, found: DiscoveredExecOption[], seen: Set<string>): void {
   const longMatch = /^\s{1,8}(?:-([A-Za-z0-9]),\s*)?(--(?:\[no-\])?[a-z0-9][a-z0-9-]*)(.*)$/u.exec(line);
   if (longMatch?.[2] !== undefined) {
-    const rawLong = longMatch[2];
-    const rest = longMatch[3] ?? "";
-    const canonicalLong = rawLong.startsWith("--[no-]") ? `--${rawLong.slice(7)}` : rawLong;
-    const isTemplateHookDir =
-      canonicalLong === "--template" && (cmd === "clone" || cmd === "init" || cmd === "init-db");
-    const isExecOpt = EXEC_LONG_NAME_RE.test(canonicalLong) || isTemplateHookDir || EXEC_METAVAR_RE.test(rest);
-    if (!isExecOpt || (cmd === "column" && canonicalLong === "--command")) return;
-    recordDiscoveredOption(found, seen, {
-      cmd,
-      longFlag: canonicalLong,
-      ...(longMatch[1] !== undefined ? { shortChar: longMatch[1] } : {}),
-    });
+    const canonicalLong = longMatch[2].startsWith("--[no-]") ? `--${longMatch[2].slice(7)}` : longMatch[2];
+    const isTemplate = canonicalLong === "--template" && (cmd === "clone" || cmd === "init" || cmd === "init-db");
+    if ((!EXEC_LONG_NAME_RE.test(canonicalLong) && !isTemplate && !EXEC_METAVAR_RE.test(longMatch[3] ?? "")) || (cmd === "column" && canonicalLong === "--command")) return;
+    recordDiscoveredOption(found, seen, { cmd, longFlag: canonicalLong, ...(longMatch[1] !== undefined ? { shortChar: longMatch[1] } : {}) });
     return;
   }
-  // Short-only option line with NO --long alias (e.g. `    -K <command>   run hook command`)
   const shortOnly = /^\s{1,8}-([A-Za-z0-9])(?:\s*\[?=?(<\S+?>)\]?)(.*)$/u.exec(line);
   if (shortOnly?.[1] !== undefined && shortOnly[2] !== undefined && EXEC_METAVAR_RE.test(shortOnly[2])) {
     recordDiscoveredOption(found, seen, { cmd, shortChar: shortOnly[1] });
   }
 }
 
-function scanUsageLineForExec(
-  cmd: string,
-  line: string,
-  found: DiscoveredExecOption[],
-  seen: Set<string>,
-): void {
+function scanUsageLineForExec(cmd: string, line: string, found: DiscoveredExecOption[], seen: Set<string>): void {
   if (!/^\s*(?:usage:|or:|\s{10,}\[)/u.test(line)) return;
   for (const sm of line.matchAll(/(?<![A-Za-z0-9-])-([A-Za-z0-9])(?:\s*\[?=?(<\S+?>)\]?)/gu)) {
-    if (sm[1] !== undefined && sm[2] !== undefined && EXEC_METAVAR_RE.test(sm[2])) {
-      recordDiscoveredOption(found, seen, { cmd, shortChar: sm[1] });
-    }
+    if (sm[1] !== undefined && sm[2] !== undefined && EXEC_METAVAR_RE.test(sm[2])) recordDiscoveredOption(found, seen, { cmd, shortChar: sm[1] });
   }
   for (const lm of line.matchAll(/(--(?:\[no-\])?[a-z0-9][a-z0-9-]*)(?:\s*\[?=?(<\S+?>)\]?)/gu)) {
     if (lm[1] === undefined || lm[2] === undefined) continue;
@@ -144,36 +163,25 @@ function extractExecOptionsFromGitHelp(cmd: string, helpText: string): readonly 
   return found;
 }
 
-function buildAbbrevPrefix(longFlag: string): string {
-  return longFlag.length > 5 ? longFlag.slice(0, longFlag.length - 2) : longFlag;
-}
-
 function buildDeniedArgvsForOption(opt: DiscoveredExecOption): readonly (readonly string[])[] {
   const out: (readonly string[])[] = [];
   if (opt.longFlag !== undefined) {
-    const prefix = buildAbbrevPrefix(opt.longFlag);
-    out.push(
-      [opt.cmd, opt.longFlag, "echo pwn"],
-      [opt.cmd, `${opt.longFlag}=echo pwn`],
-      [opt.cmd, `${prefix}=echo pwn`],
-    );
+    const prefix = opt.longFlag.length > 5 ? opt.longFlag.slice(0, opt.longFlag.length - 2) : opt.longFlag;
+    out.push([opt.cmd, opt.longFlag, "echo pwn"], [opt.cmd, `${opt.longFlag}=echo pwn`], [opt.cmd, `${prefix}=echo pwn`]);
   }
   if (opt.shortChar !== undefined) {
-    out.push(
-      [opt.cmd, `-${opt.shortChar}`, "echo pwn"],
-      [opt.cmd, `-${opt.shortChar}echo pwn`],
-      [opt.cmd, `-q${opt.shortChar}echo pwn`],
-    );
+    out.push([opt.cmd, `-${opt.shortChar}`, "echo pwn"], [opt.cmd, `-${opt.shortChar}echo pwn`], [opt.cmd, `-q${opt.shortChar}echo pwn`]);
   }
   return out;
 }
 
 it("机械对照本机 git help -a 与全部子命令 -h：所有取命令/程序/pager/pack/exec 的选项（含 =、短参连写、缩写）一律拒", async () => {
-  const allCmds = await listAllLocalGitSubcommands();
+  const gitBin = await resolveRealBin("git");
+  const allCmds = await listAllLocalGitSubcommands(gitBin);
   expect(allCmds.length).toBeGreaterThan(50);
 
   const perCmd = await mapWithConcurrency(allCmds, 16, async (cmd) =>
-    extractExecOptionsFromGitHelp(cmd, await runHelpAsync("git", [cmd, "-h"])),
+    extractExecOptionsFromGitHelp(cmd, await runHelpAsync(gitBin, [cmd, "-h"])),
   );
   const discovered = perCmd.flat();
 
@@ -184,12 +192,10 @@ it("机械对照本机 git help -a 与全部子命令 -h：所有取命令/程�
   expect(discovered.some((d) => d.cmd === "rebase" && d.shortChar === "x")).toBe(true);
   expect(discovered.some((d) => d.cmd === "push" && d.longFlag === "--receive-pack")).toBe(true);
 
-  const deniedArgvs = discovered.flatMap(buildDeniedArgvsForOption);
-  for (const argv of deniedArgvs) {
+  for (const argv of discovered.flatMap(buildDeniedArgvsForOption)) {
     expect(resolveGitCommandSync(argv), `必须拒绝：git ${argv.join(" ")}`).toMatchObject({ kind: "deny" });
   }
 
-  // Regression: short-only exec option lines (no --long alias) and usage-line short options must be discovered
   const syntheticHelp = [
     "usage: git status [-J <cmd>] [<pathspec>...]",
     "    -K <command>          run hook command",
@@ -200,10 +206,7 @@ it("机械对照本机 git help -a 与全部子命令 -h：所有取命令/程�
   expect(syntheticFound.some((d) => d.shortChar === "J")).toBe(true);
 });
 
-function parseRealGhFlags(helpText: string): {
-  readonly valLong: readonly string[];
-  readonly boolLong: readonly string[];
-} {
+function parseRealGhFlags(helpText: string): { readonly valLong: readonly string[]; readonly boolLong: readonly string[] } {
   const valLong: string[] = [];
   const boolLong: string[] = [];
   let inFlags = false;
@@ -222,39 +225,45 @@ function parseRealGhFlags(helpText: string): {
   return { valLong, boolLong };
 }
 
-it("机械对照本机 gh 各读子命令 --help：选项表完整同步、未知选项/多余仓库位置参数与 api 路径穿越/% 编码全拒", async () => {
-  const bound = "ng-technology-llc/orca-board";
-  const keys = [...GH_SAFE_READ_SUBCOMMANDS];
+async function verifyGhTableAgainstRealHelp(
+  ghBin: string,
+  keys: readonly string[],
+  table: Readonly<Record<string, CompactGhReadRuleTuple>>,
+  bound: string,
+): Promise<void> {
   const helpTexts = await mapWithConcurrency(keys, 16, async (key) => {
     const [group, action] = key.split(":");
     return {
       key,
       group: group ?? "",
       action: action ?? "",
-      text: group !== undefined && action !== undefined ? await runHelpAsync("gh", [group, action, "--help"]) : "",
+      text: group !== undefined && action !== undefined ? await runHelpAsync(ghBin, [group, action, "--help"], true) : "",
     };
   });
 
   const missingFlags: string[] = [];
   for (const { key, group, action, text } of helpTexts) {
-    const tuple = GENERATED_GH_READ_RULES[key];
+    expect(text, `真 gh ${group} ${action} --help 应返回完整帮助`).toMatch(/^USAGE$/mu);
+    const tuple = table[key];
     expect(tuple, `缺少生成表项：${key}`).toBeDefined();
     const boolLongSet = new Set((tuple?.[0] ?? "").split(" ").filter(Boolean));
     const valLongSet = new Set((tuple?.[1] ?? "").split(" ").filter(Boolean));
     const real = parseRealGhFlags(text);
-
-    for (const f of real.valLong) {
-      if (!valLongSet.has(f)) missingFlags.push(`${key} valLong ${f}`);
-    }
-    for (const f of real.boolLong) {
-      if (!boolLongSet.has(f)) missingFlags.push(`${key} boolLong ${f}`);
-    }
+    for (const f of real.valLong) { if (!valLongSet.has(f)) missingFlags.push(`${key} valLong ${f}`); }
+    for (const f of real.boolLong) { if (!boolLongSet.has(f)) missingFlags.push(`${key} boolLong ${f}`); }
     expect(
       analyzeGhCommand([group, action, "--nonexistent-future-flag-xyz"], { boundRepo: bound }),
       `${key} 未知选项必须 fail-closed`,
     ).toMatchObject({ kind: "deny", code: "unrecognized_flag" });
   }
   expect(missingFlags, `漏掉真实 gh --help 选项：\n${missingFlags.join("\n")}`).toEqual([]);
+}
+
+it("机械对照本机真 gh 读子命令与无文字写子命令 --help：选项表完整同步、跨仓/路径穿越全拒", async () => {
+  const ghBin = await resolveRealBin("gh");
+  const bound = "ng-technology-llc/orca-board";
+  await verifyGhTableAgainstRealHelp(ghBin, [...GH_SAFE_READ_SUBCOMMANDS], GENERATED_GH_READ_RULES, bound);
+  await verifyGhTableAgainstRealHelp(ghBin, [...GH_NO_TEXT_WRITE_SUBCOMMANDS], GENERATED_GH_NO_TEXT_WRITE_RULES, bound);
 
   for (const args of [
     ["repo", "view", "-b", bound, "other-org/private"],
@@ -267,10 +276,10 @@ it("机械对照本机 gh 各读子命令 --help：选项表完整同步、未�
     ["api", "-X", "POST", `repos/${bound}/issues%2f1`, "-f", "body=x"],
     ["api", "-X", "POST", `repos/${bound}\\..\\other`, "-f", "body=x"],
   ]) {
-    expect(
-      analyzeGhCommand(args, { boundRepo: bound }),
-      `绑定仓库下必须拒绝：gh ${args.join(" ")}`,
-    ).toMatchObject({ kind: "deny", code: "repo_mismatch" });
+    expect(analyzeGhCommand(args, { boundRepo: bound }), `绑定仓库下必须拒绝：gh ${args.join(" ")}`).toMatchObject({
+      kind: "deny",
+      code: "repo_mismatch",
+    });
   }
 
   for (const safeArgs of [
@@ -280,9 +289,8 @@ it("机械对照本机 gh 各读子命令 --help：选项表完整同步、未�
     ["search", "code", "packages/outbound-args", "-R", bound],
     ["release", "verify-asset", "v1.0.0", "dist/app.tar.gz", "-R", bound],
   ]) {
-    expect(
-      analyzeGhCommand(safeArgs, { boundRepo: bound }),
-      `含斜杠分支名/路径/搜索词必须放行：gh ${safeArgs.join(" ")}`,
-    ).toMatchObject({ kind: "passthrough" });
+    expect(analyzeGhCommand(safeArgs, { boundRepo: bound }), `含斜杠分支名/路径/搜索词必须放行：gh ${safeArgs.join(" ")}`).toMatchObject({
+      kind: "passthrough",
+    });
   }
 });

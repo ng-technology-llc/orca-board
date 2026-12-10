@@ -1,5 +1,11 @@
 import { expect, it } from "vitest";
-import { analyzeGhCommand, parseGhRepoRef, verifyGhTargetRepo } from "../index.ts";
+import {
+  GH_NO_TEXT_WRITE_SUBCOMMANDS,
+  GH_SAFE_READ_SUBCOMMANDS,
+  analyzeGhCommand,
+  parseGhRepoRef,
+  verifyGhTargetRepo,
+} from "../index.ts";
 
 it("parseGhRepoRef 与 verifyGhTargetRepo 归一化多种仓库格式并精确校验绑定项目", () => {
   expect(parseGhRepoRef("Org/Repo")).toEqual({
@@ -148,23 +154,32 @@ it("审查回归：gh api/gist 短参数簇、pr review 布尔短参与 --attach
   });
 });
 
-it("审查回归：未知子命令参数 fail-closed、写子命令移出只读与 auth 在 guard 模式下放行", () => {
+it("审查回归：未知子命令参数 fail-closed、带文字/跨仓写子命令照旧拒绝、无文字写不混入只读表且 auth 放行", () => {
   expect(
     analyzeGhCommand(["issue", "comment", "12", "--future-secret-flag", "val", "-b", "hi"]),
   ).toMatchObject({ kind: "deny", code: "unrecognized_flag" });
 
   for (const args of [
     ["issue", "develop", "1", "-n", "feat/priv"],
-    ["issue", "pin", "1"],
-    ["issue", "lock", "1"],
-    ["pr", "ready", "1"],
-    ["pr", "lock", "1"],
-    ["pr", "update-branch", "1"],
     ["repo", "sync"],
   ]) {
-    expect(analyzeGhCommand(args), `写操作不应判为只读放行：gh ${args.join(" ")}`).toMatchObject({
+    expect(analyzeGhCommand(args), `带自由文字或跨仓写操作不应放行：gh ${args.join(" ")}`).toMatchObject({
       kind: "deny",
       code: "unrecognized_subcommand",
+    });
+  }
+
+  for (const [key, args] of [
+    ["issue:pin", ["issue", "pin", "1"]],
+    ["issue:lock", ["issue", "lock", "1"]],
+    ["pr:ready", ["pr", "ready", "1"]],
+    ["pr:lock", ["pr", "lock", "1"]],
+    ["pr:update-branch", ["pr", "update-branch", "1"]],
+  ] as const) {
+    expect(GH_SAFE_READ_SUBCOMMANDS.has(key), `${key} 不应出现在只读表`).toBe(false);
+    expect(GH_NO_TEXT_WRITE_SUBCOMMANDS.has(key), `${key} 应在无文字写表`).toBe(true);
+    expect(analyzeGhCommand(args), `无文字写子命令应放行：gh ${args.join(" ")}`).toMatchObject({
+      kind: "passthrough",
     });
   }
 

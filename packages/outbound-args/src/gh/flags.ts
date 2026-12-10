@@ -1,3 +1,4 @@
+import { GENERATED_GH_NO_TEXT_WRITE_RULES } from "./generated-no-text-write-rules.ts";
 import { GENERATED_GH_READ_RULES } from "./generated-read-rules.ts";
 
 export const GH_API_READ_METHODS: ReadonlySet<string> = new Set([
@@ -13,6 +14,14 @@ export const GH_API_READ_METHODS: ReadonlySet<string> = new Set([
  */
 export const GH_SAFE_READ_SUBCOMMANDS: ReadonlySet<string> = new Set(
   Object.keys(GENERATED_GH_READ_RULES),
+);
+
+/**
+ * Remote write subcommands that carry no free-form outbound text (derived from
+ * the mechanically generated table `GENERATED_GH_NO_TEXT_WRITE_RULES`).
+ */
+export const GH_NO_TEXT_WRITE_SUBCOMMANDS: ReadonlySet<string> = new Set(
+  Object.keys(GENERATED_GH_NO_TEXT_WRITE_RULES),
 );
 
 export const GH_SAFE_ROOT_SUBCOMMANDS: ReadonlySet<string> = new Set([

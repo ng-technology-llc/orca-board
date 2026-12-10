@@ -1,0 +1,124 @@
+import { expect, it } from "vitest";
+import {
+  GH_NO_TEXT_WRITE_SUBCOMMANDS,
+  GH_SAFE_READ_SUBCOMMANDS,
+  analyzeGhCommand,
+} from "../index.ts";
+
+const BOUND_REPO = "ng-technology-llc/orca-board";
+
+const PASS_THROUGH_REPRESENTATIVE_CASES: Readonly<Record<string, readonly (readonly string[])[]>> = {
+  "cache:delete": [
+    ["cache", "delete", "1234"],
+    ["cache", "delete", "--all", "--ref", "refs/heads/main", "--succeed-on-no-caches"],
+  ],
+  "issue:delete": [["issue", "delete", "42", "--yes"]],
+  "issue:lock": [["issue", "lock", "42", "-r", "resolved"]],
+  "issue:pin": [["issue", "pin", "42"]],
+  "issue:unlock": [["issue", "unlock", "42"]],
+  "issue:unpin": [["issue", "unpin", "42"]],
+  "label:delete": [["label", "delete", "stale", "--yes"]],
+  "pr:lock": [["pr", "lock", "99", "--reason", "off_topic"]],
+  "pr:ready": [
+    ["pr", "ready", "99"],
+    ["pr", "ready", "99", "--undo"],
+  ],
+  "pr:unlock": [["pr", "unlock", "99"]],
+  "pr:update-branch": [
+    ["pr", "update-branch", "99"],
+    ["pr", "update-branch", "99", "--rebase"],
+  ],
+  "release:delete": [["release", "delete", "v1.0.0", "--cleanup-tag", "-y"]],
+  "release:delete-asset": [["release", "delete-asset", "v1.0.0", "app.tar.gz", "-y"]],
+  "run:cancel": [
+    ["run", "cancel", "12345"],
+    ["run", "cancel", "12345", "--force"],
+  ],
+  "run:delete": [["run", "delete", "12345"]],
+  "run:rerun": [
+    ["run", "rerun", "12345"],
+    ["run", "rerun", "12345", "--failed", "--debug"],
+    ["run", "rerun", "12345", "-j", "67890"],
+  ],
+  "workflow:disable": [["workflow", "disable", "ci.yml"]],
+  "workflow:enable": [["workflow", "enable", "ci.yml"]],
+};
+
+it("无文字写清单每一项都有典型参数放行测试，且均不在只读表中", () => {
+  const testedKeys = Object.keys(PASS_THROUGH_REPRESENTATIVE_CASES).sort();
+  const actualKeys = [...GH_NO_TEXT_WRITE_SUBCOMMANDS].sort();
+  expect(testedKeys).toEqual(actualKeys);
+
+  for (const [key, invocations] of Object.entries(PASS_THROUGH_REPRESENTATIVE_CASES)) {
+    expect(GH_SAFE_READ_SUBCOMMANDS.has(key), `${key} 不应在只读表`).toBe(false);
+    for (const args of invocations) {
+      expect(
+        analyzeGhCommand(args, { boundRepo: BOUND_REPO }),
+        `无文字写命令应放行：gh ${args.join(" ")}`,
+      ).toMatchObject({ kind: "passthrough" });
+      expect(
+        analyzeGhCommand([...args, "-R", BOUND_REPO], { boundRepo: BOUND_REPO }),
+        `指向绑定仓库应放行：gh ${args.join(" ")} -R ${BOUND_REPO}`,
+      ).toMatchObject({ kind: "passthrough" });
+    }
+  }
+});
+
+it("无文字写命令上的跨仓 URL、短参簇 -R、GH_REPO、GH_HOST 与未知短参一律拦截", () => {
+  const crossRepoCases: ReadonlyArray<{
+    readonly args: readonly string[];
+    readonly env?: Readonly<Record<string, string | undefined>>;
+  }> = [
+    { args: ["issue", "pin", "https://github.com/other/repo/issues/1"] },
+    { args: ["issue", "unlock", "https://github.com/other/repo/issues/1"] },
+    { args: ["pr", "ready", "https://github.com/other/repo/pull/2"] },
+    { args: ["pr", "update-branch", "https://github.com/other/repo/pull/2", "--rebase"] },
+    { args: ["run", "rerun", "123", "-dR", "other/repo"] },
+    { args: ["release", "delete", "v1.0.0", "-yR", "other/repo"] },
+    { args: ["run", "cancel", "123"], env: { GH_REPO: "other/repo" } },
+    { args: ["run", "rerun", "123"], env: { GH_HOST: "ghe.example.com" } },
+  ];
+
+  for (const tc of crossRepoCases) {
+    expect(
+      analyzeGhCommand(tc.args, {
+        boundRepo: BOUND_REPO,
+        ...(tc.env !== undefined ? { env: tc.env } : {}),
+      }),
+      `应拦截跨仓：gh ${tc.args.join(" ")}`,
+    ).toMatchObject({ kind: "deny", code: "repo_mismatch" });
+  }
+
+  for (const badFlagArgs of [
+    ["run", "rerun", "123", "-Z"],
+    ["run", "rerun", "123", "-dZ"],
+    ["pr", "update-branch", "12", "--unknown-opt"],
+    ["workflow", "enable", "ci.yml", "--bogus=true"],
+  ]) {
+    expect(
+      analyzeGhCommand(badFlagArgs, { boundRepo: BOUND_REPO }),
+      `应拦截未知参数：gh ${badFlagArgs.join(" ")}`,
+    ).toMatchObject({ kind: "deny", code: "unrecognized_flag" });
+  }
+});
+
+it("带自由文字或跨仓风险的写子命令不在无文字写清单中，照旧拒绝", () => {
+  for (const args of [
+    ["workflow", "run", "ci.yml", "-f", "msg=secret"],
+    ["pr", "revert", "12", "-t", "revert title"],
+    ["issue", "develop", "1", "-n", "feat/priv"],
+    ["issue", "transfer", "1", "other/repo"],
+    ["label", "create", "secret-label"],
+    ["label", "clone", "other/repo"],
+    ["repo", "rename", "new-name"],
+    ["repo", "sync"],
+    ["repo", "fork", "other/repo"],
+    ["secret", "delete", "MY_SECRET"],
+    ["variable", "delete", "MY_VAR"],
+  ]) {
+    expect(
+      analyzeGhCommand(args, { boundRepo: BOUND_REPO }),
+      `应拒绝：gh ${args.join(" ")}`,
+    ).toMatchObject({ kind: "deny", code: "unrecognized_subcommand" });
+  }
+});
