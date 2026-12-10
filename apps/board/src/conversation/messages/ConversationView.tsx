@@ -18,6 +18,8 @@ import { SessionSelector } from "../session/SessionSelector.tsx";
 import { AgentStatusBadge, TerminalLabelTags } from "../../shared/TerminalTreeParts.tsx";
 import { TerminalScreenView } from "../../terminals/TerminalScreenView.tsx";
 import type { TerminalScreenStreamAdapter } from "../../terminals/terminal-screen-stream.ts";
+import { ConversationQuestions } from "../../questions/ConversationQuestions.tsx";
+import type { QuestionsController } from "../../questions/use-questions.ts";
 
 export interface ConversationViewProps {
   readonly locale: Locale;
@@ -25,6 +27,8 @@ export interface ConversationViewProps {
   readonly ownerSendClient: OwnerSendClient;
   readonly conversationStreamAdapter: ConversationStreamAdapter;
   readonly terminalScreenStreamAdapter?: TerminalScreenStreamAdapter;
+  readonly questionsController: QuestionsController;
+  readonly referenceNowMs: number;
   readonly agentId: AgentId;
   readonly agent: AgentSummary | null;
   readonly onBack: () => void;
@@ -239,24 +243,22 @@ export function ConversationView(props: ConversationViewProps): ReactElement {
       />
       {conv.sessionsOpen ? (
         <SessionSelector
-          locale={locale} sessions={conv.sessions}
-          activeSessionId={conv.viewingSessionId ?? conv.snapshot.sessionId}
-          loading={conv.sessionsLoading} errorCode={conv.sessionsError}
-          onSelectSession={selectSession}
+          locale={locale} sessions={conv.sessions} activeSessionId={conv.viewingSessionId ?? conv.snapshot.sessionId}
+          loading={conv.sessionsLoading} errorCode={conv.sessionsError} onSelectSession={selectSession}
         />
       ) : null}
       <ConversationStatusBanners
-        locale={locale} agentExited={agent === null}
-        viewingPrevious={conv.viewingSessionId !== null}
+        locale={locale} agentExited={agent === null} viewingPrevious={conv.viewingSessionId !== null}
         errorCode={conv.snapshot.errorCode} onBackToCurrent={backToCurrent}
       />
       <ConversationStageBody
         locale={locale} apiBundle={apiBundle} terminalScreenStreamAdapter={props.terminalScreenStreamAdapter}
-        agentId={agentId} agent={agent}
-        conv={conv} onSelectSession={selectSession}
-        manualTerminalMode={manualTerminalMode} scrollNonce={scrollNonce}
-        onOpenTerminal={openTerminal}
+        agentId={agentId} agent={agent} conv={conv} onSelectSession={selectSession}
+        manualTerminalMode={manualTerminalMode} scrollNonce={scrollNonce} onOpenTerminal={openTerminal}
         onUnauthorized={onUnauthorized} onVersionMismatch={onVersionMismatch}
+      />
+      <ConversationQuestions
+        locale={locale} agentId={agentId} controller={props.questionsController} referenceNowMs={props.referenceNowMs}
       />
       <MessageComposer
         locale={locale} apiBundle={apiBundle} ownerSendClient={props.ownerSendClient} agent={agent}

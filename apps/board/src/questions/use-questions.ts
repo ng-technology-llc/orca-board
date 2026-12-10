@@ -1,10 +1,11 @@
 import {
   ListQuestionsOutputSchema,
+  type AgentId,
   type ListQuestionsOutput,
   type QuestionId,
   type SubmitQuestionAnswerPayload,
 } from "@orca-board/contract";
-import { useCallback, useEffect, useRef, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useRef, useSyncExternalStore, type RefObject } from "react";
 import {
   classifyApiError,
   extractAlreadyResolvedStatus,
@@ -142,6 +143,7 @@ async function submitAnswerSafe(
 function applySubmitFailure(
   outcome: Exclude<SubmitAnswerOutcome, { readonly ok: true }>,
   questionId: QuestionId,
+  agentId: AgentId | null,
   questionStore: QuestionStore,
   triggerRefresh: () => void,
   state: QuestionsRuntimeRefs,
@@ -159,19 +161,21 @@ function applySubmitFailure(
     questionStore.setFeedback({
       kind: outcome.resolvedStatus === "answered" ? "already_answered" : "withdrawn",
       questionId,
+      agentId,
     });
     triggerRefresh();
     return;
   }
   if (outcome.code === "QUESTION_NOT_FOUND") {
     questionStore.removeQuestion(questionId);
-    questionStore.setFeedback({ kind: "withdrawn", questionId });
+    questionStore.setFeedback({ kind: "withdrawn", questionId, agentId });
     triggerRefresh();
     return;
   }
   questionStore.setFeedback({
     kind: "error",
     questionId,
+    agentId,
     errorCode: outcome.code,
   });
 }
@@ -181,6 +185,7 @@ async function executeSubmitAnswer(
   questionStore: QuestionStore,
   state: QuestionsRuntimeRefs,
   questionId: QuestionId,
+  agentId: AgentId | null,
   answer: SubmitQuestionAnswerPayload,
   triggerRefresh: () => void,
 ): Promise<void> {
@@ -189,14 +194,33 @@ async function executeSubmitAnswer(
     if (state.token === null) return;
     if (outcome.ok) {
       questionStore.removeQuestion(questionId);
-      questionStore.setFeedback({ kind: "answered", questionId });
+      questionStore.setFeedback({ kind: "answered", questionId, agentId });
       triggerRefresh();
       return;
     }
-    applySubmitFailure(outcome, questionId, questionStore, triggerRefresh, state);
+    applySubmitFailure(outcome, questionId, agentId, questionStore, triggerRefresh, state);
   } finally {
     questionStore.finishSubmitting(questionId);
   }
+}
+
+function useQuestionsRefresh(
+  apiBundle: BoardApiClientBundle,
+  questionStore: QuestionStore,
+  stateRef: RefObject<QuestionsRuntimeRefs>,
+): () => void {
+  return useCallback((): void => {
+    const state = stateRef.current;
+    if (state.token === null) return;
+    if (state.inFlight) {
+      state.queued = true;
+      return;
+    }
+    state.inFlight = true;
+    drainRefreshLoop(apiBundle, questionStore, state).catch((err: unknown) => {
+      questionStore.setError(classifyApiError(err));
+    });
+  }, [apiBundle, questionStore, stateRef]);
 }
 
 export function useQuestionsController(
@@ -222,18 +246,7 @@ export function useQuestionsController(
     stateRef.current.onVersionMismatch = params.onVersionMismatch;
   });
 
-  const refresh = useCallback((): void => {
-    const state = stateRef.current;
-    if (state.token === null) return;
-    if (state.inFlight) {
-      state.queued = true;
-      return;
-    }
-    state.inFlight = true;
-    drainRefreshLoop(apiBundle, questionStore, state).catch((err: unknown) => {
-      questionStore.setError(classifyApiError(err));
-    });
-  }, [apiBundle, questionStore]);
+  const refresh = useQuestionsRefresh(apiBundle, questionStore, stateRef);
 
   useEffect(() => {
     if (token === null) {
@@ -249,9 +262,10 @@ export function useQuestionsController(
     (questionId: QuestionId, answer: SubmitQuestionAnswerPayload): void => {
       const state = stateRef.current;
       if (state.token === null || !questionStore.beginSubmitting(questionId)) return;
-      executeSubmitAnswer(apiBundle, questionStore, state, questionId, answer, refresh).catch(
+      const agentId = questionStore.getSnapshot().questions.find((q) => q.id === questionId)?.agentId ?? null;
+      executeSubmitAnswer(apiBundle, questionStore, state, questionId, agentId, answer, refresh).catch(
         (err: unknown) => {
-          questionStore.setFeedback({ kind: "error", questionId, errorCode: classifyApiError(err) });
+          questionStore.setFeedback({ kind: "error", questionId, agentId, errorCode: classifyApiError(err) });
         },
       );
     },
