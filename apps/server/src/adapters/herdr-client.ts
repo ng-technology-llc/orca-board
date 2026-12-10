@@ -15,6 +15,7 @@ import { HerdrFramedClient } from "./herdr-framed-client.ts";
 import { HerdrEventDispatcher, HerdrReconnectWatchdog } from "./herdr-notifications.ts";
 import { HerdrRemoteExecPool } from "./herdr-remote-exec-pool.ts";
 import {
+  HerdrHelloResultSchema,
   HerdrListResultSchema,
   HerdrMachineListResultSchema,
   HerdrSubscribeResultSchema,
@@ -22,6 +23,7 @@ import {
   type HerdrAttachSession,
   type HerdrClientHandlers,
   type HerdrClientPort,
+  type HerdrCoreInfo,
   type HerdrExecResult,
   type HerdrInterruptParams,
   type HerdrInterruptResult,
@@ -151,6 +153,19 @@ class HerdrClientImpl implements HerdrClientPort {
     return created;
   }
 
+  private async fetchLocalCoreInfo(
+    conn: HerdrConnection,
+  ): Promise<{ readonly ok: true; readonly core: HerdrCoreInfo } | { readonly ok: false; readonly reason: string }> {
+    try {
+      const hello = await conn.call("hello", {}, HerdrHelloResultSchema, RPC_CALL_TIMEOUT_MS);
+      return { ok: true, core: hello.core };
+    } catch (err: unknown) {
+      const reason = err instanceof Error ? err.message : String(err);
+      this.options.logger.debug("herdr_hello_unavailable", { reason });
+      return { ok: false, reason };
+    }
+  }
+
   private async connectAndSync(gen: number): Promise<void> {
     if (this.eventsConn !== null) {
       const prev = this.eventsConn;
@@ -183,7 +198,7 @@ class HerdrClientImpl implements HerdrClientPort {
     this.armHeartbeat(gen);
 
     const listStartMs = Date.now();
-    const listResult = await this.listTerminals(true);
+    const [listResult, helloResult] = await Promise.all([this.listTerminals(true), this.fetchLocalCoreInfo(created)]);
     const listDurationMs = Date.now() - listStartMs;
     if (this.isStale(gen)) return;
 
@@ -192,20 +207,8 @@ class HerdrClientImpl implements HerdrClientPort {
     const pending = this.dispatcher.takeBufferedAndFinishSync();
     await this.dispatcher.enqueue(gen, "snapshot", async () => {
       const source = this.hasSyncedOnce ? "reconnect" : "initial";
-      this.options.logger.info("herdr_connected", {
-        source,
-        seq: subResult.seq,
-        terminalCount: subResult.terminals.length,
-        machineCount: listResult.machines.length,
-        listDurationMs,
-      });
-      await this.handlers?.onSnapshot({
-        source,
-        seq: subResult.seq,
-        terminals: subResult.terminals,
-        machines: listResult.machines,
-        listDurationMs,
-      });
+      this.options.logger.info("herdr_connected", { source, seq: subResult.seq, terminalCount: subResult.terminals.length, machineCount: listResult.machines.length, listDurationMs });
+      await this.handlers?.onSnapshot({ source, seq: subResult.seq, terminals: subResult.terminals, machines: listResult.machines, ...(helloResult.ok ? { localCore: helloResult.core } : {}), listDurationMs });
       this.hasSyncedOnce = true;
       this.dispatcher.setLastDispatchedSeq(subResult.seq);
       await this.dispatcher.replayBuffered(gen, pending);

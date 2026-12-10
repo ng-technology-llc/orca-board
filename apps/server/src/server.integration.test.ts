@@ -91,6 +91,7 @@ function writeFakeHcWithAgents(dir: string, mainRepo: string, worktreeDir: strin
     "  if (!line.trim()) return;",
     "  const { id, method } = JSON.parse(line);",
     "  if (method === 'events.subscribe') process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id, result: { seq: 1, terminals } }) + '\\n');",
+    "  else if (method === 'hello') process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id, result: { core: { id: 'local-core', name: 'local-host' } } }) + '\\n');",
     "  else if (method === 'terminal.list') process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id, result: { terminals, hidden_finished: 0, machines: [] } }) + '\\n');",
     "  else if (method === 'machine.list') process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id, result: { machines: [] } }) + '\\n');",
     "});",

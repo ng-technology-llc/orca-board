@@ -9,7 +9,7 @@ import {
 } from "@orca-board/contract";
 import type { HerdrTerminal } from "../adapters/herdr-types.ts";
 import type { ProjectResolverPort } from "../adapters/project-resolver.ts";
-import { plainTerminalSummaryEquals, projectSummaryEquals } from "./board-helpers.ts";
+import { plainTerminalSummaryEquals, projectSummaryEquals, type TerminalParentLabels } from "./board-helpers.ts";
 import type { PublishedEntry } from "./board-machine-registry.ts";
 import { projectLivePlainTerminal, type ResolvedMachineTarget } from "./board-reconciler.ts";
 import type { BoardEventBus } from "./event-bus.ts";
@@ -23,6 +23,7 @@ export async function handlePlainTerminalReconcile(params: {
   readonly terminal: HerdrTerminal;
   readonly machineInfo: ResolvedMachineTarget;
   readonly terminalId: TerminalId;
+  readonly parentLabels: TerminalParentLabels;
   readonly projectResolver: ProjectResolverPort;
   readonly plainTerminals: PlainTerminalRegistry;
   readonly projectsById: Map<string, ProjectSummary>;
@@ -38,6 +39,7 @@ export async function handlePlainTerminalReconcile(params: {
     terminal: params.terminal,
     machineInfo: params.machineInfo,
     terminalId: params.terminalId,
+    parentLabels: params.parentLabels,
     projectResolver: params.projectResolver,
     ...(params.homeDir !== undefined ? { homeDir: params.homeDir } : {}),
   });

@@ -83,6 +83,7 @@ function makeTerminal(
   return {
     address,
     name: address,
+    parent: null,
     labels: {},
     argv: ["claude"],
     cwd: "/repo",

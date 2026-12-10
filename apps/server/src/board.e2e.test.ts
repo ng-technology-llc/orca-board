@@ -87,6 +87,8 @@ function writeFakeHcScript(params: {
     "    subscribed = true;",
     `    writeFileSync(${JSON.stringify(params.pidFile)}, String(process.pid), "utf8");`,
     "    process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id, result: { seq: 1, terminals } }) + '\\n');",
+    "  } else if (method === 'hello') {",
+    "    process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id, result: { core: { id: 'local-core', name: 'local-host' } } }) + '\\n');",
     "  } else if (method === 'terminal.list') {",
     "    process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id, result: { terminals, hidden_finished: 0, machines: [] } }) + '\\n');",
     "  } else if (method === 'machine.list') {",

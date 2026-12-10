@@ -17,9 +17,20 @@ export const HerdrForegroundSchema = z.object({
   cwd: z.string(),
 });
 
+const HerdrCoreInfoSchema = z.object({
+  id: z.string().min(1),
+  name: z.string().min(1),
+});
+export type HerdrCoreInfo = z.infer<typeof HerdrCoreInfoSchema>;
+
+export const HerdrHelloResultSchema = z.object({
+  core: HerdrCoreInfoSchema,
+});
+
 export const HerdrTerminalSchema = z.object({
   address: z.string().min(1),
   name: z.string().nullable().optional(),
+  parent: z.string().nullable().default(null),
   labels: z.record(z.string(), z.string()).default({}),
   argv: z.array(z.string()).default([]),
   cwd: z.string(),
@@ -41,7 +52,9 @@ export const HerdrTerminalSchema = z.object({
   records: z.record(z.string(), HerdrStatusSchema).optional(),
   foreground: HerdrForegroundSchema.nullable().optional(),
 });
-export type HerdrTerminal = z.infer<typeof HerdrTerminalSchema>;
+export type HerdrTerminal = Omit<z.infer<typeof HerdrTerminalSchema>, "parent"> & {
+  readonly parent?: string | null | undefined;
+};
 
 const HerdrMachineStateSchema = z.enum([
   "connecting",
@@ -69,7 +82,11 @@ export const HerdrListResultSchema = z.object({
   hidden_finished: z.number().int().nonnegative(),
   machines: z.array(HerdrMachineViewSchema),
 });
-export type HerdrListResult = z.infer<typeof HerdrListResultSchema>;
+export interface HerdrListResult {
+  readonly terminals: readonly HerdrTerminal[];
+  readonly hidden_finished: number;
+  readonly machines: readonly HerdrMachineView[];
+}
 
 export const HerdrMachineListResultSchema = z.object({
   machines: z.array(HerdrMachineViewSchema),
@@ -169,6 +186,7 @@ export interface HerdrSnapshotPayload {
   readonly seq: number;
   readonly terminals: readonly HerdrTerminal[];
   readonly machines: readonly HerdrMachineView[];
+  readonly localCore?: HerdrCoreInfo;
   readonly listDurationMs?: number;
 }
 

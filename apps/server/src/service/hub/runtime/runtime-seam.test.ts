@@ -36,6 +36,7 @@ describe("service/hub/runtime ADR 0022 capability seam", () => {
     const sendToTerminal = vi.fn<HerdrDispatchPort["sendToTerminal"]>().mockResolvedValue({ turn: 1 });
     const runTerminal = vi.fn<HerdrDispatchPort["runTerminal"]>().mockResolvedValue({
       address: "term-role-1",
+      parent: null,
       labels: {},
       argv: ["claude"],
       cwd: "/workspace/project",

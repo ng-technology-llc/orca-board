@@ -158,6 +158,7 @@ function writeFakeHcBinary(
     "    }",
     "    return;",
     "  }",
+    "  if (method === 'hello') { writeMsg({ jsonrpc: '2.0', id, result: { core: { id: 'local-core', name: 'local-host' } } }); return; }",
     "  if (method === 'terminal.list') { writeMsg({ jsonrpc: '2.0', id, result: { terminals: [], hidden_finished: 0, machines: [machine] } }); return; }",
     "  if (method === 'machine.list') { writeMsg({ jsonrpc: '2.0', id, result: { machines: [machine] } }); return; }",
     "  if (method === 'terminal.send') { writeMsg({ jsonrpc: '2.0', id, result: { started: true, status: 'working', turn: 1 } }); return; }",

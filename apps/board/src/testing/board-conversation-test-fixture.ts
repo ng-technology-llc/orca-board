@@ -80,19 +80,19 @@ export function makeSeg3BoardSnapshot(): Segment3BoardEvent {
         agents: [
           {
             id: "m1:t1", terminalId: "m1:t1", machineCode: "m1", machineLabel: null,
-            projectId: "repo:1111111111111111", name: "claude-coder", provider: "claude_code",
+            projectId: "repo:1111111111111111", name: "claude-coder", parentTerminalId: null, roleLabel: null, groupLabel: null, provider: "claude_code",
             status: "new_reply", waitingKind: null, statusSince: "2026-12-07T10:05:00.000Z",
             activity: "Updated diff", turnSeq: 2,
           },
           {
             id: "m1:t2", terminalId: "m1:t2", machineCode: "m1", machineLabel: null,
-            projectId: "repo:1111111111111111", name: "agy-waiting", provider: "agy",
+            projectId: "repo:1111111111111111", name: "agy-waiting", parentTerminalId: null, roleLabel: null, groupLabel: null, provider: "agy",
             status: "waiting", waitingKind: "approval", statusSince: "2026-12-07T10:02:00.000Z",
             activity: "Approve rm -rf tmp", turnSeq: 1,
           },
           {
             id: "m1:t3", terminalId: "m1:t3", machineCode: "m1", machineLabel: null,
-            projectId: "repo:1111111111111111", name: "claude-unreported", provider: "claude_code",
+            projectId: "repo:1111111111111111", name: "claude-unreported", parentTerminalId: null, roleLabel: null, groupLabel: null, provider: "claude_code",
             status: "unreported", waitingKind: null, statusSince: "2026-12-07T10:03:00.000Z",
             activity: null, turnSeq: 0,
           },
@@ -100,7 +100,7 @@ export function makeSeg3BoardSnapshot(): Segment3BoardEvent {
         terminals: [
           {
             id: "m1:t9", machineCode: "m1", machineLabel: null,
-            projectId: "repo:1111111111111111", name: "dev-shell",
+            projectId: "repo:1111111111111111", name: "dev-shell", parentTerminalId: null, roleLabel: null, groupLabel: null,
             title: "zsh ~/orca-board", command: "htop", startedAt: "2026-12-07T10:00:00.000Z",
           },
         ],

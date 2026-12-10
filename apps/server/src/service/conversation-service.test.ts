@@ -57,14 +57,14 @@ function makeRuntime(params: {
 }): AgentRuntimeTarget {
   const agentId = params.agentId ?? AGENT_1;
   const terminal: HerdrTerminal = {
-    address: agentId.split(":")[1] ?? "t1", name: "worker", labels: {}, argv: ["claude"],
+    address: agentId.split(":")[1] ?? "t1", name: "worker", parent: null, labels: {}, argv: ["claude"],
     state: params.state ?? "live", cwd: "/workspace/demo", created_ms: 1700000000000,
     title: "", turn: 1, reported: true, pid: 100, status: { state: "idle" },
   };
   return {
     summary: {
       id: agentId, terminalId: TerminalIdSchema.parse(agentId), machineCode: LOCAL_MACHINE_CODE,
-      machineLabel: "local", projectId: PROJECT_ID, name: "worker",
+      machineLabel: "local", projectId: PROJECT_ID, name: "worker", parentTerminalId: null, roleLabel: null, groupLabel: null,
       provider: params.provider ?? "claude_code", status: params.status ?? "idle",
       waitingKind: null, statusSince: "2026-12-06T10:00:00.000Z", activity: null, turnSeq: 1,
     },

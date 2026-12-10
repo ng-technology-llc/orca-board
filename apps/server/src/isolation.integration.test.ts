@@ -86,6 +86,7 @@ function createMockHerdr(params: {
       params.onRunTerminal?.(runParams);
       return Promise.resolve({
         address: runParams.on !== undefined ? `${runParams.on}:t99` : "t99",
+        parent: null,
         labels: { ...(runParams.labels ?? {}) },
         argv: [...runParams.argv],
         cwd: runParams.cwd ?? "/home/orca-ai",

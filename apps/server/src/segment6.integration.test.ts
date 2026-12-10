@@ -37,7 +37,7 @@ function createStubHerdrClient(options?: { readonly includeLiveM2Agent?: boolean
     ? [{ name: "orca-ai", target: "via", id: "hc-m2-id", host: "ai-box", session: "ai", version: "1.0.0", state: "connected" as const }]
     : [];
   const terminals = options?.includeLiveM2Agent === true
-    ? [{ address: "orca-ai/t1", name: "worker-1", labels: {}, argv: ["claude"], cwd: "/srv/project-a", state: "live" as const, created_ms: 1_700_000_000_000, title: "worker-1", turn: 1, reported: false }]
+    ? [{ address: "orca-ai/t1", name: "worker-1", parent: null, labels: {}, argv: ["claude"], cwd: "/srv/project-a", state: "live" as const, created_ms: 1_700_000_000_000, title: "worker-1", turn: 1, reported: false }]
     : [];
   return {
     start: async (handlers) => { await handlers.onSnapshot({ source: "initial", seq: 0, terminals, machines }); },

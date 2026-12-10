@@ -57,6 +57,7 @@ function makeTerminal(overrides: Partial<HerdrTerminal>): HerdrTerminal {
   return {
     address: "t1",
     name: "ai-1",
+    parent: null,
     labels: {},
     argv: ["claude"],
     cwd: "/repo/shared",

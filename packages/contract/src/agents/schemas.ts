@@ -8,8 +8,8 @@ import {
   LocalProjectIdSchema,
   MachineCodeSchema,
   OneTimeCodeSchema,
-  ProjectIdSchema,
   RemoteRepoProjectIdSchema,
+  SharedTerminalSummaryFields,
   TerminalIdSchema,
   extractLocalProjectMachineCode,
   isProjectCompatibleWithMachine,
@@ -49,14 +49,7 @@ export type AgentIsolationMode = z.infer<typeof AgentIsolationModeSchema>;
 const AgentBaseFields = {
   id: AgentIdSchema,
   terminalId: TerminalIdSchema,
-  machineCode: MachineCodeSchema,
-  /**
-   * Owner-only display label for the machine (e.g. hc machine name on the board).
-   * Never embedded in IDs and always null for restricted non-owner callers.
-   */
-  machineLabel: z.string().min(1).max(120).nullable(),
-  projectId: ProjectIdSchema,
-  name: z.string().min(1).max(120),
+  ...SharedTerminalSummaryFields,
   provider: AgentProviderSchema,
   statusSince: IsoTimestampSchema,
   activity: z.string().min(1).max(500).nullable(),

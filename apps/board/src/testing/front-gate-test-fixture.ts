@@ -32,6 +32,9 @@ function buildAgentFixture(params: {
     ...params,
     terminalId: params.id,
     projectId: FIXTURE_REPO_ID,
+    parentTerminalId: null,
+    roleLabel: null,
+    groupLabel: null,
     waitingKind: null,
     turnSeq: 1,
   };

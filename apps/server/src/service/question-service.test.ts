@@ -68,7 +68,7 @@ function makeHarness(overrides?: {
   const project: ProjectSummary = { kind: "local", id: PROJECT_1, machineCode: LOCAL_MACHINE_CODE, name: "demo" };
   const agentList = overrides?.agents ?? [{
     id: AGENT_1, terminalId: TerminalIdSchema.parse(AGENT_1), machineCode: LOCAL_MACHINE_CODE,
-    machineLabel: null, projectId: PROJECT_1, name: "claude-hooked", provider: "claude_code",
+    machineLabel: null, projectId: PROJECT_1, name: "claude-hooked", parentTerminalId: null, roleLabel: null, groupLabel: null, provider: "claude_code",
     status: "working", waitingKind: null, statusSince: "2026-12-07T06:00:00.000Z", activity: null, turnSeq: 1,
   }];
   const boardService: BoardService = {
@@ -223,8 +223,8 @@ it("withdraws hook questions on waiting->non-waiting transition or idle grace wh
 it("lists observed manual/agy questions from conversation blocks and login reminders without links", async () => {
   const h = makeHarness({
     agents: [
-      { id: AGENT_2, terminalId: TerminalIdSchema.parse(AGENT_2), machineCode: LOCAL_MACHINE_CODE, machineLabel: null, projectId: PROJECT_1, name: "agy-manual", provider: "agy", status: "waiting", waitingKind: "answer", statusSince: "2026-12-07T05:58:00.000Z", activity: "Asking", turnSeq: 1 },
-      { id: AGENT_LOGIN, terminalId: TerminalIdSchema.parse(AGENT_LOGIN), machineCode: LOCAL_MACHINE_CODE, machineLabel: null, projectId: PROJECT_1, name: "claude-login", provider: "claude_code", status: "waiting", waitingKind: "login", statusSince: "2026-12-07T05:59:00.000Z", activity: "Sign in required", turnSeq: 1 },
+      { id: AGENT_2, terminalId: TerminalIdSchema.parse(AGENT_2), machineCode: LOCAL_MACHINE_CODE, machineLabel: null, projectId: PROJECT_1, name: "agy-manual", parentTerminalId: null, roleLabel: null, groupLabel: null, provider: "agy", status: "waiting", waitingKind: "answer", statusSince: "2026-12-07T05:58:00.000Z", activity: "Asking", turnSeq: 1 },
+      { id: AGENT_LOGIN, terminalId: TerminalIdSchema.parse(AGENT_LOGIN), machineCode: LOCAL_MACHINE_CODE, machineLabel: null, projectId: PROJECT_1, name: "claude-login", parentTerminalId: null, roleLabel: null, groupLabel: null, provider: "claude_code", status: "waiting", waitingKind: "login", statusSince: "2026-12-07T05:59:00.000Z", activity: "Sign in required", turnSeq: 1 },
     ],
     conversationBlocks: [{
       kind: "tool_call", id: "tc-1", sessionId: "sess-1", timestamp: "2026-12-07T05:58:00.000Z",

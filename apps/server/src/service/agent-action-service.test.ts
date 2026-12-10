@@ -38,6 +38,7 @@ function makeRuntime(params?: {
   const baseTerminal: HerdrTerminal = {
     address: agentId.split(":")[1] ?? "t1",
     name: "worker",
+    parent: null,
     labels: {},
     argv: ["claude"],
     state: "live",
@@ -59,6 +60,9 @@ function makeRuntime(params?: {
     machineLabel: isLocal ? "local" : "box-b",
     projectId: PROJECT_ID,
     name: "worker",
+    parentTerminalId: null,
+    roleLabel: null,
+    groupLabel: null,
     provider: "claude_code" as const,
     statusSince: "2026-12-06T10:00:00.000Z",
     activity: null,

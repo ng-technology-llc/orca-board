@@ -29,6 +29,7 @@ function writeStatefulFakeHc(dir: string, stateFile: string): string {
     "  const { id, method } = JSON.parse(line);",
     "  const terminals = loadTerminals();",
     "  if (method === 'events.subscribe') process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id, result: { seq: 1, terminals } }) + '\\n');",
+    "  else if (method === 'hello') process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id, result: { core: { id: 'local-core', name: 'local-host' } } }) + '\\n');",
     "  else if (method === 'terminal.list') process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id, result: { terminals, hidden_finished: 0, machines: [] } }) + '\\n');",
     "  else if (method === 'machine.list') process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id, result: { machines: [] } }) + '\\n');",
     "});",

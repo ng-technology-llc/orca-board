@@ -65,6 +65,7 @@ function makeBoardStub(store: StoragePort, machines: readonly MachineRuntimeInfo
         summary: {
           id: agentId, terminalId: rec.roleInstance.terminalId, machineCode: rec.roleInstance.machineCode,
           machineLabel: null, projectId: rec.roleInstance.projectId, name: rec.roleInstance.role,
+          parentTerminalId: null, roleLabel: null, groupLabel: null,
           provider: rec.roleInstance.provider, status: "idle", waitingKind: null,
           statusSince: NOW_ISO, activity: null, turnSeq: 1,
         },
@@ -72,7 +73,7 @@ function makeBoardStub(store: StoragePort, machines: readonly MachineRuntimeInfo
         hcAddress: addr,
         machineInfo: { machineCode: rec.roleInstance.machineCode, hcMachineName: rec.stagedMachineName, machineConnected: true },
         terminal: {
-          address: addr, labels: {}, argv: [], cwd: dir, state: "live",
+          address: addr, parent: null, labels: {}, argv: [], cwd: dir, state: "live",
           created_ms: Date.parse(NOW_ISO), title: "role", turn: 1, reported: true,
         },
       };
@@ -99,7 +100,7 @@ function buildTestHarness(opts: {
     termSeq += 1;
     const prefix = params.on !== undefined ? `${params.on}/` : "";
     const terminal: HerdrTerminal = {
-      address: `${prefix}term-${String(termSeq)}`, labels: params.labels ?? {}, argv: [...params.argv],
+      address: `${prefix}term-${String(termSeq)}`, parent: null, labels: params.labels ?? {}, argv: [...params.argv],
       cwd: params.cwd ?? dir, state: "live", created_ms: Date.parse(NOW_ISO), title: params.name ?? "role", turn: 0, reported: true,
     };
     return Promise.resolve(terminal);

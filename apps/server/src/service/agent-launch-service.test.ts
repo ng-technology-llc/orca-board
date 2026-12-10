@@ -49,7 +49,7 @@ function makeFakeHerdr(
       if (failRun) return Promise.reject(new Error("spawn_failed"));
       const terminal: HerdrTerminal = {
         address: params.on !== undefined ? `${params.on}/t9` : "t7",
-        name: params.name ?? null, labels: { ...(params.labels ?? {}) }, argv: [...params.argv],
+        name: params.name ?? null, parent: null, labels: { ...(params.labels ?? {}) }, argv: [...params.argv],
         cwd: params.cwd ?? "/work", state: "live", created_ms: Date.now(), title: "", turn: 0,
         reported: false, status: null, foreground: null,
       };

@@ -71,7 +71,7 @@ export class FakeHerdr {
 
   toHerdrTerminal(term: FakeTerm): HerdrTerminal {
     return {
-      address: term.address, labels: { ...term.labels }, argv: [...term.argv], cwd: term.cwd, state: "live",
+      address: term.address, parent: null, labels: { ...term.labels }, argv: [...term.argv], cwd: term.cwd, state: "live",
       created_ms: FAKE_CREATED_MS, title: "role", turn: 0, reported: true,
     };
   }

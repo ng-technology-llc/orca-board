@@ -31,7 +31,7 @@ function makeTempDir(prefix: string): string {
 
 function makeAgyRuntime(): AgentRuntimeTarget {
   const terminal: HerdrTerminal = {
-    address: "t1", name: "agy-fresh", labels: {}, argv: ["agy"], state: "live",
+    address: "t1", name: "agy-fresh", parent: null, labels: {}, argv: ["agy"], state: "live",
     cwd: "/workspace/demo", created_ms: 1700000000000, title: "", turn: 1, reported: true,
     pid: process.pid, foreground: { name: "agy", pid: process.pid, argv: ["agy"], cwd: "/workspace/demo" },
     status: { state: "idle" },
@@ -39,7 +39,7 @@ function makeAgyRuntime(): AgentRuntimeTarget {
   return {
     summary: {
       id: AGENT_1, terminalId: TerminalIdSchema.parse(AGENT_1), machineCode: LOCAL_MACHINE_CODE,
-      machineLabel: "local", projectId: PROJECT_ID, name: "agy-fresh", provider: "agy",
+      machineLabel: "local", projectId: PROJECT_ID, name: "agy-fresh", parentTerminalId: null, roleLabel: null, groupLabel: null, provider: "agy",
       status: "idle", waitingKind: null, statusSince: "2026-12-06T10:00:00.000Z", activity: null, turnSeq: 1,
     },
     project: { kind: "remote_repo", id: PROJECT_ID, machineCode: null, name: "demo" },

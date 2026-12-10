@@ -1,20 +1,66 @@
 import {
   LOCAL_MACHINE_CODE,
+  TerminalIdSchema,
   type AgentId,
   type AgentIsolationMode,
   type AgentSummary,
   type MachineCode,
   type ProjectSummary,
+  type TerminalId,
 } from "@orca-board/contract";
-import type { HerdrMachineState, HerdrMachineView } from "../adapters/herdr-types.ts";
+import type { HerdrCoreInfo, HerdrMachineState, HerdrMachineView, HerdrTerminal } from "../adapters/herdr-types.ts";
 import type { RemoteMachineSanitizerEntry } from "../adapters/log-sanitizer.ts";
 import type { StoragePort } from "../adapters/sqlite-store.ts";
-import { parseHerdrAddress } from "./board-helpers.ts";
+import { parseHerdrAddress, type TerminalParentLabels } from "./board-helpers.ts";
 import {
   buildRestoredProject,
   resolveAuthoritativeAgentIsolationMode,
   type ResolvedMachineTarget,
 } from "./board-reconciler.ts";
+
+const MAX_TERMINAL_LABEL_LENGTH = 120;
+
+function truncateUtf16Safe(value: string, maxUnits: number): string {
+  if (value.length <= maxUnits) return value;
+  const last = value.charCodeAt(maxUnits - 1);
+  const next = value.charCodeAt(maxUnits);
+  const cut = last >= 0xd800 && last <= 0xdbff && next >= 0xdc00 && next <= 0xdfff ? maxUnits - 1 : maxUnits;
+  return value.slice(0, cut);
+}
+
+export function extractTerminalLabel(
+  labels: Readonly<Record<string, string>>,
+  key: string,
+): string | null {
+  const raw = labels[key];
+  if (raw === undefined || raw.length === 0) return null;
+  const cut = truncateUtf16Safe(raw, MAX_TERMINAL_LABEL_LENGTH);
+  return cut.length > 0 ? cut : null;
+}
+
+export function resolveParentTerminalId(params: {
+  readonly rawParent: string | null | undefined;
+  readonly ownerMachineCode: MachineCode;
+  readonly resolvePrefixMachineCode: (prefix: string) => MachineCode | null;
+}): TerminalId | null {
+  const raw = params.rawParent ?? null;
+  if (raw === null || raw.length === 0) return null;
+  const slashIdx = raw.indexOf("/");
+  let targetMachine = params.ownerMachineCode;
+  let rawLocalId = raw;
+  if (slashIdx >= 0) {
+    if (slashIdx === 0 || slashIdx === raw.length - 1) return null;
+    rawLocalId = raw.slice(slashIdx + 1);
+    if (rawLocalId.includes("/")) return null;
+    const resolved = params.resolvePrefixMachineCode(raw.slice(0, slashIdx));
+    if (resolved === null) return null;
+    targetMachine = resolved;
+  }
+  const safeLocal = rawLocalId.replace(/[^A-Za-z0-9._:-]/gu, "_").slice(0, 128);
+  if (safeLocal.length === 0) return null;
+  const parsed = TerminalIdSchema.safeParse(`${targetMachine}:${safeLocal}`);
+  return parsed.success ? parsed.data : null;
+}
 
 export interface MachineRuntimeInfo {
   readonly machineCode: MachineCode;
@@ -42,9 +88,16 @@ export class MachineRegistry {
   private readonly store: StoragePort;
   private readonly machinesByCode = new Map<MachineCode, MachineRuntimeInfo>();
   private readonly machinesByName = new Map<string, MachineRuntimeInfo>();
+  private localCore: HerdrCoreInfo | null = null;
 
   constructor(store: StoragePort) {
     this.store = store;
+  }
+
+  setLocalCore(core: HerdrCoreInfo | undefined): void {
+    if (core !== undefined) {
+      this.localCore = core;
+    }
   }
 
   private upsertMachine(
@@ -135,6 +188,40 @@ export class MachineRegistry {
     };
   }
 
+  resolveMachineCodeForParentPrefix(prefix: string): MachineCode | null {
+    if (
+      this.localCore !== null &&
+      (prefix === this.localCore.id || prefix === this.localCore.name)
+    ) {
+      return LOCAL_MACHINE_CODE;
+    }
+    const byName = this.machinesByName.get(prefix);
+    if (byName !== undefined) return byName.machineCode;
+    for (const info of this.machinesByCode.values()) {
+      if (info.hcMachineId === prefix) return info.machineCode;
+    }
+    let hostMatch: MachineCode | null = null;
+    for (const info of this.machinesByCode.values()) {
+      if (info.host.length > 0 && info.host === prefix) {
+        if (hostMatch !== null) return null;
+        hostMatch = info.machineCode;
+      }
+    }
+    return hostMatch;
+  }
+
+  extractParentLabels(terminal: HerdrTerminal, ownerMachineCode: MachineCode): TerminalParentLabels {
+    return {
+      parentTerminalId: resolveParentTerminalId({
+        rawParent: terminal.parent,
+        ownerMachineCode,
+        resolvePrefixMachineCode: (prefix) => this.resolveMachineCodeForParentPrefix(prefix),
+      }),
+      roleLabel: extractTerminalLabel(terminal.labels, "role"),
+      groupLabel: extractTerminalLabel(terminal.labels, "group"),
+    };
+  }
+
   getByCode(code: MachineCode): MachineRuntimeInfo | undefined {
     return this.machinesByCode.get(code);
   }
@@ -168,6 +255,9 @@ export function loadActiveCrashEntries(
       machineLabel: null,
       projectId: project.id,
       name: record.lastName ?? record.terminalId,
+      parentTerminalId: null,
+      roleLabel: null,
+      groupLabel: null,
       provider: record.provider,
       status: "error",
       waitingKind: null,

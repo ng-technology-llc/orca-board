@@ -13,6 +13,7 @@ import type { HerdrTerminal } from "../adapters/herdr-types.ts";
 import { sanitizeExecutableName, sanitizeTerminalTitle } from "../adapters/path-scrubber.ts";
 import type { ProjectResolverPort } from "../adapters/project-resolver.ts";
 import type { StoragePort, StoredAgentRecord } from "../adapters/sqlite-store.ts";
+import type { TerminalParentLabels } from "./board-helpers.ts";
 import {
   classifyTerminalExit,
   computeLiveAgentStatus,
@@ -136,6 +137,7 @@ export async function projectFinishedTerminal(params: {
   readonly machineInfo: ResolvedMachineTarget;
   readonly agentId: AgentId;
   readonly terminalId: TerminalId;
+  readonly parentLabels: TerminalParentLabels;
   readonly provider: AgentProvider;
   readonly nowDate: Date;
   readonly crashedAgentRetentionHours: number;
@@ -183,6 +185,7 @@ export async function projectFinishedTerminal(params: {
   const summary: AgentSummary = {
     id: params.agentId, terminalId: params.terminalId, machineCode: params.machineInfo.machineCode,
     machineLabel: params.machineInfo.hcMachineName, projectId: project.id, name: displayName,
+    ...params.parentLabels,
     provider: params.provider, status: "error", waitingKind: null, statusSince: crashedAtIso,
     activity: null, turnSeq: params.terminal.turn, isolationMode,
   };
@@ -192,6 +195,7 @@ export async function projectFinishedTerminal(params: {
 function buildLiveSummary(params: {
   readonly agentId: AgentId;
   readonly terminalId: TerminalId;
+  readonly parentLabels: TerminalParentLabels;
   readonly machineInfo: ResolvedMachineTarget;
   readonly project: ProjectSummary;
   readonly displayName: string;
@@ -209,6 +213,7 @@ function buildLiveSummary(params: {
     machineLabel: params.machineInfo.hcMachineName,
     projectId: params.project.id,
     name: params.displayName,
+    ...params.parentLabels,
     provider: params.provider,
     statusSince: params.statusSince,
     activity: params.activity,
@@ -225,6 +230,7 @@ export async function projectLiveTerminal(params: {
   readonly machineInfo: ResolvedMachineTarget;
   readonly agentId: AgentId;
   readonly terminalId: TerminalId;
+  readonly parentLabels: TerminalParentLabels;
   readonly provider: AgentProvider;
   readonly prevSummary: AgentSummary | undefined;
   readonly nowIso: string;
@@ -254,7 +260,7 @@ export async function projectLiveTerminal(params: {
   });
   const activity = extractAgentActivity(params.terminal);
   const summary = buildLiveSummary({
-    agentId: params.agentId, terminalId: params.terminalId, machineInfo: params.machineInfo,
+    agentId: params.agentId, terminalId: params.terminalId, parentLabels: params.parentLabels, machineInfo: params.machineInfo,
     project, displayName, provider: params.provider, computed, statusSince, activity,
     turnSeq: params.terminal.turn,
     isolationMode: resolveAuthoritativeAgentIsolationMode(
@@ -270,6 +276,7 @@ export async function projectLivePlainTerminal(params: {
   readonly terminal: HerdrTerminal;
   readonly machineInfo: ResolvedMachineTarget;
   readonly terminalId: TerminalId;
+  readonly parentLabels: TerminalParentLabels;
   readonly projectResolver: ProjectResolverPort;
   readonly homeDir?: string;
 }): Promise<{
@@ -295,6 +302,7 @@ export async function projectLivePlainTerminal(params: {
     machineLabel: params.machineInfo.hcMachineName,
     projectId: project.id,
     name: extractAgentDisplayName(params.terminal),
+    ...params.parentLabels,
     title: sanitizeTerminalTitle(params.terminal.title, params.homeDir),
     command: sanitizeExecutableName(rawCommand),
     startedAt: new Date(params.terminal.created_ms).toISOString(),
