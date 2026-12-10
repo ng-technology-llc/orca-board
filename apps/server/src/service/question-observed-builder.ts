@@ -6,7 +6,6 @@ import {
   type ConversationBlock,
   type ConversationSessionId,
   type PendingQuestion,
-  type ProjectKind,
   type QuestionId,
 } from "@orca-board/contract";
 import { extractObservedQuestionFromBlocks } from "../adapters/observed-question-extractor.ts";
@@ -95,8 +94,7 @@ async function resolveTruncatedRunningInput(
 
 function buildObservedLoginQuestion(
   agent: AgentSummary,
-  projectKind: ProjectKind | null,
-  projectName: string | null,
+  projectName: string,
   questionNumber: number,
   homeDir: string | undefined,
   readOnlyIds: Map<QuestionId, ObservedReadOnlyReason>,
@@ -107,7 +105,7 @@ function buildObservedLoginQuestion(
     id, questionNumber, source: "observed", answerableOnBoard: false, kind: "login",
     agentId: agent.id, agentName: agent.name, provider: agent.provider,
     machineCode: agent.machineCode, machineLabel: agent.machineLabel,
-    projectId: agent.projectId, projectKind, projectName, isWorkerRole: false,
+    projectId: agent.projectId, projectName, isWorkerRole: false,
     askedAt: agent.statusSince,
     login: { scope: "agent", reason: sanitizeLoginReason(agent.activity, homeDir) },
   };
@@ -115,17 +113,16 @@ function buildObservedLoginQuestion(
 
 async function buildObservedAgentQuestion(params: {
   readonly agent: AgentSummary;
-  readonly projectKind: ProjectKind | null;
-  readonly projectName: string | null;
+  readonly projectName: string;
   readonly questionNumber: number;
   readonly boardService: BoardService;
   readonly conversationService?: ConversationService;
   readonly homeDir?: string;
   readonly readOnlyIds: Map<QuestionId, ObservedReadOnlyReason>;
 }): Promise<PendingQuestion> {
-  const { agent, projectKind, projectName, questionNumber } = params;
+  const { agent, projectName, questionNumber } = params;
   if (agent.waitingKind === "login") {
-    return buildObservedLoginQuestion(agent, projectKind, projectName, questionNumber, params.homeDir, params.readOnlyIds);
+    return buildObservedLoginQuestion(agent, projectName, questionNumber, params.homeDir, params.readOnlyIds);
   }
   const id = makeObservedQuestionId("obs", agent.id);
   params.readOnlyIds.set(id, "observed_terminal_only");
@@ -156,7 +153,7 @@ async function buildObservedAgentQuestion(params: {
     id, questionNumber, source: "observed" as const, answerableOnBoard: false,
     agentId: agent.id, agentName: agent.name, provider: agent.provider,
     machineCode: agent.machineCode, machineLabel: agent.machineLabel,
-    projectId: agent.projectId, projectKind, projectName, isWorkerRole: false, askedAt: agent.statusSince,
+    projectId: agent.projectId, projectName, isWorkerRole: false, askedAt: agent.statusSince,
     ...(fallbackScreen !== null ? { observedFallbackScreen: fallbackScreen } : {}),
   };
   if (extracted?.kind === "ask_user") return { ...base, kind: "ask_user", askUser: extracted.askUser };
@@ -170,13 +167,36 @@ async function buildObservedAgentQuestion(params: {
   };
 }
 
-function collectMachineLoginQuestions(
+export async function collectObservedQuestions(
   params: CollectObservedQuestionsParams,
-  startingQuestionNumber: number,
-  readOnlyIds: Map<QuestionId, ObservedReadOnlyReason>,
-): readonly PendingQuestion[] {
+): Promise<CollectedObservedQuestions> {
   const items: PendingQuestion[] = [];
-  let nextSeq = startingQuestionNumber;
+  const readOnlyIds = new Map<QuestionId, ObservedReadOnlyReason>();
+  let nextSeq = params.startingQuestionNumber;
+
+  const agentsSnapshot = params.boardService.listAgents({ kind: "owner" });
+  for (const project of agentsSnapshot.projects) {
+    for (const agent of project.agents) {
+      if (agent.status !== "waiting" || params.agentsWithActiveHook.has(agent.id)) {
+        continue;
+      }
+      items.push(
+        await buildObservedAgentQuestion({
+          agent,
+          projectName: project.name,
+          questionNumber: nextSeq,
+          boardService: params.boardService,
+          ...(params.conversationService !== undefined
+            ? { conversationService: params.conversationService }
+            : {}),
+          ...(params.homeDir !== undefined ? { homeDir: params.homeDir } : {}),
+          readOnlyIds,
+        }),
+      );
+      nextSeq += 1;
+    }
+  }
+
   for (const machine of params.boardService.listMachineStates()) {
     if (machine.state !== "needs_login") continue;
     const id = makeObservedQuestionId("login", `machine_${machine.machineCode}`);
@@ -193,7 +213,6 @@ function collectMachineLoginQuestions(
       machineCode: machine.machineCode,
       machineLabel: machine.hcMachineName,
       projectId: null,
-      projectKind: null,
       projectName: null,
       isWorkerRole: false,
       askedAt: params.nowIso,
@@ -201,48 +220,6 @@ function collectMachineLoginQuestions(
     });
     nextSeq += 1;
   }
-  return items;
-}
 
-async function collectWaitingAgentQuestions(
-  params: CollectObservedQuestionsParams,
-  readOnlyIds: Map<QuestionId, ObservedReadOnlyReason>,
-): Promise<PendingQuestion[]> {
-  const items: PendingQuestion[] = [];
-  let nextSeq = params.startingQuestionNumber;
-  const agentsSnapshot = params.boardService.listAgents({ kind: "owner" });
-  for (const project of agentsSnapshot.projects) {
-    for (const agent of project.agents) {
-      if (agent.status !== "waiting" || params.agentsWithActiveHook.has(agent.id)) continue;
-      items.push(
-        await buildObservedAgentQuestion({
-          agent,
-          projectKind: project.kind,
-          projectName: project.kind === "other" ? null : project.name,
-          questionNumber: nextSeq,
-          boardService: params.boardService,
-          ...(params.conversationService !== undefined
-            ? { conversationService: params.conversationService }
-            : {}),
-          ...(params.homeDir !== undefined ? { homeDir: params.homeDir } : {}),
-          readOnlyIds,
-        }),
-      );
-      nextSeq += 1;
-    }
-  }
-  return items;
-}
-
-export async function collectObservedQuestions(
-  params: CollectObservedQuestionsParams,
-): Promise<CollectedObservedQuestions> {
-  const readOnlyIds = new Map<QuestionId, ObservedReadOnlyReason>();
-  const agentQuestions = await collectWaitingAgentQuestions(params, readOnlyIds);
-  const machineQuestions = collectMachineLoginQuestions(
-    params,
-    params.startingQuestionNumber + agentQuestions.length,
-    readOnlyIds,
-  );
-  return { items: [...agentQuestions, ...machineQuestions], readOnlyIds };
+  return { items, readOnlyIds };
 }

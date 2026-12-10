@@ -163,7 +163,7 @@ class QuestionServiceImpl implements QuestionService {
       id, questionNumber: this.nextQuestionNumber, source: input.source, answerableOnBoard: true,
       kind: input.kind, agentId: meta.agentId, agentName: meta.agentName, provider: meta.provider,
       machineCode: meta.machineCode, machineLabel: meta.machineLabel, projectId: meta.projectId,
-      projectKind: meta.projectKind, projectName: meta.projectName, isWorkerRole: meta.isWorkerRole, askedAt: nowDate.toISOString(),
+      projectName: meta.projectName, isWorkerRole: meta.isWorkerRole, askedAt: nowDate.toISOString(),
       ...(normalizedApproval !== undefined ? { approval: normalizedApproval } : {}),
       ...(input.askUser !== undefined ? { askUser: input.askUser } : {}),
     };

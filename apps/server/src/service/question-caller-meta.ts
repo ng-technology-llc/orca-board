@@ -1,20 +1,18 @@
-import {
-  OTHER_PROJECT_ID,
-  type AgentId,
-  type AnswerQuestionInput,
-  type AnswerQuestionOutput,
-  type CancelQuestionInput,
-  type CancelQuestionOutput,
-  type Identity,
-  type ListQuestionsOutput,
-  type PendingQuestion,
-  type ProjectKind,
-  type QuestionId,
-  type RegisterQuestionInput,
-  type RegisterQuestionOutput,
-  type RoleIdentity,
-  type WaitQuestionInput,
-  type WaitQuestionOutput,
+import type {
+  AgentId,
+  AnswerQuestionInput,
+  AnswerQuestionOutput,
+  CancelQuestionInput,
+  CancelQuestionOutput,
+  Identity,
+  ListQuestionsOutput,
+  PendingQuestion,
+  QuestionId,
+  RegisterQuestionInput,
+  RegisterQuestionOutput,
+  RoleIdentity,
+  WaitQuestionInput,
+  WaitQuestionOutput,
 } from "@orca-board/contract";
 import type { ServerLogger } from "../adapters/logger.ts";
 import type { StoragePort } from "../adapters/sqlite-store.ts";
@@ -69,7 +67,6 @@ export interface ResolvedCallerMetadata {
   readonly machineCode: PendingQuestion["machineCode"];
   readonly machineLabel: string | null;
   readonly projectId: PendingQuestion["projectId"];
-  readonly projectKind: ProjectKind | null;
   readonly projectName: string | null;
   readonly isWorkerRole: boolean;
   readonly runtimeIsWaiting: boolean;
@@ -136,12 +133,6 @@ export function canAuthAccessOwnedQuestion(
   return false;
 }
 
-function inferProjectKindFromId(projectId: PendingQuestion["projectId"]): ProjectKind | null {
-  if (projectId === null) return null;
-  if (projectId === OTHER_PROJECT_ID) return "other";
-  return projectId.startsWith("repo:") ? "remote_repo" : "local";
-}
-
 function resolveStandaloneMetadata(
   auth: AuthenticatedCredential,
   identity: Extract<Identity, { readonly kind: "standalone_agent" }>,
@@ -166,8 +157,6 @@ function resolveStandaloneMetadata(
     return { ok: false, code: "FORBIDDEN", identity: identity.kind, procedure: "questions.register" };
   }
   const terminalIsWorker = runtime?.terminal?.labels["orca.role"] === "worker";
-  const projectId = knownProjectId ?? input.projectId ?? null;
-  const projectKind = runtime?.project.kind ?? persisted?.lastProjectKind ?? inferProjectKindFromId(projectId);
   return {
     ok: true,
     agentId: identity.agentId,
@@ -175,9 +164,8 @@ function resolveStandaloneMetadata(
     provider: runtime?.summary.provider ?? persisted?.provider ?? "claude_code",
     machineCode: identity.machineCode,
     machineLabel: runtime?.summary.machineLabel ?? null,
-    projectId,
-    projectKind,
-    projectName: projectKind === "other" ? null : (runtime?.project.name ?? persisted?.lastProjectName ?? null),
+    projectId: knownProjectId ?? input.projectId ?? null,
+    projectName: runtime?.project.name ?? persisted?.lastProjectName ?? null,
     isWorkerRole: auth.isWorkerRole === true || terminalIsWorker || input.isWorkerRole === true,
     runtimeIsWaiting: runtime?.summary.status === "waiting",
     runtimeStatusSince: runtime?.summary.statusSince ?? null,
@@ -205,7 +193,6 @@ function resolveRoleMetadata(
     return { ok: false, code: "FORBIDDEN", identity: identity.kind, procedure: "questions.register" };
   }
   const ownProject = boardService.listAgents(identity).projects.find((p) => p.id === identity.projectId);
-  const projectKind = boundRuntime?.project.kind ?? ownProject?.kind ?? inferProjectKindFromId(identity.projectId);
   return {
     ok: true,
     agentId: auth.boundAgentId,
@@ -214,8 +201,7 @@ function resolveRoleMetadata(
     machineCode: identity.machineCode,
     machineLabel: boundRuntime?.summary.machineLabel ?? null,
     projectId: identity.projectId,
-    projectKind,
-    projectName: projectKind === "other" ? null : (boundRuntime?.project.name ?? ownProject?.name ?? null),
+    projectName: boundRuntime?.project.name ?? ownProject?.name ?? null,
     isWorkerRole: identity.role === "worker" || auth.isWorkerRole === true || input.isWorkerRole === true,
     runtimeIsWaiting: boundRuntime?.summary.status === "waiting",
     runtimeStatusSince: boundRuntime?.summary.statusSince ?? null,

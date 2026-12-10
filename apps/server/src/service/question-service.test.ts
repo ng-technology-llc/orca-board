@@ -59,14 +59,13 @@ function makeFakeConversationService(blocks: readonly ConversationBlock[], getNo
 
 function makeHarness(overrides?: {
   readonly agents?: readonly AgentSummary[];
-  readonly project?: ProjectSummary;
   readonly conversationBlocks?: readonly ConversationBlock[];
   readonly machineNeedsLogin?: boolean;
 }) {
   let nowMs = Date.parse("2026-12-07T06:00:00.000Z");
   const store = createSqliteStore({ dbFile: ":memory:", backupsDir: "" });
   const listeners = new Set<AgentLifecycleListener>();
-  const project: ProjectSummary = overrides?.project ?? { kind: "local", id: PROJECT_1, machineCode: LOCAL_MACHINE_CODE, name: "demo" };
+  const project: ProjectSummary = { kind: "local", id: PROJECT_1, machineCode: LOCAL_MACHINE_CODE, name: "demo" };
   const agentList = overrides?.agents ?? [{
     id: AGENT_1, terminalId: TerminalIdSchema.parse(AGENT_1), machineCode: LOCAL_MACHINE_CODE,
     machineLabel: null, projectId: PROJECT_1, name: "claude-hooked", parentTerminalId: null, roleLabel: null, groupLabel: null, provider: "claude_code",
@@ -245,38 +244,6 @@ it("lists observed manual/agy questions from conversation blocks and login remin
 
   const obsId = listed.questions[0]?.id ?? "q:obs_fallback";
   expect(h.service.answerQuestion({ identity: { kind: "owner" }, origin: "board_device", boundAgentId: null }, { questionId: obsId, answer: { kind: "ask_user", answers: [{ question: "Ship today?", selectedLabels: ["Yes"] }] } })).toMatchObject({ ok: false, code: "QUESTION_NOT_ANSWERABLE_ON_BOARD" });
-  h.service.close();
-  h.store.close();
-});
-
-it("marks other-group questions with projectKind 'other' and omits hardcoded English name", async () => {
-  const otherAgent: AgentSummary = {
-    id: AGENT_1, terminalId: TerminalIdSchema.parse(AGENT_1), machineCode: LOCAL_MACHINE_CODE,
-    machineLabel: null, projectId: "other", name: "hook-other", parentTerminalId: null, roleLabel: null, groupLabel: null,
-    provider: "claude_code", status: "waiting", waitingKind: "approval", statusSince: "2026-12-07T05:57:00.000Z", activity: null, turnSeq: 1,
-  };
-  const observedOtherAgent: AgentSummary = {
-    id: AGENT_2, terminalId: TerminalIdSchema.parse(AGENT_2), machineCode: LOCAL_MACHINE_CODE,
-    machineLabel: null, projectId: "other", name: "login-other", parentTerminalId: null, roleLabel: null, groupLabel: null,
-    provider: "claude_code", status: "waiting", waitingKind: "login", statusSince: "2026-12-07T05:58:00.000Z", activity: "Sign in", turnSeq: 1,
-  };
-  const h = makeHarness({
-    project: { kind: "other", id: "other", machineCode: null, name: "Other" },
-    agents: [otherAgent, observedOtherAgent],
-  });
-  const hookId: Identity = { kind: "standalone_agent", machineCode: LOCAL_MACHINE_CODE, agentId: AGENT_1 };
-  const reg = h.service.registerQuestion(hookId, {
-    source: "hook", kind: "approval", approval: { toolName: "Bash", summary: "run", command: "ls", inputPreview: null, suggestions: [] },
-  });
-  expect(reg).toMatchObject({
-    ok: true,
-    output: { question: { projectKind: "other", projectName: null } },
-  });
-  const listed = await h.service.listQuestions();
-  expect(listed.questions).toHaveLength(2);
-  expect(listed.questions[1]?.projectKind).toBe("other");
-  expect(listed.questions[1]?.projectName).toBeNull();
-  expect(listed.groups[0]).toMatchObject({ projectId: "other", projectKind: "other", projectName: null });
   h.service.close();
   h.store.close();
 });
