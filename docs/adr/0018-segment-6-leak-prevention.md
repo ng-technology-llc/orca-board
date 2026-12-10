@@ -71,19 +71,19 @@
 
 ## 留着的口子
 
-- AI 账号能直接上外网，能把它手上的东西（代码、它自己的模型登录）传出去，包括经域名解析偷偷带出去；交办人的钥匙不在里面。
-- macOS 上如果按账号的防火墙实测不管用，本机 127.0.0.1 上别的服务和局域网 AI 账号也连得到。
-- 同在 AI 账号里的几个 AI 之间互相不设防：能读别的项目在本地的克隆，能拿到别的角色的凭证、经 AI 账号里的 herdr-core 冒充别的角色。所以第 7 段的自动合入不能只凭某个角色说「过了」，要看程序能核对的事实（CI、测试、前台的检查）。
-- Linux 上抽象命名空间的 Unix socket（名称以 `\0` 开头）归网络命名空间管，不受文件权限和 `nftables` 限制，且 `/proc/net/unix` 全局可读（`0444`）：实测 AI 账号能直接连上交办人起的测试抽象 socket，只能靠服务端自己校验 `SO_PEERCRED` 拦截。`orca-board` 和 `herdr-core` 均不使用抽象命名空间 socket，但如果本机有其它不校验对端 UID 的交办人服务（含配过 `xhost +local:` 的 X11 `@/tmp/.X11-unix/X*`，可读剪贴板、截屏、注按键）监听了抽象 socket，AI 账号连得到，需靠上面的隔离自检报警。
-- Linux 系统级 D-Bus（`/run/dbus/system_bus_socket`，`0666`）对所有本地账号开放：AI 账号可经 `NetworkManager`/`network1`/`resolve1`/`login1`/`Avahi` 读到交办人的系统账号名、Wi-Fi SSID/BSSID（物理位置）、内网网段、VPN 与内部搜索域，装有 `avahi-daemon` 时还能绕过 `nftables` 浏览局域网 `.local` 设备并经公网传出。
-- 公共 `/tmp`、`/dev/shm` 与 `/proc/*/cmdline`（默认 `hidepid=0` 下 `0444` 全局可读）对同机账号可见：`orca-board` 交办人侧程序自身按规范写私有目录且不经命令行参数传敏感内容，但同机其它交办人程序留在公共 `/tmp` 或命令行参数里的内容仍可能被 AI 账号读到。
-- 本机 AI 账号的防火墙隔离判定（`owner_loopback_port_blocked`、`lan_and_private_network_blocked`）由交办人侧后台直接以 AI 账号身份执行 `sudo -n -u <AI账号> env -i /bin/bash --noprofile --norc -c`（经 `/dev/tcp` 探测交办人临时监听的回环、局域网及云元数据目标，不经 AI 账号内可被替换的 `node` 或 `herdr-core`，快拒判通过、连上或超时或 `sudo` 失败判不通过），并叠加交办人侧临时监听端口收连接即判失败的双重核验，完全不采信 AI 账号回报中这两项的任何结果；但其余在 AI 账号内经 `node` 执行的探针项（目录权限、`sudo -n`、`ssh-add -l`、抽象 socket 等）以及跨机远端 AI 账号的防火墙探针主要用于发现配错或环境漂移，不防 AI 账号家目录已被攻破后故意替换假 `node` 伪造回报。（2026-12-09 已被取代：以上七条涉及 AI 单独账号与合入门/前台边界，不再做，见 decisions 第 67、70 条、[ADR 0024](0024-thin-layer-and-team-on-herdr-core.md)；其中禁写公共 `/tmp` 的规范照旧，原文保留作历史。）
+- AI 账号能直接上外网，能把它手上的东西（代码、它自己的模型登录）传出去，包括经域名解析偷偷带出去；交办人的钥匙不在里面。（2026-12-09 已被取代：不再建 AI 单独账号，见 decisions 第 67 条、[ADR 0024](0024-thin-layer-and-team-on-herdr-core.md)；原文保留作历史。）
+- macOS 上如果按账号的防火墙实测不管用，本机 127.0.0.1 上别的服务和局域网 AI 账号也连得到。（2026-12-09 已被取代：不再建 AI 单独账号与按账号防火墙，见 decisions 第 67 条、[ADR 0024](0024-thin-layer-and-team-on-herdr-core.md)；原文保留作历史。）
+- 同在 AI 账号里的几个 AI 之间互相不设防：能读别的项目在本地的克隆，能拿到别的角色的凭证、经 AI 账号里的 herdr-core 冒充别的角色。所以第 7 段的自动合入不能只凭某个角色说「过了」，要看程序能核对的事实（CI、测试、前台的检查）。（2026-12-09 已被取代：不再建 AI 单独账号、中枢自动合入与前台检查，见 decisions 第 67、69、70 条、[ADR 0024](0024-thin-layer-and-team-on-herdr-core.md)；原文保留作历史。）
+- Linux 上抽象命名空间的 Unix socket（名称以 `\0` 开头）归网络命名空间管，不受文件权限和 `nftables` 限制，且 `/proc/net/unix` 全局可读（`0444`）：实测 AI 账号能直接连上交办人起的测试抽象 socket，只能靠服务端自己校验 `SO_PEERCRED` 拦截。`orca-board` 和 `herdr-core` 均不使用抽象命名空间 socket，但如果本机有其它不校验对端 UID 的交办人服务（含配过 `xhost +local:` 的 X11 `@/tmp/.X11-unix/X*`，可读剪贴板、截屏、注按键）监听了抽象 socket，AI 账号连得到，需靠上面的隔离自检报警。（2026-12-09 已被取代：不再建 AI 单独账号与跑隔离自检，见 decisions 第 67 条、[ADR 0024](0024-thin-layer-and-team-on-herdr-core.md)；原文保留作历史。）
+- Linux 系统级 D-Bus（`/run/dbus/system_bus_socket`，`0666`）对所有本地账号开放：AI 账号可经 `NetworkManager`/`network1`/`resolve1`/`login1`/`Avahi` 读到交办人的系统账号名、Wi-Fi SSID/BSSID（物理位置）、内网网段、VPN 与内部搜索域，装有 `avahi-daemon` 时还能绕过 `nftables` 浏览局域网 `.local` 设备并经公网传出。（2026-12-09 已被取代：不再建 AI 单独账号，见 decisions 第 67 条、[ADR 0024](0024-thin-layer-and-team-on-herdr-core.md)；原文保留作历史。）
+- 公共 `/tmp`、`/dev/shm` 与 `/proc/*/cmdline`（默认 `hidepid=0` 下 `0444` 全局可读）对同机账号可见：`orca-board` 交办人侧程序自身按规范写私有目录且不经命令行参数传敏感内容，但同机其它交办人程序留在公共 `/tmp` 或命令行参数里的内容仍可能被 AI 账号读到。（2026-12-09 已被取代：其中的跨 AI 账号读取场景因不再建 AI 单独账号而不存在，见 decisions 第 67 条、[ADR 0024](0024-thin-layer-and-team-on-herdr-core.md)；禁写公共 `/tmp` 与不经命令行参数传敏感内容的规范照旧，原文保留作历史。）
+- 本机 AI 账号的防火墙隔离判定（`owner_loopback_port_blocked`、`lan_and_private_network_blocked`）由交办人侧后台直接以 AI 账号身份执行 `sudo -n -u <AI账号> env -i /bin/bash --noprofile --norc -c`（经 `/dev/tcp` 探测交办人临时监听的回环、局域网及云元数据目标，不经 AI 账号内可被替换的 `node` 或 `herdr-core`，快拒判通过、连上或超时或 `sudo` 失败判不通过），并叠加交办人侧临时监听端口收连接即判失败的双重核验，完全不采信 AI 账号回报中这两项的任何结果；但其余在 AI 账号内经 `node` 执行的探针项（目录权限、`sudo -n`、`ssh-add -l`、抽象 socket 等）以及跨机远端 AI 账号的防火墙探针主要用于发现配错或环境漂移，不防 AI 账号家目录已被攻破后故意替换假 `node` 伪造回报。（2026-12-09 已被取代：不再建 AI 单独账号与跑隔离自检，见 decisions 第 67 条、[ADR 0024](0024-thin-layer-and-team-on-herdr-core.md)；原文保留作历史。）
 - 交办人手动起、不经 `orca run` 的 AI 还在交办人账号里，只有现在那层 git、gh 替身拦着。
 - 两家模型服务看得到 AI 读到的代码和对话，用它们就得接受。
 
 ## 开工前先实测
 
-（2026-12-09 已被取代：本节为 AI 单独账号与后台「前台」的实测记录，不再作为现行方案，见 decisions 第 67、70 条、[ADR 0024](0024-thin-layer-and-team-on-herdr-core.md)；其中原话比对算法将挪入推送前替身，禁写公共 `/tmp` 规范照旧，原文保留作历史。）
+（2026-12-09 已被取代：本节为 AI 单独账号与后台「前台」的实测记录，不再作为现行方案，见 decisions 第 67、70 条、[ADR 0024](0024-thin-layer-and-team-on-herdr-core.md)；其中原话比对算法将挪入推送前替身，测试不用公共 `/tmp` 固定文件的工单 #148 仍保留，原文保留作历史。）
 
 Linux 侧实测结果（2026-12-07，详见工单 #95 留言及其中贴出的真跑版 `nftables` 规则），已测与未测分开记：
 
