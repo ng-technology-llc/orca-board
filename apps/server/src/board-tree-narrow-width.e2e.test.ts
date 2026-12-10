@@ -37,6 +37,7 @@ const TagMeasureSchema = z.object({
 
 const RowMeasureSchema = z.object({
   rowHeight: z.number(),
+  slotWidth: z.number(),
   statusScrollWidth: z.number(),
   statusClientWidth: z.number(),
   statusWidth: z.number(),
@@ -86,20 +87,12 @@ function makeAiRecord(
 
 function buildNarrowTreeTerminals(workDir: string): readonly Record<string, unknown>[] {
   const createdMs = Date.parse("2026-12-09T09:00:00.000Z");
-  const deepChain = ["t6", "t7", "t8", "t9", "t10", "t11", "t12", "t16"].map((addr, idx, list) =>
-    makeAiRecord(workDir, {
-      address: addr, name: `node-${addr}`, parent: idx === 0 ? "t2" : (list[idx - 1] ?? "t2"),
-      offset: 6 + idx, labels: {}, state: "idle",
-    }),
-  );
   return [
     makeAiRecord(workDir, { address: "t1", name: "lead-claude", parent: null, offset: 1, labels: {}, state: "idle" }),
     makeAiRecord(workDir, { address: "t2", name: "mid-claude", parent: "t1", offset: 2, labels: { role: "coder" }, state: "idle" }),
     makeAiRecord(workDir, { address: "t3", name: "worker-leaf-claude", parent: "t2", offset: 3, labels: { role: "reviewer", group: "squad-alpha" }, state: "waiting" }),
     makeAiRecord(workDir, { address: "t4", name: "reply-leaf-claude", parent: "t2", offset: 4, labels: { role: "tester", group: "squad-beta" }, state: "done" }),
     makeAiRecord(workDir, { address: "t5", name: "ai", parent: "t2", offset: 5, labels: { role: "coder", group: "squad-b" }, state: "waiting" }),
-    ...deepChain,
-    makeAiRecord(workDir, { address: "t13", name: "deep-worker-claude", parent: "t16", offset: 16, labels: { role: "auditor", group: "squad-deep" }, state: "waiting" }),
     {
       address: "t14", name: "ops-shell", parent: "t1", labels: { role: "runner", group: "ops-team" },
       cwd: workDir, state: "live", created_ms: createdMs + 14_000, status_ms: createdMs + 74_000,
@@ -176,11 +169,12 @@ async function measureRow(page: Page, terminalId: string): Promise<RowMeasure> {
     const row = document.querySelector(${JSON.stringify(`aside.board-sidebar [data-terminal-id="${terminalId}"]`)});
     if (row === null) throw new Error("Row not found: " + ${JSON.stringify(terminalId)});
     const button = row.querySelector("button.agent-row");
+    const slot = row.querySelector(".agent-name-content");
     const status = row.querySelector(".status-badge");
     const name = row.querySelector(".agent-name-main");
     const role = row.querySelector('[data-label-key="role"]');
     const group = row.querySelector('[data-label-key="group"]');
-    if (!button || !status || !name || !role || !group) throw new Error("Missing row parts for " + ${JSON.stringify(terminalId)});
+    if (!button || !slot || !status || !name || !role || !group) throw new Error("Missing row parts for " + ${JSON.stringify(terminalId)});
     const tagInfo = (el) => {
       const style = getComputedStyle(el);
       return {
@@ -191,6 +185,7 @@ async function measureRow(page: Page, terminalId: string): Promise<RowMeasure> {
     };
     return {
       rowHeight: row.getBoundingClientRect().height,
+      slotWidth: slot.getBoundingClientRect().width,
       statusScrollWidth: status.scrollWidth, statusClientWidth: status.clientWidth,
       statusWidth: status.getBoundingClientRect().width,
       nameWidth: name.getBoundingClientRect().width,
@@ -254,11 +249,24 @@ async function verifyLocaleLayout(page: Page, locale: "zh-CN" | "en"): Promise<v
   }
 
   await setSidebarWidth(page, 300);
-  const deepRow = await measureRow(page, "m1:t13");
-  assertCommonRowRules(deepRow, `${locale} 300px 深层藏标签`, "auditor", "squad-deep");
-  expect(deepRow.nameWidth, `${locale} 300px 深层名字 >= 48px`).toBeGreaterThanOrEqual(MIN_LONG_NAME_WIDTH_PX);
-  expect(deepRow.group.width, `${locale} 300px 深层放不下时先藏 group`).toBe(0);
-  expect(deepRow.role.width, `${locale} 300px 深层 role 缩略或藏起`).toBeLessThanOrEqual(locale === "en" ? 0 : 18);
+  const baseRow = await measureRow(page, "m1:t3");
+  const oneTagSidebarWidth = Math.round(300 - (baseRow.slotWidth - 80));
+  await setSidebarWidth(page, oneTagSidebarWidth);
+  const oneTagRow = await measureRow(page, "m1:t3");
+  assertCommonRowRules(oneTagRow, `${locale} 窄槽藏 group`, "reviewer", "squad-alpha");
+  expect(oneTagRow.nameWidth, `${locale} 窄槽藏 group 时名字 >= 48px`).toBeGreaterThanOrEqual(MIN_LONG_NAME_WIDTH_PX);
+  expect(oneTagRow.group.width, `${locale} 放不下双标签时先藏 group`).toBe(0);
+  expect(oneTagRow.role.width, `${locale} 藏 group 时保留 role 缩略`).toBeGreaterThan(0);
+
+  const noTagSidebarWidth = Math.round(300 - (baseRow.slotWidth - 60));
+  await setSidebarWidth(page, noTagSidebarWidth);
+  const noTagRow = await measureRow(page, "m1:t3");
+  assertCommonRowRules(noTagRow, `${locale} 极窄槽藏双标签`, "reviewer", "squad-alpha");
+  expect(noTagRow.nameWidth, `${locale} 极窄槽藏双标签时名字 >= 48px`).toBeGreaterThanOrEqual(MIN_LONG_NAME_WIDTH_PX);
+  expect(noTagRow.role.width, `${locale} 省略号也放不下时藏 role`).toBe(0);
+  expect(noTagRow.group.width, `${locale} 省略号也放不下时藏 group`).toBe(0);
+
+  await setSidebarWidth(page, 300);
 
   await page.locator('aside.board-sidebar [data-terminal-id="m1:t3"] button').click();
   const convView = page.getByTestId("conversation-view");
