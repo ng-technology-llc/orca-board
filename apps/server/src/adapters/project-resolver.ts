@@ -1,16 +1,26 @@
 import { execFile } from "node:child_process";
 import { realpath } from "node:fs/promises";
-import { basename, dirname, posix, resolve } from "node:path";
+import { resolve } from "node:path";
 import { promisify } from "node:util";
 import {
   LOCAL_MACHINE_CODE,
-  deriveLocalProjectId,
   deriveRemoteProjectId,
+  normalizeGitRemoteUrl,
   type MachineCode,
   type ProjectSummary,
 } from "@orca-board/contract";
 import type { HerdrClientPort } from "./herdr-types.ts";
 import type { ServerLogger } from "./logger.ts";
+import {
+  COMMON_DIR_ARGS,
+  buildLocalProjectSummary,
+  deriveRepoRootFromCommonDir,
+  extractRemoteProjectName,
+  resolveGitRepositoryProject,
+  type GitCommandOutcome,
+  type GitRunner,
+  type UncachedProjectOutcome,
+} from "./project-resolver-git.ts";
 
 const execFileAsync = promisify(execFile);
 
@@ -25,11 +35,6 @@ export interface ProjectResolverPort {
   resolveProject(input: ResolveProjectInput): Promise<ProjectSummary>;
   clearCache(): void;
 }
-
-type GitCommandOutcome =
-  | { readonly ok: true; readonly stdout: string }
-  | { readonly ok: false; readonly kind: "git_exit"; readonly reason: string }
-  | { readonly ok: false; readonly kind: "transient"; readonly reason: string };
 
 export interface ProjectResolverOptions {
   readonly herdrClient: HerdrClientPort;
@@ -46,26 +51,6 @@ interface CacheEntry {
   readonly expiresAtMs: number;
 }
 
-interface UncachedOutcome {
-  readonly project: ProjectSummary;
-  readonly cacheable: boolean;
-}
-
-function normalizeDisplayName(dirPath: string): string {
-  const trimmed = dirPath.replace(/[\\/]+$/u, "");
-  if (trimmed.length === 0) return "root";
-  const base = posix.basename(trimmed.replaceAll("\\", "/"));
-  return base.length > 0 ? base.slice(0, 200) : basename(trimmed).slice(0, 200);
-}
-
-function deriveRepoRootFromCommonDir(commonDir: string): string {
-  const cleaned = commonDir.trim().replace(/[\\/]+$/u, "");
-  if (cleaned.endsWith("/.git") || cleaned.endsWith("\\.git")) {
-    return dirname(cleaned);
-  }
-  return cleaned;
-}
-
 export function buildProjectSummaryFromGit(params: {
   readonly machineCode: MachineCode;
   readonly canonicalCwd: string;
@@ -74,26 +59,21 @@ export function buildProjectSummaryFromGit(params: {
 }): ProjectSummary {
   if (params.gitCommonDir !== null) {
     const repoRoot = deriveRepoRootFromCommonDir(params.gitCommonDir);
-    const repoName = normalizeDisplayName(repoRoot);
     if (params.originUrl !== null) {
+      const normalizedRemote = normalizeGitRemoteUrl(params.originUrl);
       const remoteId = deriveRemoteProjectId(params.originUrl);
-      if (remoteId !== null) {
-        return { kind: "remote_repo", id: remoteId, machineCode: null, name: repoName };
+      if (remoteId !== null && normalizedRemote !== null) {
+        return {
+          kind: "remote_repo",
+          id: remoteId,
+          machineCode: null,
+          name: extractRemoteProjectName(normalizedRemote),
+        };
       }
     }
-    return {
-      kind: "local",
-      id: deriveLocalProjectId(params.machineCode, repoRoot),
-      machineCode: params.machineCode,
-      name: repoName,
-    };
+    return buildLocalProjectSummary(params.machineCode, repoRoot);
   }
-  return {
-    kind: "local",
-    id: deriveLocalProjectId(params.machineCode, params.canonicalCwd),
-    machineCode: params.machineCode,
-    name: normalizeDisplayName(params.canonicalCwd),
-  };
+  return buildLocalProjectSummary(params.machineCode, params.canonicalCwd);
 }
 
 async function defaultRunLocalGit(
@@ -127,13 +107,6 @@ async function defaultResolveLocalRealpath(cwd: string): Promise<string> {
     throw err;
   }
 }
-
-const COMMON_DIR_ARGS: readonly string[] = [
-  "rev-parse",
-  "--path-format=absolute",
-  "--git-common-dir",
-];
-const ORIGIN_ARGS: readonly string[] = ["remote", "get-url", "origin"];
 
 class ProjectResolverImpl implements ProjectResolverPort {
   private readonly options: ProjectResolverOptions;
@@ -181,79 +154,44 @@ class ProjectResolverImpl implements ProjectResolverPort {
     }
   }
 
-  private async resolveLocal(input: ResolveProjectInput): Promise<UncachedOutcome> {
-    const canonicalCwd = await this.resolveLocalRealpath(input.cwd);
-    const commonDirRes = await this.runLocalGit(canonicalCwd, COMMON_DIR_ARGS);
+  private async resolveWithGitRunner(
+    machineCode: MachineCode,
+    canonicalCwd: string,
+    runGit: GitRunner,
+  ): Promise<UncachedProjectOutcome> {
+    const commonDirRes = await runGit(canonicalCwd, COMMON_DIR_ARGS);
     if (!commonDirRes.ok || commonDirRes.stdout.length === 0) {
       return {
-        project: buildProjectSummaryFromGit({
-          machineCode: input.machineCode,
-          canonicalCwd,
-          gitCommonDir: null,
-          originUrl: null,
-        }),
+        project: buildLocalProjectSummary(machineCode, canonicalCwd),
         cacheable: !commonDirRes.ok ? commonDirRes.kind === "git_exit" : true,
       };
     }
-    const originRes = await this.runLocalGit(canonicalCwd, ORIGIN_ARGS);
-    return {
-      project: buildProjectSummaryFromGit({
-        machineCode: input.machineCode,
-        canonicalCwd,
-        gitCommonDir: commonDirRes.stdout,
-        originUrl: originRes.ok && originRes.stdout.length > 0 ? originRes.stdout : null,
-      }),
-      cacheable: originRes.ok || originRes.kind === "git_exit",
-    };
+    return resolveGitRepositoryProject({
+      machineCode,
+      initialCommonDir: commonDirRes.stdout,
+      initialProbeCwd: canonicalCwd,
+      runGit,
+    });
+  }
+
+  private async resolveLocal(input: ResolveProjectInput): Promise<UncachedProjectOutcome> {
+    const canonicalCwd = await this.resolveLocalRealpath(input.cwd);
+    return this.resolveWithGitRunner(input.machineCode, canonicalCwd, this.runLocalGit);
   }
 
   private async resolveRemote(
     input: ResolveProjectInput,
     hcMachineName: string,
-  ): Promise<UncachedOutcome> {
+  ): Promise<UncachedProjectOutcome> {
     if (!input.machineConnected) {
       return {
-        project: buildProjectSummaryFromGit({
-          machineCode: input.machineCode,
-          canonicalCwd: input.cwd,
-          gitCommonDir: null,
-          originUrl: null,
-        }),
+        project: buildLocalProjectSummary(input.machineCode, input.cwd),
         cacheable: false,
       };
     }
-    const commonDirRes = await this.runRemoteGit(
-      input.machineCode,
-      hcMachineName,
-      input.cwd,
-      COMMON_DIR_ARGS,
+    return this.resolveWithGitRunner(input.machineCode, input.cwd, (cwd, args) =>
+      this.runRemoteGit(input.machineCode, hcMachineName, cwd, args),
     );
-    if (!commonDirRes.ok || commonDirRes.stdout.length === 0) {
-      return {
-        project: buildProjectSummaryFromGit({
-          machineCode: input.machineCode,
-          canonicalCwd: input.cwd,
-          gitCommonDir: null,
-          originUrl: null,
-        }),
-        cacheable: !commonDirRes.ok ? commonDirRes.kind === "git_exit" : true,
-      };
-    }
-    const originRes = await this.runRemoteGit(
-      input.machineCode,
-      hcMachineName,
-      input.cwd,
-      ORIGIN_ARGS,
-    );
-    return {
-      project: buildProjectSummaryFromGit({
-        machineCode: input.machineCode,
-        canonicalCwd: input.cwd,
-        gitCommonDir: commonDirRes.stdout,
-        originUrl: originRes.ok && originRes.stdout.length > 0 ? originRes.stdout : null,
-      }),
-      cacheable: originRes.ok || originRes.kind === "git_exit",
-    };
   }
 
   async resolveProject(input: ResolveProjectInput): Promise<ProjectSummary> {

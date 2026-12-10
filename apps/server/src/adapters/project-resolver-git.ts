@@ -1,0 +1,300 @@
+import { basename, dirname, posix } from "node:path";
+import {
+  deriveLocalProjectId,
+  deriveRemoteProjectId,
+  normalizeGitRemoteUrl,
+  type MachineCode,
+  type ProjectSummary,
+} from "@orca-board/contract";
+
+export type GitCommandOutcome =
+  | { readonly ok: true; readonly stdout: string }
+  | { readonly ok: false; readonly kind: "git_exit"; readonly reason: string }
+  | { readonly ok: false; readonly kind: "transient"; readonly reason: string };
+
+export type GitRunner = (
+  cwd: string,
+  args: readonly string[],
+) => Promise<GitCommandOutcome>;
+
+export interface UncachedProjectOutcome {
+  readonly project: ProjectSummary;
+  readonly cacheable: boolean;
+}
+
+export const COMMON_DIR_ARGS: readonly string[] = [
+  "rev-parse",
+  "--path-format=absolute",
+  "--git-common-dir",
+];
+
+const ORIGIN_ARGS: readonly string[] = ["remote", "get-url", "origin"];
+
+const OUTER_WORKTREE_ARGS: readonly string[] = [
+  "rev-parse",
+  "--is-inside-work-tree",
+  "--path-format=absolute",
+  "--git-common-dir",
+];
+
+export const MAX_REPO_RESOLUTION_HOPS = 6;
+
+function normalizeDisplayName(dirPath: string): string {
+  const trimmed = dirPath.replace(/[\\/]+$/u, "");
+  if (trimmed.length === 0) return "root";
+  const base = posix.basename(trimmed.replaceAll("\\", "/"));
+  return base.length > 0 ? base.slice(0, 200) : basename(trimmed).slice(0, 200);
+}
+
+export function deriveRepoRootFromCommonDir(commonDir: string): string {
+  const cleaned = commonDir.trim().replace(/[\\/]+$/u, "");
+  if (cleaned.endsWith("/.git") || cleaned.endsWith("\\.git")) {
+    return dirname(cleaned);
+  }
+  return cleaned;
+}
+
+export function extractRemoteProjectName(normalizedRemoteUrl: string): string {
+  const slashIdx = normalizedRemoteUrl.lastIndexOf("/");
+  const lastSeg =
+    slashIdx === -1 ? normalizedRemoteUrl : normalizedRemoteUrl.slice(slashIdx + 1);
+  return lastSeg.slice(0, 200);
+}
+
+export function buildLocalProjectSummary(
+  machineCode: MachineCode,
+  canonicalPath: string,
+): ProjectSummary {
+  return {
+    kind: "local",
+    id: deriveLocalProjectId(machineCode, canonicalPath),
+    machineCode,
+    name: normalizeDisplayName(canonicalPath),
+  };
+}
+
+function decodePercentEscapes(rawPath: string): string {
+  return rawPath.replace(/(?:%[0-9A-Fa-f]{2})+/gu, (seq) => {
+    const bytes = new Uint8Array(seq.length / 3);
+    for (let i = 0; i < bytes.length; i += 1) {
+      bytes[i] = Number.parseInt(seq.slice(i * 3 + 1, i * 3 + 3), 16);
+    }
+    return Buffer.from(bytes).toString("utf8");
+  });
+}
+
+function parseFileUrlTarget(trimmed: string): string | null {
+  const parsed = URL.parse(trimmed);
+  if (
+    parsed === null ||
+    parsed.protocol !== "file:" ||
+    (parsed.hostname.length > 0 && parsed.hostname.toLowerCase() !== "localhost") ||
+    parsed.search.length > 0 ||
+    parsed.hash.length > 0
+  ) {
+    return null;
+  }
+  const decoded = decodePercentEscapes(parsed.pathname);
+  return decoded.length > 0 ? posix.resolve(decoded) : null;
+}
+
+export function parseLocalOriginTarget(
+  rawOriginUrl: string,
+  repoRoot: string,
+): string | null {
+  const trimmed = rawOriginUrl.trim();
+  if (
+    trimmed.length === 0 ||
+    trimmed.startsWith("-") ||
+    trimmed.includes("\0") ||
+    /[\r\n]/u.test(trimmed) ||
+    /^[A-Za-z]:[\\/]/u.test(trimmed)
+  ) {
+    return null;
+  }
+  if (/^file:\/\//iu.test(trimmed)) {
+    return parseFileUrlTarget(trimmed);
+  }
+  if (trimmed.includes("://")) {
+    return null;
+  }
+  // Git treats `host:path` as SSH unless `/` precedes `:` (local POSIX path).
+  const colonIdx = trimmed.indexOf(":");
+  const slashIdx = trimmed.indexOf("/");
+  if (colonIdx !== -1 && (slashIdx === -1 || colonIdx < slashIdx)) {
+    return null;
+  }
+  return posix.resolve(repoRoot, trimmed);
+}
+
+function parseOuterWorktreeOutput(stdout: string): string | null {
+  const newlineIdx = stdout.indexOf("\n");
+  if (newlineIdx === -1) return null;
+  const insideWorkTree = stdout.slice(0, newlineIdx).trim();
+  if (insideWorkTree !== "true") return null;
+  const commonDir = stdout.slice(newlineIdx + 1).trim();
+  return commonDir.length > 0 ? commonDir : null;
+}
+
+type StepResult =
+  | { readonly done: true; readonly outcome: UncachedProjectOutcome }
+  | { readonly done: false; readonly nextRepoRoot: string; readonly nextProbeCwd: string };
+
+function doneLocalStep(
+  machineCode: MachineCode,
+  canonicalPath: string,
+  cacheable: boolean,
+): StepResult {
+  return {
+    done: true,
+    outcome: {
+      project: buildLocalProjectSummary(machineCode, canonicalPath),
+      cacheable,
+    },
+  };
+}
+
+function advanceIfUnvisited(params: {
+  readonly machineCode: MachineCode;
+  readonly initialRepoRoot: string;
+  readonly nextRepoRoot: string;
+  readonly visitedRepoRoots: ReadonlySet<string>;
+}): StepResult {
+  if (params.visitedRepoRoots.has(params.nextRepoRoot)) {
+    return doneLocalStep(params.machineCode, params.initialRepoRoot, true);
+  }
+  return {
+    done: false,
+    nextRepoRoot: params.nextRepoRoot,
+    nextProbeCwd: params.nextRepoRoot,
+  };
+}
+
+async function resolveOriginStep(params: {
+  readonly machineCode: MachineCode;
+  readonly initialRepoRoot: string;
+  readonly currentRepoRoot: string;
+  readonly originUrl: string;
+  readonly hops: number;
+  readonly maxHops: number;
+  readonly visitedRepoRoots: ReadonlySet<string>;
+  readonly runGit: GitRunner;
+}): Promise<StepResult> {
+  const normalizedRemote = normalizeGitRemoteUrl(params.originUrl);
+  const remoteId = deriveRemoteProjectId(params.originUrl);
+  if (remoteId !== null && normalizedRemote !== null) {
+    return {
+      done: true,
+      outcome: {
+        project: {
+          kind: "remote_repo",
+          id: remoteId,
+          machineCode: null,
+          name: extractRemoteProjectName(normalizedRemote),
+        },
+        cacheable: true,
+      },
+    };
+  }
+  const localTarget = parseLocalOriginTarget(params.originUrl, params.currentRepoRoot);
+  if (localTarget === null || params.hops >= params.maxHops) {
+    return doneLocalStep(params.machineCode, params.currentRepoRoot, true);
+  }
+  const targetRes = await params.runGit(localTarget, COMMON_DIR_ARGS);
+  if (!targetRes.ok && targetRes.kind === "transient") {
+    return doneLocalStep(params.machineCode, params.initialRepoRoot, false);
+  }
+  if (!targetRes.ok || targetRes.stdout.length === 0) {
+    return doneLocalStep(params.machineCode, params.currentRepoRoot, true);
+  }
+  return advanceIfUnvisited({
+    machineCode: params.machineCode,
+    initialRepoRoot: params.initialRepoRoot,
+    nextRepoRoot: deriveRepoRootFromCommonDir(targetRes.stdout),
+    visitedRepoRoots: params.visitedRepoRoots,
+  });
+}
+
+async function resolveOuterRepoStep(params: {
+  readonly machineCode: MachineCode;
+  readonly initialRepoRoot: string;
+  readonly currentRepoRoot: string;
+  readonly hops: number;
+  readonly maxHops: number;
+  readonly visitedRepoRoots: ReadonlySet<string>;
+  readonly runGit: GitRunner;
+}): Promise<StepResult> {
+  const parentDir = posix.dirname(params.currentRepoRoot.replaceAll("\\", "/"));
+  if (parentDir === params.currentRepoRoot || parentDir.length === 0 || params.hops >= params.maxHops) {
+    return doneLocalStep(params.machineCode, params.currentRepoRoot, true);
+  }
+  const outerRes = await params.runGit(parentDir, OUTER_WORKTREE_ARGS);
+  if (!outerRes.ok && outerRes.kind === "transient") {
+    return doneLocalStep(params.machineCode, params.initialRepoRoot, false);
+  }
+  const outerCommonDir = outerRes.ok ? parseOuterWorktreeOutput(outerRes.stdout) : null;
+  if (outerCommonDir === null) {
+    return doneLocalStep(params.machineCode, params.currentRepoRoot, true);
+  }
+  return advanceIfUnvisited({
+    machineCode: params.machineCode,
+    initialRepoRoot: params.initialRepoRoot,
+    nextRepoRoot: deriveRepoRootFromCommonDir(outerCommonDir),
+    visitedRepoRoots: params.visitedRepoRoots,
+  });
+}
+
+export async function resolveGitRepositoryProject(params: {
+  readonly machineCode: MachineCode;
+  readonly initialCommonDir: string;
+  readonly initialProbeCwd: string;
+  readonly runGit: GitRunner;
+  readonly maxHops?: number;
+}): Promise<UncachedProjectOutcome> {
+  const maxHops = params.maxHops ?? MAX_REPO_RESOLUTION_HOPS;
+  const initialRepoRoot = deriveRepoRootFromCommonDir(params.initialCommonDir);
+  let currentRepoRoot = initialRepoRoot;
+  let currentProbeCwd = params.initialProbeCwd;
+  const visitedRepoRoots = new Set<string>([initialRepoRoot]);
+
+  for (let hops = 0; hops <= maxHops; hops += 1) {
+    const originRes = await params.runGit(currentProbeCwd, ORIGIN_ARGS);
+    if (!originRes.ok && originRes.kind === "transient") {
+      return {
+        project: buildLocalProjectSummary(params.machineCode, initialRepoRoot),
+        cacheable: false,
+      };
+    }
+    const originUrl =
+      originRes.ok && originRes.stdout.length > 0 ? originRes.stdout.trim() : null;
+    const step =
+      originUrl !== null
+        ? await resolveOriginStep({
+            machineCode: params.machineCode,
+            initialRepoRoot,
+            currentRepoRoot,
+            originUrl,
+            hops,
+            maxHops,
+            visitedRepoRoots,
+            runGit: params.runGit,
+          })
+        : await resolveOuterRepoStep({
+            machineCode: params.machineCode,
+            initialRepoRoot,
+            currentRepoRoot,
+            hops,
+            maxHops,
+            visitedRepoRoots,
+            runGit: params.runGit,
+          });
+    if (step.done) return step.outcome;
+    visitedRepoRoots.add(step.nextRepoRoot);
+    currentRepoRoot = step.nextRepoRoot;
+    currentProbeCwd = step.nextProbeCwd;
+  }
+  return {
+    project: buildLocalProjectSummary(params.machineCode, currentRepoRoot),
+    cacheable: true,
+  };
+}
