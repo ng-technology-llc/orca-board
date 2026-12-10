@@ -436,16 +436,7 @@
   height: var(--size-status-dot-slot);
 }
 
-.status-dot--overlay {
-  position: absolute;
-  right: var(--space-md);
-  top: 50%;
-  transform: translateY(-50%);
-  z-index: 1;
-}
-
 .status-dot {
-  position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -453,6 +444,14 @@
   height: var(--size-status-dot-slot);
   flex: 0 0 auto;
   border-radius: var(--radius-full);
+}
+
+.status-dot.status-dot--overlay {
+  position: absolute;
+  right: var(--space-md);
+  top: 50%;
+  transform: translateY(-50%);
+  z-index: 1;
 }
 
 .status-dot-icon {
