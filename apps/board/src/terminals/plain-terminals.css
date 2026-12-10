@@ -1,6 +1,6 @@
-/* Plain terminals section under projects */
-.plain-terminals-section {
-  border-top: 1px solid var(--color-border-subtle);
+/* Plain terminals toggle & rows inside the project tree */
+.tree-plain-toggle-item--root,
+.plain-terminal-item--root-collapsed {
   background: var(--color-bg-subtle);
 }
 
@@ -11,9 +11,9 @@
   background: transparent;
   color: var(--color-text-secondary);
   display: flex;
-  align-items: center;
+  align-items: stretch;
   gap: var(--space-md);
-  padding: var(--space-sm) var(--space-lg);
+  padding: 0 var(--space-lg);
   font-size: var(--font-size-body);
   font-weight: 550;
   cursor: pointer;
@@ -24,15 +24,12 @@
   background: var(--color-bg-hover);
 }
 
-.plain-terminal-list {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  border-top: 1px solid var(--color-border-subtle);
-}
-
-.plain-terminal-item + .plain-terminal-item {
-  border-top: 1px solid var(--color-border-subtle);
+.tree-plain-toggle-content {
+  display: flex;
+  align-items: center;
+  gap: var(--space-md);
+  padding: var(--space-sm) 0;
+  min-width: 0;
 }
 
 .plain-terminal-row {
@@ -40,20 +37,15 @@
   width: 100%;
   border: 0;
   background: transparent;
-  padding: var(--space-sm) var(--space-lg);
+  padding: 0 var(--space-lg);
   display: flex;
-  align-items: center;
+  align-items: stretch;
   justify-content: space-between;
   gap: var(--space-md);
   cursor: pointer;
   text-align: left;
   font: inherit;
   color: inherit;
-  overflow: hidden;
-}
-
-.tree-plain-toggle {
-  overflow: hidden;
 }
 
 .plain-terminal-row:not(.plain-terminal-row--selected):hover {
@@ -65,13 +57,21 @@
   box-shadow: inset 2px 0 0 var(--color-accent);
 }
 
-.plain-terminal-main,
+.plain-terminal-main {
+  display: flex;
+  align-items: stretch;
+  gap: var(--space-sm);
+  min-width: 0;
+}
+
+.plain-terminal-content,
 .plain-terminal-meta {
   display: flex;
   align-items: center;
   gap: var(--space-md);
   min-width: 0;
   flex-wrap: wrap;
+  padding: var(--space-sm) 0;
 }
 
 .plain-terminal-name {
@@ -100,53 +100,66 @@
   font-size: var(--font-size-xs);
   color: var(--color-text-muted);
   padding: var(--space-px) var(--space-sm);
-  border: 1px solid var(--color-border-subtle);
+  border: var(--size-border-width) solid var(--color-border-subtle);
   border-radius: var(--radius-full);
 }
 
 /* Sidebar compact single-line rows for plain terminals */
 .board-sidebar .plain-terminals-toggle {
-  padding: var(--space-xs) var(--space-md);
-  gap: var(--space-sm);
+  padding: 0 var(--space-md);
+  gap: var(--space-xs);
   font-size: var(--font-size-sm);
 }
 
+.board-sidebar .tree-plain-toggle-content {
+  padding: var(--space-xs) 0;
+  gap: var(--space-sm);
+}
+
 .board-sidebar .tree-plain-toggle {
-  padding: var(--space-2xs) var(--space-md);
-  gap: var(--space-xs);
   font-size: var(--font-size-xs);
   line-height: var(--line-height-tight);
 }
 
+.board-sidebar .tree-plain-toggle .tree-plain-toggle-content {
+  padding: var(--space-2xs) 0;
+  gap: var(--space-xs);
+}
+
 .board-sidebar .plain-terminal-row {
-  padding: var(--space-2xs) var(--space-md);
+  padding: 0 var(--space-md);
   gap: var(--space-xs);
   font-size: var(--font-size-sm);
   line-height: var(--line-height-tight);
   flex-wrap: nowrap;
-  overflow: hidden;
-}
-
-.board-sidebar .plain-terminal-main,
-.board-sidebar .plain-terminal-meta {
-  flex-wrap: nowrap;
-  gap: var(--space-xs);
-  overflow: hidden;
 }
 
 .board-sidebar .plain-terminal-main {
+  flex: 1 1 auto;
+  gap: var(--space-xs);
+}
+
+.board-sidebar .plain-terminal-content,
+.board-sidebar .plain-terminal-meta {
+  flex-wrap: nowrap;
+  gap: var(--space-xs);
+  padding: var(--space-2xs) 0;
+}
+
+.board-sidebar .plain-terminal-content {
   flex: 1 1 auto;
 }
 
 .board-sidebar .plain-terminal-meta {
   flex: 0 1 auto;
+  overflow: hidden;
 }
 
 .board-sidebar .plain-terminal-name {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  flex-shrink: 0;
+  flex: 0 1 auto;
   max-width: var(--size-sidebar-name-max-width);
 }
 
@@ -157,6 +170,7 @@
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+  flex: 0 6 auto;
 }
 
 .board-sidebar .plain-terminal-title {

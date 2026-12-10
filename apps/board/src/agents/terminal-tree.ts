@@ -1,12 +1,12 @@
 import {
   compareAgentSummaries,
+  comparePlainTerminalSummaries,
   type AgentSummary,
   type PlainTerminalSummary,
   type ProjectGroup,
   type ProjectId,
   type TerminalId,
 } from "@orca-board/contract";
-import type { TreeGuide } from "../shared/TerminalTreeParts.tsx";
 
 type TerminalTreeItem =
   | {
@@ -34,6 +34,7 @@ export interface TerminalTreeNode {
   readonly subtreeTerminalCount: number;
   readonly subtreeAgentCount: number;
   readonly subtreeWaitingCount: number;
+  readonly earliestWaitingSince: string | null;
   readonly subtreePlainCount: number;
 }
 
@@ -43,38 +44,43 @@ export interface ProjectTreeSection {
   readonly collapsedPlainRoots: readonly TerminalTreeNode[];
   readonly collapsedPlainCount: number;
   readonly waitingCount: number;
+  readonly earliestWaitingSince: string | null;
   readonly agentCount: number;
   readonly plainCount: number;
 }
 
-export type FlatTreeRow =
-  | {
-      readonly kind: "terminal";
-      readonly key: string;
-      readonly item: TerminalTreeItem;
-      readonly depth: number;
-      readonly guides: readonly TreeGuide[];
-    }
-  | {
-      readonly kind: "plain_toggle";
-      readonly key: string;
-      readonly parentTerminalId: TerminalId;
-      readonly count: number;
-      readonly expanded: boolean;
-      readonly depth: number;
-      readonly guides: readonly TreeGuide[];
-    };
+function compareText(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
 
-function comparePlainTerminals(a: PlainTerminalSummary, b: PlainTerminalSummary): number {
-  if (a.name !== b.name) return a.name < b.name ? -1 : 1;
-  return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+function minTimestamp(a: string | null, b: string | null): string | null {
+  if (a === null) return b;
+  if (b === null) return a;
+  return a <= b ? a : b;
 }
 
 function compareTreeItems(a: TerminalTreeItem, b: TerminalTreeItem): number {
   if (a.kind !== b.kind) return a.kind === "agent" ? -1 : 1;
   if (a.kind === "agent" && b.kind === "agent") return compareAgentSummaries(a.agent, b.agent);
-  if (a.kind === "plain" && b.kind === "plain") return comparePlainTerminals(a.terminal, b.terminal);
+  if (a.kind === "plain" && b.kind === "plain") {
+    return comparePlainTerminalSummaries(a.terminal, b.terminal);
+  }
   return 0;
+}
+
+function compareProjectTreeSections(a: ProjectTreeSection, b: ProjectTreeSection): number {
+  const aWaiting = a.earliestWaitingSince !== null;
+  const bWaiting = b.earliestWaitingSince !== null;
+  if (aWaiting !== bWaiting) return aWaiting ? -1 : 1;
+  if (
+    a.earliestWaitingSince !== null &&
+    b.earliestWaitingSince !== null &&
+    a.earliestWaitingSince !== b.earliestWaitingSince
+  ) {
+    return compareText(a.earliestWaitingSince, b.earliestWaitingSince);
+  }
+  const nameDiff = compareText(a.project.name, b.project.name);
+  return nameDiff !== 0 ? nameDiff : compareText(a.project.id, b.project.id);
 }
 
 function collectItems(projects: readonly ProjectGroup[]): Map<TerminalId, TerminalTreeItem> {
@@ -153,11 +159,13 @@ function partitionNodes(nodes: readonly TerminalTreeNode[]) {
   let terminalCount = 0;
   let agentCount = 0;
   let waitingCount = 0;
+  let earliestWaitingSince: string | null = null;
   let plainCount = 0;
   for (const node of nodes) {
     terminalCount += node.subtreeTerminalCount;
     agentCount += node.subtreeAgentCount;
     waitingCount += node.subtreeWaitingCount;
+    earliestWaitingSince = minTimestamp(earliestWaitingSince, node.earliestWaitingSince);
     plainCount += node.subtreePlainCount;
     if (node.containsAgent) visible.push(node);
     else {
@@ -165,7 +173,10 @@ function partitionNodes(nodes: readonly TerminalTreeNode[]) {
       collapsedPlainCount += node.subtreeTerminalCount;
     }
   }
-  return { visible, collapsedPlain, collapsedPlainCount, terminalCount, agentCount, waitingCount, plainCount };
+  return {
+    visible, collapsedPlain, collapsedPlainCount,
+    terminalCount, agentCount, waitingCount, earliestWaitingSince, plainCount,
+  };
 }
 
 function buildNode(
@@ -181,12 +192,14 @@ function buildNode(
     .sort((a, b) => compareTreeItems(a.item, b.item));
   const s = partitionNodes(children);
   const subtreeAgentCount = s.agentCount + (item.kind === "agent" ? 1 : 0);
-  const selfWaiting = item.kind === "agent" && item.agent.status === "waiting" ? 1 : 0;
+  const isWaiting = item.kind === "agent" && item.agent.status === "waiting";
+  const selfWaitingSince = isWaiting ? item.agent.statusSince : null;
   return {
     item, depth, containsAgent: subtreeAgentCount > 0,
     visibleChildren: s.visible, collapsedPlainChildren: s.collapsedPlain,
     collapsedPlainCount: s.collapsedPlainCount, subtreeTerminalCount: s.terminalCount + 1,
-    subtreeAgentCount, subtreeWaitingCount: s.waitingCount + selfWaiting,
+    subtreeAgentCount, subtreeWaitingCount: s.waitingCount + (isWaiting ? 1 : 0),
+    earliestWaitingSince: minTimestamp(s.earliestWaitingSince, selfWaitingSince),
     subtreePlainCount: s.plainCount + (item.kind === "plain" ? 1 : 0),
   };
 }
@@ -211,9 +224,10 @@ function indexTreeEdges(itemsById: ReadonlyMap<TerminalId, TerminalTreeItem>): {
 
 /**
  * Builds the board-wide "who spawned whom" terminal forest grouped by root
- * project. Cross-project children attach under their parent's project tree,
- * missing parents become roots in their own project, and cycles are broken
- * deterministically so every terminal appears exactly once.
+ * project and ordered by post-tree waiting status (oldest waiting first, then
+ * project name/id). Cross-project children attach under their parent's project
+ * tree, missing parents become roots in their own project, and cycles are
+ * broken deterministically so every terminal appears exactly once.
  */
 export function buildTerminalTree(
   projects: readonly ProjectGroup[],
@@ -231,84 +245,10 @@ export function buildTerminalTree(
     sections.push({
       project, visibleRoots: s.visible, collapsedPlainRoots: s.collapsedPlain,
       collapsedPlainCount: s.collapsedPlainCount, waitingCount: s.waitingCount,
-      agentCount: s.agentCount, plainCount: s.plainCount,
+      earliestWaitingSince: s.earliestWaitingSince, agentCount: s.agentCount,
+      plainCount: s.plainCount,
     });
   }
+  sections.sort(compareProjectTreeSections);
   return sections;
-}
-
-const childGuide = (ancestors: readonly TreeGuide[], isLast: boolean): readonly TreeGuide[] => [
-  ...ancestors, isLast ? "elbow" : "tee",
-];
-
-const nextAncestors = (ancestors: readonly TreeGuide[], isLast: boolean): readonly TreeGuide[] => [
-  ...ancestors, isLast ? "blank" : "pipe",
-];
-
-function appendPlainSubtree(
-  node: TerminalTreeNode,
-  guides: readonly TreeGuide[],
-  ancestors: readonly TreeGuide[],
-  out: FlatTreeRow[],
-): void {
-  out.push({ kind: "terminal", key: `terminal-${node.item.terminalId}`, item: node.item, depth: node.depth, guides });
-  const kids = node.collapsedPlainChildren;
-  for (let i = 0; i < kids.length; i += 1) {
-    const child = kids[i];
-    if (child === undefined) continue;
-    const isLast = i === kids.length - 1;
-    appendPlainSubtree(child, childGuide(ancestors, isLast), nextAncestors(ancestors, isLast), out);
-  }
-}
-
-function appendVisibleNode(
-  node: TerminalTreeNode,
-  guides: readonly TreeGuide[],
-  ancestors: readonly TreeGuide[],
-  expandedParentIds: ReadonlySet<TerminalId>,
-  out: FlatTreeRow[],
-): void {
-  out.push({ kind: "terminal", key: `terminal-${node.item.terminalId}`, item: node.item, depth: node.depth, guides });
-  const hasToggle = node.collapsedPlainChildren.length > 0;
-  const expanded = hasToggle && expandedParentIds.has(node.item.terminalId);
-  const expandedPlains = expanded ? node.collapsedPlainChildren : [];
-  const totalSlots = node.visibleChildren.length + (hasToggle ? 1 : 0) + expandedPlains.length;
-  let slot = 0;
-
-  for (const child of node.visibleChildren) {
-    const isLast = slot === totalSlots - 1;
-    slot += 1;
-    appendVisibleNode(child, childGuide(ancestors, isLast), nextAncestors(ancestors, isLast), expandedParentIds, out);
-  }
-  if (hasToggle) {
-    const isLast = slot === totalSlots - 1;
-    slot += 1;
-    out.push({
-      kind: "plain_toggle", key: `plain-toggle-${node.item.terminalId}`,
-      parentTerminalId: node.item.terminalId, count: node.collapsedPlainCount,
-      expanded, depth: node.depth + 1, guides: childGuide(ancestors, isLast),
-    });
-  }
-  for (const child of expandedPlains) {
-    const isLast = slot === totalSlots - 1;
-    slot += 1;
-    appendPlainSubtree(child, childGuide(ancestors, isLast), nextAncestors(ancestors, isLast), out);
-  }
-}
-
-export function flattenVisibleTreeNodes(
-  roots: readonly TerminalTreeNode[],
-  expandedParentIds: ReadonlySet<TerminalId>,
-): readonly FlatTreeRow[] {
-  const rows: FlatTreeRow[] = [];
-  for (const root of roots) appendVisibleNode(root, [], [], expandedParentIds, rows);
-  return rows;
-}
-
-export function flattenPlainSubtreeNodes(
-  roots: readonly TerminalTreeNode[],
-): readonly FlatTreeRow[] {
-  const rows: FlatTreeRow[] = [];
-  for (const root of roots) appendPlainSubtree(root, [], [], rows);
-  return rows;
 }

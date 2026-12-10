@@ -20,6 +20,22 @@ import {
   type FakeSeg3State,
 } from "./board-conversation-test-fixture.ts";
 
+const PROJECT_ID = "local:m1:aaaaaaaaaaaaaaaa";
+
+function makePlainEntry(
+  id: string,
+  name: string,
+  command: string,
+  title: string | null,
+  roleLabel: string | null,
+) {
+  return {
+    id, machineCode: "m1", machineLabel: null, projectId: PROJECT_ID, name,
+    command, title, startedAt: "2026-12-09T09:50:00.000Z",
+    parentTerminalId: null, roleLabel, groupLabel: null,
+  };
+}
+
 function makeTreeSnapshot(): Segment3BoardEvent {
   return BoardEventSchema.parse({
     kind: "snapshot",
@@ -29,43 +45,21 @@ function makeTreeSnapshot(): Segment3BoardEvent {
     projects: [
       {
         kind: "local",
-        id: "local:m1:aaaaaaaaaaaaaaaa",
+        id: PROJECT_ID,
         machineCode: "m1",
         name: "demo-tree",
         agents: [
           {
-            id: "m1:t1",
-            terminalId: "m1:t1",
-            machineCode: "m1",
-            machineLabel: null,
-            projectId: "local:m1:aaaaaaaaaaaaaaaa",
-            name: "child-claude",
-            provider: "claude_code",
-            status: "new_reply",
-            waitingKind: null,
-            statusSince: "2026-12-09T10:00:00.000Z",
-            activity: "Ready",
-            turnSeq: 2,
-            conversationSeq: 2,
-            parentTerminalId: "m1:t9",
-            roleLabel: "worker",
-            groupLabel: "squad-1",
+            id: "m1:t1", terminalId: "m1:t1", machineCode: "m1", machineLabel: null,
+            projectId: PROJECT_ID, name: "child-claude", provider: "claude_code",
+            status: "new_reply", waitingKind: null, statusSince: "2026-12-09T10:00:00.000Z",
+            activity: "Ready", turnSeq: 2, conversationSeq: 2,
+            parentTerminalId: "m1:t9", roleLabel: "worker", groupLabel: "squad-1",
           },
         ],
         terminals: [
-          {
-            id: "m1:t9",
-            machineCode: "m1",
-            machineLabel: null,
-            projectId: "local:m1:aaaaaaaaaaaaaaaa",
-            name: "dev-shell",
-            command: "htop",
-            title: "dev-shell",
-            startedAt: "2026-12-09T09:50:00.000Z",
-            parentTerminalId: null,
-            roleLabel: "runner",
-            groupLabel: null,
-          },
+          makePlainEntry("m1:t9", "dev-shell", "htop", "dev-shell", "runner"),
+          makePlainEntry("m1:t10", "idle-shell", "bash", null, null),
         ],
       },
     ],
@@ -116,28 +110,76 @@ afterEach(() => {
   cleanup();
 });
 
-it("clicks nested AI row to open conversation and hosting plain terminal row to open screen with selected styling", async () => {
+it("clicks nested AI row and hosting plain terminal row, sets aria-selected, and exposes labels to screen readers", async () => {
   const user = userEvent.setup();
-  const fakeState: FakeSeg3State = { sendAttempts: 0, interruptCalls: 0, markReadCalls: 0, uploadedImages: 0 };
-  setupTreeBoard(fakeState);
+  setupTreeBoard({ sendAttempts: 0, interruptCalls: 0, markReadCalls: 0, uploadedImages: 0 });
 
   await waitFor(() => {
     expect(screen.getByTestId("plain-terminal-row-m1:t9")).toBeTruthy();
     expect(screen.getByTestId("agent-row-m1:t1")).toBeTruthy();
   });
 
-  await user.click(screen.getByTestId("agent-open-m1:t1"));
+  await user.click(
+    screen.getByRole("button", { name: "打开 child-claude 的对话（角色：worker，分组：squad-1）" }),
+  );
   await waitFor(() => {
     expect(screen.getByText("All done!")).toBeTruthy();
   });
-  expect(screen.getByTestId("agent-row-m1:t1").className).toContain("agent-row-item--selected");
+  expect(screen.getByTestId("agent-row-m1:t1").getAttribute("aria-selected")).toBe("true");
+  expect(screen.getByTestId("plain-terminal-row-m1:t9").getAttribute("aria-selected")).toBe("false");
 
-  await user.click(screen.getByRole("button", { name: "查看终端 dev-shell 的画面" }));
+  await user.click(
+    screen.getByRole("button", { name: "查看终端 dev-shell 的画面（角色：runner）" }),
+  );
   await waitFor(() => {
     expect(screen.getByTestId("terminal-screen-content").textContent).toContain("101 dev htop");
   });
-  expect(
-    screen.getByRole("button", { name: "查看终端 dev-shell 的画面" }).className,
-  ).toContain("plain-terminal-row--selected");
-  expect(screen.getByTestId("agent-row-m1:t1").className).not.toContain("agent-row-item--selected");
+  expect(screen.getByTestId("plain-terminal-row-m1:t9").getAttribute("aria-selected")).toBe("true");
+  expect(screen.getByTestId("agent-row-m1:t1").getAttribute("aria-selected")).toBe("false");
+});
+
+it("supports WAI-ARIA Tree View roving tabindex and arrow/enter keyboard navigation within a single project tree", async () => {
+  const user = userEvent.setup();
+  setupTreeBoard({ sendAttempts: 0, interruptCalls: 0, markReadCalls: 0, uploadedImages: 0 });
+
+  await waitFor(() => {
+    expect(screen.getByRole("tree")).toBeTruthy();
+  });
+
+  const tree = screen.getByRole("tree");
+  const initialItems = screen.getAllByRole("treeitem");
+  expect(tree.children.length).toBe(initialItems.length);
+  expect(initialItems.filter((el) => el.getAttribute("tabindex") === "0")).toHaveLength(1);
+
+  screen.getByTestId("plain-terminal-row-m1:t9").focus();
+  await user.keyboard("{ArrowRight}");
+  expect(document.activeElement).toBe(screen.getByTestId("agent-row-m1:t1"));
+
+  await user.keyboard("{Enter}");
+  await waitFor(() => {
+    expect(screen.getByText("All done!")).toBeTruthy();
+  });
+  expect(screen.getByTestId("agent-row-m1:t1").getAttribute("aria-selected")).toBe("true");
+
+  screen.getByTestId("agent-row-m1:t1").focus();
+  await user.keyboard("{ArrowLeft}");
+  expect(document.activeElement).toBe(screen.getByTestId("plain-terminal-row-m1:t9"));
+
+  await user.keyboard("{ArrowDown}{ArrowDown}");
+  const toggleBtn = screen.getByTestId(`plain-terminals-toggle-${PROJECT_ID}`);
+  expect(document.activeElement).toBe(toggleBtn.closest('[role="treeitem"]'));
+  expect(toggleBtn.getAttribute("aria-expanded")).toBe("false");
+
+  await user.keyboard("{ArrowRight}");
+  expect(toggleBtn.getAttribute("aria-expanded")).toBe("true");
+  expect(screen.getByTestId("plain-terminal-row-m1:t10")).toBeTruthy();
+
+  await user.keyboard("{ArrowRight}");
+  expect(document.activeElement).toBe(screen.getByTestId("plain-terminal-row-m1:t10"));
+
+  await user.keyboard("{ArrowLeft}");
+  expect(document.activeElement).toBe(toggleBtn.closest('[role="treeitem"]'));
+  await user.keyboard("{ArrowLeft}");
+  expect(toggleBtn.getAttribute("aria-expanded")).toBe("false");
+  expect(screen.queryByTestId("plain-terminal-row-m1:t10")).toBeNull();
 });

@@ -13,13 +13,28 @@ export function TreeGuides(props: TreeGuidesProps): ReactElement | null {
     <span className="tree-guides" aria-hidden="true">
       {props.guides.map((guide, index) => (
         <span
-          // Tree guide slots are strictly positional per depth level.
           key={`slot-${String(index)}-${guide}`}
           className={`tree-guide tree-guide--${guide}`}
         />
       ))}
     </span>
   );
+}
+
+export function formatTerminalLabelSummary(
+  locale: Locale,
+  roleLabel: string | null,
+  groupLabel: string | null,
+): string | null {
+  const parts: string[] = [];
+  if (roleLabel !== null) {
+    parts.push(t(locale, "board.terminal_role_aria", { value: roleLabel }));
+  }
+  if (groupLabel !== null) {
+    parts.push(t(locale, "board.terminal_group_aria", { value: groupLabel }));
+  }
+  if (parts.length === 0) return null;
+  return parts.join(t(locale, "board.label_list_separator"));
 }
 
 export interface TerminalLabelTagsProps {
