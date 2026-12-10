@@ -228,8 +228,6 @@ export {
   normalizeGitRemoteUrl,
 } from "./agents/remote-url.ts";
 export {
-  AGENT_ISOLATION_MODES,
-  AgentIsolationModeSchema,
   AgentSummarySchema,
   CreateOneTimeCodeOutputSchema,
   ExchangeCodeInputSchema,
@@ -240,7 +238,6 @@ export {
   ProjectGroupSchema,
   ProjectSummarySchema,
   isAgentMachineReachable,
-  type AgentIsolationMode,
   type AgentSummary,
   type CreateOneTimeCodeOutput,
   type ExchangeCodeInput,
@@ -270,11 +267,5 @@ export * from "./questions/question-types.ts";
 export * from "./questions/questions.ts";
 export * from "./questions/question-events.ts";
 export * from "./questions/questions-contract.ts";
-export * from "./front-gate/front-gate-identifiers.ts";
-export * from "./front-gate/front-gate-errors.ts";
-export * from "./front-gate/front-gate-schemas.ts";
-export * from "./front-gate/front-gate-events.ts";
-export * from "./front-gate/isolation.ts";
-export * from "./front-gate/front-gate-contract.ts";
 export * from "./shared/collaboration-identifiers.ts";
 export * from "./release/release.ts";

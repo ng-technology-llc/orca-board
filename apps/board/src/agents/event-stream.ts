@@ -1,6 +1,6 @@
 import {
-  Segment6BoardEventSchema,
-  type Segment6BoardEvent,
+  Segment5BoardEventSchema,
+  type Segment5BoardEvent,
   type SubscribeEventsInput,
 } from "@orca-board/contract";
 import {
@@ -19,7 +19,7 @@ export interface EventStreamAdapter {
   subscribeEvents(
     input: SubscribeEventsInput,
     options: { readonly signal: AbortSignal; readonly lastEventId?: string },
-  ): Promise<AsyncIterable<Segment6BoardEvent>>;
+  ): Promise<AsyncIterable<Segment5BoardEvent>>;
 }
 
 export interface BoardEventStreamOptions {
@@ -99,7 +99,7 @@ async function consumeStreamOnce(
       if (isSignalAborted(outerSignal)) {
         return { connected: true, resyncRequested: false };
       }
-      const parsed = Segment6BoardEventSchema.parse(rawEvent);
+      const parsed = Segment5BoardEventSchema.parse(rawEvent);
       const status = store.applyEvent(parsed, now());
       if (status === "resync_required") {
         store.resetCursorForResync();

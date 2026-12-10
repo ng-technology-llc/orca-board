@@ -3,7 +3,7 @@ import {
   RemoteRepoProjectIdSchema,
   TerminalIdSchema,
   type Identity,
-  type Segment6BoardEvent,
+  type Segment5BoardEvent,
 } from "@orca-board/contract";
 import { expect, it, vi } from "vitest";
 import type { HerdrClientHandlers, HerdrClientPort, HerdrTerminal } from "../adapters/herdr-types.ts";
@@ -83,7 +83,7 @@ it("lists plain terminals owner-only with scrubbed titles, removes on exit, and 
   const screen = await board.readTerminalScreen(TerminalIdSchema.parse("m1:t9"), 20);
   expect(screen).toMatchObject({ ok: true, output: { content: "vim buffer", incomplete: false } });
 
-  const events: Segment6BoardEvent[] = [];
+  const events: Segment5BoardEvent[] = [];
   const ac = new AbortController();
   const collect = (async () => {
     for await (const ev of board.subscribeEvents(0, ac.signal)) {

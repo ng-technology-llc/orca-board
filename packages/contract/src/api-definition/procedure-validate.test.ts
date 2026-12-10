@@ -45,7 +45,6 @@ it("validates every exported contract router in @orca-board/contract", () => {
       "segment2Contract",
       "segment3Contract",
       "segment5Contract",
-      "segment6Contract",
     ]),
   );
 

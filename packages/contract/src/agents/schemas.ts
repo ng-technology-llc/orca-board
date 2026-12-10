@@ -38,14 +38,6 @@ export {
   isAgentMachineReachable,
 };
 
-export const AGENT_ISOLATION_MODES = [
-  "ai_account",
-  "owner_account_degraded",
-  "owner_account_manual",
-] as const;
-export const AgentIsolationModeSchema = z.enum(AGENT_ISOLATION_MODES);
-export type AgentIsolationMode = z.infer<typeof AgentIsolationModeSchema>;
-
 const AgentBaseFields = {
   id: AgentIdSchema,
   terminalId: TerminalIdSchema,
@@ -67,13 +59,6 @@ const AgentBaseFields = {
    * Local host (`m1`) cannot be marked unreachable.
    */
   machineReachable: z.boolean().optional(),
-  /**
-   * Optional isolation mode for this agent (ADR 0018 & decisions #52/#55):
-   * `ai_account` runs inside the isolated AI account; `owner_account_manual`
-   * (owner-started terminal) and `owner_account_degraded` (confirmed degraded
-   * role in owner account) display a red unisolated badge on the board.
-   */
-  isolationMode: AgentIsolationModeSchema.optional(),
 } as const;
 
 const WaitingAgentSummarySchema = z.strictObject({
@@ -95,7 +80,6 @@ function checkAgentMachineConsistency(
     readonly projectId: string;
     readonly machineCode: string;
     readonly machineReachable?: boolean | undefined;
-    readonly isolationMode?: AgentIsolationMode | undefined;
   },
   ctx: z.RefinementCtx,
 ): void {
@@ -128,16 +112,6 @@ function checkAgentMachineConsistency(
       code: "custom",
       path: ["machineReachable"],
       message: "local machine m1 cannot be marked unreachable",
-    });
-  }
-  if (
-    agent.machineCode === LOCAL_MACHINE_CODE &&
-    agent.isolationMode === "ai_account"
-  ) {
-    ctx.addIssue({
-      code: "custom",
-      path: ["isolationMode"],
-      message: "local machine m1 cannot use ai_account isolation mode",
     });
   }
 }

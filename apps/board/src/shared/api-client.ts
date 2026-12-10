@@ -7,7 +7,7 @@ import {
   ErrorCodeSchema,
   SEGMENT3_ERROR_CODES,
   SEGMENT5_ERROR_CODES,
-  Segment6BoardEventSchema,
+  Segment5BoardEventSchema,
   SubscribeEventsInputSchema,
   contract,
   defineProcedure,
@@ -37,7 +37,7 @@ const boardEventsSubscribeProcedure = defineProcedure({
   cli: { exposeToAiCli: false },
 })
   .input(SubscribeEventsInputSchema)
-  .output(eventIterator(Segment6BoardEventSchema));
+  .output(eventIterator(Segment5BoardEventSchema));
 
 export const boardClientContract = {
   agents: {

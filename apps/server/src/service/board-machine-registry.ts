@@ -2,7 +2,6 @@ import {
   LOCAL_MACHINE_CODE,
   TerminalIdSchema,
   type AgentId,
-  type AgentIsolationMode,
   type AgentSummary,
   type MachineCode,
   type ProjectSummary,
@@ -14,7 +13,6 @@ import type { StoragePort } from "../adapters/sqlite-store.ts";
 import { parseHerdrAddress, type TerminalParentLabels } from "./board-helpers.ts";
 import {
   buildRestoredProject,
-  resolveAuthoritativeAgentIsolationMode,
   type ResolvedMachineTarget,
 } from "./board-reconciler.ts";
 
@@ -242,8 +240,6 @@ export function loadActiveCrashEntries(
     }
     const project = buildRestoredProject(record);
     if (project === null) continue;
-    const isolationMode: AgentIsolationMode =
-      resolveAuthoritativeAgentIsolationMode();
     const summary: AgentSummary = {
       id: record.agentId,
       terminalId: record.terminalId,
@@ -260,7 +256,6 @@ export function loadActiveCrashEntries(
       statusSince: record.crashedAt ?? record.updatedAt,
       activity: null,
       turnSeq: record.readUpToTurn,
-      isolationMode,
     };
     restored.push({ agentId: record.agentId, entry: { summary, project } });
   }
