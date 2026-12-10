@@ -39,11 +39,11 @@ export function extractTerminalLabel(
 }
 
 export function resolveParentTerminalId(params: {
-  readonly rawParent: string | null | undefined;
+  readonly rawParent: string | null;
   readonly ownerMachineCode: MachineCode;
   readonly resolvePrefixMachineCode: (prefix: string) => MachineCode | null;
 }): TerminalId | null {
-  const raw = params.rawParent ?? null;
+  const raw = params.rawParent;
   if (raw === null || raw.length === 0) return null;
   const slashIdx = raw.indexOf("/");
   let targetMachine = params.ownerMachineCode;

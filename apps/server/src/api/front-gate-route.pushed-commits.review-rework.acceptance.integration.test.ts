@@ -42,7 +42,7 @@ function createLiveM2HerdrClient(): HerdrClientPort {
   ];
   const terminals = [
     {
-      address: "orca-ai/t1", name: "worker-1", labels: {}, argv: ["claude"], cwd: "/srv/project",
+      address: "orca-ai/t1", name: "worker-1", parent: null, labels: {}, argv: ["claude"], cwd: "/srv/project",
       state: "live" as const, created_ms: 1_700_000_000_000, title: "worker-1", turn: 1, reported: false,
     },
   ];
