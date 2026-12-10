@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { homedir, userInfo } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
+import type { SharedMergedConfig } from "@orca-board/contract";
 
 export const ORCA_HOME_ENV = "ORCA_HOME";
 export const ORCA_DATA_DIR_ENV = "ORCA_DATA_DIR";
@@ -13,7 +14,7 @@ export const XDG_DATA_HOME_ENV = "XDG_DATA_HOME";
 export const XDG_STATE_HOME_ENV = "XDG_STATE_HOME";
 export const XDG_CACHE_HOME_ENV = "XDG_CACHE_HOME";
 
-export const LOOPBACK_HOST = "127.0.0.1";
+export const LOOPBACK_HOST: SharedMergedConfig["server"]["host"] = "127.0.0.1";
 export const DEFAULT_SERVER_PORT = 47821;
 export const CONFIG_FILE_NAME = "config.toml";
 export const OWNER_CREDENTIAL_FILE_NAME = "owner-credential.json";
