@@ -50,6 +50,32 @@
   flex-shrink: 0;
 }
 
+.detail-header:has(.stop-confirm-bar, .stop-outcome-text, .inline-error-text) {
+  flex-wrap: wrap;
+}
+
+.detail-header:has(.stop-confirm-bar, .stop-outcome-text, .inline-error-text) .detail-header-left {
+  max-width: 100%;
+}
+
+.detail-header:has(.stop-confirm-bar, .stop-outcome-text, .inline-error-text) .detail-header-right {
+  flex: 0 1 auto;
+  flex-wrap: wrap;
+  max-width: 100%;
+}
+
+.detail-header .interrupt-control,
+.detail-header .stop-confirm-bar,
+.detail-header .stop-confirm-copy,
+.detail-header .stop-confirm-actions {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.detail-header .stop-confirm-copy {
+  overflow-wrap: anywhere;
+}
+
 .detail-title {
   margin: 0;
   font-size: var(--font-size-lg);

@@ -200,7 +200,7 @@ function BoardRuntime(props: BoardRuntimeProps): ReactElement {
   const state = useBoardRuntimeState(props);
   const isWideViewport = useSyncExternalStore(subscribeWideViewport, readIsWideViewport, () => false);
   const hasDetailOpen = state.token !== null && state.selection !== null;
-  const hasSidebar = state.token !== null && state.snapshot.hasSnapshot && state.snapshot.projects.length > 0;
+  const hasSidebar = state.token !== null && state.snapshot.hasSnapshot && (state.snapshot.projects.length > 0 || state.selection !== null);
   const isSidebarHeader = isWideViewport && hasSidebar;
   const isDisconnected = state.snapshot.connectionState === "reconnecting" || state.snapshot.connectionState === "offline";
   const pendingQuestionCount = state.questionsController.snapshot.hasLoaded
@@ -216,15 +216,18 @@ function BoardRuntime(props: BoardRuntimeProps): ReactElement {
       onOpenQuestions={toggleQuestions} onToggleLocale={props.onToggleLocale}
     />
   );
+  const alertsNode = (
+    <BoardAlerts
+      locale={props.locale} versionMismatch={state.versionMismatch}
+      activeError={state.bannerError ?? state.snapshot.errorCode}
+      onDismissError={() => { state.setBannerError(null); props.session.boardStore.setError(null); }}
+    />
+  );
 
   return (
     <div className={`board-shell${hasDetailOpen ? " board-shell--detail-open" : ""}${isDisconnected ? " board-shell--offline" : ""}`}>
       {!isSidebarHeader ? headerNode : null}
-      <BoardAlerts
-        locale={props.locale} versionMismatch={state.versionMismatch}
-        activeError={state.bannerError ?? state.snapshot.errorCode}
-        onDismissError={() => { state.setBannerError(null); props.session.boardStore.setError(null); }}
-      />
+      {!isSidebarHeader ? alertsNode : null}
       <main className="board-main">
         <BoardMainView
           locale={props.locale} apiBundle={props.session.apiBundle}
@@ -235,6 +238,7 @@ function BoardRuntime(props: BoardRuntimeProps): ReactElement {
           isExchanging={state.token === null && state.pendingAttempt !== null}
           isAuthenticated={state.token !== null} versionMismatch={state.versionMismatch}
           isWideViewport={isWideViewport} sidebarHeader={isSidebarHeader ? headerNode : null}
+          alertsNode={isSidebarHeader ? alertsNode : null}
           snapshot={state.snapshot} referenceNowMs={state.nowMs + state.snapshot.serverTimeOffsetMs}
           selection={state.selection}
           onSelectAgent={state.selectAgent} onMarkReadAgent={state.markRead}

@@ -84,12 +84,16 @@ it("keeps plain terminals collapsed by default and opens live read-only terminal
   });
 
   const overview = screen.getByTestId("project-list");
+  const sidebar = screen.getByTestId("sidebar-project-list");
   const toggle = within(overview).getByTestId("plain-terminals-toggle-repo:1111111111111111");
+  const sidebarToggle = within(sidebar).getByTestId("plain-terminals-toggle-repo:1111111111111111");
   expect(toggle.getAttribute("aria-expanded")).toBe("false");
-  expect(within(overview).queryByTestId("plain-terminal-row-m1:t9")).toBeNull();
+  expect(sidebarToggle.getAttribute("aria-expanded")).toBe("false");
+  expect(screen.queryByTestId("plain-terminal-row-m1:t9")).toBeNull();
 
   await user.click(toggle);
   expect(toggle.getAttribute("aria-expanded")).toBe("true");
+  expect(sidebarToggle.getAttribute("aria-expanded")).toBe("true");
   await user.click(within(overview).getByRole("button", { name: "查看终端 dev-shell 的画面" }));
 
   screenStream.push({ kind: "init", cols: 120, rows: 40 });

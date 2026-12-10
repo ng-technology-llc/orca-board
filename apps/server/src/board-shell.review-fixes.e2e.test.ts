@@ -1,0 +1,288 @@
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import {
+  CONTRACT_VERSION,
+  CONTRACT_VERSION_HEADER,
+  ListQuestionsOutputSchema,
+  parseJson,
+} from "@orca-board/contract";
+import react from "@vitejs/plugin-react";
+import { chromium, type Browser, type Page } from "playwright-core";
+import { build as viteBuild } from "vite";
+import { expect, it } from "vitest";
+import { z } from "zod";
+import { CHROMIUM_LAUNCH_ARGS, resolveBoardBrowserExecutable } from "./board-browser-test-fixture.ts";
+import { HerdrCoreTap, type AgentLook } from "./board-live-terminal-tap-test-fixture.ts";
+import {
+  boxOf,
+  firstInMainArea,
+  readLeftColumnBox,
+  withShellBoard,
+  type Box,
+  type ShellTerminal,
+} from "./board-shell-test-fixture.ts";
+import type { SessionLocatorPort } from "./adapters/conversation-types.ts";
+import { startServer, type RunningServer } from "./index.ts";
+import { FakeHerdrCore } from "./terminal-screen-stream-core-test-fixture.ts";
+
+const BOARD_DIR = resolve(import.meta.dirname, "../../board");
+const LONG_NAME = "shell-topbar-detail-header-long-name-398";
+const EMPTY_SESSION: SessionLocatorPort = { locate: () => Promise.resolve({ kind: "empty" }) };
+
+function boxesOverlap(a: Box, b: Box): boolean {
+  return a.left < b.right - 0.5 && a.right > b.left + 0.5 && a.top < b.bottom - 0.5 && a.bottom > b.top + 0.5;
+}
+
+async function readDocumentOverflow(page: Page): Promise<{ readonly scrollWidth: number; readonly clientWidth: number }> {
+  const raw: unknown = await page.evaluate(
+    "({ scrollWidth: document.documentElement.scrollWidth, clientWidth: document.documentElement.clientWidth })",
+  );
+  return z.object({ scrollWidth: z.number(), clientWidth: z.number() }).parse(raw);
+}
+
+it("#398 审查 1 叫停确认条：390/1024/1280 宽下点叫停后确认条完整在视口且不被裁切，AI 名字仍可见", async () => {
+  const terminals: readonly ShellTerminal[] = [
+    { address: "t1", name: LONG_NAME, project: "alpha-repo", status: "working" },
+    { address: "t2", name: "alpha-idle", project: "alpha-repo", status: "idle" },
+  ];
+  const viewports = [
+    { width: 390, height: 844 },
+    { width: 1024, height: 768 },
+    { width: 1280, height: 800 },
+  ] as const;
+
+  await withShellBoard(terminals, async ({ openBoard }) => {
+    for (const viewport of viewports) {
+      const label = `${String(viewport.width)}×${String(viewport.height)}`;
+      const page = await openBoard({ viewport, locale: "zh-CN" });
+      await (await firstInMainArea(page, page.getByText(LONG_NAME, { exact: true }))).click();
+      await page.getByTestId("stop-agent-button").waitFor({ state: "visible", timeout: 5_000 });
+      await page.getByTestId("stop-agent-button").click();
+      await page.getByTestId("stop-confirm-dialog").waitFor({ state: "visible", timeout: 3_000 });
+
+      const viewBox = await boxOf(page.getByTestId("conversation-view"));
+      const dialogBox = await boxOf(page.getByTestId("stop-confirm-dialog"));
+      const confirmBox = await boxOf(page.getByTestId("stop-confirm-button"));
+      const cancelBox = await boxOf(page.getByTestId("stop-cancel-button"));
+      const titleBox = await boxOf(page.getByTestId("conversation-view").locator("h2.detail-title"));
+
+      expect(titleBox.width, `${label}：AI 名字仍看得见（宽度不为 0）`).toBeGreaterThan(10);
+      expect(dialogBox.left, `${label}：确认条左沿在详情页内`).toBeGreaterThanOrEqual(viewBox.left - 0.5);
+      expect(dialogBox.right, `${label}：确认条右沿不被详情页裁掉`).toBeLessThanOrEqual(viewBox.right + 0.5);
+      expect(confirmBox.left, `${label}：确认按钮左沿在视口内`).toBeGreaterThanOrEqual(-0.5);
+      expect(confirmBox.right, `${label}：确认按钮右沿在视口与详情页内`).toBeLessThanOrEqual(Math.min(viewport.width, viewBox.right) + 0.5);
+      expect(confirmBox.bottom, `${label}：确认按钮下沿在视口内`).toBeLessThanOrEqual(viewport.height + 0.5);
+      expect(cancelBox.right, `${label}：取消按钮右沿在视口内`).toBeLessThanOrEqual(Math.min(viewport.width, viewBox.right) + 0.5);
+
+      const overflow = await readDocumentOverflow(page);
+      expect(overflow.scrollWidth, `${label}：页面不横向溢出`).toBeLessThanOrEqual(overflow.clientWidth);
+      await page.context().close();
+    }
+  });
+});
+
+function makeSampleQuestions(agentName: string) {
+  return ListQuestionsOutputSchema.parse({
+    serverTime: "2026-12-10T10:00:00.000Z",
+    totalCount: 1,
+    questions: [],
+    groups: [
+      {
+        projectId: null,
+        projectName: null,
+        oldestAskedAt: "2026-12-10T09:59:00.000Z",
+        questions: [
+          {
+            id: "q:login_agent_t1",
+            questionNumber: 1,
+            source: "observed",
+            answerableOnBoard: false,
+            kind: "login",
+            agentId: "m1:t1",
+            agentName,
+            provider: "claude_code",
+            machineCode: "m1",
+            machineLabel: null,
+            projectId: null,
+            projectName: null,
+            isWorkerRole: false,
+            askedAt: "2026-12-10T09:59:00.000Z",
+            login: { scope: "agent", reason: "Need sign in" },
+          },
+        ],
+      },
+    ],
+  });
+}
+
+async function seedPendingQuestion(page: Page, agentName: string): Promise<void> {
+  const payload = JSON.stringify(makeSampleQuestions(agentName));
+  await page.route("**/api/questions", async (route) => {
+    await route.fulfill({ status: 200, contentType: "application/json", body: payload });
+  });
+  await page.getByTestId("nav-questions-button").filter({ visible: true }).click();
+  await page.getByTestId("question-inbox-view").waitFor({ state: "visible", timeout: 5_000 });
+  await page.getByTestId("detail-back-button").click();
+}
+
+it("#398 审查 2 待回答提示条：宽屏没选终端时页面只渲染一份 pending-questions-bar", async () => {
+  const terminals: readonly ShellTerminal[] = [
+    { address: "t1", name: "alpha-waiting", project: "alpha-repo", status: "blocked" },
+  ];
+
+  await withShellBoard(terminals, async ({ openBoard }) => {
+    const page = await openBoard({ viewport: { width: 1280, height: 800 }, locale: "zh-CN" });
+    await seedPendingQuestion(page, "alpha-waiting");
+    await page.getByTestId("pending-questions-bar").first().waitFor({ state: "visible", timeout: 5_000 });
+
+    expect(await page.getByTestId("pending-questions-bar").count(), "宽屏没选终端时只渲染一条 pending-questions-bar").toBe(1);
+    await page.context().close();
+  });
+});
+
+function writeRelay(dir: string, port: number): string {
+  const path = join(dir, "hc-relay");
+  const body = `import { connect } from "node:net"; const s = connect(${String(port)}, "127.0.0.1"); process.stdin.pipe(s); s.pipe(process.stdout);`
+    + ' s.on("error", () => process.exit(1)); s.on("close", () => process.exit(0)); process.stdin.on("end", () => s.end());';
+  writeFileSync(path, `#!/usr/bin/env node\n${body}\n`, { encoding: "utf8", mode: 0o755 });
+  return path;
+}
+
+async function mintCode(server: RunningServer): Promise<string> {
+  const res = await fetch(`${server.baseUrl}/api/auth/one-time-code`, {
+    method: "POST",
+    headers: { [CONTRACT_VERSION_HEADER]: CONTRACT_VERSION, authorization: `Bearer ${server.ownerToken}` },
+  });
+  return parseJson(await res.text(), z.object({ code: z.string() })).code;
+}
+
+it("#398 审查 3 详情防重挂：详情开着时唯一的 AI 退出使项目列表变空，草稿字不丢失", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "orca-shell-remount-"));
+  const workDir = join(dir, "alpha-repo");
+  mkdirSync(workDir, { recursive: true });
+  const distDir = join(dir, "board-dist");
+  let server: RunningServer | null = null;
+  let browser: Browser | null = null;
+  let core: FakeHerdrCore | null = null;
+  let tap: HerdrCoreTap | null = null;
+
+  try {
+    await viteBuild({ root: BOARD_DIR, plugins: [react()], logLevel: "silent", build: { outDir: distDir, emptyOutDir: true } });
+    const solo = { address: "t1", name: "solo-claude", cols: 100, rows: 30 } as const;
+    core = await FakeHerdrCore.start(workDir, [solo]);
+    const looks = new Map<string, AgentLook>([[solo.address, { pid: 4102, app: "claude-code", command: "claude" }]]);
+    tap = await HerdrCoreTap.start(core.port, looks);
+    server = await startServer({
+      boardDistDir: distDir,
+      sessionLocator: EMPTY_SESSION,
+      configOptions: {
+        env: {
+          ORCA_HOME: join(dir, "orca-home"),
+          ORCA_PORT: "0",
+          ORCA_HC_BIN: writeRelay(dir, tap.port),
+          HC_SESSION: "isolated-board-shell-remount-398",
+          XDG_RUNTIME_DIR: join(dir, "xdg-rt"),
+          XDG_DATA_HOME: join(dir, "xdg-data"),
+        },
+        homeDir: "/home/dev",
+      },
+    });
+    const executablePath = resolveBoardBrowserExecutable({ bundledExecutablePath: chromium.executablePath() });
+    browser = await chromium.launch({ executablePath, headless: true, args: [...CHROMIUM_LAUNCH_ARGS] });
+    const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, locale: "zh-CN" });
+    const page = await context.newPage();
+    await page.goto(`${server.baseUrl}/#code=${encodeURIComponent(await mintCode(server))}`);
+    await page.getByTestId("project-list").waitFor({ state: "visible", timeout: 8_000 });
+
+    await (await firstInMainArea(page, page.getByText(solo.name, { exact: true }))).click();
+    const textarea = page.getByTestId("composer-textarea");
+    await textarea.waitFor({ state: "visible", timeout: 5_000 });
+    await textarea.fill("unsent draft text");
+
+    core.exit(solo.address, 0);
+    await page.getByTestId("conversation-view").locator(".detail-notice--warning").waitFor({ state: "visible", timeout: 8_000 });
+
+    expect(await textarea.inputValue(), "唯一的 AI 退出导致项目列表变空后，发话框草稿仍在").toBe("unsent draft text");
+    await context.close();
+  } finally {
+    if (browser !== null) await browser.close();
+    if (server !== null) await server.stop();
+    if (tap !== null) await tap.close();
+    if (core !== null) await core.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+it("#398 审查 4 吸顶报错条：滚到底后全局报错条不盖住左栏和左栏顶部元素", async () => {
+  const manyIdle: readonly ShellTerminal[] = [...Array(32).keys()].map((i) => ({
+    address: `t${String(i + 10)}`,
+    name: `gamma-idle-${String(i).padStart(2, "0")}`,
+    project: "gamma-repo",
+    status: "idle" as const,
+  }));
+  const terminals: readonly ShellTerminal[] = [
+    { address: "t1", name: "alpha-replied", project: "alpha-repo", status: "done" },
+    ...manyIdle,
+  ];
+
+  await withShellBoard(terminals, async ({ openBoard }) => {
+    const page = await openBoard({ viewport: { width: 1280, height: 800 }, locale: "zh-CN" });
+    await page.route(/\/agents\/[^/]+\/read$/u, (route) => route.abort());
+    await (await firstInMainArea(page, page.getByText("alpha-replied", { exact: true }))).click();
+    await page.getByTestId("error-banner").waitFor({ state: "visible", timeout: 5_000 });
+    await page.getByTestId("detail-back-button").click();
+    await page.getByTestId("conversation-view").waitFor({ state: "detached", timeout: 5_000 });
+
+    await page.evaluate("window.scrollTo(0, document.scrollingElement?.scrollHeight ?? 0)");
+    const bannerBox = await boxOf(page.getByTestId("error-banner"));
+    const columnBox = await readLeftColumnBox(page);
+    expect(columnBox, "左栏在").not.toBeNull();
+    if (columnBox === null) throw new Error("unreachable");
+    expect(boxesOverlap(bannerBox, columnBox), "吸顶报错条不能与左栏重叠").toBe(false);
+
+    for (const locator of [
+      page.getByText("orca-board 看板", { exact: true }).filter({ visible: true }),
+      page.getByTestId("connection-status").filter({ visible: true }),
+      page.getByTestId("nav-questions-button").filter({ visible: true }),
+      page.getByTestId("locale-toggle").filter({ visible: true }),
+    ]) {
+      const itemBox = await boxOf(locator);
+      expect(boxesOverlap(bannerBox, itemBox), "吸顶报错条不能盖住左栏顶部元素").toBe(false);
+    }
+    await page.context().close();
+  });
+});
+
+it("#398 审查 5 窄屏顶栏：320–360 宽中英文都不横向溢出且顶栏按钮全在视口内", async () => {
+  const terminals: readonly ShellTerminal[] = [
+    { address: "t1", name: "alpha-working", project: "alpha-repo", status: "working" },
+  ];
+  const cases = [
+    { width: 320, height: 640, locale: "zh-CN" as const, title: "orca-board 看板" },
+    { width: 320, height: 640, locale: "en" as const, title: "orca-board" },
+    { width: 360, height: 640, locale: "zh-CN" as const, title: "orca-board 看板" },
+  ] as const;
+
+  await withShellBoard(terminals, async ({ openBoard }) => {
+    for (const c of cases) {
+      const page = await openBoard({ viewport: { width: c.width, height: c.height }, locale: c.locale });
+      await seedPendingQuestion(page, "alpha-working");
+      await page.getByTestId("nav-questions-count").filter({ visible: true }).waitFor({ state: "visible", timeout: 5_000 });
+
+      const overflow = await readDocumentOverflow(page);
+      expect(overflow.scrollWidth, `${String(c.width)}px ${c.locale}：页面不横向溢出`).toBeLessThanOrEqual(overflow.clientWidth);
+      for (const locator of [
+        page.getByText(c.title, { exact: true }).filter({ visible: true }),
+        page.getByTestId("connection-status").filter({ visible: true }),
+        page.getByTestId("nav-questions-button").filter({ visible: true }),
+        page.getByTestId("locale-toggle").filter({ visible: true }),
+      ]) {
+        const box = await boxOf(locator);
+        expect(box.left, `${String(c.width)}px ${c.locale}：元素不超出左沿`).toBeGreaterThanOrEqual(-0.5);
+        expect(box.right, `${String(c.width)}px ${c.locale}：元素不超出右沿`).toBeLessThanOrEqual(c.width + 0.5);
+      }
+      await page.context().close();
+    }
+  });
+});
