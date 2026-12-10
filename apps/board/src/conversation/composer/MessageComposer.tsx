@@ -13,7 +13,7 @@ import {
 } from "react";
 import type { BoardApiClientBundle } from "../../shared/api-client.ts";
 import { extractClipboardImageFiles } from "./image-attachments.ts";
-import { formatBoardApiError } from "../../agents/labels.ts";
+import { formatAgentDisplayName, formatBoardApiError } from "../../agents/labels.ts";
 import type { OwnerSendClient } from "./owner-send-client.ts";
 import { useAutoGrowTextarea } from "./use-auto-grow-textarea.ts";
 import {
@@ -220,14 +220,9 @@ export function MessageComposer(props: MessageComposerProps): ReactElement {
     <form
       className={`message-composer${isLocked ? " message-composer--locked" : ""}`}
       data-testid="message-composer"
-      onDragOver={(e) => {
-        if (!isLocked) e.preventDefault();
-      }}
+      onDragOver={(e) => { if (!isLocked) e.preventDefault(); }}
       onDrop={handleDrop}
-      onSubmit={(e) => {
-        e.preventDefault();
-        ctrl.send();
-      }}
+      onSubmit={(e) => { e.preventDefault(); ctrl.send(); }}
     >
       <div className="composer-inner">
         {lockInfo !== null ? (
@@ -246,7 +241,12 @@ export function MessageComposer(props: MessageComposerProps): ReactElement {
           onRetry={ctrl.retryImage}
           onRemove={ctrl.removeImage}
         />
-        <ComposerInputBar locale={locale} agentName={agent?.name ?? ""} isLocked={isLocked} ctrl={ctrl} />
+        <ComposerInputBar
+          locale={locale}
+          agentName={agent !== null ? formatAgentDisplayName(locale, agent) : ""}
+          isLocked={isLocked}
+          ctrl={ctrl}
+        />
         <ComposerBelowNotices locale={locale} agent={agent} lockInfo={lockInfo} ctrl={ctrl} />
       </div>
     </form>

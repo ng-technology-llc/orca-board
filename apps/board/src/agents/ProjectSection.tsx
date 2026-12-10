@@ -42,6 +42,7 @@ export interface ProjectSectionProps {
   readonly onTogglePlainGroup: (toggleId: string) => void;
   readonly onSelectAgent: (agent: AgentSummary) => void;
   readonly onMarkReadAgent: (agent: AgentSummary) => void;
+  readonly onRenameAgent?: (agent: AgentSummary, name: string) => Promise<void>;
   readonly onSelectTerminal: (terminal: PlainTerminalSummary) => void;
 }
 
@@ -104,6 +105,7 @@ function ProjectTreeBlock(props: {
   readonly selectedTerminalId: TerminalId | null;
   readonly onSelectAgent: (agent: AgentSummary) => void;
   readonly onMarkReadAgent: (agent: AgentSummary) => void;
+  readonly onRenameAgent?: (agent: AgentSummary, name: string) => Promise<void>;
   readonly onSelectTerminal: (terminal: PlainTerminalSummary) => void;
   readonly onTogglePlainGroup: (toggleId: string) => void;
 }): ReactElement {
@@ -148,6 +150,7 @@ function ProjectTreeBlock(props: {
             onKeyDownRow={(event) => { handleKeyDown(index, event); }}
             onSelectAgent={props.onSelectAgent} onMarkReadAgent={props.onMarkReadAgent}
             onSelectTerminal={props.onSelectTerminal} onTogglePlainGroup={props.onTogglePlainGroup}
+            {...(props.onRenameAgent !== undefined ? { onRenameAgent: props.onRenameAgent } : {})}
           />
         ))}
       </ul>
@@ -179,6 +182,7 @@ function ProjectSectionView(props: ProjectSectionProps): ReactElement {
           selectedAgentId={props.selectedAgentId} selectedTerminalId={props.selectedTerminalId}
           onSelectAgent={props.onSelectAgent} onMarkReadAgent={props.onMarkReadAgent}
           onSelectTerminal={props.onSelectTerminal} onTogglePlainGroup={props.onTogglePlainGroup}
+          {...(props.onRenameAgent !== undefined ? { onRenameAgent: props.onRenameAgent } : {})}
         />
       ) : null}
     </section>

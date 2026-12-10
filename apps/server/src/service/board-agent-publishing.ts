@@ -32,6 +32,7 @@ import type {
 } from "./board-terminal-screen.ts";
 import type { BoardEventBus } from "./event-bus.ts";
 import { PlainTerminalRegistry } from "./plain-terminal-registry.ts";
+import { NameLabelWriter } from "./name-label-writer.ts";
 import { SeenLabelWriter } from "./seen-label-writer.ts";
 import { createStatusClearTracker, type StatusClearTracker } from "./status-clear-tracker.ts";
 
@@ -41,6 +42,7 @@ export interface BoardRuntimeState {
   readonly throttler: ActivityThrottler;
   readonly statusClearTracker: StatusClearTracker;
   readonly machines: MachineRegistry;
+  readonly nameLabelWriter: NameLabelWriter;
   readonly seenLabelWriter: SeenLabelWriter;
   readonly eventBus: BoardEventBus;
   readonly plainTerminals: PlainTerminalRegistry;
@@ -88,6 +90,21 @@ function restoreLineageAndCrashes(
   return { projectsById, publishedByAgentId, lineage, preRestartAgentIds };
 }
 
+function buildIsRecognizedAgent(
+  machines: MachineRegistry,
+  recognizeProvider: BoardRuntimeState["recognizeProvider"],
+): (terminal: HerdrTerminal) => boolean {
+  return (terminal) => {
+    const info = machines.resolveForAddress(terminal.address);
+    if (info === null) return false;
+    const { agentId } = buildScopedIds(
+      info.machineCode,
+      parseHerdrAddress(terminal.address).rawLocalId,
+    );
+    return recognizeProvider(terminal, agentId) !== null;
+  };
+}
+
 export function createBoardRuntimeState(
   options: BoardServiceOptions,
   callbacks: {
@@ -126,6 +143,7 @@ export function createBoardRuntimeState(
         options.eventBus.publishActivity(agentId, activity);
       },
     }),
+    nameLabelWriter: new NameLabelWriter(options.herdrClient),
     seenLabelWriter: new SeenLabelWriter(options.herdrClient, options.logger),
     eventBus: options.eventBus,
     plainTerminals: new PlainTerminalRegistry(),
@@ -134,15 +152,7 @@ export function createBoardRuntimeState(
     conversationSeqByAgentId: new Map<AgentId, number>(),
     lifecycleListeners: new Set<AgentLifecycleListener>(),
     recognizeProvider,
-    isRecognizedAgent: (terminal) => {
-      const info = machines.resolveForAddress(terminal.address);
-      if (info === null) return false;
-      const { agentId } = buildScopedIds(
-        info.machineCode,
-        parseHerdrAddress(terminal.address).rawLocalId,
-      );
-      return recognizeProvider(terminal, agentId) !== null;
-    },
+    isRecognizedAgent: buildIsRecognizedAgent(machines, recognizeProvider),
     syncAndGetMachineInfo: callbacks.syncAndGetMachineInfo,
     syncOtherProjects: callbacks.syncOtherProjects,
     pruneExpiredCrashes: callbacks.pruneExpiredCrashes,

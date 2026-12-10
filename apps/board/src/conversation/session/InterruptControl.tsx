@@ -21,7 +21,11 @@ import {
   type BoardApiClientBundle,
   type BoardApiErrorCode,
 } from "../../shared/api-client.ts";
-import { formatBoardApiError, formatInterruptOutcomeLabel } from "../../agents/labels.ts";
+import {
+  formatAgentDisplayName,
+  formatBoardApiError,
+  formatInterruptOutcomeLabel,
+} from "../../agents/labels.ts";
 import { useClampedPopover } from "./popover-clamp.ts";
 
 export interface InterruptControlProps {
@@ -259,7 +263,7 @@ export function InterruptControl(
       </button>
       {confirming ? (
         <StopConfirmDialog
-          locale={locale} agentName={agent.name} submitting={interruptMutation.isPending}
+          locale={locale} agentName={formatAgentDisplayName(locale, agent)} submitting={interruptMutation.isPending}
           onCancel={() => { if (!interruptMutation.isPending) setConfirming(false); }} onConfirm={confirmStop}
         />
       ) : (

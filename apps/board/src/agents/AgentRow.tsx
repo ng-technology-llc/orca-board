@@ -3,7 +3,12 @@ import {
   type AgentSummary,
 } from "@orca-board/contract";
 import { t, type Locale, type LocalizedText } from "@orca-board/i18n";
-import { memo, type KeyboardEvent, type ReactElement } from "react";
+import {
+  memo,
+  useRef,
+  type KeyboardEvent,
+  type ReactElement,
+} from "react";
 import { formatStatusDuration } from "../shared/duration.ts";
 import {
   AgentStatusBadge,
@@ -20,7 +25,17 @@ import {
   TreeGuides,
   type TreeGuide,
 } from "../terminals/TerminalTreeParts.tsx";
-import { formatAgentStatusLabel, formatProviderLabel } from "./labels.ts";
+import {
+  AgentRenameButton,
+  AgentRenameEditor,
+  useAgentRowRename,
+  type AgentRowRenameState,
+} from "./AgentRowRename.tsx";
+import {
+  formatAgentDisplayName,
+  formatAgentStatusLabel,
+  formatProviderLabel,
+} from "./labels.ts";
 
 export interface AgentRowProps {
   readonly locale: Locale;
@@ -36,6 +51,7 @@ export interface AgentRowProps {
   readonly onKeyDownRow?: (event: KeyboardEvent<HTMLLIElement>) => void;
   readonly onSelectAgent: (agent: AgentSummary) => void;
   readonly onMarkReadAgent: (agent: AgentSummary) => void;
+  readonly onRenameAgent?: (agent: AgentSummary, name: string) => Promise<void>;
 }
 
 function getRowActivityText(locale: Locale, agent: AgentSummary): LocalizedText | null {
@@ -47,15 +63,15 @@ function getRowActivityText(locale: Locale, agent: AgentSummary): LocalizedText 
 
 function formatOpenAgentAriaLabel(
   locale: Locale,
-  name: string,
+  displayName: string,
   roleLabel: string | null,
   groupLabel: string | null,
 ): LocalizedText {
   const labels = formatTerminalLabelSummary(locale, roleLabel, groupLabel);
   if (labels !== null) {
-    return t(locale, "board.open_conversation_with_labels_aria", { name, labels });
+    return t(locale, "board.open_conversation_with_labels_aria", { name: displayName, labels });
   }
-  return t(locale, "board.open_conversation_aria", { name });
+  return t(locale, "board.open_conversation_aria", { name: displayName });
 }
 
 function AgentActivityCell(props: {
@@ -85,11 +101,12 @@ function AgentNameCell(props: {
   readonly locale: Locale;
   readonly agent: AgentSummary;
   readonly isSidebar: boolean;
+  readonly displayName: string;
   readonly guides: readonly TreeGuide[];
   readonly roleLabel: string | null;
   readonly groupLabel: string | null;
 }): ReactElement {
-  const { locale, agent, isSidebar, guides, roleLabel, groupLabel } = props;
+  const { locale, agent, isSidebar, displayName, guides, roleLabel, groupLabel } = props;
   const machineReachable = isAgentMachineReachable(agent);
 
   return (
@@ -98,7 +115,7 @@ function AgentNameCell(props: {
       {isSidebar ? <TerminalFamilyIcon family={agent.provider} /> : null}
       <span className="agent-name-content">
         <span className="agent-name-main">
-          {t(locale, "board.agent_name", { name: agent.name })}
+          {t(locale, "board.agent_name", { name: displayName })}
         </span>
         <TerminalLabelTags
           locale={locale}
@@ -126,19 +143,21 @@ function AgentNameCell(props: {
 function AgentOverviewCells(props: {
   readonly locale: Locale;
   readonly agent: AgentSummary;
+  readonly displayName: string;
   readonly guides: readonly TreeGuide[];
   readonly roleLabel: string | null;
   readonly groupLabel: string | null;
   readonly referenceNowMs: number;
 }): ReactElement {
-  const { locale, agent, guides, roleLabel, groupLabel, referenceNowMs } = props;
+  const { locale, agent, displayName, guides, roleLabel, groupLabel, referenceNowMs } = props;
 
   return (
     <>
       <AgentNameCell
+        isSidebar={false}
         locale={locale}
         agent={agent}
-        isSidebar={false}
+        displayName={displayName}
         guides={guides}
         roleLabel={roleLabel}
         groupLabel={groupLabel}
@@ -164,6 +183,7 @@ function AgentOverviewCells(props: {
 function AgentSidebarCells(props: {
   readonly locale: Locale;
   readonly agent: AgentSummary;
+  readonly displayName: string;
   readonly guides: readonly TreeGuide[];
   readonly roleLabel: string | null;
   readonly groupLabel: string | null;
@@ -172,9 +192,10 @@ function AgentSidebarCells(props: {
   return (
     <>
       <AgentNameCell
+        isSidebar
         locale={props.locale}
         agent={props.agent}
-        isSidebar
+        displayName={props.displayName}
         guides={props.guides}
         roleLabel={props.roleLabel}
         groupLabel={props.groupLabel}
@@ -192,7 +213,7 @@ function AgentSidebarCells(props: {
         {props.dotKind === "unseen" ? (
           <span className="agent-cell--status-spacer" aria-hidden="true" />
         ) : (
-          <SidebarStatusDot locale={props.locale} kind={props.dotKind} name={props.agent.name} />
+          <SidebarStatusDot locale={props.locale} kind={props.dotKind} name={props.displayName} />
         )}
       </span>
     </>
@@ -207,51 +228,90 @@ function formatAgentRowClassName(isSelected: boolean, isWaiting: boolean): strin
 function AgentRowContent(props: {
   readonly locale: Locale;
   readonly agent: AgentSummary;
+  readonly displayName: string;
   readonly isSidebar: boolean;
   readonly guides: readonly TreeGuide[];
   readonly roleLabel: string | null;
   readonly groupLabel: string | null;
   readonly referenceNowMs: number;
-  readonly dotKind: ReturnType<typeof resolveAgentDotKind>;
   readonly rowTitle: LocalizedText | undefined;
-  readonly onClickRow: (element: HTMLElement) => void;
+  readonly dotKind: ReturnType<typeof resolveAgentDotKind>;
+  readonly canRename: boolean;
+  readonly rename: AgentRowRenameState;
+  readonly focusAndRun: (element: HTMLElement, action: () => void) => void;
+  readonly onSelectAgent: (agent: AgentSummary) => void;
+  readonly onMarkReadAgent: (agent: AgentSummary) => void;
 }): ReactElement {
+  const { locale, agent, displayName, isSidebar, guides, dotKind, rename } = props;
+  const { roleLabel, groupLabel } = props;
+  const showWaitingStripe = !isSidebar && agent.status === "waiting";
   return (
-    <button
-      type="button" tabIndex={-1} className="agent-row agent-row--actionable"
-      data-testid={`agent-open-${props.agent.id}`} title={props.rowTitle}
-      aria-label={formatOpenAgentAriaLabel(props.locale, props.agent.name, props.roleLabel, props.groupLabel)}
-      onClick={(e) => { props.onClickRow(e.currentTarget); }}
-    >
-      {props.isSidebar ? (
-        <AgentSidebarCells
-          locale={props.locale} agent={props.agent} guides={props.guides}
-          roleLabel={props.roleLabel} groupLabel={props.groupLabel} dotKind={props.dotKind}
+    <div className="agent-row-container" title={isSidebar ? props.rowTitle : undefined}>
+      {showWaitingStripe ? (
+        <span className="agent-waiting-mark agent-waiting-mark--stripe" data-testid={`agent-waiting-mark-${agent.id}`} aria-hidden="true" />
+      ) : null}
+      {isSidebar && !rename.editing && props.canRename ? (
+        <AgentRenameButton locale={locale} agent={agent} displayName={displayName} onStartRename={rename.start} />
+      ) : null}
+      {isSidebar && rename.editing ? (
+        <AgentRenameEditor
+          locale={locale} agent={agent} displayName={displayName} guides={guides} dotKind={dotKind}
+          draft={rename.draft} saving={rename.saving}
+          onChangeDraft={rename.changeDraft} onSubmit={rename.submit} onCancel={rename.cancel} onBlur={rename.blur}
         />
       ) : (
-        <AgentOverviewCells
-          locale={props.locale} agent={props.agent} guides={props.guides}
-          roleLabel={props.roleLabel} groupLabel={props.groupLabel} referenceNowMs={props.referenceNowMs}
-        />
+        <button
+          type="button" tabIndex={-1} className="agent-row agent-row--actionable"
+          data-testid={`agent-open-${agent.id}`} title={props.rowTitle}
+          aria-label={formatOpenAgentAriaLabel(locale, displayName, roleLabel, groupLabel)}
+          onClick={(e) => { props.focusAndRun(e.currentTarget, () => { props.onSelectAgent(agent); }); }}
+        >
+          {isSidebar ? (
+            <AgentSidebarCells
+              locale={locale} agent={agent} displayName={displayName} guides={guides}
+              roleLabel={roleLabel} groupLabel={groupLabel} dotKind={dotKind}
+            />
+          ) : (
+            <AgentOverviewCells
+              locale={locale} agent={agent} displayName={displayName} guides={guides}
+              roleLabel={roleLabel} groupLabel={groupLabel} referenceNowMs={props.referenceNowMs}
+            />
+          )}
+        </button>
       )}
-    </button>
+      {isSidebar && dotKind === "unseen" ? (
+        <SidebarStatusDot
+          locale={locale} kind="unseen" name={displayName}
+          onMarkRead={(e) => { e.stopPropagation(); props.focusAndRun(e.currentTarget, () => { props.onMarkReadAgent(agent); }); }}
+        />
+      ) : null}
+    </div>
   );
 }
 
 function AgentRowView(props: AgentRowProps): ReactElement {
   const {
-    locale, agent, isSidebar, depth = 0, guides = [], suppressGroupLabel = false,
-    referenceNowMs, isSelected, tabIndex = -1, onFocusRow, onKeyDownRow, onSelectAgent, onMarkReadAgent,
+    locale, agent, isSidebar, depth = 0, guides = [], suppressGroupLabel = false, referenceNowMs,
+    isSelected, tabIndex = -1, onFocusRow, onKeyDownRow, onSelectAgent, onMarkReadAgent, onRenameAgent,
   } = props;
+  const displayName = formatAgentDisplayName(locale, agent);
   const statusText = formatAgentStatusLabel(locale, agent);
-  const familyText = formatTerminalFamilyLabel(locale, agent.provider);
   const dotKind = resolveAgentDotKind(agent.status);
+  const familyText = formatTerminalFamilyLabel(locale, agent.provider);
   const rowLabels = resolveTreeRowLabels(locale, agent.roleLabel, agent.groupLabel, suppressGroupLabel || isSidebar);
   const labelSummary = formatTerminalLabelSummary(locale, rowLabels.roleLabel, rowLabels.groupLabel);
   const rowTitle = isSidebar
     ? formatSidebarRowTitle(locale, familyText, statusText, rowLabels.roleLabel, rowLabels.groupLabel)
     : (labelSummary ?? undefined);
-  const isWaiting = agent.status === "waiting";
+  const rowRef = useRef<HTMLLIElement | null>(null);
+  const rename = useAgentRowRename({
+    agent,
+    isSidebar,
+    restoreFocus: () => {
+      if (rowRef.current?.contains(document.activeElement) === true) rowRef.current.focus();
+    },
+    ...(onRenameAgent !== undefined ? { onRenameAgent } : {}),
+  });
   const focusAndRun = (element: HTMLElement, action: () => void): void => {
     onFocusRow?.();
     focusEnclosingTreeItem(element);
@@ -260,31 +320,30 @@ function AgentRowView(props: AgentRowProps): ReactElement {
 
   return (
     <li
-      className={formatAgentRowClassName(isSelected, isWaiting)}
+      ref={rowRef}
+      className={formatAgentRowClassName(isSelected, agent.status === "waiting")}
       role="treeitem" aria-level={depth + 1} aria-selected={isSelected}
-      aria-label={isSidebar ? formatSidebarRowAriaLabel(locale, agent.name, familyText, statusText, rowLabels.roleLabel, rowLabels.groupLabel) : undefined}
+      aria-label={isSidebar ? formatSidebarRowAriaLabel(locale, displayName, familyText, statusText, rowLabels.roleLabel, rowLabels.groupLabel) : undefined}
       aria-keyshortcuts={isSidebar && dotKind === "unseen" ? "Space" : undefined}
       tabIndex={tabIndex} data-terminal-id={agent.terminalId}
       data-testid={`agent-row-${agent.id}`} data-agent-status={agent.status}
-      onFocus={onFocusRow} onKeyDown={onKeyDownRow}
+      onFocus={onFocusRow}
+      onKeyDown={(e) => {
+        if (isSidebar && !rename.editing && e.key === "F2" && onRenameAgent !== undefined && e.target === e.currentTarget) {
+          e.preventDefault();
+          rename.start();
+          return;
+        }
+        onKeyDownRow?.(e);
+      }}
     >
-      <div className="agent-row-container" title={isSidebar ? rowTitle : undefined}>
-        {!isSidebar && isWaiting ? (
-          <span className="agent-waiting-mark agent-waiting-mark--stripe" data-testid={`agent-waiting-mark-${agent.id}`} aria-hidden="true" />
-        ) : null}
-        <AgentRowContent
-          locale={locale} agent={agent} isSidebar={isSidebar} guides={guides}
-          roleLabel={rowLabels.roleLabel} groupLabel={rowLabels.groupLabel}
-          referenceNowMs={referenceNowMs} dotKind={dotKind} rowTitle={rowTitle}
-          onClickRow={(el) => { focusAndRun(el, () => { onSelectAgent(agent); }); }}
-        />
-        {isSidebar && dotKind === "unseen" ? (
-          <SidebarStatusDot
-            locale={locale} kind="unseen" name={agent.name}
-            onMarkRead={(e) => { e.stopPropagation(); focusAndRun(e.currentTarget, () => { onMarkReadAgent(agent); }); }}
-          />
-        ) : null}
-      </div>
+      <AgentRowContent
+        locale={locale} agent={agent} displayName={displayName} isSidebar={isSidebar} guides={guides}
+        roleLabel={rowLabels.roleLabel} groupLabel={rowLabels.groupLabel}
+        referenceNowMs={referenceNowMs} rowTitle={rowTitle} dotKind={dotKind}
+        canRename={onRenameAgent !== undefined} rename={rename} focusAndRun={focusAndRun}
+        onSelectAgent={onSelectAgent} onMarkReadAgent={onMarkReadAgent}
+      />
     </li>
   );
 }

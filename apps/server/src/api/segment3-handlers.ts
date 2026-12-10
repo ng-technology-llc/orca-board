@@ -4,7 +4,7 @@ import {
 } from "@orca-board/contract";
 import { ORPCError, ValidationError, withEventMeta } from "@orpc/server";
 import type { AgentActionError } from "../service/agent-action-service.ts";
-import type { ReadTerminalScreenResult } from "../service/board-service.ts";
+import type { ReadTerminalScreenResult, RenameAgentResult } from "../service/board-service.ts";
 import type { ConversationErrorResult } from "../service/conversation-service.ts";
 
 export function buildOrpcError(
@@ -85,6 +85,21 @@ export function throwReadTerminalError(
     message: "MACHINE_UNREACHABLE",
     data: { params: { machineCode: err.machineCode }, retryable: true, aiHint: "retry_with_backoff" },
   });
+}
+
+export function throwRenameAgentError(
+  err: Exclude<RenameAgentResult, { readonly ok: true }>,
+): never {
+  switch (err.code) {
+    case "AGENT_NOT_FOUND":
+      throw buildOrpcError("AGENT_NOT_FOUND", 404, { agentId: err.agentId }, false, "verify_agent_id");
+    case "MACHINE_UNREACHABLE":
+      throw buildOrpcError("MACHINE_UNREACHABLE", 503, { machineCode: err.machineCode }, true, "retry_with_backoff");
+    case "INVALID_INPUT":
+      throw buildOrpcError("INVALID_INPUT", 400, { field: err.field }, false, "fix_input");
+    case "BACKEND_UNAVAILABLE":
+      throw buildOrpcError("BACKEND_UNAVAILABLE", 503, {}, true, "retry_with_backoff");
+  }
 }
 
 function readIssueCode(issue: unknown): string | null {

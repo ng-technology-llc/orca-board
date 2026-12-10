@@ -102,7 +102,8 @@ export type ProjectId = z.infer<typeof ProjectIdSchema>;
 export const WorkGroupIdSchema = createScopedIdSchema("workGroupId");
 export type WorkGroupId = z.infer<typeof WorkGroupIdSchema>;
 
-const SummaryDisplayTextSchema = z.string().min(1).max(120);
+export const MAX_AGENT_NAME_LENGTH = 120;
+const SummaryDisplayTextSchema = z.string().min(1).max(MAX_AGENT_NAME_LENGTH);
 
 export const SharedTerminalSummaryFields = {
   machineCode: MachineCodeSchema,

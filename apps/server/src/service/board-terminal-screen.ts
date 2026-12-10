@@ -3,7 +3,7 @@ import {
   type AgentId, type AgentProvider, type AgentSummary,
   type Identity, type ListAgentsOutput, type MachineCode, type MarkAgentReadOutput,
   type ProjectSummary, type QuestionId,
-  type QuestionsChangedEvent, type ReadTerminalScreenOutput,
+  type QuestionsChangedEvent, type ReadTerminalScreenOutput, type RenameAgentOutput,
   type Segment5BoardEvent, type TerminalId, type TerminalScreenIncompleteReason,
 } from "@orca-board/contract";
 import { extractHerdrRpcErrorKind } from "../adapters/herdr-actions.ts";
@@ -43,11 +43,19 @@ export type MarkReadResult =
   | { readonly ok: true; readonly output: MarkAgentReadOutput }
   | { readonly ok: false; readonly code: "AGENT_NOT_FOUND" };
 
+export type RenameAgentResult =
+  | { readonly ok: true; readonly output: RenameAgentOutput }
+  | { readonly ok: false; readonly code: "AGENT_NOT_FOUND"; readonly agentId: AgentId }
+  | { readonly ok: false; readonly code: "MACHINE_UNREACHABLE"; readonly machineCode: MachineCode }
+  | { readonly ok: false; readonly code: "INVALID_INPUT"; readonly field: string }
+  | { readonly ok: false; readonly code: "BACKEND_UNAVAILABLE" };
+
 export interface BoardService {
   start(): Promise<void>;
   stop(): Promise<void>;
   listAgents(identity: Identity): ListAgentsOutput;
   markAgentRead(agentId: AgentId, upToTurn?: number): MarkReadResult;
+  renameAgent?(agentId: AgentId, name: string): Promise<RenameAgentResult>;
   subscribeEvents(afterSeq: number | undefined, signal?: AbortSignal): AsyncGenerator<Segment5BoardEvent, void, void>;
   listMachineStates(): readonly MachineRuntimeInfo[];
   pollMachinesOnce(): Promise<void>;
@@ -162,6 +170,7 @@ export function projectAgentTerminal(params: {
   readonly crashedAgentRetentionHours: number;
   readonly project: ProjectSummary;
   readonly store: StoragePort;
+  readonly homeDir?: string;
 }): ReconcileOutcome {
   if (params.terminal.state === "finished") {
     return projectFinishedTerminal({
@@ -175,6 +184,7 @@ export function projectAgentTerminal(params: {
       crashedAgentRetentionHours: params.crashedAgentRetentionHours,
       project: params.project,
       store: params.store,
+      ...(params.homeDir !== undefined ? { homeDir: params.homeDir } : {}),
     });
   }
   return projectLiveTerminal({
@@ -188,6 +198,7 @@ export function projectAgentTerminal(params: {
     nowIso: params.nowDate.toISOString(),
     project: params.project,
     store: params.store,
+    ...(params.homeDir !== undefined ? { homeDir: params.homeDir } : {}),
   });
 }
 

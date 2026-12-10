@@ -19,7 +19,9 @@ import {
   classifyTerminalExit,
   computeLiveAgentStatus,
   extractAgentActivity,
-  extractAgentDisplayName,
+  extractPlainTerminalDisplayName,
+  resolveAgentDisplayParts,
+  type AgentDisplayParts,
 } from "./status-calculator.ts";
 
 export interface ResolvedMachineTarget {
@@ -140,6 +142,14 @@ export function resolveTerminalOwnProject(params: {
   });
 }
 
+function displayNameFields(parts: AgentDisplayParts) {
+  return {
+    name: parts.name,
+    ...(parts.customName !== null ? { customName: parts.customName } : {}),
+    ...(parts.defaultFolderName !== null ? { defaultFolderName: parts.defaultFolderName } : {}),
+  };
+}
+
 export function projectFinishedTerminal(params: {
   readonly terminal: HerdrTerminal;
   readonly machineInfo: ResolvedMachineTarget;
@@ -151,6 +161,7 @@ export function projectFinishedTerminal(params: {
   readonly crashedAgentRetentionHours: number;
   readonly project: ProjectSummary;
   readonly store: StoragePort;
+  readonly homeDir?: string;
 }): ReconcileOutcome {
   if (classifyTerminalExit(params.terminal) === "normal") {
     return { action: "remove", deletePersisted: true };
@@ -166,7 +177,7 @@ export function projectFinishedTerminal(params: {
 
   const { project } = params;
   const crashedAtIso = new Date(crashMs).toISOString();
-  const displayName = extractAgentDisplayName(params.terminal);
+  const displayParts = resolveAgentDisplayParts(params.terminal, params.provider, params.homeDir);
   const labelSeenTurn = parseHerdrSeenLabel(params.terminal.labels);
   params.store.upsertAgentRecord({
     agentId: params.agentId,
@@ -178,13 +189,14 @@ export function projectFinishedTerminal(params: {
     lastProjectId: project.id,
     lastProjectKind: project.kind,
     lastProjectName: project.name,
-    lastName: displayName,
+    lastName: displayParts.name,
     updatedAt: nowIso,
     ...(labelSeenTurn !== null ? { readUpToTurn: labelSeenTurn } : {}),
   });
   const summary: AgentSummary = {
     id: params.agentId, terminalId: params.terminalId, machineCode: params.machineInfo.machineCode,
-    machineLabel: params.machineInfo.hcMachineName, projectId: project.id, name: displayName,
+    machineLabel: params.machineInfo.hcMachineName, projectId: project.id,
+    ...displayNameFields(displayParts),
     ...params.parentLabels,
     provider: params.provider, status: "error", waitingKind: null, statusSince: crashedAtIso,
     activity: null, turnSeq: params.terminal.turn,
@@ -198,7 +210,7 @@ function buildLiveSummary(params: {
   readonly parentLabels: TerminalParentLabels;
   readonly machineInfo: ResolvedMachineTarget;
   readonly project: ProjectSummary;
-  readonly displayName: string;
+  readonly displayParts: AgentDisplayParts;
   readonly provider: AgentProvider;
   readonly computed: ReturnType<typeof computeLiveAgentStatus>;
   readonly statusSince: string;
@@ -211,7 +223,7 @@ function buildLiveSummary(params: {
     machineCode: params.machineInfo.machineCode,
     machineLabel: params.machineInfo.hcMachineName,
     projectId: params.project.id,
-    name: params.displayName,
+    ...displayNameFields(params.displayParts),
     ...params.parentLabels,
     provider: params.provider,
     statusSince: params.statusSince,
@@ -234,15 +246,16 @@ export function projectLiveTerminal(params: {
   readonly nowIso: string;
   readonly project: ProjectSummary;
   readonly store: StoragePort;
+  readonly homeDir?: string;
 }): ReconcileOutcome {
   const { project } = params;
-  const displayName = extractAgentDisplayName(params.terminal);
+  const displayParts = resolveAgentDisplayParts(params.terminal, params.provider, params.homeDir);
   const labelSeenTurn = parseHerdrSeenLabel(params.terminal.labels);
   const saved = params.store.upsertAgentRecord({
     agentId: params.agentId, terminalId: params.terminalId, machineCode: params.machineInfo.machineCode,
     provider: params.provider, crashedAt: null, crashExpiresAt: null,
     lastProjectId: project.id, lastProjectKind: project.kind, lastProjectName: project.name,
-    lastName: displayName, updatedAt: params.nowIso,
+    lastName: displayParts.name, updatedAt: params.nowIso,
     ...(labelSeenTurn !== null ? { readUpToTurn: labelSeenTurn } : {}),
   });
   const computed = computeLiveAgentStatus({
@@ -256,7 +269,7 @@ export function projectLiveTerminal(params: {
   const activity = extractAgentActivity(params.terminal);
   const summary = buildLiveSummary({
     agentId: params.agentId, terminalId: params.terminalId, parentLabels: params.parentLabels, machineInfo: params.machineInfo,
-    project, displayName, provider: params.provider, computed, statusSince, activity,
+    project, displayParts, provider: params.provider, computed, statusSince, activity,
     turnSeq: params.terminal.turn,
   });
   return { action: "publish", summary, project, activity };
@@ -286,7 +299,7 @@ export function projectLivePlainTerminal(params: {
     machineCode: params.machineInfo.machineCode,
     machineLabel: params.machineInfo.hcMachineName,
     projectId: project.id,
-    name: extractAgentDisplayName(params.terminal),
+    name: extractPlainTerminalDisplayName(params.terminal),
     ...params.parentLabels,
     title: sanitizeTerminalTitle(params.terminal.title, params.homeDir),
     command: sanitizeExecutableName(rawCommand),

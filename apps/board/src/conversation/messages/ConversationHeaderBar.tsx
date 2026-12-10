@@ -1,7 +1,8 @@
-import type { AgentId, AgentSummary } from "@orca-board/contract";
+import type { AgentSummary } from "@orca-board/contract";
 import { t, type Locale } from "@orca-board/i18n";
 import type { ReactElement } from "react";
 import {
+  formatAgentDisplayName,
   formatAgentStatusLabel,
   formatProviderLabel,
 } from "../../agents/labels.ts";
@@ -12,12 +13,15 @@ import { InterruptControl } from "../session/InterruptControl.tsx";
 function ConversationTitleMeta(props: {
   readonly locale: Locale;
   readonly agent: AgentSummary | null;
-  readonly agentId: AgentId;
 }): ReactElement {
-  const { locale, agent, agentId } = props;
+  const { locale, agent } = props;
+  const displayName =
+    agent !== null
+      ? formatAgentDisplayName(locale, agent)
+      : t(locale, "board.agent_exited_fallback_name");
   return (
     <div className="conversation-title-group">
-      <h2 className="detail-title">{t(locale, "board.agent_name", { name: agent?.name ?? agentId })}</h2>
+      <h2 className="detail-title">{t(locale, "board.agent_name", { name: displayName })}</h2>
       {agent !== null ? (
         <>
           <TerminalLabelTags
@@ -41,7 +45,6 @@ function ConversationTitleMeta(props: {
 export interface ConversationHeaderBarProps {
   readonly locale: Locale;
   readonly apiBundle: BoardApiClientBundle;
-  readonly agentId: AgentId;
   readonly agent: AgentSummary | null;
   readonly sessionSwitchBus: EventTarget;
   readonly sessionsOpen: boolean;
@@ -54,14 +57,14 @@ export interface ConversationHeaderBarProps {
 }
 
 export function ConversationHeaderBar(props: ConversationHeaderBarProps): ReactElement {
-  const { locale, agent, agentId } = props;
+  const { locale, agent } = props;
   return (
     <header className="detail-header conversation-header">
       <div className="detail-header-left">
         <button type="button" className="detail-back-button" data-testid="detail-back-button" onClick={props.onBack}>
           {t(locale, "board.back_to_list")}
         </button>
-        <ConversationTitleMeta locale={locale} agent={agent} agentId={agentId} />
+        <ConversationTitleMeta locale={locale} agent={agent} />
       </div>
       <div className="detail-header-right">
         <button

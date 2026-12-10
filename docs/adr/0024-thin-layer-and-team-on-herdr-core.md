@@ -15,6 +15,7 @@ orca-board 只做 herdr-core 上面薄薄一层网页：herdr-core 能显示的�
 1. **两个 Herdr 分清与左栏排法**：体感（快捷键、深色密排）照交办人在用的 Herdr 终端版（0.9.5，不接 herdr-core）；接 herdr-core 的技术做法照桌面版 Herdr（herdr-app，Apache-2.0，它才是 herdr-core 的客户端）。左栏排法照决定第 74 条改为按项目（按代码仓库算）一行一行（参考 OrcBoard，不照抄，见 ADR 0002）：每行显示项目名、AI 数（无 AI 时显示终端数）和等你数，默认收起、点开才看到里面的 AI 树，当前打开对话所在的项目自动点开，顶部加「对话」标签排。为什么改（2026-12-10 补，决定第 74 条）：原本左栏把每个项目下的整棵树直接摊开，项目多时无法先一眼看清有哪些项目以及各自有几个 AI、几个在等你；改为一项目一行的可点开收起排法后，既保留总览感与等你提醒，又在点开时保留内部树形结构。
 2. **看板**：在现有看板和后台上改，不重做。后台经 `hc connect` 收快照和变化（第 41 条），左栏用终端的 `parent` 画「谁开了谁」的树（后台的 herdr 类型要补上 `parent`）。
    - 「看过」照 ADR 0013 记在后台，同时写终端标签 `herdr.seen=<turn>`，让 herdr-app 也看得到；只往大里写，读到别人写的取较大的，没有标签的终端用后台自己的记录。
+   - 对话窗口名字（第 74 条、#459）：写进终端标签 `orca.name=<name>`（清空时写空字符串删除标签，照 `herdr-core` `terminal.label` 协议），后台经 `herdr-core` 写并按快照和 `labels` 事件同步；显示按 `orca.name` → `where`（Herdr 写的所在位置标签）→「哪家 AI · 文件夹名」三级回退（不把 `t2`、`t13p` 这类终端地址当名字）。
    - 实时终端画面（第 71 条）：只看、不改终端尺寸，跟着 herdr-core 的尺寸画。`terminal.attach` 要分帧连接和流控，浏览器那头照第 31 条只用 SSE；结论已定（2026-12-09 补，原为「具体走 `terminal.attach` 还是按事件重读 `terminal.read`、浏览器用哪个终端模拟组件，先在看板那块做原型比完再定」，见「考虑过的做法」）：
      - 后台接法：走 `terminal.attach`（只看：固定传 `observe: true` 与 `resize_notifications: true`），通过分帧连接和随 SSE 下游拉取回发 `CREDIT` 的流控，经 `terminals.watchScreen` 只看 SSE 画面流推给浏览器（#313 下比较结果、#314 判单、PR #338）。
      - 浏览器端：用 `@xterm/headless`（`apps/board/package.json` 已接入，配 `@xterm/addon-unicode11`）只做 VT100/ANSI 解析，看板用静态样式变量加 CSSOM 自己画终端画面，不用 `@xterm/xterm` 自带渲染，为的是不放宽 CSP（保持 `style-src 'self'`，见 ADR 0014；几种画法比较与审查改用 `@xterm/headless` 见 #328 评论，做法见 PR #356）。
@@ -45,6 +46,7 @@ orca-board 只做 herdr-core 上面薄薄一层网页：herdr-core 能显示的�
   - **照 Herdr 终端版直接摊开全部项目和 AI 树（原做法）**：不用点开就能看到每个项目下的所有行，但项目多时左栏过长，无法先快速扫出有哪些项目和各自等你数。决定第 74 条改为不选。
   - **按状态扁平混排所有 AI、不按项目折叠（如 herdr-app 默认按状态分组视图）**：等你的 AI 会全部顶在最上，但同一代码仓库下的 AI 被拆到不同组，失去项目维度的汇总。不选。
   - **按代码仓库一个项目一行、默认收起并支持点开收起，顶部放标签排（选这个，参考 OrcBoard）**：先在一行内呈现项目名、AI 数（无 AI 时显示终端数）和等你数，有等你的项目排前；默认收起、仅自动点开当前选中对话所在项目并保留后续手动状态，兼具项目总览与树形细节，顶部标签排为后续功能留好入口。
+- **对话窗口名字的终端标签键名（2026-12-10 补，#459；选 `orca.name`）**：先查过 `herdr-app`（Apache-2.0，见其 `docs/labels.md`、`src/window.rs` 与 `src/mirror.rs`），`docs/labels.md` 仅定义了 `herdr.seen` 与 `herdr.pinned`（共享小状态用 `herdr.` 前缀，应用级状态放 `doc.get` / `doc.set`），代码里另用了 `herdr.space`、`herdr.tab`、`herdr.launch` 和 `where`，而 `tab.rename` / `pane.rename` 的名字存在 `doc.set("herdr-app", ...)` 文档中，没有现成的终端名字标签约定。对比过三个候选键名：`herdr.name`（`herdr.*` 前缀归 `herdr-app` 维护，上游未定义，先占日后易撞名）、无前缀 `name`（易与外部自由标签混用）与直接改写 `herdr-core` 的 `Terminal.name`（已有其他工具按它识别终端，不能覆盖）。最终定为 `orca.name`，沿用仓内已有的 `orca.*` 前缀（`orca.managed`、`orca.provider`、`orca.role`）。
 
 ## 参考
 

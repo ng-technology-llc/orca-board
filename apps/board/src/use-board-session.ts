@@ -193,6 +193,17 @@ export function useExchangeCodeAction(
   };
 }
 
+function handleBoardActionError(params: UseBoardActionsParams, err: unknown): void {
+  const code = classifyApiError(err);
+  if (code === "UNAUTHORIZED") {
+    params.onUnauthorized();
+  } else if (code === "CONTRACT_VERSION_MISMATCH") {
+    params.onVersionMismatch();
+  } else {
+    params.onError(code);
+  }
+}
+
 export function useMarkReadAction(
   params: UseBoardActionsParams,
 ): (agent: AgentSummary) => void {
@@ -200,17 +211,6 @@ export function useMarkReadAction(
   const { mutateAsync } = useMutation(
     params.session.apiBundle.orpc.agents.markRead.mutationOptions(),
   );
-
-  const handleMarkReadError = (err: unknown): void => {
-    const code = classifyApiError(err);
-    if (code === "UNAUTHORIZED") {
-      params.onUnauthorized();
-    } else if (code === "CONTRACT_VERSION_MISMATCH") {
-      params.onVersionMismatch();
-    } else {
-      params.onError(code);
-    }
-  };
 
   const markRead = (agent: AgentSummary): void => {
     if (markingIdsRef.current.has(agent.id)) {
@@ -221,11 +221,30 @@ export function useMarkReadAction(
       agentId: agent.id,
       ...(agent.turnSeq >= 1 ? { upToTurn: agent.turnSeq } : {}),
     })
-      .catch(handleMarkReadError)
+      .catch((err: unknown) => { handleBoardActionError(params, err); })
       .finally(() => {
         markingIdsRef.current.delete(agent.id);
       });
   };
 
   return markRead;
+}
+
+export function useRenameAgentAction(
+  params: UseBoardActionsParams,
+): (agentId: AgentId, name: string) => Promise<void> {
+  const { mutateAsync } = useMutation(
+    params.session.apiBundle.orpc.agents.rename.mutationOptions(),
+  );
+
+  return (agentId: AgentId, name: string): Promise<void> => {
+    params.onError(null);
+    return mutateAsync({ agentId, name })
+      .then((res) => {
+        params.session.boardStore.patchAgent(res.agent);
+      })
+      .catch((err: unknown) => {
+        handleBoardActionError(params, err);
+      });
+  };
 }

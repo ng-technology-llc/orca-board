@@ -47,6 +47,7 @@ export interface BoardStore {
   getSnapshot(): BoardStoreSnapshot;
   subscribe(listener: () => void): () => void;
   applyEvent(event: Segment5BoardEvent, localNowMs?: number): BoardEventApplyStatus;
+  patchAgent(agent: AgentSummary): void;
   resetCursorForResync(): void;
   setConnectionState(state: BoardConnectionState, localNowMs?: number): void;
   setError(code: BoardApiErrorCode | null): void;
@@ -217,6 +218,18 @@ class BoardStoreImpl extends ObservableState<BoardStoreSnapshot> implements Boar
       );
     }
     return this.applyDurableEvent(event, decision.nextDurableSeq, localNowMs);
+  }
+
+  patchAgent(agent: AgentSummary): void {
+    const previous = this.agentsById.get(agent.id);
+    if (previous === undefined) return;
+    this.agentsById.set(agent.id, agent);
+    const grouped = summarizeProjectGroups(this.projectsById, this.agentsById, this.terminalsById);
+    this.setSnapshot({
+      ...this.snapshot,
+      ...grouped,
+      errorCode: null,
+    });
   }
 
   resetCursorForResync(): void {
