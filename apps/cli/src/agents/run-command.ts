@@ -36,7 +36,6 @@ export type RunCommandArgsResult =
       readonly name?: string;
       readonly hookBackendUrl?: string;
       readonly isWorkerRole: boolean;
-      readonly allowUnisolatedFallback: boolean;
       readonly urlOverride?: string;
       readonly orcaHomeOverride?: string;
     }
@@ -57,7 +56,6 @@ export interface ExecuteRunCommandOptions {
   readonly name?: string;
   readonly hookBackendUrl?: string;
   readonly isWorkerRole: boolean;
-  readonly allowUnisolatedFallback?: boolean;
   readonly translator?: CliTranslator;
 }
 
@@ -67,7 +65,6 @@ interface ParsedRunOptions {
   name?: string;
   hookBackendUrl?: string;
   isWorkerRole: boolean;
-  allowUnisolatedFallback: boolean;
   urlOverride?: string;
   orcaHomeOverride?: string;
 }
@@ -121,10 +118,6 @@ function consumeLeadingRunFlag(
     opts.isWorkerRole = true;
     return { kind: "consumed", step: 1 };
   }
-  if (token === "--allow-unisolated") {
-    opts.allowUnisolatedFallback = true;
-    return { kind: "consumed", step: 1 };
-  }
   if (!VALUE_FLAG_SET.has(token)) {
     return { kind: "error", failure: invalidOptionFailure(token, "unknown_option", translator) };
   }
@@ -168,7 +161,7 @@ export function parseRunCommandArgs(
   args: readonly string[],
   translator?: CliTranslator,
 ): RunCommandArgsResult {
-  const opts: ParsedRunOptions = { isWorkerRole: false, allowUnisolatedFallback: false };
+  const opts: ParsedRunOptions = { isWorkerRole: false };
   let idx = 0;
   while (idx < args.length) {
     const token = args[idx];
@@ -199,7 +192,6 @@ export async function executeRunCommand(
     provider: options.provider,
     args: [...options.providerArgs],
     isWorkerRole: options.isWorkerRole,
-    ...(options.allowUnisolatedFallback === true ? { allowUnisolatedFallback: true } : {}),
     ...(effectiveCwd !== undefined ? { cwd: effectiveCwd } : {}),
     ...(options.machine !== undefined ? { machine: options.machine } : {}),
     ...(options.name !== undefined ? { name: options.name } : {}),
@@ -236,7 +228,6 @@ export function formatRunHelp(
       `  --name <name>      ${translator(CLI_DETAIL_I18N_KEYS.OPTION_RUN_NAME)}`,
       `  --hook-url <url>   ${translator(CLI_DETAIL_I18N_KEYS.OPTION_RUN_HOOK_URL)}`,
       `  --worker           ${translator(CLI_DETAIL_I18N_KEYS.OPTION_RUN_WORKER)}`,
-      `  --allow-unisolated ${translator(CLI_DETAIL_I18N_KEYS.OPTION_RUN_ALLOW_UNISOLATED)}`,
       `  --url <url>        ${translator(CLI_DETAIL_I18N_KEYS.OPTION_URL)}`,
       `  --orca-home <dir>  ${translator(CLI_DETAIL_I18N_KEYS.OPTION_ORCA_HOME)}`,
     ],

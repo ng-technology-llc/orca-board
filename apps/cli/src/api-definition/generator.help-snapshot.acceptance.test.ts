@@ -38,9 +38,6 @@ it("#258 C③ 现有命令帮助不变：orca --help", async () => {
 
     清单生成的命令:
       agents list （别名：ls）  按项目列出所有 AI 及其状态
-      front-gate github-proxy  经前台按白名单代办 GitHub 读写操作
-      front-gate push-code  经前台裸仓检查并推送分支代码
-      front-gate research-proxy  经前台检索或写入共用调研库
       questions cancel  撤回自己登记的待答问题
       questions register （别名：ask）  登记一个需要交办人回答的问题
       questions wait  短窗口等待交办人对该问题的回答
@@ -85,54 +82,6 @@ it("#258 C③ 现有命令帮助不变：orca ls --help", async () => {
     接口：GET /agents
     允许的身份：owner, role, standalone_agent
     别名：orca ls
-
-    选项:
-      （此接口无输入选项）
-      -h, --help  显示此命令的帮助信息
-    "
-  `);
-});
-
-it("#258 C③ 现有命令帮助不变：orca front-gate github-proxy --help", async () => {
-  expect(await captureHelp(["front-gate", "github-proxy", "--help"])).toMatchInlineSnapshot(`
-    "orca front-gate github-proxy (<contract-version>)
-    经前台按白名单代办 GitHub 读写操作
-    接口：POST /front-gate/github
-    允许的身份：owner, role
-
-    选项:
-      --operation <json> (必填)
-      --project-id <json> (必填)
-      --input-json <json> (可选)  以 JSON 对象传入完整输入
-      -h, --help  显示此命令的帮助信息
-    "
-  `);
-});
-
-it("#258 C③ 现有命令帮助不变：orca front-gate push-code --help", async () => {
-  expect(await captureHelp(["front-gate", "push-code", "--help"])).toMatchInlineSnapshot(`
-    "orca front-gate push-code (<contract-version>)
-    经前台裸仓检查并推送分支代码
-    接口：POST /front-gate/push
-    允许的身份：owner, role
-
-    选项:
-      --branch <string> (必填)
-      --force-with-lease <boolean> (可选)
-      --project-id <json> (必填)
-      --source <json> (必填)
-      --input-json <json> (可选)  以 JSON 对象传入完整输入
-      -h, --help  显示此命令的帮助信息
-    "
-  `);
-});
-
-it("#258 C③ 现有命令帮助不变：orca front-gate research-proxy --help", async () => {
-  expect(await captureHelp(["front-gate", "research-proxy", "--help"])).toMatchInlineSnapshot(`
-    "orca front-gate research-proxy (<contract-version>)
-    经前台检索或写入共用调研库
-    接口：POST /front-gate/research
-    允许的身份：owner, role
 
     选项:
       （此接口无输入选项）

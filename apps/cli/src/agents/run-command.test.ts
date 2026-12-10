@@ -33,11 +33,9 @@ it("parses orca run options before provider and forwards all provider args verba
     name: "worker-1",
     hookBackendUrl: "https://backend.example.invalid/api",
     isWorkerRole: true,
-    allowUnisolatedFallback: false,
   });
 
   const agyWithDashDash = parseRunCommandArgs([
-    "--allow-unisolated",
     "agy",
     "--",
     "--model", "Gemini 4 Neon",
@@ -48,7 +46,6 @@ it("parses orca run options before provider and forwards all provider args verba
     provider: "agy",
     providerArgs: ["--model", "Gemini 4 Neon"],
     isWorkerRole: false,
-    allowUnisolatedFallback: true,
   });
 
   const helpBeforeProvider = parseRunCommandArgs(["--help"]);
