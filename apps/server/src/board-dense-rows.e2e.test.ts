@@ -183,7 +183,7 @@ it("#323 3 1280×800 打开看板：左栏里 AI 的行和普通终端的行高�
     await page.goto(`${server.baseUrl}/#code=${encodeURIComponent(code)}`);
     await page.getByTestId("project-list").waitFor({ state: "visible" });
 
-    await page.getByRole("button", { name: "打开 claude-working 的对话" }).click();
+    await page.getByTestId("project-list").getByRole("button", { name: "打开 claude-working 的对话" }).click();
     const withConversationOpen = await measureSidebar(page);
     await page.locator('aside.board-sidebar [data-testid^="plain-terminal-row-"] button').first().click();
     await page.getByTestId("terminal-live-screen").filter({ hasText: "DENSE_ROWS_SCREEN" }).waitFor({ state: "visible" });

@@ -45,7 +45,27 @@ export interface BoardAppProps extends BoardSessionOptions {
 }
 
 const DEFAULT_TICK_INTERVAL_MS = 15_000;
+const WIDE_VIEWPORT_QUERY = "(min-width: 1024px)";
 const RELOAD_GUARD_KEY = "orca-board.version-reload-attempted";
+
+function readIsWideViewport(): boolean {
+  if (typeof window === "undefined") return false;
+  if (typeof window.matchMedia === "function") {
+    return window.matchMedia(WIDE_VIEWPORT_QUERY).matches;
+  }
+  return window.innerWidth >= 1024;
+}
+
+function subscribeWideViewport(onStoreChange: () => void): () => void {
+  if (typeof window === "undefined") return () => undefined;
+  if (typeof window.matchMedia !== "function") {
+    window.addEventListener("resize", onStoreChange);
+    return () => { window.removeEventListener("resize", onStoreChange); };
+  }
+  const mql = window.matchMedia(WIDE_VIEWPORT_QUERY);
+  mql.addEventListener("change", onStoreChange);
+  return () => { mql.removeEventListener("change", onStoreChange); };
+}
 
 function defaultReloadPage(): void {
   if (typeof window === "undefined") return;
@@ -178,21 +198,28 @@ function useBoardRuntimeState(props: BoardRuntimeProps) {
 
 function BoardRuntime(props: BoardRuntimeProps): ReactElement {
   const state = useBoardRuntimeState(props);
+  const isWideViewport = useSyncExternalStore(subscribeWideViewport, readIsWideViewport, () => false);
   const hasDetailOpen = state.token !== null && state.selection !== null;
+  const hasSidebar = state.token !== null && state.snapshot.hasSnapshot && state.snapshot.projects.length > 0;
+  const isSidebarHeader = isWideViewport && hasSidebar;
+  const isDisconnected = state.snapshot.connectionState === "reconnecting" || state.snapshot.connectionState === "offline";
   const pendingQuestionCount = state.questionsController.snapshot.hasLoaded
     ? state.questionsController.snapshot.totalCount
     : (state.snapshot.hintPendingQuestionCount ?? 0);
   const toggleQuestions = (): void => { if (state.selection?.kind === "questions") state.setSelection(null); else state.openQuestions(null); };
+  const headerNode = (
+    <BoardHeader
+      locale={props.locale} variant={isSidebarHeader ? "sidebar" : "topbar"} isAuthenticated={state.token !== null}
+      connectionState={state.snapshot.connectionState}
+      totalAgentCount={state.snapshot.totalAgentCount} waitingAgentCount={state.snapshot.waitingAgentCount}
+      pendingQuestionCount={pendingQuestionCount} isQuestionsOpen={state.selection?.kind === "questions"}
+      onOpenQuestions={toggleQuestions} onToggleLocale={props.onToggleLocale}
+    />
+  );
 
   return (
-    <div className={`board-shell${hasDetailOpen ? " board-shell--detail-open" : ""}`}>
-      <BoardHeader
-        locale={props.locale} isAuthenticated={state.token !== null}
-        connectionState={state.snapshot.connectionState}
-        totalAgentCount={state.snapshot.totalAgentCount} waitingAgentCount={state.snapshot.waitingAgentCount}
-        pendingQuestionCount={pendingQuestionCount} isQuestionsOpen={state.selection?.kind === "questions"} onOpenQuestions={toggleQuestions}
-        onToggleLocale={props.onToggleLocale}
-      />
+    <div className={`board-shell${hasDetailOpen ? " board-shell--detail-open" : ""}${isDisconnected ? " board-shell--offline" : ""}`}>
+      {!isSidebarHeader ? headerNode : null}
       <BoardAlerts
         locale={props.locale} versionMismatch={state.versionMismatch}
         activeError={state.bannerError ?? state.snapshot.errorCode}
@@ -207,13 +234,12 @@ function BoardRuntime(props: BoardRuntimeProps): ReactElement {
           questionsController={state.questionsController}
           isExchanging={state.token === null && state.pendingAttempt !== null}
           isAuthenticated={state.token !== null} versionMismatch={state.versionMismatch}
+          isWideViewport={isWideViewport} sidebarHeader={isSidebarHeader ? headerNode : null}
           snapshot={state.snapshot} referenceNowMs={state.nowMs + state.snapshot.serverTimeOffsetMs}
           selection={state.selection}
-          onSelectAgent={state.selectAgent}
-          onMarkReadAgent={state.markRead}
+          onSelectAgent={state.selectAgent} onMarkReadAgent={state.markRead}
           onSelectAgentById={state.selectAgentById} onSelectTerminal={state.selectTerminal}
-          onOpenQuestions={state.openQuestions}
-          onClearSelection={() => { state.setSelection(null); }}
+          onOpenQuestions={state.openQuestions} onClearSelection={() => { state.setSelection(null); }}
           onUnauthorized={state.handleUnauthorized} onVersionMismatch={state.handleVersionMismatch}
         />
       </main>

@@ -4,7 +4,7 @@ import {
   type ConversationEvent,
   type Segment3BoardEvent,
 } from "@orca-board/contract";
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { afterEach, expect, it } from "vitest";
 import type { EventStreamAdapter } from "../agents/event-stream.ts";
@@ -114,9 +114,9 @@ it("marks a new_reply sidebar row as seen via dot click without opening it and k
   setupDotsBoard(fakeState);
 
   await waitFor(() => {
-    expect(screen.getByTestId("agent-open-m1:t2")).toBeTruthy();
+    expect(within(screen.getByTestId("project-list")).getByTestId("agent-open-m1:t2")).toBeTruthy();
   });
-  await user.click(screen.getByTestId("agent-open-m1:t2"));
+  await user.click(within(screen.getByTestId("project-list")).getByTestId("agent-open-m1:t2"));
   await waitFor(() => {
     expect(screen.getByTestId("board-workspace")).toBeTruthy();
     expect(screen.getByTestId("conversation-view")).toBeTruthy();

@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { BoardEventSchema, type BoardEvent } from "@orca-board/contract";
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { createBoardApiClient } from "../shared/api-client.ts";
 import { createBrowserCredentialStore, type StorageLike } from "../pairing/auth.ts";
@@ -256,12 +256,13 @@ it("shows unreported restart hint even when terminal title is present, and shows
   await waitFor(() => {
     expect(screen.getByTestId("project-list")).toBeTruthy();
   });
-  expect(screen.getByText("Claude Code - ~/demo-repo")).toBeTruthy();
+  const overview = screen.getByTestId("project-list");
+  expect(within(overview).getByText("Claude Code - ~/demo-repo")).toBeTruthy();
   expect(
-    screen.getByText("启动时错过上报，重开这个 AI 即可恢复报状态"),
+    within(overview).getByText("启动时错过上报，重开这个 AI 即可恢复报状态"),
   ).toBeTruthy();
-  expect(screen.getByText("box-2")).toBeTruthy();
-  expect(screen.getByText("那台电脑连不上")).toBeTruthy();
+  expect(within(overview).getByText("box-2")).toBeTruthy();
+  expect(within(overview).getByText("那台电脑连不上")).toBeTruthy();
 
   const tickDelays = setIntervalSpy.mock.calls.map((call) => Number(call[1]));
   expect(tickDelays).toContain(15_000);

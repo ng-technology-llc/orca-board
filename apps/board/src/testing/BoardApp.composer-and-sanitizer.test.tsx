@@ -4,7 +4,7 @@ import type {
   Segment3BoardEvent,
   TerminalScreenStreamEvent,
 } from "@orca-board/contract";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { afterEach, expect, it } from "vitest";
 import { createBoardApiClient } from "../shared/api-client.ts";
@@ -87,9 +87,9 @@ it("blocks sending when an image upload failed and lets the owner retry uploadin
   setupBoardForFixes(fakeState);
 
   await waitFor(() => {
-    expect(screen.getByTestId("agent-open-m1:t1")).toBeTruthy();
+    expect(within(screen.getByTestId("project-list")).getByTestId("agent-open-m1:t1")).toBeTruthy();
   });
-  await user.click(screen.getByTestId("agent-open-m1:t1"));
+  await user.click(within(screen.getByTestId("project-list")).getByTestId("agent-open-m1:t1"));
   await waitFor(() => {
     expect(screen.getByText("All done!")).toBeTruthy();
   });
@@ -135,9 +135,9 @@ it("keeps batch validation error visible when a later valid image is selected in
   setupBoardForFixes(fakeState);
 
   await waitFor(() => {
-    expect(screen.getByTestId("agent-open-m1:t1")).toBeTruthy();
+    expect(within(screen.getByTestId("project-list")).getByTestId("agent-open-m1:t1")).toBeTruthy();
   });
-  await user.click(screen.getByTestId("agent-open-m1:t1"));
+  await user.click(within(screen.getByTestId("project-list")).getByTestId("agent-open-m1:t1"));
   await waitFor(() => {
     expect(screen.getByText("All done!")).toBeTruthy();
   });
@@ -169,9 +169,9 @@ it("allows retrying image-only upload on 503 TERMINAL_NOT_READY via banner retry
   setupBoardForFixes(fakeState);
 
   await waitFor(() => {
-    expect(screen.getByTestId("agent-open-m1:t1")).toBeTruthy();
+    expect(within(screen.getByTestId("project-list")).getByTestId("agent-open-m1:t1")).toBeTruthy();
   });
-  await user.click(screen.getByTestId("agent-open-m1:t1"));
+  await user.click(within(screen.getByTestId("project-list")).getByTestId("agent-open-m1:t1"));
   await waitFor(() => {
     expect(screen.getByText("All done!")).toBeTruthy();
   });
@@ -208,10 +208,11 @@ it("renders live ANSI color and CR progress output in TerminalScreenView", async
   const { screenStream } = setupBoardForFixes(fakeState);
 
   await waitFor(() => {
-    expect(screen.getByTestId("plain-terminals-toggle-repo:1111111111111111")).toBeTruthy();
+    expect(within(screen.getByTestId("project-list")).getByTestId("plain-terminals-toggle-repo:1111111111111111")).toBeTruthy();
   });
-  await user.click(screen.getByTestId("plain-terminals-toggle-repo:1111111111111111"));
-  await user.click(screen.getByRole("button", { name: "查看终端 dev-shell 的画面" }));
+  const overview = screen.getByTestId("project-list");
+  await user.click(within(overview).getByTestId("plain-terminals-toggle-repo:1111111111111111"));
+  await user.click(within(overview).getByRole("button", { name: "查看终端 dev-shell 的画面" }));
 
   const output = "\u001b[31mERROR\u001b[0m: ok\r\nProgress 10%\rProgress 100%\r\n";
   screenStream.push({ kind: "init", cols: 80, rows: 10 });

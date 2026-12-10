@@ -207,9 +207,9 @@ it("resyncs pending questions list on incremental SSE reconnect without snapshot
   const { reconnectStream } = setupSeg5Board(state);
 
   await waitFor(() => {
-    expect(screen.getByTestId("agent-open-m1:t1")).toBeTruthy();
+    expect(within(screen.getByTestId("project-list")).getByTestId("agent-open-m1:t1")).toBeTruthy();
   });
-  await user.click(screen.getByTestId("agent-open-m1:t1"));
+  await user.click(within(screen.getByTestId("project-list")).getByTestId("agent-open-m1:t1"));
   await user.click(await screen.findByTestId("composer-go-questions-button"));
   await screen.findByTestId("question-card-q:approval111111");
 

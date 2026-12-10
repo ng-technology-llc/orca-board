@@ -6,7 +6,7 @@ import {
   type BoardEvent,
   type ConversationEvent,
 } from "@orca-board/contract";
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { afterEach, expect, it } from "vitest";
 import { createBoardApiClient } from "../shared/api-client.ts";
@@ -276,7 +276,8 @@ it("exchanges hash one-time code, clears URL, renders grouped agents, marks read
     expect(screen.getByTestId("project-list")).toBeTruthy();
   });
 
-  const sections = screen.getAllByRole("heading", { level: 2 });
+  const overview = screen.getByTestId("project-list");
+  const sections = within(overview).getAllByRole("heading", { level: 2 });
   expect(sections.map((el) => el.textContent)).toEqual([
     "zebra-core",
     "beta-app",
@@ -286,7 +287,7 @@ it("exchanges hash one-time code, clears URL, renders grouped agents, marks read
   expect(screen.getByText("有新回复")).toBeTruthy();
 
   await user.click(
-    screen.getByRole("button", { name: "打开 claude-reply 的对话" }),
+    within(overview).getByRole("button", { name: "打开 claude-reply 的对话" }),
   );
   await waitFor(() => {
     assertSidebarRowStatus("agent-row-m1:t1", "seen", "空着");

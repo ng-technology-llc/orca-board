@@ -43,14 +43,14 @@ export function BoardAlerts(props: BoardAlertsProps): ReactElement | null {
   if (props.versionMismatch) {
     return (
       <div className="alert-banner alert-banner--warning" role="alert">
-        <span>{t(props.locale, "board.version_mismatch_banner")}</span>
+        <span className="alert-banner-message">{t(props.locale, "board.version_mismatch_banner")}</span>
       </div>
     );
   }
   if (props.activeError === null) return null;
   return (
     <div className="alert-banner alert-banner--error" role="alert" data-testid="error-banner">
-      <span>{formatBoardApiError(props.locale, props.activeError)}</span>
+      <span className="alert-banner-message">{formatBoardApiError(props.locale, props.activeError)}</span>
       <button type="button" className="alert-dismiss-button" onClick={props.onDismissError}>
         {t(props.locale, "board.error_banner_dismiss")}
       </button>
@@ -63,9 +63,10 @@ function StateCard(props: {
   readonly title?: LocalizedText;
   readonly body: LocalizedText;
   readonly commandHint?: LocalizedText;
+  readonly quiet?: boolean;
 }): ReactElement {
   return (
-    <section className="state-card" data-testid={props.testId}>
+    <section className={`state-card${props.quiet === true ? " state-card--quiet" : ""}`} data-testid={props.testId}>
       {props.title !== undefined ? <h2 className="state-card-title">{props.title}</h2> : null}
       <p className="state-card-body">{props.body}</p>
       {props.commandHint !== undefined ? <code className="command-snippet">{props.commandHint}</code> : null}
@@ -97,6 +98,8 @@ export interface BoardMainViewProps {
   readonly isExchanging: boolean;
   readonly isAuthenticated: boolean;
   readonly versionMismatch: boolean;
+  readonly isWideViewport: boolean;
+  readonly sidebarHeader: ReactElement | null;
   readonly snapshot: BoardStoreSnapshot;
   readonly referenceNowMs: number;
   readonly selection: BoardSelection | null;
@@ -158,7 +161,7 @@ function BoardProjectList(props: BoardProjectListProps): ReactElement {
           onOpenQuestions={() => { props.onOpenQuestions(null); }}
         />
       ) : null}
-      <div className="project-grid" data-testid="project-list">
+      <div className="project-grid" data-testid={props.isSidebar ? "sidebar-project-list" : "project-list"}>
         {sections.map((section) => (
           <ProjectSection
             key={section.project.id} locale={props.locale} section={section}
@@ -212,6 +215,31 @@ function BoardDetailStage(props: {
   );
 }
 
+function renderNonWorkspaceView(props: BoardMainViewProps): ReactElement | null {
+  if (props.isExchanging) {
+    return <StateCard testId="auth-exchanging" title={t(props.locale, "board.auth_exchanging_title")} body={t(props.locale, "board.auth_exchanging_body")} />;
+  }
+  if (!props.isAuthenticated) {
+    return <StateCard testId="auth-required" title={t(props.locale, "board.auth_required_title")} body={t(props.locale, "board.auth_required_body")} commandHint={t(props.locale, "board.auth_command_hint")} />;
+  }
+  if (!props.snapshot.hasSnapshot && !props.versionMismatch) {
+    return <StateCard testId="board-loading" body={t(props.locale, "board.loading_agents")} quiet />;
+  }
+  if (props.snapshot.projects.length === 0 && props.selection === null) {
+    return (
+      <div className="project-list-stack">
+        <PendingQuestionsBar
+          locale={props.locale}
+          pendingQuestions={props.questionsController.snapshot.totalCount}
+          onOpenQuestions={() => { props.onOpenQuestions(null); }}
+        />
+        <StateCard testId="board-empty" title={t(props.locale, "board.empty_title")} body={t(props.locale, "board.empty_body")} quiet />
+      </div>
+    );
+  }
+  return null;
+}
+
 export function BoardMainView(props: BoardMainViewProps): ReactElement {
   const [expandedToggleIds, setExpandedToggleIds] = useState<ReadonlySet<string>>(() => new Set());
   const sidebarRef = useRef<HTMLElement>(null);
@@ -233,6 +261,9 @@ export function BoardMainView(props: BoardMainViewProps): ReactElement {
     if (selectedRow instanceof HTMLElement) selectedRow.focus();
   }, [props.selection]);
 
+  const nonWorkspace = renderNonWorkspaceView(props);
+  if (nonWorkspace !== null) return nonWorkspace;
+
   const handleSelectAgent = (agent: AgentSummary): void => {
     if (props.selection === null) pendingSidebarFocusRef.current = true;
     props.onSelectAgent(agent);
@@ -241,37 +272,28 @@ export function BoardMainView(props: BoardMainViewProps): ReactElement {
     if (props.selection === null) pendingSidebarFocusRef.current = true;
     props.onSelectTerminal(terminal);
   };
-
-  if (props.isExchanging) {
-    return <StateCard testId="auth-exchanging" title={t(props.locale, "board.auth_exchanging_title")} body={t(props.locale, "board.auth_exchanging_body")} />;
-  }
-  if (!props.isAuthenticated) {
-    return <StateCard testId="auth-required" title={t(props.locale, "board.auth_required_title")} body={t(props.locale, "board.auth_required_body")} commandHint={t(props.locale, "board.auth_command_hint")} />;
-  }
-  if (!props.snapshot.hasSnapshot && !props.versionMismatch) {
-    return <StateCard testId="board-loading" body={t(props.locale, "board.loading_agents")} />;
-  }
-  if (props.snapshot.projects.length === 0 && props.selection === null) {
-    return (
-      <div className="project-list-stack">
-        <PendingQuestionsBar
-          locale={props.locale}
-          pendingQuestions={props.questionsController.snapshot.totalCount}
-          onOpenQuestions={() => { props.onOpenQuestions(null); }}
-        />
-        <StateCard testId="board-empty" title={t(props.locale, "board.empty_title")} body={t(props.locale, "board.empty_body")} />
-      </div>
-    );
-  }
-  const listProps: BoardProjectListProps = {
-    ...props, isSidebar: props.selection !== null, expandedToggleIds, onTogglePlainGroup: togglePlainGroup,
+  const sharedListProps = {
+    ...props, expandedToggleIds, onTogglePlainGroup: togglePlainGroup,
     onSelectAgent: handleSelectAgent, onSelectTerminal: handleSelectTerminal,
   };
-  if (props.selection === null) return <BoardProjectList {...listProps} />;
+
+  if (!props.isWideViewport && props.selection === null) {
+    return <BoardProjectList {...sharedListProps} isSidebar={false} />;
+  }
+  if (props.snapshot.projects.length === 0 && props.selection !== null) {
+    return <BoardDetailStage main={props} selection={props.selection} />;
+  }
   return (
     <div className="board-workspace" data-testid="board-workspace">
-      <aside ref={sidebarRef} className="board-sidebar"><BoardProjectList {...listProps} /></aside>
-      <div className="board-detail-stage"><BoardDetailStage main={props} selection={props.selection} /></div>
+      <aside ref={sidebarRef} className="board-sidebar">
+        {props.sidebarHeader}
+        <BoardProjectList {...sharedListProps} isSidebar />
+      </aside>
+      <div className="board-detail-stage">
+        {props.selection === null
+          ? <BoardProjectList {...sharedListProps} isSidebar={false} />
+          : <BoardDetailStage main={props} selection={props.selection} />}
+      </div>
     </div>
   );
 }

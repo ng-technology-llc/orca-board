@@ -256,11 +256,11 @@ export function forbiddenWordingOnPage(where: string): string[] {
 
 // 等看板把开头的数据都拿到：问题数已显示，并用一条普通活动事件确认实时流生效。
 export async function loadWithPendingQuestions(board: BoardHarness): Promise<void> {
-  await screen.findByTestId(`agent-row-${AGENTS[0].id}`);
+  await within(await screen.findByTestId("project-list")).findByTestId(`agent-row-${AGENTS[0].id}`);
   await screen.findByTestId("nav-questions-count");
   firstFeed(board).push(agentActivity(1, AGENTS[1].id, "Marker after initial load"));
   await waitFor(() => {
-    if (!screen.getByTestId(`agent-row-${AGENTS[1].id}`).textContent.includes("Marker after initial load")) {
+    if (!within(screen.getByTestId("project-list")).getByTestId(`agent-row-${AGENTS[1].id}`).textContent.includes("Marker after initial load")) {
       throw new Error("the activity event has not been applied yet");
     }
   });
@@ -268,9 +268,10 @@ export async function loadWithPendingQuestions(board: BoardHarness): Promise<voi
 }
 
 async function openTerminalPage(user: ReturnType<typeof userEvent.setup>): Promise<void> {
-  const toggle = screen.getByTestId(`plain-terminals-toggle-${REPO_ID}`);
+  const sidebar = screen.getByTestId("sidebar-project-list");
+  const toggle = within(sidebar).getByTestId(`plain-terminals-toggle-${REPO_ID}`);
   if (toggle.getAttribute("aria-expanded") !== "true") await user.click(toggle);
-  await user.click(within(screen.getByTestId(`plain-terminal-row-${TERMINAL.id}`)).getByRole("button"));
+  await user.click(within(within(sidebar).getByTestId(`plain-terminal-row-${TERMINAL.id}`)).getByRole("button"));
   await waitFor(() => {
     if (!screen.getByTestId("terminal-live-screen").textContent.includes("101 dev htop")) {
       throw new Error("terminal screen not shown yet");
@@ -283,7 +284,7 @@ async function openTerminalPage(user: ReturnType<typeof userEvent.setup>): Promi
 export async function forbiddenWordingOnEveryPage(prefix: string): Promise<string[]> {
   const user = userEvent.setup({ advanceTimers: (ms) => vi.advanceTimersByTime(ms) });
   const findings: string[] = [];
-  await screen.findByTestId(`agent-row-${AGENTS[0].id}`);
+  await within(await screen.findByTestId("project-list")).findByTestId(`agent-row-${AGENTS[0].id}`);
   findings.push(...forbiddenWordingOnPage(`${prefix} agent list page`));
 
   await user.click(screen.getByTestId("nav-questions-button"));
@@ -291,7 +292,7 @@ export async function forbiddenWordingOnEveryPage(prefix: string): Promise<strin
   findings.push(...forbiddenWordingOnPage(`${prefix} questions page`));
 
   for (const agent of AGENTS) {
-    await user.click(screen.getByTestId(`agent-open-${agent.id}`));
+    await user.click(within(screen.getByTestId("sidebar-project-list")).getByTestId(`agent-open-${agent.id}`));
     await screen.findByTestId("conversation-view");
     findings.push(...forbiddenWordingOnPage(`${prefix} conversation page of ${agent.name}`));
   }
@@ -301,7 +302,7 @@ export async function forbiddenWordingOnEveryPage(prefix: string): Promise<strin
 
   await user.click(screen.getByTestId("detail-back-button"));
   await waitFor(() => {
-    if (screen.queryByTestId("board-workspace") !== null) throw new Error("still not back on the list");
+    if (screen.queryByTestId("project-list") === null) throw new Error("still not back on the list");
   });
   findings.push(...forbiddenWordingOnPage(`${prefix} agent list page after going back`));
   return findings;

@@ -122,10 +122,11 @@ export function liveScreen(page: Page): Locator {
 
 /** Opens a plain terminal from the left list the way the board does today; `label` is that terminal's button name. */
 export async function openPlainTerminal(page: Page, label: string): Promise<void> {
-  const toggle = page.locator('[data-testid^="plain-terminals-toggle-"]').first();
+  const sidebar = page.locator("aside.board-sidebar");
+  const toggle = sidebar.locator('[data-testid^="plain-terminals-toggle-"]').first();
   await toggle.waitFor({ state: "visible" });
   if ((await toggle.getAttribute("aria-expanded")) === "false") await toggle.click();
-  await page.getByRole("button", { name: label }).click();
+  await sidebar.getByRole("button", { name: label }).click();
 }
 
 /** Resolves once the live screen shows `text`; fails after `timeoutMs`. */

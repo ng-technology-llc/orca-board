@@ -71,11 +71,12 @@ async function readNonAsciiSymbolAlignment(page: Page): Promise<z.infer<typeof S
 }
 
 async function verifyPlainTerminalFlow(page: Page): Promise<void> {
-  const toggle = page.locator('[data-testid^="plain-terminals-toggle-"]').first();
+  const overview = page.getByTestId("project-list");
+  const toggle = overview.locator('[data-testid^="plain-terminals-toggle-"]').first();
   await toggle.waitFor({ state: "visible" });
   expect(await toggle.getAttribute("aria-expanded")).toBe("false");
   await toggle.click();
-  await page.getByRole("button", { name: "查看终端 dev-shell 的画面" }).click();
+  await overview.getByRole("button", { name: "查看终端 dev-shell 的画面" }).click();
   await page.getByTestId("terminal-live-screen").filter({ hasText: "PLAIN_TERMINAL_SCREEN_OK" }).waitFor({ state: "visible" });
   const text = (await page.getByTestId("terminal-live-screen").innerText()).replaceAll("\u00a0", " ");
   expect(text).toContain("PLAIN_TERMINAL_SCREEN_OK");
@@ -121,7 +122,7 @@ async function verifySseReconnectAndChatBlocks(page: Page, convFile: string): Pr
     await route.continue();
   });
 
-  await page.getByTestId("agent-open-m1:t1").click();
+  await page.getByTestId("project-list").getByTestId("agent-open-m1:t1").click();
   await page.getByText("Ready for review").waitFor({ state: "visible" });
   await page.getByText("RECONNECT_MISSED_MSG").waitFor({ state: "visible" });
 
