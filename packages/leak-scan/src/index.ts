@@ -100,6 +100,7 @@ export {
 } from "./shared/types.ts";
 export { isGitleaksControlRelPath } from "./leak-guard/virtual-scan-batches.ts";
 export {
+  extractOwnerMessageFromLine,
   extractOwnerMessagesFromConversation,
   type OwnerQuoteConversationFormat,
 } from "./leak-guard/owner-quote-conversation.ts";
@@ -108,13 +109,40 @@ export {
   DEFAULT_OWNER_QUOTE_PROSE_THRESHOLD_UNITS,
   DEFAULT_OWNER_QUOTE_SHINGLE_K,
   DEFAULT_OWNER_QUOTE_UNSTRIPPED_THRESHOLD_UNITS,
+  buildShingleKey,
   createOwnerQuoteMatcher,
+  scoreHitsByDoc,
+  scoreSortedHitsForDoc,
   stripCodeForProse,
   tokenizeMixedUnits,
+  type OwnerQuoteCheckResult,
   type OwnerQuoteMatcher,
   type OwnerQuoteMatcherOptions,
   type QuoteToken,
+  type ShingleHit,
+  type ShinglePosting,
 } from "./leak-guard/owner-quote-matcher.ts";
+export {
+  discoverConversationFiles,
+  resolveDefaultOwnerQuoteCacheDir,
+  resolveDefaultOwnerQuoteRoots,
+  type DiscoveredConversationFile,
+} from "./conversation/conversation-discovery.ts";
+export {
+  checkTextAgainstOwnerQuoteCache,
+  updateOwnerQuoteCache,
+  type CheckOwnerQuoteCacheOptions,
+  type OwnerQuoteCacheCheckResult,
+  type OwnerQuoteCacheUpdateResult,
+  type UpdateOwnerQuoteCacheOptions,
+} from "./conversation/owner-quote-cache.ts";
+export {
+  OwnerQuoteCacheError,
+  type OwnerQuoteCacheErrorCode,
+} from "./conversation/quote-cache-store.ts";
+export {
+  mayContainOwnerMessageLine,
+} from "./conversation/transcript-scanner.ts";
 export {
   scanContentItems,
   scanLines,

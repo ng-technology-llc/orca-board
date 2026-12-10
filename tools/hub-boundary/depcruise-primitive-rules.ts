@@ -104,6 +104,8 @@ export const PRIMITIVE_AND_EXIT_RULES: readonly IForbiddenRuleType[] = [
           F.hubSimDriver,
           F.sqliteHubStateWriterTest,
           F.sqliteStoreTest,
+          F.leakScanQuoteCacheDb,
+          F.leakScanQuoteCacheStore,
         ],
         [SQLITE_ADAPTER_PATTERN],
       ),
