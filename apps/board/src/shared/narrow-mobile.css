@@ -133,10 +133,6 @@
     max-width: 100%;
   }
 
-  .chat-bubble {
-    max-width: 95%;
-  }
-
   .detail-header {
     flex-wrap: wrap;
     padding: var(--space-sm) var(--space-md);
