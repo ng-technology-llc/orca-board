@@ -18,11 +18,10 @@ export function ConversationQuestions(
   const { locale, agentId, controller, referenceNowMs } = props;
   const { snapshot } = controller;
   const agentQuestions = snapshot.questions.filter((q) => q.agentId === agentId);
+  const rawFeedback = snapshot.feedbackByAgent[agentId] ?? null;
   const agentFeedback =
-    snapshot.feedback !== null &&
-    snapshot.feedback.agentId === agentId &&
-    snapshot.feedback.kind !== "answered"
-      ? snapshot.feedback
+    rawFeedback !== null && rawFeedback.agentId === agentId && rawFeedback.kind !== "answered"
+      ? rawFeedback
       : null;
 
   if (agentQuestions.length === 0 && agentFeedback === null) {
@@ -53,7 +52,7 @@ export function ConversationQuestions(
           <QuestionFeedbackBanner
             locale={locale}
             feedback={agentFeedback}
-            onDismiss={controller.dismissFeedback}
+            onDismiss={() => { controller.dismissAgentFeedback(agentId); }}
           />
         </div>
       ) : null}

@@ -64,7 +64,7 @@ function QuestionInboxBanners(props: {
         <QuestionFeedbackBanner
           locale={locale}
           feedback={feedback}
-          onDismiss={controller.dismissFeedback}
+          onDismiss={() => { controller.dismissFeedback(); }}
         />
       ) : null}
       {errorCode !== null ? (

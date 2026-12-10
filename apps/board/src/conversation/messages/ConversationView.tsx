@@ -4,18 +4,15 @@ import { useCallback, useState, type ReactElement } from "react";
 import type { BoardApiClientBundle } from "../../shared/api-client.ts";
 import type { ConversationStreamAdapter } from "../session/conversation-stream.ts";
 import {
-  formatAgentStatusLabel,
   formatBoardApiError,
   formatFallbackReasonLabel,
-  formatProviderLabel,
 } from "../../agents/labels.ts";
 import type { OwnerSendClient } from "../composer/owner-send-client.ts";
 import { useConversation } from "../session/use-conversation.ts";
+import { ConversationHeaderBar } from "./ConversationHeaderBar.tsx";
 import { ConversationMessageList } from "./ConversationMessageList.tsx";
-import { InterruptControl } from "../session/InterruptControl.tsx";
 import { MessageComposer } from "../composer/MessageComposer.tsx";
 import { SessionSelector } from "../session/SessionSelector.tsx";
-import { AgentStatusBadge, TerminalLabelTags } from "../../shared/TerminalTreeParts.tsx";
 import { TerminalScreenView } from "../../terminals/TerminalScreenView.tsx";
 import type { TerminalScreenStreamAdapter } from "../../terminals/terminal-screen-stream.ts";
 import { ConversationQuestions } from "../../questions/ConversationQuestions.tsx";
@@ -35,82 +32,6 @@ export interface ConversationViewProps {
   readonly onOpenQuestions?: (agentId: AgentId) => void;
   readonly onUnauthorized: () => void;
   readonly onVersionMismatch: () => void;
-}
-
-function ConversationTitleMeta(props: {
-  readonly locale: Locale;
-  readonly agent: AgentSummary | null;
-  readonly agentId: AgentId;
-}): ReactElement {
-  const { locale, agent, agentId } = props;
-  return (
-    <div className="conversation-title-group">
-      <h2 className="detail-title">{t(locale, "board.agent_name", { name: agent?.name ?? agentId })}</h2>
-      {agent !== null ? (
-        <>
-          <TerminalLabelTags
-            locale={locale}
-            roleLabel={agent.roleLabel}
-            groupLabel={agent.groupLabel}
-            full
-          />
-          <span className="conversation-provider-meta">{formatProviderLabel(locale, agent.provider)}</span>
-          <AgentStatusBadge
-            status={agent.status}
-            waitingKind={agent.waitingKind}
-            label={formatAgentStatusLabel(locale, agent)}
-          />
-        </>
-      ) : null}
-    </div>
-  );
-}
-
-function ConversationHeaderBar(props: {
-  readonly locale: Locale;
-  readonly apiBundle: BoardApiClientBundle;
-  readonly agentId: AgentId;
-  readonly agent: AgentSummary | null;
-  readonly sessionSwitchBus: EventTarget;
-  readonly sessionsOpen: boolean;
-  readonly manualTerminalMode: boolean;
-  readonly onBack: () => void;
-  readonly onToggleSessions: () => void;
-  readonly onToggleTerminalMode: () => void;
-  readonly onUnauthorized: () => void;
-  readonly onVersionMismatch: () => void;
-}): ReactElement {
-  const { locale, agent, agentId } = props;
-  return (
-    <header className="detail-header conversation-header">
-      <div className="detail-header-left">
-        <button type="button" className="detail-back-button" data-testid="detail-back-button" onClick={props.onBack}>
-          {t(locale, "board.back_to_list")}
-        </button>
-        <ConversationTitleMeta locale={locale} agent={agent} agentId={agentId} />
-      </div>
-      <div className="detail-header-right">
-        <button
-          type="button"
-          className={`secondary-button${props.sessionsOpen ? " secondary-button--active" : ""}`}
-          data-testid="sessions-toggle-button"
-          aria-expanded={props.sessionsOpen}
-          onClick={props.onToggleSessions}
-        >
-          {t(locale, "conversation.previous_sessions")}
-        </button>
-        {agent !== null ? (
-          <button type="button" className="secondary-button" data-testid="toggle-terminal-screen-button" onClick={props.onToggleTerminalMode}>
-            {props.manualTerminalMode ? t(locale, "conversation.back_to_chat") : t(locale, "conversation.view_terminal_screen")}
-          </button>
-        ) : null}
-        <InterruptControl
-          locale={locale} apiBundle={props.apiBundle} agent={agent} sessionSwitchBus={props.sessionSwitchBus}
-          onUnauthorized={props.onUnauthorized} onVersionMismatch={props.onVersionMismatch}
-        />
-      </div>
-    </header>
-  );
 }
 
 function ConversationStatusBanners(props: {
@@ -215,6 +136,60 @@ function useSessionSwitch(
   return { sessionSwitchBus, selectSession };
 }
 
+function ConversationPanels(props: {
+  readonly viewProps: ConversationViewProps;
+  readonly conv: ReturnType<typeof useConversation>;
+  readonly selectSession: ReturnType<typeof useConversation>["selectSession"];
+  readonly manualTerminalMode: boolean;
+  readonly scrollNonce: number;
+  readonly onOpenTerminal: () => void;
+  readonly onBackToCurrent: () => void;
+}): ReactElement {
+  const { viewProps, conv } = props;
+  const { locale, apiBundle, agentId, agent, onUnauthorized, onVersionMismatch } = viewProps;
+  return (
+    <>
+      {conv.sessionsOpen ? (
+        <SessionSelector
+          locale={locale}
+          sessions={conv.sessions}
+          activeSessionId={conv.viewingSessionId ?? conv.snapshot.sessionId}
+          loading={conv.sessionsLoading}
+          errorCode={conv.sessionsError}
+          onSelectSession={props.selectSession}
+        />
+      ) : null}
+      <ConversationStatusBanners
+        locale={locale}
+        agentExited={agent === null}
+        viewingPrevious={conv.viewingSessionId !== null}
+        errorCode={conv.snapshot.errorCode}
+        onBackToCurrent={props.onBackToCurrent}
+      />
+      <ConversationStageBody
+        locale={locale}
+        apiBundle={apiBundle}
+        terminalScreenStreamAdapter={viewProps.terminalScreenStreamAdapter}
+        agentId={agentId}
+        agent={agent}
+        conv={conv}
+        onSelectSession={props.selectSession}
+        manualTerminalMode={props.manualTerminalMode}
+        scrollNonce={props.scrollNonce}
+        onOpenTerminal={props.onOpenTerminal}
+        onUnauthorized={onUnauthorized}
+        onVersionMismatch={onVersionMismatch}
+      />
+      <ConversationQuestions
+        locale={locale}
+        agentId={agentId}
+        controller={viewProps.questionsController}
+        referenceNowMs={viewProps.referenceNowMs}
+      />
+    </>
+  );
+}
+
 export function ConversationView(props: ConversationViewProps): ReactElement {
   const { locale, apiBundle, agentId, agent, onUnauthorized, onVersionMismatch } = props;
   const [manualTerminalMode, setManualTerminalMode] = useState<boolean>(false);
@@ -235,41 +210,43 @@ export function ConversationView(props: ConversationViewProps): ReactElement {
   return (
     <section className="conversation-view" data-testid="conversation-view">
       <ConversationHeaderBar
-        locale={locale} apiBundle={apiBundle} agentId={agentId} agent={agent}
-        sessionSwitchBus={sessionSwitchBus} sessionsOpen={conv.sessionsOpen} manualTerminalMode={manualTerminalMode}
-        onBack={props.onBack} onToggleSessions={conv.toggleSessions}
+        locale={locale}
+        apiBundle={apiBundle}
+        agentId={agentId}
+        agent={agent}
+        sessionSwitchBus={sessionSwitchBus}
+        sessionsOpen={conv.sessionsOpen}
+        manualTerminalMode={manualTerminalMode}
+        onBack={props.onBack}
+        onToggleSessions={conv.toggleSessions}
         onToggleTerminalMode={() => { setManualTerminalMode((prev) => !prev); }}
-        onUnauthorized={onUnauthorized} onVersionMismatch={onVersionMismatch}
+        onUnauthorized={onUnauthorized}
+        onVersionMismatch={onVersionMismatch}
       />
-      {conv.sessionsOpen ? (
-        <SessionSelector
-          locale={locale} sessions={conv.sessions} activeSessionId={conv.viewingSessionId ?? conv.snapshot.sessionId}
-          loading={conv.sessionsLoading} errorCode={conv.sessionsError} onSelectSession={selectSession}
-        />
-      ) : null}
-      <ConversationStatusBanners
-        locale={locale} agentExited={agent === null} viewingPrevious={conv.viewingSessionId !== null}
-        errorCode={conv.snapshot.errorCode} onBackToCurrent={backToCurrent}
-      />
-      <ConversationStageBody
-        locale={locale} apiBundle={apiBundle} terminalScreenStreamAdapter={props.terminalScreenStreamAdapter}
-        agentId={agentId} agent={agent} conv={conv} onSelectSession={selectSession}
-        manualTerminalMode={manualTerminalMode} scrollNonce={scrollNonce} onOpenTerminal={openTerminal}
-        onUnauthorized={onUnauthorized} onVersionMismatch={onVersionMismatch}
-      />
-      <ConversationQuestions
-        locale={locale} agentId={agentId} controller={props.questionsController} referenceNowMs={props.referenceNowMs}
+      <ConversationPanels
+        viewProps={props}
+        conv={conv}
+        selectSession={selectSession}
+        manualTerminalMode={manualTerminalMode}
+        scrollNonce={scrollNonce}
+        onOpenTerminal={openTerminal}
+        onBackToCurrent={backToCurrent}
       />
       <MessageComposer
-        locale={locale} apiBundle={apiBundle} ownerSendClient={props.ownerSendClient} agent={agent}
+        locale={locale}
+        apiBundle={apiBundle}
+        ownerSendClient={props.ownerSendClient}
+        agent={agent}
         viewingPreviousSession={conv.viewingSessionId !== null}
-        onBackToCurrentSession={backToCurrent} onOpenTerminalFallback={openTerminal}
+        onBackToCurrentSession={backToCurrent}
+        onOpenTerminalFallback={openTerminal}
         {...(openQuestionsForAgent !== undefined ? { onOpenQuestions: openQuestionsForAgent } : {})}
         onMessageSent={(output, sentText) => {
           conv.recordSentMessage(output, sentText);
           setScrollNonce((n) => n + 1);
         }}
-        onUnauthorized={onUnauthorized} onVersionMismatch={onVersionMismatch}
+        onUnauthorized={onUnauthorized}
+        onVersionMismatch={onVersionMismatch}
       />
     </section>
   );

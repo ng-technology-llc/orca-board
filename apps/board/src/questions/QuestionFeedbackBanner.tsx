@@ -56,7 +56,7 @@ export function QuestionFeedbackBanner(
         type="button"
         className="secondary-button"
         data-testid="questions-feedback-dismiss"
-        onClick={props.onDismiss}
+        onClick={() => { props.onDismiss(); }}
       >
         {t(locale, "questions.error_stale_dismiss")}
       </button>
