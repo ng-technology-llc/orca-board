@@ -1,5 +1,9 @@
 import { parseJson } from "@orca-board/contract";
-import { stripAgyUserWrappers } from "@orca-board/host-runtime";
+import {
+  extractAgyOwnerMessageFromStep,
+  isAgyOwnerStep,
+  stripAgyUserWrappers,
+} from "@orca-board/host-runtime";
 import { z } from "zod";
 import type { AgyFullField, OutputSourceRef } from "./conversation-types.ts";
 import {
@@ -40,8 +44,8 @@ function extractAgyFullField(
 ): string | null {
   switch (field) {
     case "content":
-      return step.type === "USER_INPUT"
-        ? stripAgyUserWrappers(step.content ?? "")
+      return isAgyOwnerStep(step)
+        ? (extractAgyOwnerMessageFromStep(step) ?? "")
         : (step.content ?? null);
     case "thinking":
       return step.thinking ?? null;

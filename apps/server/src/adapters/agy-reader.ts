@@ -5,6 +5,10 @@ import {
   type ToolCallStatus,
 } from "@orca-board/contract";
 import {
+  extractAgyOwnerMessageFromStep,
+  isAgyOwnerStep,
+} from "@orca-board/host-runtime";
+import {
   AgyStepSchema,
   resolveAgyFullOutput,
   stripAgyUserWrappers,
@@ -163,7 +167,7 @@ function parseAgyUserInput(
   timestamp: string | null,
   ctx: ParseLineContext,
 ): readonly ParsedLineEffect[] {
-  const stripped = stripAgyUserWrappers(step.content ?? "");
+  const stripped = extractAgyOwnerMessageFromStep(step) ?? "";
   const fullRef = hasTruncatedField(step, "content")
     ? registerAgyFullRef(step, "content", ctx)
     : null;
@@ -204,9 +208,10 @@ function parseAgyGenericStep(
 
 function parseAgyStep(step: AgyStep, ctx: ParseLineContext): readonly ParsedLineEffect[] {
   const timestamp = normalizeIsoTimestamp(step.created_at);
+  if (isAgyOwnerStep(step)) {
+    return parseAgyUserInput(step, timestamp, ctx);
+  }
   switch (step.type) {
-    case "USER_INPUT":
-      return parseAgyUserInput(step, timestamp, ctx);
     case "PLANNER_RESPONSE":
       return parseAgyPlannerResponse(step, timestamp, ctx);
     case "GENERIC":
