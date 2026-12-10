@@ -48,14 +48,8 @@
   vertical-align: top;
 }
 
-.terminal-single-cell {
-  width: 1ch;
-  overflow: hidden;
-}
-
 .terminal-wide-cell {
   width: 2ch;
-  overflow: hidden;
 }
 
 .terminal-bold { font-weight: 700; }
@@ -67,7 +61,6 @@
 .terminal-underline.terminal-overline { text-decoration-line: underline overline; }
 .terminal-strikethrough.terminal-overline { text-decoration-line: line-through overline; }
 .terminal-underline.terminal-strikethrough.terminal-overline { text-decoration-line: underline line-through overline; }
-.terminal-invisible { color: transparent; }
 
 .terminal-fg-inv-default { color: var(--color-terminal-bg); }
 .terminal-bg-inv-default { background-color: var(--color-terminal-fg); }
@@ -107,6 +100,9 @@
 .terminal-dim.terminal-fg-13 { color: color-mix(in srgb, var(--color-terminal-ansi-13) 50%, transparent); }
 .terminal-dim.terminal-fg-14 { color: color-mix(in srgb, var(--color-terminal-ansi-14) 50%, transparent); }
 .terminal-dim.terminal-fg-15 { color: color-mix(in srgb, var(--color-terminal-ansi-15) 50%, transparent); }
+
+/* Keep invisible after all foreground and dim rules so hidden text never leaks. */
+.terminal-invisible { color: transparent; }
 
 .terminal-bg-0 { background-color: var(--color-terminal-ansi-0); }
 .terminal-bg-1 { background-color: var(--color-terminal-ansi-1); }
