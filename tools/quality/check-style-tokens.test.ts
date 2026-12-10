@@ -92,6 +92,16 @@ describe("style-tokens 颜色与字号 CSS 规则", () => {
 
     const badSystemFont = checkCssDeclaration("a.css", 4, "font", "caption");
     expect(badSystemFont).toHaveLength(1);
+
+    const varBeforeSize = checkCssDeclaration("a.css", 5, "font", "var(--font-weight-bold) 12px sans-serif");
+    expect(varBeforeSize).toHaveLength(1);
+    expect(varBeforeSize[0]?.value).toBe("12px");
+
+    const varStyleWeightSize = checkCssDeclaration("a.css", 6, "font", "var(--font-style) 600 13px serif");
+    expect(varStyleWeightSize).toHaveLength(1);
+    expect(varStyleWeightSize[0]?.value).toBe("13px");
+
+    expect(checkCssDeclaration("a.css", 7, "font", "var(--font-weight-bold) var(--font-size-sm) sans-serif")).toEqual([]);
   });
 });
 
@@ -154,6 +164,42 @@ describe("style-tokens TS/TSX 与 HTML 规则", () => {
     ]);
   });
 
+  it("插值模板里的颜色函数、类型断言与逻辑表达式内联样式、同名分作用域常量都能准确拦下", () => {
+    const tsx = [
+      "import type { CSSProperties } from 'react';",
+      "const a = 0.5; const h = 120; const cond = true; const x = undefined as number | undefined;",
+      "const bg = `rgba(0, 0, 0, ${a})`;",
+      "const border = `1px solid hsl(${h} 50% 50%)`;",
+      "const safeIssue = `工单 #${h}`;",
+      "export function First() {",
+      "  const s = { padding: 4 } as const;",
+      "  return <div style={s}>{bg}{border}{safeIssue}</div>;",
+      "}",
+      "export function Second() {",
+      "  const s = { padding: 0 } satisfies CSSProperties;",
+      "  return (",
+      "    <div style={s}>",
+      "      <span style={{ padding: 4 as const, marginTop: x ?? 6 }} />",
+      '      <span style={{ gap: (x ? undefined : undefined) || "8px" }} />',
+      "      <span style={cond && { padding: 4 }} />",
+      "    </div>",
+      "  );",
+      "}",
+    ].join("\n");
+    const violations = checkTsText("apps/board/src/agents/Review.tsx", tsx);
+    expect(violations.map((v) => `${String(v.line)}:${v.value}`).sort()).toEqual([
+      "14:4",
+      "14:6",
+      "15:8px",
+      "16:4",
+      "3:rgba(0, 0, 0, ${...})",
+      "4:hsl(${...} 50% 50%)",
+      "7:4",
+    ]);
+  });
+});
+
+describe("style-tokens HTML 规则", () => {
   it("检查 HTML 的 <style>、内联 style 与 <script>，跳过 HTML 注释", () => {
     const html = [
       "<!doctype html>",
@@ -204,9 +250,9 @@ describe("checkStyleTokens 目录遍历与过滤", () => {
     );
   });
 
-  it("目录里没有 apps/board 时返回空数组", async () => {
+  it("目录里没有 apps/board 时抛出明确错误而非静默通过", async () => {
     await withBoardDir({ "README.md": "empty\n" }, async (root) => {
-      expect(await checkStyleTokens(root)).toEqual([]);
+      await expect(checkStyleTokens(root)).rejects.toThrow("找不到看板目录");
     });
   });
 });
