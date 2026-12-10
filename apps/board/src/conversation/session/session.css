@@ -47,24 +47,20 @@
   line-height: var(--line-height-tight);
 }
 
-@media (max-width: 767px) {
-  .conversation-header .detail-header-right {
-    gap: var(--space-xs);
-  }
+.conversation-header {
+  container-type: inline-size;
+  container-name: conversation-header;
+}
 
-  .conversation-header .detail-header-right > button,
-  .conversation-header .danger-outline-button {
-    font-size: var(--font-size-xs);
-    padding: var(--space-xs) var(--space-sm);
-  }
+.conversation-header .detail-title {
+  min-width: min(var(--size-detail-title-min-width), max-content);
+}
 
+@container conversation-header (max-width: 1000px) {
   .stop-confirm-bar {
     position: relative;
-    gap: var(--space-xs);
-    padding: 0 var(--space-xs);
   }
 
-  .stop-confirm-label,
   .stop-confirm-hint {
     position: absolute;
     width: var(--space-px);
@@ -75,10 +71,41 @@
     clip-path: inset(50%);
     white-space: nowrap;
   }
+}
+
+@container conversation-header (max-width: 840px) {
+  .detail-header-right {
+    gap: var(--space-xs);
+  }
+
+  .detail-header-right > button,
+  .danger-outline-button {
+    font-size: var(--font-size-xs);
+    line-height: var(--line-height-tight);
+    padding: var(--space-xs) var(--space-sm);
+  }
+
+  .stop-confirm-bar {
+    gap: var(--space-xs);
+    padding: var(--space-px) var(--space-xs);
+  }
+
+  .stop-confirm-label {
+    position: absolute;
+    width: var(--space-px);
+    height: var(--space-px);
+    clip-path: inset(50%);
+  }
 
   .stop-confirm-action-button {
     padding: var(--space-2xs) var(--space-xs);
     font-size: var(--font-size-xs);
+  }
+}
+
+@container conversation-header (max-width: 660px) {
+  .detail-header-right:has(.stop-confirm-bar) > button {
+    display: none;
   }
 }
 

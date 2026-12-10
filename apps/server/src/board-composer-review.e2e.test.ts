@@ -15,17 +15,15 @@ import { startServer, type RunningServer } from "./index.ts";
 const BOARD_DIR = resolve(import.meta.dirname, "../../board");
 const tempDirs: string[] = [];
 
-const ScrollBoxSchema = z.object({
-  scrollHeight: z.number(),
-  scrollTop: z.number(),
-  clientHeight: z.number(),
-});
-
-const SendVisualSchema = z.object({
-  backgroundColor: z.string(),
-  color: z.string(),
-  cursor: z.string(),
-  svgHtml: z.string(),
+const ScrollBoxSchema = z.object({ scrollHeight: z.number(), scrollTop: z.number(), clientHeight: z.number() });
+const SendVisualSchema = z.object({ backgroundColor: z.string(), color: z.string(), cursor: z.string(), svgHtml: z.string() });
+const BoxSchema = z.object({ left: z.number(), top: z.number(), right: z.number(), bottom: z.number(), width: z.number(), height: z.number() });
+const StopHeaderMetricsSchema = z.object({
+  headerHeight: z.number(),
+  titleVisibleWidth: z.number(),
+  titleFullWidth: z.number(),
+  cancelBox: BoxSchema,
+  confirmBox: BoxSchema,
 });
 
 function makeTempDir(prefix: string): string {
@@ -59,12 +57,7 @@ async function readSendVisual(page: Page): Promise<z.infer<typeof SendVisualSche
     const btn = document.querySelector('[data-testid="composer-send-button"]');
     if (!btn) throw new Error("missing composer-send-button");
     const s = getComputedStyle(btn);
-    return {
-      backgroundColor: s.backgroundColor,
-      color: s.color,
-      cursor: s.cursor,
-      svgHtml: btn.querySelector("svg")?.innerHTML ?? "",
-    };
+    return { backgroundColor: s.backgroundColor, color: s.color, cursor: s.cursor, svgHtml: btn.querySelector("svg")?.innerHTML ?? "" };
   })()`);
   return SendVisualSchema.parse(raw);
 }
@@ -92,48 +85,30 @@ async function verifyMultilineScrollAndResize(page: Page, convFile: string): Pro
 
   const afterGrow = await readScrollBox(page);
   expect(afterGrow.clientHeight, "输入框长高后对话区可见高度变小").toBeLessThan(initial.clientHeight - 40);
-  expect(
-    afterGrow.scrollHeight - afterGrow.scrollTop - afterGrow.clientHeight,
-    "输入多行撑高输入框后对话仍在底部",
-  ).toBeLessThanOrEqual(2);
+  expect(afterGrow.scrollHeight - afterGrow.scrollTop - afterGrow.clientHeight, "输入多行撑高输入框后对话仍在底部").toBeLessThanOrEqual(2);
 
-  appendFileSync(
-    convFile,
-    `${JSON.stringify({
-      type: "assistant",
-      timestamp: "2026-12-07T10:02:00.000Z",
-      message: { content: [{ type: "text", text: "AFTER_MULTILINE_LIVE_MSG" }] },
-    })}\n`,
-    "utf8",
-  );
+  appendFileSync(convFile, `${JSON.stringify({
+    type: "assistant",
+    timestamp: "2026-12-07T10:02:00.000Z",
+    message: { content: [{ type: "text", text: "AFTER_MULTILINE_LIVE_MSG" }] },
+  })}\n`, "utf8");
   await page.getByText("AFTER_MULTILINE_LIVE_MSG").waitFor({ state: "visible" });
   const afterNewMsg = await readScrollBox(page);
   expect(afterNewMsg.scrollHeight - afterNewMsg.scrollTop - afterNewMsg.clientHeight).toBeLessThanOrEqual(2);
 
+  const readTextareaHeight = async (): Promise<number> => z.number().parse(
+    await page.evaluate("document.querySelector('[data-testid=\"composer-textarea\"]').getBoundingClientRect().height"),
+  );
   await textarea.fill("这是一段会在窄屏折行的长草稿内容 ".repeat(10));
   await settleFrames(page);
-  const wideWrappedHeight = z.number().parse(
-    await page.evaluate("document.querySelector('[data-testid=\"composer-textarea\"]').getBoundingClientRect().height"),
-  );
+  const wideWrappedHeight = await readTextareaHeight();
   let narrowWrappedHeight = wideWrappedHeight;
-  for (const size of [
-    { width: 900, height: 700 },
-    { width: 390, height: 844 },
-    { width: 640, height: 800 },
-    { width: 390, height: 844 },
-    { width: 1440, height: 900 },
-  ]) {
-    await page.setViewportSize(size);
+  for (const width of [900, 390, 640, 390, 1440]) {
+    await page.setViewportSize({ width, height: width === 390 ? 844 : 800 });
     await settleFrames(page);
-    if (size.width === 390) {
-      narrowWrappedHeight = z.number().parse(
-        await page.evaluate("document.querySelector('[data-testid=\"composer-textarea\"]').getBoundingClientRect().height"),
-      );
-    }
+    if (width === 390) narrowWrappedHeight = await readTextareaHeight();
   }
-  const restoredWideHeight = z.number().parse(
-    await page.evaluate("document.querySelector('[data-testid=\"composer-textarea\"]').getBoundingClientRect().height"),
-  );
+  const restoredWideHeight = await readTextareaHeight();
   expect(narrowWrappedHeight, "窄屏折行后输入框高度比宽屏高").toBeGreaterThan(wideWrappedHeight + 10);
   expect(Math.abs(restoredWideHeight - wideWrappedHeight), "恢复宽屏后输入框高度回缩").toBeLessThanOrEqual(2);
   const windowErrors: unknown = await page.evaluate("window.__orcaWindowErrors ?? []");
@@ -178,21 +153,6 @@ async function verifyStopConfirmEscAndHint(page: Page): Promise<void> {
   await page.keyboard.press("Escape");
   await expect.poll(() => dialog.isVisible(), { timeout: 2_000 }).toBe(false);
   expect(await page.evaluate("document.activeElement?.getAttribute('data-testid')")).toBe("stop-agent-button");
-
-  await page.setViewportSize({ width: 390, height: 844 });
-  await settleFrames(page);
-  const narrowBeforeHeight = await readDetailHeaderHeight(page);
-  await page.getByTestId("stop-agent-button").click();
-  await dialog.waitFor({ state: "visible" });
-  const narrowAfterHeight = await readDetailHeaderHeight(page);
-  expect(
-    Math.abs(narrowAfterHeight - narrowBeforeHeight),
-    `390 宽点叫停前页头 ${String(narrowBeforeHeight)}px，点叫停后 ${String(narrowAfterHeight)}px`,
-  ).toBeLessThanOrEqual(1);
-  await page.keyboard.press("Escape");
-  await expect.poll(() => dialog.isVisible(), { timeout: 2_000 }).toBe(false);
-  await page.setViewportSize({ width: 1440, height: 900 });
-  await settleFrames(page);
 }
 
 async function verifySendingVisualState(page: Page): Promise<void> {
@@ -200,26 +160,19 @@ async function verifySendingVisualState(page: Page): Promise<void> {
   await textarea.fill("");
   const idleVisual = await readSendVisual(page);
 
-  let releaseSend: () => void = () => undefined;
-  const gate = new Promise<void>((resolveGate) => {
-    releaseSend = resolveGate;
-  });
-  let continuedResolve: () => void = () => undefined;
-  const continued = new Promise<void>((resolveContinued) => {
-    continuedResolve = resolveContinued;
-  });
+  let releaseSend = (): void => undefined;
+  const gate = new Promise<void>((r) => { releaseSend = r; });
+  let resolveContinued = (): void => undefined;
+  const continued = new Promise<void>((r) => { resolveContinued = r; });
   await page.route("**/api/agents/*/messages", async (route) => {
     await gate;
     await route.continue();
-    continuedResolve();
+    resolveContinued();
   });
 
   await textarea.fill("Sending visual check");
   await page.getByTestId("composer-send-button").click();
-  await expect.poll(
-    () => page.getByTestId("composer-send-button").getAttribute("aria-label"),
-    { timeout: 2_000 },
-  ).toBe("发送中...");
+  await expect.poll(() => page.getByTestId("composer-send-button").getAttribute("aria-label"), { timeout: 2_000 }).toBe("发送中...");
 
   const sendingVisual = await readSendVisual(page);
   expect(sendingVisual.svgHtml).not.toBe(idleVisual.svgHtml);
@@ -231,24 +184,62 @@ async function verifySendingVisualState(page: Page): Promise<void> {
   await page.getByText("Sending visual check").waitFor({ state: "visible" });
 }
 
-async function verifyNarrowEnStopHeaderHeight(browser: Browser, server: RunningServer): Promise<void> {
-  const enCode = await loginCode(server);
-  const enContext = await browser.newContext({ viewport: { width: 390, height: 844 }, locale: "en" });
-  const enPage = await enContext.newPage();
-  try {
-    await enPage.goto(`${server.baseUrl}/#code=${encodeURIComponent(enCode)}`);
-    await enPage.getByTestId("project-list").getByTestId("agent-open-m1:t1").click();
-    await enPage.getByText("History message #55").waitFor({ state: "visible" });
-    const enBeforeHeight = await readDetailHeaderHeight(enPage);
-    await enPage.getByTestId("stop-agent-button").click();
-    await enPage.getByTestId("stop-confirm-dialog").waitFor({ state: "visible" });
-    const enAfterHeight = await readDetailHeaderHeight(enPage);
-    expect(
-      Math.abs(enAfterHeight - enBeforeHeight),
-      `en 390 宽点叫停前页头 ${String(enBeforeHeight)}px，点叫停后 ${String(enAfterHeight)}px`,
-    ).toBeLessThanOrEqual(1);
-  } finally {
-    await enContext.close();
+async function readStopConfirmMetrics(page: Page): Promise<z.infer<typeof StopHeaderMetricsSchema>> {
+  await settleFrames(page);
+  const raw: unknown = await page.evaluate(`(() => {
+    const header = document.querySelector(".conversation-header");
+    const title = header?.querySelector("h2.detail-title") ?? null;
+    const cancel = document.querySelector('[data-testid="stop-cancel-button"]');
+    const confirm = document.querySelector('[data-testid="stop-confirm-button"]');
+    if (!header || !title || !cancel || !confirm) throw new Error("missing stop header elements");
+    const hr = header.getBoundingClientRect();
+    const tr = title.getBoundingClientRect();
+    const range = document.createRange();
+    range.selectNodeContents(title);
+    const box = (el) => { const r = el.getBoundingClientRect(); return { left: r.left, top: r.top, right: r.right, bottom: r.bottom, width: r.width, height: r.height }; };
+    return {
+      headerHeight: hr.height,
+      titleVisibleWidth: Math.max(0, Math.min(tr.right, hr.right, window.innerWidth) - Math.max(tr.left, hr.left, 0)),
+      titleFullWidth: range.getBoundingClientRect().width,
+      cancelBox: box(cancel),
+      confirmBox: box(confirm),
+    };
+  })()`);
+  return StopHeaderMetricsSchema.parse(raw);
+}
+
+async function assertStopConfirmAtWidth(page: Page, locale: string, width: number): Promise<void> {
+  await page.setViewportSize({ width, height: 844 });
+  const beforeHeight = await readDetailHeaderHeight(page);
+  await page.getByTestId("stop-agent-button").click();
+  await page.getByTestId("stop-confirm-dialog").waitFor({ state: "visible" });
+  const m = await readStopConfirmMetrics(page);
+  const tag = `${locale} ${String(width)}px`;
+  expect.soft(Math.abs(m.headerHeight - beforeHeight), `${tag}：点叫停前 ${beforeHeight.toFixed(1)}px，后 ${m.headerHeight.toFixed(1)}px`).toBeLessThanOrEqual(1);
+  expect.soft(m.titleVisibleWidth, `${tag}：AI 名可见宽度 >= min(48, 全宽 ${m.titleFullWidth.toFixed(1)})`).toBeGreaterThanOrEqual(Math.min(48, m.titleFullWidth) - 0.5);
+  for (const [btnName, b] of [["取消", m.cancelBox], ["确认", m.confirmBox]] as const) {
+    expect.soft(b.width, `${tag}：${btnName}按钮可见`).toBeGreaterThan(0);
+    expect.soft(b.left, `${tag}：${btnName}左沿在视口内`).toBeGreaterThanOrEqual(-0.5);
+    expect.soft(b.right, `${tag}：${btnName}右沿在视口内`).toBeLessThanOrEqual(width + 0.5);
+    expect.soft(b.bottom, `${tag}：${btnName}下沿在视口内`).toBeLessThanOrEqual(844 + 0.5);
+  }
+  await page.keyboard.press("Escape");
+  await expect.poll(() => page.getByTestId("stop-confirm-dialog").isVisible(), { timeout: 2_000 }).toBe(false);
+}
+
+async function verifyStopHeaderAcrossWidths(browser: Browser, server: RunningServer): Promise<void> {
+  const widths = [320, 360, 390, 800, 1024, 1100, 1280, 1440] as const;
+  for (const locale of ["zh-CN", "en"] as const) {
+    const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale });
+    const page = await context.newPage();
+    try {
+      await page.goto(`${server.baseUrl}/#code=${encodeURIComponent(await loginCode(server))}`);
+      await page.getByTestId("project-list").getByTestId("agent-open-m1:t1").click();
+      await page.getByText("History message #55").waitFor({ state: "visible" });
+      for (const width of widths) await assertStopConfirmAtWidth(page, locale, width);
+    } finally {
+      await context.close();
+    }
   }
 }
 
@@ -269,12 +260,8 @@ it("审查复现：输入多行撑高输入框后对话仍在底部、ResizeObse
     boardDistDir: distDir,
     configOptions: {
       env: {
-        ORCA_HOME: fixture.orcaHome,
-        ORCA_PORT: "0",
-        ORCA_HC_BIN: fixture.fakeHcBin,
-        HC_SESSION: "isolated-board-composer-review",
-        XDG_RUNTIME_DIR: join(rootDir, "xdg-rt"),
-        XDG_DATA_HOME: join(rootDir, "xdg-data"),
+        ORCA_HOME: fixture.orcaHome, ORCA_PORT: "0", ORCA_HC_BIN: fixture.fakeHcBin,
+        HC_SESSION: "isolated-board-composer-review", XDG_RUNTIME_DIR: join(rootDir, "xdg-rt"), XDG_DATA_HOME: join(rootDir, "xdg-data"),
       },
     },
     sessionLocator: fixture.sessionLocator,
@@ -282,7 +269,6 @@ it("审查复现：输入多行撑高输入框后对话仍在底部、ResizeObse
 
   let browser: Browser | null = null;
   try {
-    const code = await loginCode(server);
     browser = await chromium.launch({
       executablePath: resolveBoardBrowserExecutable({ bundledExecutablePath: chromium.executablePath() }),
       headless: true,
@@ -290,16 +276,11 @@ it("审查复现：输入多行撑高输入框后对话仍在底部、ResizeObse
     });
     const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: "zh-CN" });
     const page = await context.newPage();
-    await page.addInitScript(`(() => {
-      window.__orcaWindowErrors = [];
-      window.addEventListener("error", (event) => {
-        window.__orcaWindowErrors.push(String(event.message || event.error || "unknown error"));
-      });
-    })()`);
+    await page.addInitScript(`(() => { window.__orcaWindowErrors = []; window.addEventListener("error", (e) => { window.__orcaWindowErrors.push(String(e.message || e.error || "unknown error")); }); })()`);
     const pageErrors: string[] = [];
     page.on("pageerror", (err) => { pageErrors.push(err.message); });
 
-    await page.goto(`${server.baseUrl}/#code=${encodeURIComponent(code)}`);
+    await page.goto(`${server.baseUrl}/#code=${encodeURIComponent(await loginCode(server))}`);
     await page.getByTestId("project-list").getByTestId("agent-open-m1:t1").click();
     await page.getByText("History message #55").waitFor({ state: "visible" });
 
@@ -308,7 +289,7 @@ it("审查复现：输入多行撑高输入框后对话仍在底部、ResizeObse
     await verifySendingVisualState(page);
     expect(pageErrors).toEqual([]);
 
-    await verifyNarrowEnStopHeaderHeight(browser, server);
+    await verifyStopHeaderAcrossWidths(browser, server);
   } finally {
     if (browser !== null) await browser.close();
     await server.stop();
