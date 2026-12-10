@@ -7,6 +7,7 @@ import {
   ensureDbFileCreatedPrivate,
   extractSafeCacheErrorCode,
   isCorruptSqliteError,
+  isSqliteSchemaError,
   removeDbFiles,
   tightenDbFilePermissions,
   withResetFileLock,
@@ -32,7 +33,12 @@ export {
 export const CACHE_DB_FILENAME = "owner-quote.sqlite";
 const CACHE_SCHEMA_VERSION = "1";
 const BLOOM_SHA256_BYTES = 32;
-const REQUIRED_TABLES = ["meta", "files", "docs", "postings"] as const;
+const REQUIRED_TABLE_COLUMNS: Readonly<Record<string, readonly string[]>> = {
+  meta: ["key", "value"],
+  files: ["file_id", "path_hash", "format", "dev", "ino", "size", "mtime_ns", "offset", "head_len", "head_hash"],
+  docs: ["doc_id", "file_id"],
+  postings: ["hash", "pass", "doc_id", "pos"],
+};
 
 export interface OpenQuoteCacheOptions {
   readonly busyTimeoutMs?: number;
@@ -75,10 +81,7 @@ const SCHEMA_SQL = [
 ].join("\n");
 
 function toBuffer(val: SQLOutputValue | undefined): Buffer | null {
-  if (val instanceof Uint8Array) {
-    return Buffer.from(val.buffer, val.byteOffset, val.byteLength);
-  }
-  return null;
+  return val instanceof Uint8Array ? Buffer.from(val.buffer, val.byteOffset, val.byteLength) : null;
 }
 
 export function toSafeNumber(val: SQLOutputValue | undefined): number | null {
@@ -92,8 +95,7 @@ export function toSafeNumber(val: SQLOutputValue | undefined): number | null {
 
 function toBigIntVal(val: SQLOutputValue | undefined): bigint | null {
   if (typeof val === "bigint") return val;
-  if (typeof val === "number" && Number.isSafeInteger(val)) return BigInt(val);
-  return null;
+  return typeof val === "number" && Number.isSafeInteger(val) ? BigInt(val) : null;
 }
 
 function parseNonNegIntMeta(buf: Buffer | null): number | null {
@@ -126,42 +128,30 @@ function listTableNames(db: DatabaseSync): readonly unknown[] {
     .map((r) => r["name"]);
 }
 
-function readBloomState(db: DatabaseSync): {
-  readonly bloom: Uint8Array | null;
-  readonly bloomCorrupt: boolean;
-} {
+function readBloomState(db: DatabaseSync): { readonly bloom: Uint8Array | null; readonly bloomCorrupt: boolean } {
   const getMeta = db.prepare("SELECT value FROM meta WHERE key = ?");
   const bloomRow = getMeta.get("bloom");
   const shaRow = getMeta.get("bloom_sha256");
-  if (bloomRow === undefined) {
-    return { bloom: null, bloomCorrupt: shaRow !== undefined };
-  }
+  if (bloomRow === undefined) return { bloom: null, bloomCorrupt: shaRow !== undefined };
   const bloomBuf = toBuffer(bloomRow["value"]);
   const shaBuf = toBuffer(shaRow?.["value"]);
-  if (
-    bloomBuf === null ||
-    shaBuf === null ||
-    shaBuf.byteLength !== BLOOM_SHA256_BYTES ||
-    !isValidBloomByteLength(bloomBuf.byteLength) ||
-    !computeBloomSha256(bloomBuf).equals(shaBuf)
-  ) {
-    return { bloom: null, bloomCorrupt: true };
-  }
-  return { bloom: new Uint8Array(bloomBuf), bloomCorrupt: false };
+  const valid =
+    bloomBuf !== null &&
+    shaBuf !== null &&
+    shaBuf.byteLength === BLOOM_SHA256_BYTES &&
+    isValidBloomByteLength(bloomBuf.byteLength) &&
+    computeBloomSha256(bloomBuf).equals(shaBuf);
+  return valid ? { bloom: new Uint8Array(bloomBuf), bloomCorrupt: false } : { bloom: null, bloomCorrupt: true };
 }
 
 export function readCacheMetaState(db: DatabaseSync): LoadedCacheMetaState | null {
   const getMeta = db.prepare("SELECT value FROM meta WHERE key = ?");
   const versionBuf = toBuffer(getMeta.get("schema_version")?.["value"]);
-  if (versionBuf === null || versionBuf.toString("utf8") !== CACHE_SCHEMA_VERSION) {
-    return null;
-  }
+  if (versionBuf === null || versionBuf.toString("utf8") !== CACHE_SCHEMA_VERSION) return null;
   const keyBuf = toBuffer(getMeta.get("hash_key")?.["value"]);
   if (keyBuf === null || keyBuf.byteLength !== SHINGLE_HASH_KEY_BYTES) return null;
-
   const postingCount = parseNonNegIntMeta(toBuffer(getMeta.get("posting_count")?.["value"]));
   if (postingCount === null) return null;
-
   const { bloom, bloomCorrupt } = readBloomState(db);
   return { seed: createShingleHashSeed(keyBuf), postingCount, bloom, bloomCorrupt };
 }
@@ -170,18 +160,13 @@ export function readCacheMetaState(db: DatabaseSync): LoadedCacheMetaState | nul
  * Rebuilds the Bloom filter via streaming row iteration (O(1) JS memory)
  * and persists both the Bloom bytes and their SHA-256 checksum.
  */
-export function rebuildAndPersistBloomInTx(
-  db: DatabaseSync,
-  targetBytes: number,
-): Uint8Array {
+export function rebuildAndPersistBloomInTx(db: DatabaseSync, targetBytes: number): Uint8Array {
   const rebuilt = new Uint8Array(targetBytes);
   const stmt = db.prepare("SELECT DISTINCT hash FROM postings");
   stmt.setReadBigInts(true);
   for (const row of stmt.iterate()) {
     const hash = row["hash"];
-    if (typeof hash === "bigint") {
-      bloomAddHash(rebuilt, hash);
-    }
+    if (typeof hash === "bigint") bloomAddHash(rebuilt, hash);
   }
   const putMeta = db.prepare(
     "INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
@@ -191,10 +176,7 @@ export function rebuildAndPersistBloomInTx(
   return rebuilt;
 }
 
-function repairBloomInTxIfNeeded(
-  db: DatabaseSync,
-  meta: LoadedCacheMetaState,
-): Uint8Array | null {
+function repairBloomInTxIfNeeded(db: DatabaseSync, meta: LoadedCacheMetaState): Uint8Array | null {
   if (!meta.bloomCorrupt) return meta.bloom;
   const targetBytes = computeTargetBloomBytes(meta.postingCount);
   if (targetBytes === 0) {
@@ -214,29 +196,45 @@ function initializeSchemaInTx(db: DatabaseSync): Omit<OpenedQuoteCacheDb, "db" |
   return { seed: createShingleHashSeed(hashKey), postingCount: 0, bloom: null };
 }
 
+function hasRequiredSchema(db: DatabaseSync, tables: readonly unknown[]): boolean {
+  for (const [tableName, expectedCols] of Object.entries(REQUIRED_TABLE_COLUMNS)) {
+    if (!tables.includes(tableName)) return false;
+    const actualCols = new Set(
+      db.prepare(`PRAGMA table_info(${tableName})`).all().map((row) => row["name"]),
+    );
+    if (!expectedCols.every((col) => actualCols.has(col))) return false;
+  }
+  return true;
+}
+
 function validateAndRepairInTx(
   db: DatabaseSync,
 ): Omit<OpenedQuoteCacheDb, "db" | "dbPath"> | null {
-  const tables = listTableNames(db);
-  if (tables.length === 0) {
-    return initializeSchemaInTx(db);
+  try {
+    const tables = listTableNames(db);
+    if (tables.length === 0) {
+      return initializeSchemaInTx(db);
+    }
+    const quick = db.prepare("PRAGMA quick_check").all();
+    if (quick.length !== 1 || quick[0]?.["quick_check"] !== "ok") return null;
+    if (!hasRequiredSchema(db, tables)) return null;
+
+    const meta = readCacheMetaState(db);
+    if (meta === null) return null;
+
+    const badFiles = db
+      .prepare(
+        "SELECT COUNT(*) AS cnt FROM files WHERE size < 0 OR offset < 0 OR offset > size OR head_len < 0",
+      )
+      .get();
+    if (toSafeNumber(badFiles?.["cnt"]) !== 0) return null;
+
+    const bloom = repairBloomInTxIfNeeded(db, meta);
+    return { seed: meta.seed, postingCount: meta.postingCount, bloom };
+  } catch (err: unknown) {
+    if (isSqliteSchemaError(err)) return null;
+    throw err;
   }
-  const quick = db.prepare("PRAGMA quick_check").all();
-  if (quick.length !== 1 || quick[0]?.["quick_check"] !== "ok") return null;
-  if (!REQUIRED_TABLES.every((name) => tables.includes(name))) return null;
-
-  const meta = readCacheMetaState(db);
-  if (meta === null) return null;
-
-  const badFiles = db
-    .prepare(
-      "SELECT COUNT(*) AS cnt FROM files WHERE size < 0 OR offset < 0 OR offset > size OR head_len < 0",
-    )
-    .get();
-  if (toSafeNumber(badFiles?.["cnt"]) !== 0) return null;
-
-  const bloom = repairBloomInTxIfNeeded(db, meta);
-  return { seed: meta.seed, postingCount: meta.postingCount, bloom };
 }
 
 function rollbackQuietly(db: DatabaseSync | undefined, inTx: boolean): void {
