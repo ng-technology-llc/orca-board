@@ -1,4 +1,5 @@
 import type {
+  AgentId,
   ListQuestionsOutput,
   PendingQuestion,
   ProjectQuestionGroup,
@@ -8,12 +9,13 @@ import type { BoardApiErrorCode } from "../shared/api-client.ts";
 import { ObservableState } from "../shared/observable-store.ts";
 
 export type QuestionFeedbackNotice =
-  | { readonly kind: "answered"; readonly questionId: QuestionId }
-  | { readonly kind: "already_answered"; readonly questionId: QuestionId }
-  | { readonly kind: "withdrawn"; readonly questionId: QuestionId }
+  | { readonly kind: "answered"; readonly questionId: QuestionId; readonly agentId: AgentId | null }
+  | { readonly kind: "already_answered"; readonly questionId: QuestionId; readonly agentId: AgentId | null }
+  | { readonly kind: "withdrawn"; readonly questionId: QuestionId; readonly agentId: AgentId | null }
   | {
       readonly kind: "error";
       readonly questionId: QuestionId;
+      readonly agentId: AgentId | null;
       readonly errorCode: BoardApiErrorCode;
     };
 

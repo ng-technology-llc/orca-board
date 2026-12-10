@@ -152,4 +152,12 @@
   .conversation-scroll {
     padding: var(--space-lg) var(--space-md);
   }
+
+  .conversation-questions {
+    padding: var(--space-sm) var(--space-md) var(--space-xs);
+  }
+
+  .conversation-question-feedback {
+    padding: var(--space-xs) var(--space-md) 0;
+  }
 }

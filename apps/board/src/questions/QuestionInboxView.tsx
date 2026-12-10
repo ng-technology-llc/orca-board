@@ -1,10 +1,10 @@
 import type { AgentId, ProjectQuestionGroup, QuestionId, SubmitQuestionAnswerPayload } from "@orca-board/contract";
-import { t, type Locale, type LocalizedText } from "@orca-board/i18n";
+import { t, type Locale } from "@orca-board/i18n";
 import type { ReactElement } from "react";
 import { formatBoardApiError } from "../agents/labels.ts";
-import type { QuestionFeedbackNotice } from "./question-store.ts";
 import type { QuestionsController } from "./use-questions.ts";
 import { QuestionCard } from "./QuestionCard.tsx";
+import { QuestionFeedbackBanner } from "./QuestionFeedbackBanner.tsx";
 
 export interface QuestionInboxViewProps {
   readonly locale: Locale;
@@ -13,25 +13,6 @@ export interface QuestionInboxViewProps {
   readonly focusAgentId: AgentId | null;
   readonly onBack: () => void;
   readonly onOpenAgentConversation: (agentId: AgentId) => void;
-}
-
-function formatFeedbackText(locale: Locale, feedback: QuestionFeedbackNotice): LocalizedText {
-  switch (feedback.kind) {
-    case "answered":
-      return t(locale, "questions.feedback_answered");
-    case "already_answered":
-      return t(locale, "questions.feedback_already_answered");
-    case "withdrawn":
-      return t(locale, "questions.feedback_withdrawn");
-    case "error":
-      return formatBoardApiError(locale, feedback.errorCode);
-  }
-}
-
-function getFeedbackTone(feedback: QuestionFeedbackNotice): "info" | "warning" | "error" {
-  if (feedback.kind === "answered") return "info";
-  if (feedback.kind === "error") return "error";
-  return "warning";
 }
 
 function QuestionInboxHeader(props: {
@@ -76,32 +57,15 @@ function QuestionInboxBanners(props: {
 }): ReactElement {
   const { locale, controller } = props;
   const { feedback, errorCode } = controller.snapshot;
-  const feedbackIsError = feedback !== null && feedback.kind === "error";
 
   return (
     <>
       {feedback !== null ? (
-        <div
-          className={
-            feedbackIsError
-              ? "question-inline-error"
-              : `detail-notice detail-notice--${getFeedbackTone(feedback)}`
-          }
-          data-testid="questions-feedback-banner"
-          role={feedbackIsError ? "alert" : "status"}
-        >
-          <span className={feedbackIsError ? "question-inline-error-text" : ""}>
-            {formatFeedbackText(locale, feedback)}
-          </span>
-          <button
-            type="button"
-            className="secondary-button"
-            data-testid="questions-feedback-dismiss"
-            onClick={controller.dismissFeedback}
-          >
-            {t(locale, "questions.error_stale_dismiss")}
-          </button>
-        </div>
+        <QuestionFeedbackBanner
+          locale={locale}
+          feedback={feedback}
+          onDismiss={controller.dismissFeedback}
+        />
       ) : null}
       {errorCode !== null ? (
         <div className="question-inline-error" data-testid="questions-error-banner" role="alert">

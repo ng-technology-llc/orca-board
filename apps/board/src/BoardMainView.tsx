@@ -200,6 +200,7 @@ function BoardDetailStage(props: {
         key={selection.agentId} locale={main.locale} apiBundle={main.apiBundle}
         ownerSendClient={main.ownerSendClient} conversationStreamAdapter={main.conversationStreamAdapter}
         terminalScreenStreamAdapter={main.terminalScreenStreamAdapter}
+        questionsController={main.questionsController} referenceNowMs={main.referenceNowMs}
         agentId={selection.agentId} agent={findAgentInProjects(main.snapshot.projects, selection.agentId)}
         onBack={main.onClearSelection} onOpenQuestions={(agentId) => { main.onOpenQuestions(agentId); }}
         onUnauthorized={main.onUnauthorized} onVersionMismatch={main.onVersionMismatch}
