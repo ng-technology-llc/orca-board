@@ -84,6 +84,17 @@ export function sanitizeTerminalTitle(
   return parsed.success ? parsed.data : null;
 }
 
+export function truncateUtf16Safe(value: string, maxUnits: number): string {
+  if (value.length <= maxUnits) return value;
+  const last = value.charCodeAt(maxUnits - 1);
+  const next = value.charCodeAt(maxUnits);
+  const cut =
+    last >= 0xd800 && last <= 0xdbff && next >= 0xdc00 && next <= 0xdfff
+      ? maxUnits - 1
+      : maxUnits;
+  return value.slice(0, cut);
+}
+
 export function sanitizeExecutableName(rawCommand: string | null | undefined): ExecutableName | null {
   if (rawCommand === null || rawCommand === undefined) {
     return null;

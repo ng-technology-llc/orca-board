@@ -24,15 +24,15 @@ export class HerdrRemoteExecPool {
   }
 
   private ensureConnection(
-    machineName: string,
+    connKey: string,
     machineCode?: string,
   ): HerdrConnection {
-    const existing = this.conns.get(machineName);
+    const existing = this.conns.get(connKey);
     if (existing !== undefined && !existing.isClosed()) return existing;
-    const logLabel = machineCode ?? "remote";
+    const logLabel = machineCode ?? (connKey.length === 0 ? "m1" : "remote");
     const created = this.deps.openConnection(`exec:${logLabel}`, (reason) => {
-      if (this.conns.get(machineName) === created) {
-        this.conns.delete(machineName);
+      if (this.conns.get(connKey) === created) {
+        this.conns.delete(connKey);
       }
       if (!this.deps.isStopped()) {
         this.deps.logger.debug("herdr_exec_connection_closed", {
@@ -41,18 +41,19 @@ export class HerdrRemoteExecPool {
         });
       }
     });
-    this.conns.set(machineName, created);
+    this.conns.set(connKey, created);
     return created;
   }
 
   async exec(params: RemoteExecParams): Promise<HerdrExecResult> {
     assertRemoteExecCommandAllowed(params.argv);
-    const conn = this.ensureConnection(params.machineName, params.machineCode);
+    const connKey = params.onLocalCore === true ? "" : params.machineName;
+    const conn = this.ensureConnection(connKey, params.machineCode);
     try {
       return await callExecOnMachine(conn, params);
     } catch (err: unknown) {
-      if (this.conns.get(params.machineName) === conn) {
-        this.conns.delete(params.machineName);
+      if (this.conns.get(connKey) === conn) {
+        this.conns.delete(connKey);
         await conn.close();
       }
       throw err;

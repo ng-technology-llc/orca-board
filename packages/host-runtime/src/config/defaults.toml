@@ -29,3 +29,6 @@ max_operation_files = 10
 max_usage_file_bytes = 5242880
 max_usage_files = 10
 ring_buffer_size = 200
+
+[agents]
+slash_commands_probe_timeout_seconds = 15

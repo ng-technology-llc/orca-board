@@ -103,6 +103,9 @@ export {
   SEGMENT2_AI_HINT_I18N_KEYS,
   SEGMENT2_ERROR_CODES,
   SEGMENT2_ERROR_MESSAGE_I18N_KEYS,
+  SLASH_COMMANDS_ERROR_CODES,
+  SLASH_COMMANDS_ERROR_EXIT_CATEGORIES,
+  SLASH_COMMANDS_ERROR_MESSAGE_I18N_KEYS,
   UNAUTHORIZED_CONTRACT_POLICY,
   UnauthorizedErrorDataSchema,
   type AiHintCode,
@@ -272,6 +275,7 @@ export * from "./conversation/conversation-blocks.ts";
 export * from "./conversation/conversations.ts";
 export * from "./conversation/conversation-events.ts";
 export * from "./agents/agent-actions.ts";
+export * from "./agents/slash-commands.ts";
 export * from "./conversation/conversation-contract.ts";
 export * from "./questions/question-identifiers.ts";
 export * from "./questions/question-errors.ts";

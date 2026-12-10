@@ -9,6 +9,7 @@ import {
 } from "@orca-board/contract";
 import type { HerdrCoreInfo, HerdrMachineState, HerdrMachineView, HerdrTerminal } from "../adapters/herdr-types.ts";
 import type { RemoteMachineSanitizerEntry } from "../adapters/log-sanitizer.ts";
+import { truncateUtf16Safe } from "../adapters/path-scrubber.ts";
 import type { StoragePort } from "../adapters/sqlite-store.ts";
 import { displayNameFields, restoredDisplayParts } from "./agent-display-name.ts";
 import { parseHerdrAddress, type TerminalParentLabels } from "./board-helpers.ts";
@@ -18,14 +19,6 @@ import {
 } from "./board-reconciler.ts";
 
 const MAX_TERMINAL_LABEL_LENGTH = 120;
-
-function truncateUtf16Safe(value: string, maxUnits: number): string {
-  if (value.length <= maxUnits) return value;
-  const last = value.charCodeAt(maxUnits - 1);
-  const next = value.charCodeAt(maxUnits);
-  const cut = last >= 0xd800 && last <= 0xdbff && next >= 0xdc00 && next <= 0xdfff ? maxUnits - 1 : maxUnits;
-  return value.slice(0, cut);
-}
 
 export function extractTerminalLabel(
   labels: Readonly<Record<string, string>>,
