@@ -3,7 +3,7 @@ import {
   ConversationBlockSchema,
   type OutputRefId,
 } from "@orca-board/contract";
-import { cleanClaudeOwnerText } from "@orca-board/host-runtime";
+import { extractClaudeOwnerTextFromContent } from "@orca-board/host-runtime";
 import { z } from "zod";
 import {
   extractFileEditDiff,
@@ -98,7 +98,7 @@ export function parseClaudeUserString(
   timestamp: string | null,
   ctx: ParseLineContext,
 ): readonly ParsedLineEffect[] {
-  const cleaned = cleanClaudeOwnerText(rawText);
+  const cleaned = extractClaudeOwnerTextFromContent(rawText);
   if (cleaned === null) {
     return [{ kind: "ignore" }];
   }
@@ -116,20 +116,14 @@ export function parseClaudeUserString(
   return [{ kind: "append", block, rawOwnerText: cleaned }];
 }
 
-function collectUserContentItem(
+function collectNonTextUserContentItem(
   item: ClaudeContentItem,
   ctx: ParseLineContext,
   effects: ParsedLineEffect[],
-  textParts: string[],
 ): number {
   if (item.type === "tool_result") {
     const eff = buildToolResultEffect(item, ctx);
     if (eff !== null) effects.push(eff);
-    return 0;
-  }
-  if (item.type === "text" && item.text !== undefined) {
-    const cleaned = cleanClaudeOwnerText(item.text);
-    if (cleaned !== null) textParts.push(cleaned);
     return 0;
   }
   return item.type === "image" ? 1 : 0;
@@ -141,16 +135,15 @@ export function parseClaudeUserArray(
   ctx: ParseLineContext,
 ): readonly ParsedLineEffect[] {
   const effects: ParsedLineEffect[] = [];
-  const textParts: string[] = [];
   let imageCount = 0;
 
   for (const rawItem of items) {
     const parsed = ClaudeContentItemSchema.safeParse(rawItem);
     if (!parsed.success) continue;
-    imageCount += collectUserContentItem(parsed.data, ctx, effects, textParts);
+    imageCount += collectNonTextUserContentItem(parsed.data, ctx, effects);
   }
 
-  const combinedText = textParts.join("\n").trim();
+  const combinedText = extractClaudeOwnerTextFromContent(items) ?? "";
   if (combinedText.length > 0 || imageCount > 0) {
     const truncated = truncateConversationText(combinedText, ctx);
     const block = ConversationBlockSchema.parse({

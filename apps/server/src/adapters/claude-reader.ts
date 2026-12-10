@@ -1,4 +1,9 @@
 import { ConversationBlockSchema, parseJson } from "@orca-board/contract";
+import {
+  getClaudeRecordContent,
+  isClaudeIgnoredMetaOrSidechain,
+  isClaudeOwnerRecord,
+} from "@orca-board/host-runtime";
 import { z } from "zod";
 import {
   makeBlockId,
@@ -93,7 +98,7 @@ function parseClaudeUserRecord(
   timestamp: string | null,
   ctx: ParseLineContext,
 ): readonly ParsedLineEffect[] {
-  const content = rec.message?.["content"] ?? rec.content;
+  const content = getClaudeRecordContent(rec);
   if (rec.isCompactSummary === true) {
     const text = extractTextFromClaudeContent(content);
     return [{
@@ -108,6 +113,9 @@ function parseClaudeUserRecord(
         previousSessionId: null,
       }),
     }];
+  }
+  if (!isClaudeOwnerRecord(rec)) {
+    return [{ kind: "ignore" }];
   }
   if (typeof content === "string") {
     return parseClaudeUserString(content, timestamp, ctx);
@@ -150,7 +158,7 @@ function parseClaudeRecord(
   rec: ClaudeLooseRecord,
   ctx: ParseLineContext,
 ): readonly ParsedLineEffect[] {
-  if (rec.isMeta === true || rec.isSidechain === true || IGNORED_CLAUDE_TYPES.has(rec.type)) {
+  if (isClaudeIgnoredMetaOrSidechain(rec) || IGNORED_CLAUDE_TYPES.has(rec.type)) {
     return [{ kind: "ignore" }];
   }
   if (rec.type === "ai-title" && rec.title !== undefined && rec.title.trim().length > 0) {

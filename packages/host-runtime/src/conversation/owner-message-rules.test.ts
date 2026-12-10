@@ -1,27 +1,79 @@
 import { describe, expect, it } from "vitest";
-import { cleanClaudeOwnerText, stripAgyUserWrappers } from "./owner-message-rules.ts";
+import {
+  extractAgyOwnerMessageFromStep,
+  extractClaudeOwnerMessageFromRecord,
+  extractClaudeOwnerTextFromContent,
+  getClaudeRecordContent,
+  isAgyOwnerStep,
+  isClaudeIgnoredMetaOrSidechain,
+  isClaudeOwnerRecord,
+  stripAgyUserWrappers,
+} from "./owner-message-rules.ts";
 
-describe("cleanClaudeOwnerText", () => {
-  it("drops local-command wrapper blocks and strips system-reminder tags", () => {
+describe("Claude Code owner-message rules", () => {
+  it("classifies meta, sidechain, compact summary, and user records consistently", () => {
+    expect(isClaudeIgnoredMetaOrSidechain({ type: "user", isMeta: true })).toBe(true);
+    expect(isClaudeIgnoredMetaOrSidechain({ type: "user", isSidechain: true })).toBe(true);
+    expect(isClaudeIgnoredMetaOrSidechain({ type: "user" })).toBe(false);
+
+    expect(isClaudeOwnerRecord({ type: "user" })).toBe(true);
+    expect(isClaudeOwnerRecord({ type: "assistant" })).toBe(false);
+    expect(isClaudeOwnerRecord({ type: "user", isMeta: true })).toBe(false);
+    expect(isClaudeOwnerRecord({ type: "user", isSidechain: true })).toBe(false);
+    expect(isClaudeOwnerRecord({ type: "user", isCompactSummary: true })).toBe(false);
+  });
+
+  it("extracts owner text from string or array content, dropping wrappers, reminders, and tool results", () => {
     expect(
-      cleanClaudeOwnerText(
+      extractClaudeOwnerTextFromContent(
         "<command-name>/clear</command-name>\n<command-message>clear</command-message>\n<command-args></command-args>",
       ),
     ).toBeNull();
     expect(
-      cleanClaudeOwnerText("<local-command-stdout>output only</local-command-stdout>"),
+      extractClaudeOwnerTextFromContent("<local-command-stdout>output only</local-command-stdout>"),
     ).toBeNull();
     expect(
-      cleanClaudeOwnerText("<system-reminder>system only</system-reminder>"),
+      extractClaudeOwnerTextFromContent("<system-reminder>system only</system-reminder>"),
     ).toBeNull();
     expect(
-      cleanClaudeOwnerText("<system-reminder>\nignored\n</system-reminder>\n  keep this text  "),
+      extractClaudeOwnerTextFromContent("<system-reminder>\nignored\n</system-reminder>\n  keep this text  "),
     ).toBe("keep this text");
+
+    expect(
+      extractClaudeOwnerTextFromContent([
+        { type: "tool_result", content: "ignored tool output" },
+        { type: "image" },
+        { type: "text", text: "<command-name>/model</command-name>" },
+        { type: "text", text: "<system-reminder>ignored</system-reminder>first line" },
+        { type: "text", text: "second line" },
+      ]),
+    ).toBe("first line\nsecond line");
+  });
+
+  it("resolves message.content with fallback to top-level content", () => {
+    expect(
+      getClaudeRecordContent({ type: "user", message: { content: "from message" }, content: "fallback" }),
+    ).toBe("from message");
+    expect(getClaudeRecordContent({ type: "user", content: "fallback" })).toBe("fallback");
+
+    expect(
+      extractClaudeOwnerMessageFromRecord({ type: "user", content: "  top-level prompt  " }),
+    ).toBe("top-level prompt");
+    expect(
+      extractClaudeOwnerMessageFromRecord({
+        type: "user",
+        isCompactSummary: true,
+        message: { content: "summary ignored" },
+      }),
+    ).toBeNull();
   });
 });
 
-describe("stripAgyUserWrappers", () => {
-  it("extracts USER_REQUEST body or strips injected system tags", () => {
+describe("agy owner-message rules", () => {
+  it("recognizes USER_INPUT steps and strips wrappers", () => {
+    expect(isAgyOwnerStep({ type: "USER_INPUT" })).toBe(true);
+    expect(isAgyOwnerStep({ type: "PLANNER_RESPONSE" })).toBe(false);
+
     expect(
       stripAgyUserWrappers(
         "<USER_REQUEST>\n  hello owner  \n</USER_REQUEST>\n<ADDITIONAL_METADATA>meta</ADDITIONAL_METADATA>",
@@ -35,6 +87,24 @@ describe("stripAgyUserWrappers", () => {
     expect(
       stripAgyUserWrappers("<ADDITIONAL_METADATA>meta only</ADDITIONAL_METADATA>"),
     ).toBe("");
-    expect(stripAgyUserWrappers("  plain message  ")).toBe("plain message");
+
+    expect(
+      extractAgyOwnerMessageFromStep({
+        type: "USER_INPUT",
+        content: "<USER_REQUEST>ship the fix</USER_REQUEST>",
+      }),
+    ).toBe("ship the fix");
+    expect(
+      extractAgyOwnerMessageFromStep({
+        type: "USER_INPUT",
+        content: "<ADDITIONAL_METADATA>meta only</ADDITIONAL_METADATA>",
+      }),
+    ).toBeNull();
+    expect(
+      extractAgyOwnerMessageFromStep({
+        type: "PLANNER_RESPONSE",
+        content: "assistant text",
+      }),
+    ).toBeNull();
   });
 });

@@ -29,7 +29,13 @@ export {
 } from "./config/shared-config-schema.ts";
 export { findTomlPathLine, mergeConfigRecords } from "./config/toml-merge.ts";
 export {
-  cleanClaudeOwnerText,
+  extractAgyOwnerMessageFromStep,
+  extractClaudeOwnerMessageFromRecord,
+  extractClaudeOwnerTextFromContent,
+  getClaudeRecordContent,
+  isAgyOwnerStep,
+  isClaudeIgnoredMetaOrSidechain,
+  isClaudeOwnerRecord,
   stripAgyUserWrappers,
 } from "./conversation/owner-message-rules.ts";
 export {
