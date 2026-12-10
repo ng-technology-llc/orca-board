@@ -31,10 +31,6 @@ const ALLOWED: ReadonlyMap<string, string> = new Map([
     "fake hc server for criterion 1: a standalone node script that answers machine.exec with base64 exactly like real hc",
   ],
   [
-    "apps/server/src/board-front-gate-test-fixture.ts",
-    "fake hc server for the browser fixture: a standalone node script whose fallback JSON-RPC reply is a wire-format exec result",
-  ],
-  [
     "apps/server/src/board-isolation-restart.integration.test.ts",
     "fake hc server: a standalone node script whose fallback JSON-RPC reply is a wire-format exec result",
   ],
