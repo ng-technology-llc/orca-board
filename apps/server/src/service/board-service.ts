@@ -307,7 +307,7 @@ class BoardServiceImpl implements BoardService {
   refreshAgentIsolation(agentId: AgentId): void {
     const entry = this.publishedByAgentId.get(agentId);
     if (entry === undefined) return;
-    const nextMode = resolveAuthoritativeAgentIsolationMode(entry.summary.machineCode, this.options.store, agentId);
+    const nextMode = resolveAuthoritativeAgentIsolationMode();
     if (entry.summary.isolationMode !== nextMode) this.publishIfChanged({ ...entry.summary, isolationMode: nextMode }, entry.project, this.activitiesByAgentId.get(agentId) ?? null);
   }
   notifyIsolationChanged(status: IsolationStatusOutput): void { this.options.eventBus.publishIsolationChanged(status); }

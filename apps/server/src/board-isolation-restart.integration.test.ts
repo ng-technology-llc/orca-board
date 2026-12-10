@@ -7,7 +7,6 @@ import {
   CONTRACT_VERSION_HEADER,
   ListAgentsOutputSchema,
   RemoteRepoProjectIdSchema,
-  RoleInstanceSchema,
   parseJson,
 } from "@orca-board/contract";
 import { afterEach, expect, it } from "vitest";
@@ -117,37 +116,7 @@ function buildRestartTerminals(repoDir: string) {
   ];
 }
 
-function seedAuthoritativeRoles(server: RunningServer): void {
-  const baseRole = {
-    projectId: REPO_ID, role: "liaison" as const, workGroupId: null, issueNumber: null,
-    provider: "agy" as const, configuredModel: "gemini-3.1-pro", verifiedModel: "gemini-3.1-pro",
-    modelVerificationStatus: "matched" as const, accountSlot: null, singleProviderFallback: false,
-    lifecycleState: "running" as const, wakeCount: 0, maxWakeCount: 3, bypassTurnCount: 0,
-    maxBypassTurnCount: 10, startedAt: "2026-12-07T10:02:00.000Z", stoppedAt: null,
-  };
-  server.store.roleRuntime.upsertRoleInstance({
-    roleInstance: RoleInstanceSchema.parse({
-      ...baseRole, roleInstanceId: "rol:isolatedm20", agentId: "m2:t2", terminalId: "m2:t2",
-      machineCode: "m2", isolationMode: "ai_account",
-    }),
-    roleSlotKey: `liaison:m2:${REPO_ID}`, configuredModelRaw: "gemini-3.1-pro",
-    stagedLocation: "remote", stagedMachineName: "orca-ai",
-    stagedDirPath: "/tmp/staged-m2", logFilePath: null, stopFailureFilePath: null,
-    updatedAt: "2026-12-07T10:02:00.000Z",
-  });
-  server.store.roleRuntime.upsertRoleInstance({
-    roleInstance: RoleInstanceSchema.parse({
-      ...baseRole, roleInstanceId: "rol:degraded980", agentId: "m3:t9", terminalId: "m3:t9",
-      machineCode: "m3", isolationMode: "owner_account_degraded",
-    }),
-    roleSlotKey: `liaison:m3:${REPO_ID}`, configuredModelRaw: "gemini-3.1-pro",
-    stagedLocation: "remote", stagedMachineName: "remote-box",
-    stagedDirPath: "/tmp/staged-98", logFilePath: null, stopFailureFilePath: null,
-    updatedAt: "2026-12-07T10:02:00.000Z",
-  });
-}
-
-it("enforces authoritative non-m1 ai_account and restores crashed degraded role across real server restart", async () => {
+it("resolves fail-closed owner_account_manual and restores crashed agent across real server restart", async () => {
   const rootDir = makeTempDir("orca-restart-98-");
   const orcaHome = join(rootDir, "orca-home");
   const repoDir = join(rootDir, "alpha-repo");
@@ -163,11 +132,7 @@ it("enforces authoritative non-m1 ai_account and restores crashed degraded role 
   ]);
 
   const server1 = await startIsolatedServer({ orcaHome, rootDir, fakeHcBin: hcRun1 });
-  try {
-    seedAuthoritativeRoles(server1);
-  } finally {
-    await server1.stop();
-  }
+  await server1.stop();
 
   writeFakeHcScript(hcRun2, terminalsRun1.slice(0, 4), [
     { name: "orca-ai", target: "via", id: "hc-m2", host: "ai-box", session: "s2", version: "1.0.0", state: "connected" },
@@ -184,10 +149,10 @@ it("enforces authoritative non-m1 ai_account and restores crashed degraded role 
     expect(boardRes.status).toBe(200);
     const agents = parseJson(await boardRes.text(), ListAgentsOutputSchema).projects.flatMap((p) => p.agents);
     expect(agents.find((a) => a.id === "m1:t5")?.isolationMode).toBe("owner_account_manual");
-    expect(agents.find((a) => a.id === "m2:t2")?.isolationMode).toBe("ai_account");
+    expect(agents.find((a) => a.id === "m2:t2")?.isolationMode).toBe("owner_account_manual");
     expect(agents.find((a) => a.id === "m2:t7")?.isolationMode).toBe("owner_account_manual");
     expect(agents.find((a) => a.id === "m3:t4")?.isolationMode).toBe("owner_account_manual");
-    expect(agents.find((a) => a.id === "m3:t9")?.isolationMode).toBe("owner_account_degraded");
+    expect(agents.find((a) => a.id === "m3:t9")?.isolationMode).toBe("owner_account_manual");
   } finally {
     await server2.stop();
   }

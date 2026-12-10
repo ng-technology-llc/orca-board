@@ -108,27 +108,11 @@ export function buildRestoredProject(
 }
 
 /**
- * Authoritative fail-closed agent isolation mode resolution (ADR 0018 & decisions #52/#55):
- * - Terminal labels are untrusted and can NEVER prove `ai_account`.
- * - `ai_account` is granted ONLY when an authoritative `hub_role_instances` record
- *   exists for `agentId` with `isolationMode === "ai_account"` AND `machineCode !== m1`.
- * - `m1` (`LOCAL_MACHINE_CODE`) is always the owner's system account and can only be
- *   `owner_account_degraded` (when confirmed by `hub_role_instances`) or `owner_account_manual`.
- * - Terminals without an authoritative `hub_role_instances` record default fail-closed to
- *   `owner_account_manual` (unisolated).
+ * Fail-closed agent isolation mode resolution: hub role runtime records have
+ * been removed, so all agents resolve to `owner_account_manual` until
+ * `isolationMode` is removed in the AI-account cleanup ticket.
  */
-export function resolveAuthoritativeAgentIsolationMode(
-  machineCode: MachineCode,
-  store: StoragePort,
-  agentId: AgentId,
-): AgentIsolationMode {
-  const fromRole = store.roleRuntime.getRoleInstanceByAgentId(agentId)?.roleInstance.isolationMode;
-  if (fromRole === "owner_account_degraded") {
-    return "owner_account_degraded";
-  }
-  if (fromRole === "ai_account" && machineCode !== LOCAL_MACHINE_CODE) {
-    return "ai_account";
-  }
+export function resolveAuthoritativeAgentIsolationMode(): AgentIsolationMode {
   return "owner_account_manual";
 }
 
@@ -177,11 +161,7 @@ export async function projectFinishedTerminal(params: {
     lastName: displayName,
     updatedAt: nowIso,
   });
-  const isolationMode = resolveAuthoritativeAgentIsolationMode(
-    params.machineInfo.machineCode,
-    params.store,
-    params.agentId,
-  );
+  const isolationMode = resolveAuthoritativeAgentIsolationMode();
   const summary: AgentSummary = {
     id: params.agentId, terminalId: params.terminalId, machineCode: params.machineInfo.machineCode,
     machineLabel: params.machineInfo.hcMachineName, projectId: project.id, name: displayName,
@@ -263,11 +243,7 @@ export async function projectLiveTerminal(params: {
     agentId: params.agentId, terminalId: params.terminalId, parentLabels: params.parentLabels, machineInfo: params.machineInfo,
     project, displayName, provider: params.provider, computed, statusSince, activity,
     turnSeq: params.terminal.turn,
-    isolationMode: resolveAuthoritativeAgentIsolationMode(
-      params.machineInfo.machineCode,
-      params.store,
-      params.agentId,
-    ),
+    isolationMode: resolveAuthoritativeAgentIsolationMode(),
   });
   return { action: "publish", summary, project, activity };
 }
