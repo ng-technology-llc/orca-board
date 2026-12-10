@@ -20,7 +20,7 @@ import {
   type AnswerQuestionResult, type CancelQuestionResult, type QuestionCaller, type QuestionService,
   type QuestionServiceError, type QuestionServiceOptions, type RegisterQuestionResult, type WaitQuestionResult,
 } from "./question-caller-meta.ts";
-import { compareQuestionsOldestFirst, extractOwnerAnswerTexts, groupQuestionsByProject, normalizeApprovalDetailForRole, validateAndBuildQuestionAnswer } from "./question-helpers.ts";
+import { compareQuestionsOldestFirst, groupQuestionsByProject, normalizeApprovalDetailForRole, validateAndBuildQuestionAnswer } from "./question-helpers.ts";
 import { collectObservedQuestions, type ObservedReadOnlyReason } from "./question-observed-builder.ts";
 
 export type { QuestionService, QuestionServiceError, QuestionServiceOptions };
@@ -287,10 +287,6 @@ class QuestionServiceImpl implements QuestionService {
     record.resolvedAtMs = nowDate.getTime();
     this.rememberResolvedHookWaitingState(record);
     this.wakeListeners(record);
-    const onOwnerMsg = this.options.onOwnerMessageSent;
-    if (onOwnerMsg !== undefined) {
-      for (const text of extractOwnerAnswerTexts(built.resolved)) onOwnerMsg(text);
-    }
     this.options.boardService.notifyQuestionsChanged?.("answered", input.questionId, this.countPendingInMemory());
     this.options.logger.operation("question_answered", { questionId: input.questionId, kind: record.question.kind });
     return { ok: true, output: { questionId: input.questionId, serverTime: answeredAt, answer: built.resolved } };
