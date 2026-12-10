@@ -29,6 +29,10 @@ export {
 } from "./config/shared-config-schema.ts";
 export { findTomlPathLine, mergeConfigRecords } from "./config/toml-merge.ts";
 export {
+  cleanClaudeOwnerText,
+  stripAgyUserWrappers,
+} from "./conversation/owner-message-rules.ts";
+export {
   OwnerCredentialFileSchema,
   type OwnerCredentialFile,
 } from "./credentials/owner-credential.ts";

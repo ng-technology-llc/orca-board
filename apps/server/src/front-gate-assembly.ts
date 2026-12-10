@@ -1,4 +1,5 @@
 import { hostname } from "node:os";
+import { createOwnerQuoteMatcher } from "@orca-board/leak-scan";
 import type { ServerConfig } from "./adapters/config.ts";
 import {
   createDefaultFrontGatePorts,
@@ -17,7 +18,6 @@ import {
   type FrontGateService,
 } from "./service/front-gate/front-gate-service.ts";
 import { createFiveCategoryLeakScanner } from "./service/front-gate/leak-scanner.ts";
-import { createOwnerQuoteMatcher } from "./service/front-gate/owner-quote-matcher.ts";
 
 export type { FrontGateOutboundPorts, FrontGateService, FrontGateStoragePort };
 

@@ -14,7 +14,7 @@ import { HUB_BOUNDARY_FILES as F } from "./manifest.ts";
 const FRONT_GATE_ADAPTER_WIRING_PATTERN =
   "apps/server/src/adapters/front-gate/(?:create-front-gate-ports|git-bare-repo-adapter)\\.ts$";
 const FRONT_GATE_LEAK_SCAN_ADAPTERS_PATTERN =
-  "apps/server/src/adapters/front-gate/(?:create-front-gate-ports|git-bare-repo-adapter|git-bare-repo-helpers|github-cli-adapter|gitleaks-adapter)\\.ts$";
+  "apps/server/src/adapters/front-gate/(?:create-front-gate-ports|git-bare-repo-adapter|git-bare-repo-helpers|github-cli-adapter|gitleaks-adapter|owner-quote-loader)\\.ts$";
 
 const HUB_AND_SURFACE_RULES: readonly IForbiddenRuleType[] = [
   {

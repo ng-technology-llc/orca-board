@@ -1,7 +1,8 @@
-import { LOCAL_MACHINE_CODE, OutputRefIdSchema, type MachineCode } from "@orca-board/contract";
-import { createAgyConversationReader } from "../agy-reader.ts";
-import { createClaudeConversationReader } from "../claude-reader.ts";
-import type { ProviderConversationReader } from "../conversation-types.ts";
+import { LOCAL_MACHINE_CODE, type MachineCode } from "@orca-board/contract";
+import {
+  extractOwnerMessagesFromConversation,
+  type OwnerQuoteConversationFormat,
+} from "@orca-board/leak-scan";
 import type { HerdrClientPort } from "../herdr-types.ts";
 import { createLocalFileSliceReader, type FileSliceReaderPort } from "../local-file-slice-reader.ts";
 import type { ServerLogger } from "../logger.ts";
@@ -24,49 +25,18 @@ export interface LoadOwnerQuotesOptions {
 const DEFAULT_MAX_RELOADED_MESSAGES = 1000;
 const MAX_SESSION_READ_BYTES = 4 * 1024 * 1024;
 const DEFAULT_REMOTE_TIMEOUT_SECONDS = 15;
-const DUMMY_OUTPUT_REF = OutputRefIdSchema.parse("out:00000000");
 
-function collectOwnerTextsFromEffects(
-  effects: ReturnType<ProviderConversationReader["parseLine"]>,
-  out: string[],
-): void {
-  for (const eff of effects) {
-    if (eff.kind !== "append") continue;
-    const candidate = eff.rawOwnerText ?? (eff.block.kind === "owner_message" ? eff.block.text : null);
-    if (candidate !== null && candidate.trim().length > 0) {
-      out.push(candidate.trim());
-    }
+function toQuoteConversationFormat(provider: string): OwnerQuoteConversationFormat | null {
+  if (provider === "claude_code" || provider === "agy") {
+    return provider;
   }
-}
-
-function extractOwnerTextsFromLines(
-  rawText: string,
-  session: StoredConversationSession,
-  filePath: string,
-  providerReader: ProviderConversationReader,
-): readonly string[] {
-  const texts: string[] = [];
-  let offset = 0;
-  for (const line of rawText.split("\n")) {
-    if (line.trim().length > 0) {
-      const effects = providerReader.parseLine(line, {
-        sessionId: session.sessionId,
-        byteOffset: offset,
-        filePath,
-        fullFilePath: session.fullFilePath,
-        registerOutput: () => DUMMY_OUTPUT_REF,
-      });
-      collectOwnerTextsFromEffects(effects, texts);
-    }
-    offset += Buffer.byteLength(line, "utf8") + 1;
-  }
-  return texts;
+  return null;
 }
 
 async function readSessionOwnerMessages(
   reader: FileSliceReaderPort,
   session: StoredConversationSession,
-  providerReader: ProviderConversationReader,
+  format: OwnerQuoteConversationFormat,
 ): Promise<readonly string[]> {
   if (session.filePath === null) return [];
   const st = await reader.statFile(session.filePath);
@@ -74,12 +44,7 @@ async function readSessionOwnerMessages(
   const startByte = Math.max(0, st.sizeBytes - MAX_SESSION_READ_BYTES);
   const length = Math.min(st.sizeBytes, MAX_SESSION_READ_BYTES);
   const slice = await reader.readRange(session.filePath, startByte, length);
-  return extractOwnerTextsFromLines(
-    slice.bytes.toString("utf8"),
-    session,
-    session.filePath,
-    providerReader,
-  );
+  return extractOwnerMessagesFromConversation(format, slice.bytes.toString("utf8"));
 }
 
 function resolveReaderForMachine(params: {
@@ -107,15 +72,14 @@ async function readAgentSessionQuotes(params: {
   readonly reader: FileSliceReaderPort;
   readonly machineCode: MachineCode;
   readonly sessions: readonly StoredConversationSession[];
-  readonly readers: ReadonlyMap<string, ProviderConversationReader>;
   readonly logger: ServerLogger | undefined;
   readonly out: string[];
 }): Promise<void> {
   for (const session of params.sessions) {
-    const providerReader = params.readers.get(session.provider);
-    if (providerReader === undefined) continue;
+    const format = toQuoteConversationFormat(session.provider);
+    if (format === null) continue;
     try {
-      params.out.push(...(await readSessionOwnerMessages(params.reader, session, providerReader)));
+      params.out.push(...(await readSessionOwnerMessages(params.reader, session, format)));
     } catch (err: unknown) {
       params.logger?.warn("front_gate_quote_reload_failed", {
         machineCode: params.machineCode,
@@ -141,10 +105,6 @@ export async function loadOwnerMessagesFromConversationFiles(
   const machineNames = new Map<MachineCode, string>(
     options.store.listMachines().map((m) => [m.machineCode, m.lastHcName]),
   );
-  const readers: ReadonlyMap<string, ProviderConversationReader> = new Map([
-    ["claude_code", createClaudeConversationReader()],
-    ["agy", createAgyConversationReader()],
-  ]);
   const messages: string[] = [];
 
   for (const agent of options.store.listAgentRecords()) {
@@ -156,7 +116,7 @@ export async function loadOwnerMessagesFromConversationFiles(
     await readAgentSessionQuotes({
       reader, machineCode: agent.machineCode,
       sessions: options.store.listConversationSessions(agent.agentId),
-      readers, logger: options.logger, out: messages,
+      logger: options.logger, out: messages,
     });
   }
   return messages.slice(-maxMessages);

@@ -1,4 +1,5 @@
 import type { FrontGateFinding } from "@orca-board/contract";
+import type { OwnerQuoteMatcher } from "@orca-board/leak-scan";
 import type {
   GitleaksScannerPort,
   OutboundVirtualFile,
@@ -8,7 +9,6 @@ import {
   scanEmails,
   scanHomePathsAndHostnames,
 } from "./home-host-email-scanners.ts";
-import type { OwnerQuoteMatcher } from "./owner-quote-matcher.ts";
 
 export interface LeakScanSection {
   readonly location: string;

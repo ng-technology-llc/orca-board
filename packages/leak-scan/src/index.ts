@@ -100,6 +100,22 @@ export {
 } from "./shared/types.ts";
 export { isGitleaksControlRelPath } from "./leak-guard/virtual-scan-batches.ts";
 export {
+  extractOwnerMessagesFromConversation,
+  type OwnerQuoteConversationFormat,
+} from "./leak-guard/owner-quote-conversation.ts";
+export {
+  DEFAULT_OWNER_QUOTE_MAX_GAP_TOKENS,
+  DEFAULT_OWNER_QUOTE_PROSE_THRESHOLD_UNITS,
+  DEFAULT_OWNER_QUOTE_SHINGLE_K,
+  DEFAULT_OWNER_QUOTE_UNSTRIPPED_THRESHOLD_UNITS,
+  createOwnerQuoteMatcher,
+  stripCodeForProse,
+  tokenizeMixedUnits,
+  type OwnerQuoteMatcher,
+  type OwnerQuoteMatcherOptions,
+  type QuoteToken,
+} from "./leak-guard/owner-quote-matcher.ts";
+export {
   scanContentItems,
   scanLines,
   scanVirtualFiles,

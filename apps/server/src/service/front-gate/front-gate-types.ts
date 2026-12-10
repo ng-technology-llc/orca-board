@@ -18,6 +18,7 @@ import type {
   ResearchProxyInput,
   ResearchProxyOutput,
 } from "@orca-board/contract";
+import type { OwnerQuoteMatcher } from "@orca-board/leak-scan";
 import type {
   FrontGateStoragePort,
   GitBareRepoPort,
@@ -28,7 +29,6 @@ import type { ServerLogger } from "../../adapters/logger.ts";
 import type { AuthenticatedCredential } from "../auth-service.ts";
 import type { BoardService } from "../board-service.ts";
 import type { FiveCategoryLeakScanner, LeakScanResult, LeakScanSection } from "./leak-scanner.ts";
-import type { OwnerQuoteMatcher } from "./owner-quote-matcher.ts";
 
 export type FrontGateServiceError =
   | { readonly ok: false; readonly code: "FORBIDDEN"; readonly identity: Identity["kind"]; readonly procedure: string }
