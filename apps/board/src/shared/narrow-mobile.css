@@ -156,22 +156,4 @@
   .conversation-scroll {
     padding: var(--space-lg) var(--space-md);
   }
-
-  .composer-input-row {
-    flex-wrap: wrap;
-  }
-
-  .composer-textarea {
-    flex: 1 0 100%;
-    order: 1;
-  }
-
-  .composer-attach-button {
-    order: 2;
-  }
-
-  .composer-send-button {
-    order: 3;
-    margin-left: auto;
-  }
 }

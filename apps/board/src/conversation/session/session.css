@@ -1,35 +1,44 @@
 /* Interrupt 2-step confirmation */
 .interrupt-control {
-  display: flex;
+  display: inline-flex;
   align-items: center;
-  gap: var(--space-md);
+  gap: var(--space-sm);
   flex-wrap: wrap;
 }
 
 .stop-confirm-bar {
-  display: flex;
+  display: inline-flex;
   align-items: center;
-  justify-content: space-between;
-  gap: var(--space-md);
-  flex-wrap: wrap;
-  padding: var(--space-md) var(--space-lg);
-  border-radius: var(--radius-lg);
-  background: var(--color-danger-bg);
+  gap: var(--space-sm);
+  flex-wrap: nowrap;
+  padding: var(--space-2xs) var(--space-sm);
+  border-radius: var(--radius-md);
+  background: var(--color-bg-raised);
   border: 1px solid var(--color-danger-border);
-  color: var(--color-danger-fg);
+  color: var(--color-text-primary);
   font-size: var(--font-size-sm);
+  line-height: var(--line-height-tight);
 }
 
-.stop-confirm-copy {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2xs);
+.stop-confirm-label {
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 220px;
 }
 
 .stop-confirm-actions {
-  display: flex;
+  display: inline-flex;
   align-items: center;
-  gap: var(--space-sm);
+  gap: var(--space-xs);
+  flex-shrink: 0;
+}
+
+.stop-confirm-action-button {
+  padding: var(--space-2xs) var(--space-sm);
+  font-size: var(--font-size-sm);
+  line-height: var(--line-height-tight);
 }
 
 .stop-outcome-text {
@@ -38,9 +47,21 @@
 }
 
 .inline-error-text {
-  margin: var(--space-xs) 0 0;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-xs);
+  margin: 0;
   font-size: var(--font-size-sm);
   color: var(--color-danger-fg);
+}
+
+.inline-error-icon {
+  flex-shrink: 0;
+  line-height: 1;
+}
+
+.inline-error-icon::before {
+  content: "▲";
 }
 
 /* Sessions drawer */

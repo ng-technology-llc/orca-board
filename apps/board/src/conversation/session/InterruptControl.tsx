@@ -5,7 +5,7 @@ import {
 } from "@orca-board/contract";
 import { t, type Locale } from "@orca-board/i18n";
 import { useMutation } from "@tanstack/react-query";
-import { useState, type ReactElement } from "react";
+import { useEffect, useRef, useState, type ReactElement } from "react";
 import {
   classifyApiError,
   type BoardApiClientBundle,
@@ -28,24 +28,29 @@ function StopConfirmDialog(props: {
   readonly onCancel: () => void;
   readonly onConfirm: () => void;
 }): ReactElement {
+  const cancelButtonRef = useRef<HTMLButtonElement | null>(null);
+  useEffect(() => {
+    cancelButtonRef.current?.focus();
+  }, []);
+
   return (
     <div
       className="stop-confirm-bar"
       role="alertdialog"
+      aria-label={t(props.locale, "conversation.stop_confirm_title", { name: props.agentName })}
+      title={t(props.locale, "conversation.stop_confirm_body")}
       data-testid="stop-confirm-dialog"
     >
-      <div className="stop-confirm-copy">
-        <strong>
-          {t(props.locale, "conversation.stop_confirm_title", {
-            name: props.agentName,
-          })}
-        </strong>
-        <span>{t(props.locale, "conversation.stop_confirm_body")}</span>
-      </div>
+      <span className="stop-confirm-label">
+        {t(props.locale, "conversation.stop_confirm_title", {
+          name: props.agentName,
+        })}
+      </span>
       <div className="stop-confirm-actions">
         <button
+          ref={cancelButtonRef}
           type="button"
-          className="secondary-button"
+          className="secondary-button stop-confirm-action-button"
           data-testid="stop-cancel-button"
           disabled={props.submitting}
           onClick={props.onCancel}
@@ -54,7 +59,7 @@ function StopConfirmDialog(props: {
         </button>
         <button
           type="button"
-          className="danger-solid-button"
+          className="danger-solid-button stop-confirm-action-button"
           data-testid="stop-confirm-button"
           disabled={props.submitting}
           onClick={props.onConfirm}
@@ -68,6 +73,58 @@ function StopConfirmDialog(props: {
   );
 }
 
+function useEscapeCancelAndFocusReturn(params: {
+  readonly confirming: boolean;
+  readonly pending: boolean;
+  readonly onCancel: () => void;
+}): React.RefObject<HTMLButtonElement | null> {
+  const stopButtonRef = useRef<HTMLButtonElement | null>(null);
+  const wasConfirmingRef = useRef<boolean>(false);
+
+  useEffect(() => {
+    if (params.confirming) {
+      wasConfirmingRef.current = true;
+      const onKeyDown = (event: KeyboardEvent): void => {
+        if (event.key === "Escape" && !params.pending) {
+          event.preventDefault();
+          params.onCancel();
+        }
+      };
+      window.addEventListener("keydown", onKeyDown);
+      return () => { window.removeEventListener("keydown", onKeyDown); };
+    }
+    if (wasConfirmingRef.current) {
+      wasConfirmingRef.current = false;
+      stopButtonRef.current?.focus();
+    }
+    return undefined;
+  }, [params]);
+
+  return stopButtonRef;
+}
+
+function InterruptFeedback(props: {
+  readonly locale: Locale;
+  readonly outcome: InterruptOutcome | null;
+  readonly errorCode: BoardApiErrorCode | null;
+}): ReactElement | null {
+  return (
+    <>
+      {props.outcome !== null ? (
+        <span className="stop-outcome-text" data-testid="stop-outcome" role="status">
+          {formatInterruptOutcomeLabel(props.locale, props.outcome)}
+        </span>
+      ) : null}
+      {props.errorCode !== null ? (
+        <span className="inline-error-text" data-testid="stop-error" role="alert">
+          <span className="inline-error-icon" aria-hidden="true" />
+          <span>{formatBoardApiError(props.locale, props.errorCode)}</span>
+        </span>
+      ) : null}
+    </>
+  );
+}
+
 export function InterruptControl(
   props: InterruptControlProps,
 ): ReactElement | null {
@@ -75,6 +132,7 @@ export function InterruptControl(
   const [confirming, setConfirming] = useState<boolean>(false);
   const [outcome, setOutcome] = useState<InterruptOutcome | null>(null);
   const [errorCode, setErrorCode] = useState<BoardApiErrorCode | null>(null);
+
   const interruptMutation = useMutation(
     apiBundle.orpc.agents.interrupt.mutationOptions({
       onSuccess: (res) => { setOutcome(res.outcome); setConfirming(false); },
@@ -88,9 +146,15 @@ export function InterruptControl(
     }),
   );
 
+  const cancelConfirm = (): void => { if (!interruptMutation.isPending) setConfirming(false); };
+  const stopButtonRef = useEscapeCancelAndFocusReturn({
+    confirming,
+    pending: interruptMutation.isPending,
+    onCancel: cancelConfirm,
+  });
+
   if (agent === null) return null;
   const canInterrupt = agent.status !== "error" && isAgentMachineReachable(agent);
-  const startConfirm = (): void => { setOutcome(null); setErrorCode(null); setConfirming(true); };
   const confirmStop = (): void => {
     if (!canInterrupt || interruptMutation.isPending) return;
     setErrorCode(null);
@@ -100,25 +164,21 @@ export function InterruptControl(
 
   return (
     <div className="interrupt-control">
-      <button type="button" className="danger-outline-button" data-testid="stop-agent-button" disabled={!canInterrupt || interruptMutation.isPending} onClick={startConfirm}>
-        {interruptMutation.isPending ? t(locale, "conversation.stop_stopping") : t(locale, "conversation.stop_button")}
-      </button>
       {confirming ? (
         <StopConfirmDialog
           locale={locale} agentName={agent.name} submitting={interruptMutation.isPending}
-          onCancel={() => { setConfirming(false); }} onConfirm={confirmStop}
+          onCancel={cancelConfirm} onConfirm={confirmStop}
         />
-      ) : null}
-      {outcome !== null ? (
-        <span className="stop-outcome-text" data-testid="stop-outcome" role="status">
-          {formatInterruptOutcomeLabel(locale, outcome)}
-        </span>
-      ) : null}
-      {errorCode !== null ? (
-        <span className="inline-error-text" data-testid="stop-error" role="alert">
-          {formatBoardApiError(locale, errorCode)}
-        </span>
-      ) : null}
+      ) : (
+        <button
+          ref={stopButtonRef} type="button" className="danger-outline-button" data-testid="stop-agent-button"
+          disabled={!canInterrupt || interruptMutation.isPending}
+          onClick={() => { setOutcome(null); setErrorCode(null); setConfirming(true); }}
+        >
+          {interruptMutation.isPending ? t(locale, "conversation.stop_stopping") : t(locale, "conversation.stop_button")}
+        </button>
+      )}
+      <InterruptFeedback locale={locale} outcome={outcome} errorCode={errorCode} />
     </div>
   );
 }
