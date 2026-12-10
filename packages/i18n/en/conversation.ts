@@ -61,7 +61,7 @@ export const enConversation = defineTranslation<typeof zhCnConversation>()({
   "conversation.composer_placeholder": "Message {name}...",
   "conversation.composer_aria": "Message to send to {name}",
   "conversation.composer_working_hint":
-    "AI is working; your message will be sent directly to its terminal.",
+    "AI is processing; your message will be sent directly to its terminal.",
   "conversation.composer_send": "Send",
   "conversation.composer_sending": "Sending...",
   "conversation.composer_retry_send": "Retry send",
@@ -80,7 +80,7 @@ export const enConversation = defineTranslation<typeof zhCnConversation>()({
   "conversation.lock_waiting_login":
     "AI is waiting for login, so input is locked. Complete login in the terminal.",
   "conversation.lock_unreported":
-    "This AI is not reporting status, so input is locked to avoid accidental confirmation. Send in the terminal or restart the AI to restore status reporting.",
+    "This AI's status is unknown, so input is locked to avoid accidental confirmation. Send in the terminal or restart the AI to restore status reporting.",
   "conversation.lock_error":
     "This AI has errored or exited and cannot receive messages.",
   "conversation.lock_unreachable":
@@ -96,7 +96,7 @@ export const enConversation = defineTranslation<typeof zhCnConversation>()({
   "conversation.stop_cancel_action": "Cancel",
   "conversation.stop_stopping": "Stopping...",
   "conversation.stop_outcome_interrupted": "Stop key sent.",
-  "conversation.stop_outcome_already_idle": "This AI is already idle.",
+  "conversation.stop_outcome_already_idle": "This AI has already stopped.",
   "conversation.stop_outcome_timed_out":
     "Stop key sent; timed out waiting for AI to settle.",
   "conversation.terminal_readonly_badge": "Read-only screen",

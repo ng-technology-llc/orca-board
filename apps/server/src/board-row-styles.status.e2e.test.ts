@@ -15,12 +15,12 @@ const KIND_SAMPLES: Readonly<Record<DotKind, string>> = { waiting: "deep-ai", wo
 
 const STATUS_TEXT: Readonly<Record<BoardLocale, Readonly<Record<string, string>>>> = {
   "zh-CN": {
-    "deep-ai": "等你 · 要批准", "broken-ai": "出错", "busy-ai": "在干活", "remote-ai": "在干活",
-    "reply-ai": "有新回复", "lead-ai": "空着", "quiet-ai": "空着", "silent-ai": "不报状态",
+    "deep-ai": "等你 · 要批准", "broken-ai": "出错", "busy-ai": "处理中", "remote-ai": "处理中",
+    "reply-ai": "待查看", "lead-ai": "完成", "quiet-ai": "完成", "silent-ai": "未知",
   },
   en: {
-    "deep-ai": "Waiting · Approval", "broken-ai": "Error", "busy-ai": "Working", "remote-ai": "Working",
-    "reply-ai": "New reply", "lead-ai": "Idle", "quiet-ai": "Idle", "silent-ai": "Unreported",
+    "deep-ai": "Waiting · Approval", "broken-ai": "Error", "busy-ai": "Processing", "remote-ai": "Processing",
+    "reply-ai": "To review", "lead-ai": "Done", "quiet-ai": "Done", "silent-ai": "Unknown",
   },
 };
 const OVERVIEW_AIS = Object.keys(STATUS_TEXT["zh-CN"]);

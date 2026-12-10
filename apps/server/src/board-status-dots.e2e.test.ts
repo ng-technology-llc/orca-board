@@ -34,14 +34,14 @@ const EXPECTED_DOTS: Readonly<Record<string, readonly string[]>> = {
 
 // 整页总览里显示的状态文字（现有中英文文案），普通终端是「只读」。
 const FULL_STATUS_TEXT: Readonly<Record<BoardLocale, Readonly<Record<string, string>>>> = {
-  "zh-CN": { t1: "等你 · 要批准", t2: "出错", t3: "在干活", t4: "有新回复", t5: "空着", t6: "不报状态", t7: "只读" },
-  en: { t1: "Waiting · Approval", t2: "Error", t3: "Working", t4: "New reply", t5: "Idle", t6: "Unreported", t7: "Read-only" },
+  "zh-CN": { t1: "等你 · 要批准", t2: "出错", t3: "处理中", t4: "待查看", t5: "完成", t6: "未知", t7: "只读" },
+  en: { t1: "Waiting · Approval", t2: "Error", t3: "Processing", t4: "To review", t5: "Done", t6: "Unknown", t7: "Read-only" },
 };
 
 // 左栏行里不该看得到的字：所有状态文字（含另两种「等你」）和「只读」。比较时不分大小写；终端名都避开了这些词。
 const STATUS_WORDS: Readonly<Record<BoardLocale, readonly string[]>> = {
-  "zh-CN": ["等你 · 要批准", "等你 · 要回答", "等你 · 要登录", "在干活", "有新回复", "出错", "空着", "不报状态", "只读"],
-  en: ["Waiting · Approval", "Waiting · Answer", "Waiting · Login", "Working", "New reply", "Error", "Idle", "Unreported", "Read-only"],
+  "zh-CN": ["等你 · 要批准", "等你 · 要回答", "等你 · 要登录", "处理中", "待查看", "出错", "完成", "未知", "只读"],
+  en: ["Waiting · Approval", "Waiting · Answer", "Waiting · Login", "Processing", "To review", "Error", "Done", "Unknown", "Read-only"],
 };
 
 const BOTH_LOCALES: readonly BoardLocale[] = ["zh-CN", "en"];

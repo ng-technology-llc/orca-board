@@ -228,7 +228,7 @@ it("locks composer with guidance for waiting and unreported agents", async () =>
 
   await user.click(screen.getByTestId("agent-open-m1:t3"));
   await waitFor(() => {
-    expect(screen.getByTestId("composer-lock-banner").textContent).toContain("不报状态");
+    expect(screen.getByTestId("composer-lock-banner").textContent).toContain("未知");
   });
   expect(screen.getByTestId("composer-textarea").hasAttribute("disabled")).toBe(true);
 });

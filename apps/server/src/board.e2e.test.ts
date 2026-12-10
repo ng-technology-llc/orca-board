@@ -196,7 +196,7 @@ async function verifyBoardInteractions(
   const headings = await page.getByTestId("project-list").locator("h2.project-name").allTextContents();
   expect(headings).toEqual(["zebra-repo", "alpha-repo"]);
   expect(await page.getByText("等你 · 要批准").isVisible()).toBe(true);
-  expect(await page.getByText("有新回复").isVisible()).toBe(true);
+  expect(await page.getByText("待查看").isVisible()).toBe(true);
   timer.mark("first_screen");
 
   // Verify narrow desktop split-screen (800px) does not clip the status badge (review #6)
@@ -213,14 +213,14 @@ async function verifyBoardInteractions(
 
   await page.getByTestId("project-list").getByRole("button", { name: "打开 claude-reply 的对话" }).click();
   await page.locator('aside.board-sidebar [data-terminal-id="m1:t1"] [data-status-dot="seen"]').waitFor({ state: "visible" });
-  await expect.poll(() => page.locator('aside.board-sidebar [data-terminal-id="m1:t1"]').getAttribute("aria-label")).toContain("空着");
+  await expect.poll(() => page.locator('aside.board-sidebar [data-terminal-id="m1:t1"]').getAttribute("aria-label")).toContain("完成");
   timer.mark("mark_read");
 
   await page.getByTestId("locale-toggle").click();
   await page.locator('aside.board-sidebar [data-terminal-id="m1:t2"] [data-status-dot="waiting"]').waitFor({ state: "visible" });
   await expect.poll(() => page.locator('aside.board-sidebar [data-terminal-id="m1:t2"]').getAttribute("aria-label")).toContain("Waiting · Approval");
   await page.locator('aside.board-sidebar [data-terminal-id="m1:t1"] [data-status-dot="seen"]').waitFor({ state: "visible" });
-  await expect.poll(() => page.locator('aside.board-sidebar [data-terminal-id="m1:t1"]').getAttribute("aria-label")).toContain("Idle");
+  await expect.poll(() => page.locator('aside.board-sidebar [data-terminal-id="m1:t1"]').getAttribute("aria-label")).toContain("Done");
   timer.mark("locale_switch");
 
   await page.reload();
@@ -232,7 +232,7 @@ async function verifyBoardInteractions(
   const eventsPid = Number.parseInt(readFileSync(pidFile, "utf8").trim(), 10);
   process.kill(eventsPid, "SIGUSR1");
   await page.getByText("Live streaming update").waitFor({ state: "visible" });
-  await page.getByText("Working").waitFor({ state: "visible" });
+  await page.getByText("Processing").waitFor({ state: "visible" });
   timer.mark("live_sse_update");
 }
 

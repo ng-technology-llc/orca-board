@@ -44,7 +44,7 @@ export const enErrors = defineTranslation<typeof zhCnErrors>()({
   "errors.hint.verify_session_id": "List recorded sessions for this agent first to verify that the session belongs to it.",
   "errors.hint.verify_output_id": "Read the conversation blocks again to obtain a valid output reference identifier.",
   "errors.hint.reset_cursor": "Do not forge or reuse cursors across targets; omit the cursor and fetch the latest page.",
-  "errors.hint.wait_for_sendable_status": "Only working, new_reply, and idle statuses allow this action; let the owner resolve waiting or unreported states first.",
+  "errors.hint.wait_for_sendable_status": "Only Processing, To review, and Done statuses allow this action; let the owner resolve waiting or unknown states first.",
   "errors.hint.verify_agent_status": "Check the agent status first; an exited error terminal cannot be interrupted.",
   "errors.hint.reupload_image": "Re-upload the image for the target agent to obtain a fresh image identifier before sending.",
   "errors.hint.shrink_image": "Compress or resize the image to at most 8 MiB before uploading.",
