@@ -16,19 +16,19 @@ export interface OwnerQuoteMatcherOptions {
   readonly maxCorpusMessages?: number;
 }
 
-interface OwnerQuoteCheckResult {
+export interface OwnerQuoteCheckResult {
   readonly matched: boolean;
   readonly mode: "prose" | "unstripped" | null;
   readonly proseScoreUnits: number;
   readonly unstrippedScoreUnits: number;
 }
 
-interface ShinglePosting {
+export interface ShinglePosting {
   readonly docIdx: number;
   readonly pos: number;
 }
 
-interface ShingleHit {
+export interface ShingleHit {
   readonly queryPos: number;
   readonly docPos: number;
 }
@@ -96,7 +96,7 @@ export function tokenizeMixedUnits(text: string): readonly QuoteToken[] {
   return tokens;
 }
 
-function buildShingleKey(tokens: readonly QuoteToken[], start: number, k: number): string {
+export function buildShingleKey(tokens: readonly QuoteToken[], start: number, k: number): string {
   let key = tokens[start]?.norm ?? "";
   for (let i = 1; i < k; i += 1) {
     key += `\u001f${tokens[start + i]?.norm ?? ""}`;
@@ -132,7 +132,7 @@ function canExtendMatchChain(
   return false;
 }
 
-function scoreSortedHitsForDoc(
+export function scoreSortedHitsForDoc(
   queryTokens: readonly QuoteToken[],
   hits: readonly ShingleHit[],
   shingleK: number,
@@ -165,6 +165,21 @@ function scoreSortedHitsForDoc(
   return Math.max(bestUnits, matchedUnits);
 }
 
+export function scoreHitsByDoc(
+  queryTokens: readonly QuoteToken[],
+  hitsByDoc: ReadonlyMap<number, ShingleHit[]>,
+  shingleK: number,
+  maxGapTokens: number,
+): number {
+  let maxScore = 0;
+  for (const hits of hitsByDoc.values()) {
+    hits.sort((a, b) => (a.queryPos !== b.queryPos ? a.queryPos - b.queryPos : a.docPos - b.docPos));
+    const score = scoreSortedHitsForDoc(queryTokens, hits, shingleK, maxGapTokens);
+    if (score > maxScore) maxScore = score;
+  }
+  return maxScore;
+}
+
 function scoreTokensAgainstIndex(
   queryTokens: readonly QuoteToken[],
   index: ReadonlyMap<string, readonly ShinglePosting[]>,
@@ -186,13 +201,7 @@ function scoreTokensAgainstIndex(
       list.push({ queryPos: qPos, docPos: posting.pos });
     }
   }
-  let maxScore = 0;
-  for (const hits of hitsByDoc.values()) {
-    hits.sort((a, b) => (a.queryPos !== b.queryPos ? a.queryPos - b.queryPos : a.docPos - b.docPos));
-    const score = scoreSortedHitsForDoc(queryTokens, hits, shingleK, maxGapTokens);
-    if (score > maxScore) maxScore = score;
-  }
-  return maxScore;
+  return scoreHitsByDoc(queryTokens, hitsByDoc, shingleK, maxGapTokens);
 }
 
 function indexMessageTokens(

@@ -87,6 +87,8 @@ export const HUB_BOUNDARY_FILES = {
   contractParseJson: "packages/contract/src/api-definition/parse-json.ts",
   leakScanGitleaksRunner: "packages/leak-scan/src/leak-guard/gitleaks-runner.ts",
   leakScanGitCommand: "packages/leak-scan/src/git/git-command.ts",
+  leakScanQuoteCacheDb: "packages/leak-scan/src/conversation/quote-cache-db.ts",
+  leakScanQuoteCacheStore: "packages/leak-scan/src/conversation/quote-cache-store.ts",
 
   // Named test files in allowlists
   sqliteHubStateWriterTest: "apps/server/src/adapters/sqlite-hub-state-writer.test.ts",

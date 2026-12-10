@@ -30,7 +30,7 @@ function parseLineQuietly<T>(line: string, schema: z.ZodType<T>): T | null {
   }
 }
 
-function extractOwnerMessageFromLine(
+export function extractOwnerMessageFromLine(
   format: OwnerQuoteConversationFormat,
   line: string,
 ): string | null {
