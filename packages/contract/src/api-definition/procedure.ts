@@ -8,6 +8,7 @@ import {
 } from "@orpc/contract";
 import { z } from "zod";
 import { COMMON_ERRORS } from "./errors.ts";
+import type { Identity } from "../shared/identity.ts";
 import {
   IdentityKindSchema,
   RoleKindSchema,
@@ -207,6 +208,22 @@ export function listContractProcedures(
   const out: ContractProcedureEntry[] = [];
   collectProcedures(router, [], out);
   return out;
+}
+
+export function canIdentityCallProcedureAccess(
+  identity: Identity,
+  access: ProcedureAccess,
+): boolean {
+  if (access.auth !== "bearer") {
+    return false;
+  }
+  if (!access.allowedIdentities.includes(identity.kind)) {
+    return false;
+  }
+  if (identity.kind === "role" && access.allowedRoles !== undefined) {
+    return access.allowedRoles.includes(identity.role);
+  }
+  return true;
 }
 
 export function readRecordProperty(value: unknown, key: string): unknown {

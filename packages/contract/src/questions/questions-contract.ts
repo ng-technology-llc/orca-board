@@ -43,7 +43,7 @@ import {
 import {
   ISOLATION_CHECK_FAILED_ERROR,
   OWNER_ACCOUNT_DEGRADED_REQUIRED_ERROR,
-} from "../hub/hub-errors.ts";
+} from "../front-gate/front-gate-errors.ts";
 import { computeContractVersion } from "../api-definition/version.ts";
 
 const HOOK_OR_ROLE_ACCESS = {

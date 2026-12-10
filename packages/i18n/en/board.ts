@@ -80,10 +80,4 @@ export const enBoard = defineTranslation<typeof zhCnBoard>()({
   "board.duration_hours_minutes": "{hours}h {minutes}m",
   "board.duration_days": { other: "{count}d" },
   "board.duration_days_hours": "{days}d {hours}h",
-  "board.work_group_state.escalated": "Escalated to full track",
-  "board.work_group_state.stopped_for_owner": "Stopped for owner",
-  "board.sub_task_state.awaiting_owner_merge_approval": "Awaiting owner merge approval",
-  "board.sub_task_state.merging": "Merging",
-  "board.sub_task_state.escalated_to_full_track": "Escalated to full track",
-  "board.sub_task_state.stopped_for_owner": "Stopped for owner",
 });

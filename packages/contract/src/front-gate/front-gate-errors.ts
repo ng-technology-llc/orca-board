@@ -1,6 +1,7 @@
 import type { ErrorMap } from "@orpc/contract";
 import { z } from "zod";
-import { ProjectIdSchema } from "../shared/identifiers.ts";
+import { CapabilityNameSchema } from "../shared/collaboration-identifiers.ts";
+import { MachineCodeSchema, ProjectIdSchema } from "../shared/identifiers.ts";
 import {
   FrontGateBlockIdSchema,
   FrontGateChannelSchema,
@@ -15,6 +16,9 @@ export const SEGMENT6_ERROR_CODES = [
   "PROJECT_REPO_NOT_REGISTERED",
   "FRONT_GATE_SCANNER_UNAVAILABLE",
   "FRONT_GATE_UPSTREAM_FAILED",
+  "ISOLATION_CHECK_FAILED",
+  "OWNER_MACHINE_FORBIDDEN_FOR_ROLE",
+  "OWNER_ACCOUNT_DEGRADED_REQUIRED",
 ] as const;
 export type Segment6ErrorCode = (typeof SEGMENT6_ERROR_CODES)[number];
 
@@ -26,6 +30,8 @@ export const SEGMENT6_AI_HINT_CODES = [
   "use_allowlisted_github_action",
   "verify_project_repo",
   "check_front_gate_scanner",
+  "resolve_isolation_check",
+  "use_ai_account_machine",
 ] as const;
 export type Segment6AiHintCode = (typeof SEGMENT6_AI_HINT_CODES)[number];
 
@@ -41,6 +47,11 @@ export const SEGMENT6_ERROR_MESSAGE_I18N_KEYS = {
   FRONT_GATE_SCANNER_UNAVAILABLE:
     "errors.message.front_gate_scanner_unavailable",
   FRONT_GATE_UPSTREAM_FAILED: "errors.message.front_gate_upstream_failed",
+  ISOLATION_CHECK_FAILED: "errors.message.isolation_check_failed",
+  OWNER_MACHINE_FORBIDDEN_FOR_ROLE:
+    "errors.message.owner_machine_forbidden_for_role",
+  OWNER_ACCOUNT_DEGRADED_REQUIRED:
+    "errors.message.owner_account_degraded_required",
 } as const satisfies Readonly<
   Record<Segment6ErrorCode, `errors.message.${string}`>
 >;
@@ -53,6 +64,8 @@ export const SEGMENT6_AI_HINT_I18N_KEYS = {
   use_allowlisted_github_action: "errors.hint.use_allowlisted_github_action",
   verify_project_repo: "errors.hint.verify_project_repo",
   check_front_gate_scanner: "errors.hint.check_front_gate_scanner",
+  resolve_isolation_check: "errors.hint.resolve_isolation_check",
+  use_ai_account_machine: "errors.hint.use_ai_account_machine",
 } as const satisfies Readonly<
   Record<Segment6AiHintCode, `errors.hint.${string}`>
 >;
@@ -66,6 +79,9 @@ export const SEGMENT6_ERROR_EXIT_CATEGORIES = {
   PROJECT_REPO_NOT_REGISTERED: "error",
   FRONT_GATE_SCANNER_UNAVAILABLE: "backend_unavailable",
   FRONT_GATE_UPSTREAM_FAILED: "backend_error",
+  ISOLATION_CHECK_FAILED: "auth",
+  OWNER_MACHINE_FORBIDDEN_FOR_ROLE: "auth",
+  OWNER_ACCOUNT_DEGRADED_REQUIRED: "auth",
 } as const;
 
 export const FrontGateBlockNotFoundErrorDataSchema = z.strictObject({
@@ -183,5 +199,50 @@ export const FRONT_GATE_UPSTREAM_FAILED_ERROR = {
     status: 502,
     message: "FRONT_GATE_UPSTREAM_FAILED",
     data: FrontGateUpstreamFailedErrorDataSchema,
+  },
+} as const satisfies ErrorMap;
+
+export const IsolationCheckFailedErrorDataSchema = z.strictObject({
+  params: z.strictObject({
+    machineCode: MachineCodeSchema,
+    checkName: CapabilityNameSchema,
+  }),
+  retryable: z.literal(false),
+  aiHint: z.literal("resolve_isolation_check"),
+});
+
+export const ISOLATION_CHECK_FAILED_ERROR = {
+  ISOLATION_CHECK_FAILED: {
+    status: 412,
+    message: "ISOLATION_CHECK_FAILED",
+    data: IsolationCheckFailedErrorDataSchema,
+  },
+} as const satisfies ErrorMap;
+
+export const OwnerMachineForbiddenForRoleErrorDataSchema = z.strictObject({
+  params: z.strictObject({ machineCode: MachineCodeSchema }),
+  retryable: z.literal(false),
+  aiHint: z.literal("use_ai_account_machine"),
+});
+
+export const OWNER_MACHINE_FORBIDDEN_FOR_ROLE_ERROR = {
+  OWNER_MACHINE_FORBIDDEN_FOR_ROLE: {
+    status: 403,
+    message: "OWNER_MACHINE_FORBIDDEN_FOR_ROLE",
+    data: OwnerMachineForbiddenForRoleErrorDataSchema,
+  },
+} as const satisfies ErrorMap;
+
+export const OwnerAccountDegradedRequiredErrorDataSchema = z.strictObject({
+  params: z.strictObject({ machineCode: MachineCodeSchema }),
+  retryable: z.literal(false),
+  aiHint: z.literal("resolve_isolation_check"),
+});
+
+export const OWNER_ACCOUNT_DEGRADED_REQUIRED_ERROR = {
+  OWNER_ACCOUNT_DEGRADED_REQUIRED: {
+    status: 412,
+    message: "OWNER_ACCOUNT_DEGRADED_REQUIRED",
+    data: OwnerAccountDegradedRequiredErrorDataSchema,
   },
 } as const satisfies ErrorMap;

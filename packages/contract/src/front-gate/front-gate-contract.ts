@@ -20,6 +20,7 @@ import {
   FRONT_GATE_SCANNER_UNAVAILABLE_ERROR,
   FRONT_GATE_UPSTREAM_FAILED_ERROR,
   GITHUB_ACTION_NOT_ALLOWED_ERROR,
+  OWNER_MACHINE_FORBIDDEN_FOR_ROLE_ERROR,
   PROJECT_REPO_NOT_REGISTERED_ERROR,
 } from "./front-gate-errors.ts";
 import { FrontGateChangedEventSchema } from "./front-gate-events.ts";
@@ -37,7 +38,6 @@ import {
   ResearchProxyInputSchema,
   ResearchProxyOutputSchema,
 } from "./front-gate-schemas.ts";
-import { OWNER_MACHINE_FORBIDDEN_FOR_ROLE_ERROR } from "../hub/hub-errors.ts";
 import { computeContractVersion } from "../api-definition/version.ts";
 
 const OUTBOUND_CALLER_ACCESS = {
