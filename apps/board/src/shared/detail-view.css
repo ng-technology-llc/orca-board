@@ -65,8 +65,7 @@
 }
 
 .detail-header .interrupt-control,
-.detail-header .stop-confirm-bar,
-.detail-header .stop-confirm-actions {
+.detail-header .stop-confirm-bar {
   min-width: 0;
   max-width: 100%;
 }

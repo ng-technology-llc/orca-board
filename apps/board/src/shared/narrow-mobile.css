@@ -133,22 +133,6 @@
     max-width: 100%;
   }
 
-  .detail-header {
-    flex-wrap: wrap;
-    padding: var(--space-sm) var(--space-md);
-  }
-
-  .detail-header-left,
-  .detail-header-right,
-  .conversation-title-group {
-    flex-wrap: wrap;
-    max-width: 100%;
-  }
-
-  .detail-header-right {
-    flex: 0 1 auto;
-  }
-
   .conversation-scroll {
     padding: var(--space-lg) var(--space-md);
   }

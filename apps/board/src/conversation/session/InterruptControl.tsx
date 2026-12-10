@@ -83,11 +83,13 @@ function StopConfirmDialog(props: {
       data-testid="stop-confirm-dialog"
       onKeyDown={handleKeyDown}
     >
-      <span className="stop-confirm-label">
-        {t(props.locale, "conversation.stop_confirm_title", { name: props.agentName })}
-      </span>
-      <span className="stop-confirm-hint">
-        {t(props.locale, "conversation.stop_confirm_hint")}
+      <span className="stop-confirm-text">
+        <span className="stop-confirm-label">
+          {t(props.locale, "conversation.stop_confirm_title", { name: props.agentName })}
+        </span>
+        <span className="stop-confirm-hint">
+          {t(props.locale, "conversation.stop_confirm_hint")}
+        </span>
       </span>
       <StopConfirmActions
         locale={props.locale}
