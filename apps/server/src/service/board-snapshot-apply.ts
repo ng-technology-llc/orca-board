@@ -35,6 +35,8 @@ export function syncOtherProjectsOnBoard(
     ...(excludeTerminalId !== undefined ? { excludeTerminalId } : {}),
     ownProjects: state.lineage.ownProjects,
     parentTerminalIds: state.lineage.parentIds,
+    groupKeys: state.lineage.groupKeys,
+    groupProjects: state.lineage.groupProjects,
     publishedByAgentId: state.publishedByAgentId,
     activitiesByAgentId: state.activitiesByAgentId,
     plainTerminals: state.plainTerminals,
@@ -119,9 +121,16 @@ export async function reconcileSingleTerminalOnBoard(
     syncOtherProjectsOnBoard(state);
     return result.agentId;
   }
-  applyPreparedOnBoard(state, result.prepared);
-  syncOtherProjectsOnBoard(state, result.prepared.terminalId);
-  return result.prepared.agentId;
+  const { prepared } = result;
+  state.lineage.set(
+    prepared.terminalId,
+    prepared.ownProject,
+    prepared.parentLabels.parentTerminalId,
+    prepared.parentLabels.groupLabel,
+  );
+  applyPreparedOnBoard(state, prepared);
+  syncOtherProjectsOnBoard(state, prepared.terminalId);
+  return prepared.agentId;
 }
 
 function pruneMissingAfterSnapshotOnState(params: {
@@ -186,6 +195,14 @@ export async function applySnapshotToBoard(
     });
   }
   pruneMissingAfterSnapshotOnState({ state, snapshot, seenAgentIds, seenMachines });
+  for (const prepared of preparedList) {
+    state.lineage.set(
+      prepared.terminalId,
+      prepared.ownProject,
+      prepared.parentLabels.parentTerminalId,
+      prepared.parentLabels.groupLabel,
+    );
+  }
   for (const prepared of preparedList) applyPreparedOnBoard(state, prepared);
   syncOtherProjectsOnBoard(state);
   emitBoardLifecycle(state, {

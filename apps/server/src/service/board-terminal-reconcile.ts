@@ -31,6 +31,7 @@ export interface PreparedTerminal {
   readonly terminalId: TerminalId;
   readonly parentLabels: TerminalParentLabels;
   readonly provider: AgentSummary["provider"] | null;
+  readonly ownProject: ProjectSummary;
 }
 
 export type PrepareTerminalResult =
@@ -173,10 +174,9 @@ export async function prepareTerminalForBoard(params: {
     return { status: "removed", agentId };
   }
   const ownProject = await resolveOwnProjectSafely({ ...params, machineInfo, terminalId });
-  params.lineage.set(terminalId, ownProject, parentLabels.parentTerminalId);
   return {
     status: "active",
-    prepared: { terminal, machineInfo, agentId, terminalId, parentLabels, provider },
+    prepared: { terminal, machineInfo, agentId, terminalId, parentLabels, provider, ownProject },
   };
 }
 
