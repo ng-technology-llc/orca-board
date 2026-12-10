@@ -90,6 +90,7 @@
 
 .agent-row-item--selected {
   background: var(--color-bg-selected);
+  box-shadow: inset 2px 0 0 var(--color-accent);
 }
 
 .agent-row-container {
@@ -114,7 +115,7 @@
   transition: background-color 120ms ease;
 }
 
-.agent-row-container:hover {
+.agent-row-item:not(.agent-row-item--selected) .agent-row-container:hover {
   background: var(--color-bg-hover);
 }
 
@@ -294,8 +295,9 @@
 }
 
 .board-sidebar .agent-cell--name {
-  flex: 1 1 92px;
+  flex: 0 1 auto;
   min-width: 72px;
+  max-width: 112px;
   flex-wrap: nowrap;
   gap: var(--space-xs);
   overflow: hidden;
@@ -303,13 +305,7 @@
 
 .board-sidebar .agent-cell--provider,
 .board-sidebar .agent-cell--duration {
-  flex: 0 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  font-size: var(--font-size-xs);
-  line-height: var(--line-height-tight);
-  white-space: nowrap;
+  display: none;
 }
 
 .board-sidebar .agent-cell--status {
@@ -325,7 +321,7 @@
 }
 
 .board-sidebar .agent-cell--activity {
-  flex: 0 2 auto;
+  flex: 1 1 0;
   min-width: 0;
   overflow: hidden;
 }

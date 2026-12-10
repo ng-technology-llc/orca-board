@@ -154,9 +154,9 @@ body {
 }
 
 .locale-button:hover:not(:disabled),
-.secondary-button:hover:not(:disabled),
+.secondary-button:hover:not(:disabled):not(.secondary-button--active),
 .detail-back-button:hover:not(:disabled) {
-  background: var(--color-bg-hover);
+  background: var(--color-bg-raised-hover);
   border-color: var(--color-border-strong);
 }
 
@@ -307,7 +307,7 @@ body {
   flex: 1;
   min-height: 0;
   display: grid;
-  grid-template-columns: minmax(280px, 340px) minmax(0, 1fr);
+  grid-template-columns: minmax(300px, 360px) minmax(0, 1fr);
   gap: var(--space-lg);
 }
 
