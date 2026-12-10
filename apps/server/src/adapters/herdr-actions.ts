@@ -50,6 +50,26 @@ const FORBIDDEN_REMOTE_EXEC_BINS = new Set<string>([
   "herdr-core",
 ]);
 
+/**
+ * Exact arguments permitted for the #449 slash-commands `initialize` probe.
+ * Other `claude` invocations and all other entries in `FORBIDDEN_REMOTE_EXEC_BINS`
+ * remain denied here until #452 decides the fate of the list as a whole.
+ */
+export const CLAUDE_SLASH_COMMANDS_PROBE_ARGS = [
+  "-p",
+  "--input-format",
+  "stream-json",
+  "--output-format",
+  "stream-json",
+  "--verbose",
+  "--no-session-persistence",
+] as const;
+
+function isClaudeSlashCommandsProbeArgs(rest: readonly string[]): boolean {
+  if (rest.length !== CLAUDE_SLASH_COMMANDS_PROBE_ARGS.length) return false;
+  return CLAUDE_SLASH_COMMANDS_PROBE_ARGS.every((arg, index) => rest[index] === arg);
+}
+
 const ACCOUNT_POOL_BINS = new Set<string>(["cswap", "agy-swap"]);
 
 const ALLOWED_ACCOUNT_POOL_SUBCOMMANDS = new Set<string>([
@@ -169,6 +189,9 @@ export function assertRemoteExecCommandAllowed(argv: readonly string[]): void {
   }
   const bin = normalizeBinName(rawCmd);
   if (FORBIDDEN_REMOTE_EXEC_BINS.has(bin)) {
+    if (rawCmd === "claude" && cmdIdx === 0 && isClaudeSlashCommandsProbeArgs(argv.slice(1))) {
+      return;
+    }
     throw new RemoteExecCommandDeniedError(bin, "AI/herdr binaries are forbidden on remote exec");
   }
   if (ACCOUNT_POOL_BINS.has(bin)) {
@@ -207,7 +230,7 @@ export async function callExecOnMachine(
   const wire = await conn.call(
     "machine.exec",
     {
-      on: params.machineName,
+      ...(params.onLocalCore === true ? {} : { on: params.machineName }),
       argv: [...params.argv],
       timeout: params.timeoutSeconds,
       ...(params.cwd !== undefined ? { cwd: params.cwd } : {}),

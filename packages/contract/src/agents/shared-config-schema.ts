@@ -52,8 +52,16 @@ export const LoggingSectionSchema = z.strictObject({
   ring_buffer_size: z.number().int().min(10).max(5000),
 });
 
+export const SLASH_COMMANDS_PROBE_TIMEOUT_MAX_SECONDS = 20;
+
 export const AgentsSectionSchema = z.strictObject({
   known_commands: z.array(KnownCommandRuleSchema).optional(),
+  slash_commands_probe_timeout_seconds: z
+    .number()
+    .int()
+    .min(1)
+    .max(SLASH_COMMANDS_PROBE_TIMEOUT_MAX_SECONDS)
+    .optional(),
 });
 
 export function refineSharedHerdrSection(

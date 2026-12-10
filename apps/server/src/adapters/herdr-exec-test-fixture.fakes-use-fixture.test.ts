@@ -30,6 +30,10 @@ const ALLOWED: ReadonlyMap<string, string> = new Map([
     "apps/server/src/adapters/herdr-client.exec-bytes.integration.test.ts",
     "fake hc server for criterion 1: a standalone node script that answers machine.exec with base64 exactly like real hc",
   ],
+  [
+    "apps/server/src/agent-slash-commands-fakes-test-fixture.ts",
+    "fake hc server (#449): a standalone node script run as the hc binary, answering machine.exec in herdr-core's wire format; it cannot import TypeScript",
+  ],
 ]);
 
 function testAndHelperFiles(): string[] {

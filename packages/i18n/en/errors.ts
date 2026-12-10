@@ -31,6 +31,7 @@ export const enErrors = defineTranslation<typeof zhCnErrors>()({
   "errors.message.launch_provider_unsupported": "orca run does not support provider {provider}; only claude and agy are supported.",
   "errors.message.machine_not_found": "Target machine ({machine}) was not found.",
   "errors.message.agent_launch_failed": "Failed to launch AI in herdr-core ({reason}).",
+  "errors.message.slash_commands_unavailable": "Slash commands are currently unavailable for this agent ({reason}).",
   "errors.hint.check_credentials": "Verify your credential; inside a herdr-core terminal, use an explicitly assigned restricted credential.",
   "errors.hint.request_owner_action": "This action is restricted to the owner; ask the owner to perform it.",
   "errors.hint.restart_cli": "Stop retrying and restart once the CLI and backend versions match.",

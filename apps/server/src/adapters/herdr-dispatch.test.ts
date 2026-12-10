@@ -1,6 +1,7 @@
 import { expect, it, vi } from "vitest";
 import type { z } from "zod";
 import {
+  CLAUDE_SLASH_COMMANDS_PROBE_ARGS,
   RemoteExecCommandDeniedError,
   assertRemoteExecCommandAllowed,
 } from "./herdr-actions.ts";
@@ -154,5 +155,77 @@ it("enforces remote exec command policy inside HerdrClient.execOnMachine before 
   });
   expect(quotaRes.code).toBe(0);
   expect(openSpy).toHaveBeenCalledTimes(1);
+  await client.close();
+});
+
+it("allows only the exact claude slash-commands probe argv while blocking other claude calls and forbidden bins", () => {
+  const exactProbeArgv = ["claude", ...CLAUDE_SLASH_COMMANDS_PROBE_ARGS];
+  expect(() => { assertRemoteExecCommandAllowed(exactProbeArgv); }).not.toThrow();
+
+  const deniedArgvs: readonly (readonly string[])[] = [
+    ["claude"],
+    ["claude", "--print"],
+    ["/usr/local/bin/claude", ...CLAUDE_SLASH_COMMANDS_PROBE_ARGS],
+    [...exactProbeArgv, "--bare"],
+    [...exactProbeArgv, "hello"],
+    exactProbeArgv.slice(0, -1),
+    ["claude", "--verbose", ...CLAUDE_SLASH_COMMANDS_PROBE_ARGS.slice(0, -2)],
+    ["env", "FOO=1", ...exactProbeArgv],
+    ["sudo", "-u", "ai", ...exactProbeArgv],
+    ["timeout", "10", ...exactProbeArgv],
+    ["agy", ...CLAUDE_SLASH_COMMANDS_PROBE_ARGS],
+    ["codex", ...CLAUDE_SLASH_COMMANDS_PROBE_ARGS],
+    ["hc", ...CLAUDE_SLASH_COMMANDS_PROBE_ARGS],
+  ];
+  for (const argv of deniedArgvs) {
+    expect(() => { assertRemoteExecCommandAllowed(argv); }, argv.join(" ")).toThrow(
+      RemoteExecCommandDeniedError,
+    );
+  }
+});
+
+it("routes local and remote claude slash-commands probes through HerdrClient.execOnMachine", async () => {
+  const exactProbeArgv = ["claude", ...CLAUDE_SLASH_COMMANDS_PROBE_ARGS];
+  const seenCalls: { readonly method: string; readonly params: Record<string, unknown> }[] = [];
+  const openSpy = vi.fn(() =>
+    makeFakeConnection((method, params) => {
+      seenCalls.push({ method, params });
+      return fakeHcExecWireResult({ stdout: "{}", ms: 2 });
+    }).conn,
+  );
+  const client = createHerdrClient({
+    bin: "fake-hc",
+    reconnectInitialMs: 50,
+    reconnectMaxMs: 200,
+    heartbeatTimeoutMs: 10_000,
+    logger: createNoopLogger(),
+    openConnection: openSpy,
+  });
+
+  await expect(
+    client.execOnMachine({ machineName: "remote1", argv: [...exactProbeArgv, "--bare"], timeoutSeconds: 5 }),
+  ).rejects.toThrow(RemoteExecCommandDeniedError);
+  expect(openSpy).not.toHaveBeenCalled();
+
+  const localRes = await client.execOnMachine({
+    machineName: "m1",
+    onLocalCore: true,
+    machineCode: "m1",
+    argv: exactProbeArgv,
+    cwd: "/work/local",
+    timeoutSeconds: 5,
+  });
+  expect(localRes.code).toBe(0);
+
+  const remoteRes = await client.execOnMachine({
+    machineName: "remote1",
+    machineCode: "m2",
+    argv: exactProbeArgv,
+    cwd: "/work/remote",
+    timeoutSeconds: 5,
+  });
+  expect(remoteRes.code).toBe(0);
+  expect(seenCalls[0]?.params).not.toHaveProperty("on");
+  expect(seenCalls[1]?.params).toMatchObject({ on: "remote1" });
   await client.close();
 });
