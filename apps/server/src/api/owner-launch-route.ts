@@ -20,10 +20,6 @@ function throwAgentLaunchError(err: AgentLaunchError): never {
       throw buildOrpcError("MACHINE_NOT_FOUND", 404, { machine: err.machine }, false, "verify_machine_target");
     case "MACHINE_UNREACHABLE":
       throw buildOrpcError("MACHINE_UNREACHABLE", 503, { machineCode: err.machineCode }, true, "retry_with_backoff");
-    case "ISOLATION_CHECK_FAILED":
-      throw buildOrpcError("ISOLATION_CHECK_FAILED", 412, { machineCode: err.machineCode, checkName: err.checkName }, false, "resolve_isolation_check");
-    case "OWNER_ACCOUNT_DEGRADED_REQUIRED":
-      throw buildOrpcError("OWNER_ACCOUNT_DEGRADED_REQUIRED", 412, { machineCode: err.machineCode }, false, "resolve_isolation_check");
     case "AGENT_LAUNCH_FAILED":
       throw buildOrpcError("AGENT_LAUNCH_FAILED", 502, { reason: err.reason }, true, "retry_with_backoff");
   }

@@ -110,8 +110,8 @@ function assembleIsolationAndLaunch(params: {
   });
   const agentLaunchService = createAgentLaunchService({
     authService: params.authService, boardService: params.boardService, herdrClient: params.herdrClient,
-    herdrDispatch: params.herdrDispatch, store: params.store, logger: params.logger, isolationService,
-    ownerHomeDir: params.homeDir, hookBaseDir: join(config.paths.stateDir, "hooks"),
+    herdrDispatch: params.herdrDispatch, store: params.store, logger: params.logger,
+    hookBaseDir: join(config.paths.stateDir, "hooks"),
     getLocalApiBaseUrl: () => `http://${config.server.host}:${String(boundPortRef.port)}${API_PREFIX}`,
     remoteExecTimeoutSeconds: config.herdr.remote_exec_timeout_seconds,
     ...(options?.claudeBin !== undefined ? { claudeBin: options.claudeBin } : {}),

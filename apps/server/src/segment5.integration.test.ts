@@ -209,7 +209,7 @@ it("defaults herdrDispatch to a denied stub when only custom herdrClient is pass
   const launchRes = await fetch(`${server.baseUrl}${API_PREFIX}/agents/launch`, {
     method: "POST",
     headers: apiHeaders(server.ownerToken),
-    body: JSON.stringify({ provider: "agy", args: [], isWorkerRole: false, allowUnisolatedFallback: true }),
+    body: JSON.stringify({ provider: "agy", args: [], isWorkerRole: false }),
   });
   expect(launchRes.status).toBe(502);
   expect(await launchRes.text()).toContain("AGENT_LAUNCH_FAILED");
