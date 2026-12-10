@@ -19,7 +19,7 @@ import { startServer, type RunningServer } from "./index.ts";
 // machine `box2` and one plain terminal on an unreachable remote machine `box3`. The board is opened in a
 // real browser on its overview (nothing selected); tests read the page from outside (see the measure fixture).
 //
-//   demo-repo (m1)                                    remote-repo (box2, connected)   offline-repo (box3, unreachable)
+//   demo-repo (m1)                                    remote-repo (box2, connected)   other (box3, unreachable)
 //   lead-ai     idle        role=lead group=core       remote-ai  working              offline-shell  plain
 //   |- busy-ai   working    role=worker
 //   |  `- deep-ai blocked   (aria-level 3, waiting)

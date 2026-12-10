@@ -73,7 +73,7 @@ function extractRemoteProjectName(rawOriginUrl: string): string {
   return (slashIdx === -1 ? withoutGit : withoutGit.slice(slashIdx + 1)).slice(0, 200);
 }
 
-export function buildLocalProjectSummary(
+function buildLocalProjectSummary(
   machineCode: MachineCode,
   canonicalPath: string,
 ): ProjectSummary {
