@@ -1,0 +1,134 @@
+/* Interrupt 2-step confirmation */
+.interrupt-control {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.stop-confirm-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: var(--danger-bg);
+  border: 1px solid var(--danger-border);
+  color: var(--danger-fg);
+  font-size: 12px;
+}
+
+.stop-confirm-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.stop-confirm-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.stop-outcome-text {
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.inline-error-text {
+  margin: 4px 0 0;
+  font-size: 12px;
+  color: var(--danger-fg);
+}
+
+/* Sessions drawer */
+.sessions-drawer {
+  border-bottom: 1px solid var(--border-subtle);
+  background: #f8fafc;
+  padding: 10px 16px;
+  max-height: 220px;
+  overflow-y: auto;
+  flex-shrink: 0;
+}
+
+.sessions-drawer-title {
+  font-size: 12px;
+  font-weight: 650;
+  color: var(--text-secondary);
+}
+
+.sessions-empty-text {
+  margin: 8px 0 0;
+  font-size: 13px;
+  color: var(--text-muted);
+}
+
+.sessions-list {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.session-item-button {
+  appearance: none;
+  width: 100%;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface);
+  border-radius: 8px;
+  padding: 7px 10px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  cursor: pointer;
+  text-align: left;
+  font: inherit;
+  color: inherit;
+}
+
+.session-item-button--active {
+  border-color: var(--accent-blue);
+  background: var(--bg-selected);
+}
+
+.session-item-main {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.session-item-order {
+  font-weight: 600;
+  font-size: 13px;
+}
+
+.session-current-badge {
+  font-size: 11px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--status-reply-bg);
+  color: var(--status-reply-fg);
+  font-weight: 600;
+}
+
+.session-item-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+
+.session-item-time {
+  font-size: 11px;
+  color: var(--text-muted);
+  white-space: nowrap;
+}

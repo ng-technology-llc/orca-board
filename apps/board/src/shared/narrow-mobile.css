@@ -1,0 +1,123 @@
+/* Mobile (< 768px): zero horizontal overflow, stacked cards, full-bleed chat */
+@media (max-width: 767px) {
+  .question-inbox-scroll {
+    padding: 10px;
+  }
+
+  .question-card {
+    padding: 12px;
+  }
+
+  .question-allow-actions {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .question-deny-row {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .question-text-input,
+  .question-textarea {
+    font-size: 16px;
+  }
+
+  .ask-submit-footer {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .board-shell {
+    padding: 10px 10px 24px;
+  }
+
+  .board-shell--detail-open {
+    padding: 8px 8px 0;
+  }
+
+  .board-header {
+    padding: 10px 12px;
+    margin-bottom: 10px;
+  }
+
+  .agent-list-head {
+    display: none;
+  }
+
+  .agent-row-container {
+    flex-direction: column;
+    align-items: stretch;
+    padding: 0;
+    gap: 0;
+  }
+
+  .agent-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 10px;
+    padding: 10px 12px;
+  }
+
+  .agent-cell--name {
+    flex: 1 1 60%;
+  }
+
+  .agent-cell--status {
+    flex: 0 0 auto;
+  }
+
+  .agent-cell--provider,
+  .agent-cell--duration {
+    font-size: 12px;
+  }
+
+  .agent-cell--activity {
+    flex: 1 0 100%;
+  }
+
+  .agent-read-hint {
+    align-self: flex-start;
+    margin: 0 12px 10px;
+  }
+
+  .plain-terminal-row {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+
+  .plain-terminal-title {
+    max-width: 100%;
+  }
+
+  .chat-bubble {
+    max-width: 95%;
+  }
+
+  .detail-header {
+    padding: 9px 10px;
+  }
+
+  .conversation-scroll {
+    padding: 12px 10px;
+  }
+
+  .composer-input-row {
+    flex-wrap: wrap;
+  }
+
+  .composer-textarea {
+    flex: 1 0 100%;
+    order: 1;
+  }
+
+  .composer-attach-button {
+    order: 2;
+  }
+
+  .composer-send-button {
+    order: 3;
+    margin-left: auto;
+  }
+}

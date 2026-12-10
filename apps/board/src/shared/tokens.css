@@ -1,0 +1,38 @@
+:root {
+  color-scheme: light;
+  --bg-page: #f5f7fb;
+  --bg-surface: #ffffff;
+  --bg-subtle: #f1f4f9;
+  --bg-hover: #eef4ff;
+  --bg-selected: #e8f0fe;
+  --border-subtle: #dde3ee;
+  --border-waiting: #f59e0b;
+  --text-primary: #0f172a;
+  --text-secondary: #475569;
+  --text-muted: #64748b;
+  --accent-blue: #2563eb;
+  --accent-blue-dark: #1d4ed8;
+  --danger-fg: #b91c1c;
+  --danger-bg: #fee2e2;
+  --danger-border: #fca5a5;
+  --status-waiting-bg: #fef3c7;
+  --status-waiting-fg: #92400e;
+  --status-working-bg: #dbeafe;
+  --status-working-fg: #1d4ed8;
+  --status-reply-bg: #dcfce7;
+  --status-reply-fg: #166534;
+  --status-error-bg: #fee2e2;
+  --status-error-fg: #991b1b;
+  --status-idle-bg: #e2e8f0;
+  --status-idle-fg: #334155;
+  --status-unreported-bg: #f1f5f9;
+  --status-unreported-fg: #475569;
+  --diff-added-bg: #ecfdf5;
+  --diff-added-fg: #065f46;
+  --diff-removed-bg: #fef2f2;
+  --diff-removed-fg: #991b1b;
+  --terminal-bg: #0f172a;
+  --terminal-fg: #e2e8f0;
+  --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang SC", "Microsoft YaHei", sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
