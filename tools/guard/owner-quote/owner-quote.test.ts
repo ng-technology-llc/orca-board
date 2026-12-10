@@ -93,5 +93,24 @@ describe("owner-quote CLI", () => {
     expect(stdout).toBe("");
     expect(stderr).not.toContain(secretDir);
     expect(stderr).toContain("unknown_option");
+
+    const tmp = makeTempDir("oq-bad-args-");
+    const env = { HOME: tmp, XDG_CACHE_HOME: join(tmp, "cache"), XDG_CONFIG_HOME: join(tmp, "cfg") };
+    for (const badArgv of [
+      ["check", "--days=0"],
+      ["update", "--days", "-3"],
+      ["check", "--now=not-a-date"],
+      ["check", "--exclude-file="],
+    ]) {
+      const argRun = await invokeCli(badArgv, env);
+      expect(argRun.code).toBe(2);
+      expect(argRun.stderr).not.toContain(tmp);
+    }
+
+    // Non-existent --exclude-file is treated as empty without leaking its path
+    const missingExcludeRun = await invokeCli(["update", `--exclude-file=${secretDir}`], env);
+    expect(missingExcludeRun.code).toBe(0);
+    expect(missingExcludeRun.stdout).not.toContain(secretDir);
+    expect(missingExcludeRun.stderr).not.toContain(secretDir);
   });
 });

@@ -113,8 +113,12 @@ export {
 } from "./shared/types.ts";
 export { isGitleaksControlRelPath } from "./leak-guard/virtual-scan-batches.ts";
 export {
+  OWNER_QUOTE_ROLE_MARKER,
+  extractConversationLineDetails,
   extractOwnerMessageFromLine,
   extractOwnerMessagesFromConversation,
+  isRoleMarkerOwnerMessage,
+  type ExtractedConversationLine,
   type OwnerQuoteConversationFormat,
 } from "./leak-guard/owner-quote-conversation.ts";
 export {
@@ -139,10 +143,20 @@ export {
 export {
   discoverConversationFiles,
   resolveDefaultOwnerQuoteCacheDir,
+  resolveDefaultOwnerQuoteExcludeFile,
   resolveDefaultOwnerQuoteRoots,
   type DiscoveredConversationFile,
 } from "./conversation/conversation-discovery.ts";
 export {
+  emptyOwnerQuoteExcludeList,
+  loadOwnerQuoteExcludeList,
+  matchesExcludeList,
+  parseOwnerQuoteExcludeListText,
+  type ConversationExcludeSubject,
+  type OwnerQuoteExcludeList,
+} from "./conversation/exclude-list.ts";
+export {
+  DEFAULT_OWNER_QUOTE_DAYS,
   checkTextAgainstOwnerQuoteCache,
   openOwnerQuoteCacheSession,
   updateOwnerQuoteCache,

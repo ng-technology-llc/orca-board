@@ -4,13 +4,18 @@ import {
   inspectTextWithPostingLookup,
   type OwnerQuoteCheckResult,
 } from "../leak-guard/owner-quote-matcher.ts";
-import { QuoteCacheStore, type OpenQuoteCacheOptions } from "./quote-cache-store.ts";
+import { loadOwnerQuoteExcludeList } from "./exclude-list.ts";
+import { QuoteCacheStore, OwnerQuoteCacheError, type OpenQuoteCacheOptions } from "./quote-cache-store.ts";
 import { syncStoreWithRoots } from "./quote-cache-sync.ts";
 import { hashShingleToInt64 } from "./shingle-hash.ts";
+
+export const DEFAULT_OWNER_QUOTE_DAYS = 14;
+const DAY_MS = 86_400_000;
 
 export interface UpdateOwnerQuoteCacheOptions extends OpenQuoteCacheOptions {
   readonly roots: readonly string[];
   readonly cacheDir: string;
+  readonly excludeFile?: string;
 }
 
 export interface OwnerQuoteCacheUpdateResult {
@@ -20,6 +25,8 @@ export interface OwnerQuoteCacheUpdateResult {
 }
 
 export interface OpenOwnerQuoteCacheSessionOptions extends UpdateOwnerQuoteCacheOptions {
+  readonly days?: number;
+  readonly nowMs?: number;
   readonly proseThresholdUnits?: number;
   readonly unstrippedThresholdUnits?: number;
   readonly shingleK?: number;
@@ -52,6 +59,36 @@ function roundMs(durationMs: number): number {
   return Math.round(durationMs * 1000) / 1000;
 }
 
+function resolveCutoffMs(days: number | undefined, nowMs: number | undefined): number {
+  const effectiveDays = days ?? DEFAULT_OWNER_QUOTE_DAYS;
+  if (!Number.isSafeInteger(effectiveDays) || effectiveDays < 1) {
+    throw new OwnerQuoteCacheError("invalid_options");
+  }
+  const effectiveNow = nowMs ?? Date.now();
+  if (!Number.isFinite(effectiveNow)) {
+    throw new OwnerQuoteCacheError("invalid_options");
+  }
+  return Math.trunc(effectiveNow) - effectiveDays * DAY_MS;
+}
+
+function openSyncedStore(
+  options: UpdateOwnerQuoteCacheOptions,
+  shingleK: number,
+): { readonly store: QuoteCacheStore; readonly files: number; readonly bytesRead: number } {
+  const excludeList = loadOwnerQuoteExcludeList(options.excludeFile);
+  const store = QuoteCacheStore.open(
+    options.cacheDir,
+    options.busyTimeoutMs !== undefined ? { busyTimeoutMs: options.busyTimeoutMs } : undefined,
+  );
+  try {
+    const { files, bytesRead } = syncStoreWithRoots(store, options.roots, shingleK, { excludeList });
+    return { store, files, bytesRead };
+  } catch (err: unknown) {
+    store.close();
+    throw err;
+  }
+}
+
 /**
  * Incrementally updates the local hash-only owner-quote cache from all
  * Claude Code and agy transcripts under `options.roots`.
@@ -60,16 +97,8 @@ export function updateOwnerQuoteCache(
   options: UpdateOwnerQuoteCacheOptions,
 ): OwnerQuoteCacheUpdateResult {
   const t0 = performance.now();
-  const store = QuoteCacheStore.open(
-    options.cacheDir,
-    options.busyTimeoutMs !== undefined ? { busyTimeoutMs: options.busyTimeoutMs } : undefined,
-  );
+  const { store, files, bytesRead } = openSyncedStore(options, DEFAULT_OWNER_QUOTE_SHINGLE_K);
   try {
-    const { files, bytesRead } = syncStoreWithRoots(
-      store,
-      options.roots,
-      DEFAULT_OWNER_QUOTE_SHINGLE_K,
-    );
     return { files, bytesRead, ms: roundMs(performance.now() - t0) };
   } finally {
     store.close();
@@ -85,12 +114,9 @@ export function openOwnerQuoteCacheSession(
   options: OpenOwnerQuoteCacheSessionOptions,
 ): OwnerQuoteCacheSession {
   const shingleK = options.shingleK ?? DEFAULT_OWNER_QUOTE_SHINGLE_K;
-  const store = QuoteCacheStore.open(
-    options.cacheDir,
-    options.busyTimeoutMs !== undefined ? { busyTimeoutMs: options.busyTimeoutMs } : undefined,
-  );
+  const cutoffMs = resolveCutoffMs(options.days, options.nowMs);
+  const { store, files, bytesRead } = openSyncedStore(options, shingleK);
   try {
-    const { files, bytesRead } = syncStoreWithRoots(store, options.roots, shingleK);
     store.refreshReadState();
     const checkText = (text: string): OwnerQuoteCheckResult =>
       inspectTextWithPostingLookup({
@@ -104,7 +130,7 @@ export function openOwnerQuoteCacheSession(
           : {}),
         ...(options.maxGapTokens !== undefined ? { maxGapTokens: options.maxGapTokens } : {}),
         lookupPostings: (key, pass) =>
-          store.queryPostings(hashShingleToInt64(key, store.seed), pass),
+          store.queryPostings(hashShingleToInt64(key, store.seed), pass, cutoffMs),
       });
     return {
       files,

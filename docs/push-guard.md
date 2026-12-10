@@ -82,6 +82,17 @@ node tools/install-shims.ts
 - **原话库放在哪**：
   - 默认缓存目录为 `${XDG_CACHE_HOME:-$HOME/.cache}/orca-board/owner-quote/`（目录权限 `0700`，库文件与本机放行码盐文件权限 `0600`）。
   - 默认扫描的对话根目录为 `${CLAUDE_CONFIG_DIR:-$HOME/.claude}`、`$HOME/.gemini/antigravity-cli`，以及 `${XDG_DATA_HOME:-$HOME/.local/share}/agy-swap/sessions/*/antigravity-cli`。
+- **跳过角色对话、14 天窗口与本机排除清单**：
+  - **角色对话记号**：对话中第一条交办人消息去掉开头空白后以 `[orca-board:role]` 开头（后面可跟一个空格和说明），整份对话（含后续追加消息）都会跳过、不进原话库。
+  - **14 天时间窗口**：替身比对时只查最近 14 天内的消息（按消息自身时间戳，无时间戳时按对话文件修改时间）。**正好 14 天（距今 `<= 14 * 24` 小时）算窗口内**，超过 14 天的消息自动不再参与比对，无需重建缓存。手动执行 `owner-quote update` / `check` 时可传 `--days <正整数>`、`--now <ISO 8601 时间>`、`--exclude-file <路径>`（仅限命令行参数，不提供环境变量覆盖）。
+  - **本机排除清单**：默认读 `${XDG_CONFIG_HOME:-$HOME/.config}/orca-board/owner-quote-exclude.txt`（`XDG_CONFIG_HOME` 未设或非绝对路径时退回 `~/.config/orca-board/owner-quote-exclude.txt`）。文件不存在或为空时按空清单处理；只存本机、不进仓库。UTF-8 每行一条，空行和 `#` 开头注释行忽略：
+    ```text
+    # 跳过指定会话（Claude Code 的 sessionId / .jsonl 文件名，或 agy brain/ 下的对话目录名）
+    session <会话号>
+    # 跳过工作目录以指定前缀开头的对话（仅对 Claude Code 有效；agy 对话记录无工作目录字段）
+    cwd <工作目录前缀>
+    ```
+    关键字与值之间用空格隔开，值到行尾并去掉两头空白。格式有误（未知关键字、只有关键字没有值）或不可读时按 fail-closed 处理：`owner-quote` 以退出码 `2` 报错（不含路径和条目内容），`git`/`gh` 替身照「查不了就不放行」直接拦下。
 - **第一次怎么预建**：
   - 首次在一台已有大量历史对话的机器上推送时，若缓存还是空的，会自动冷建原话库（可能耗时数十秒；并发推送会等锁，最多约 60 秒）。建议装完替身后先手动预建一次，之后每次推送只增量扫描新写入的对话，热缓存下通常在 1 秒内完成：
     ```bash
@@ -123,6 +134,6 @@ HOME="$(mktemp -d)" PATH="$HOME/.local/bin" git --version
 替身靠 `PATH` 拦截 `git` 调用，已按共用包 `@orca-board/outbound-args` 统一环境变量白名单、拒绝命令行全局改写项（`-c`、`--config-env`、`--exec-path`、`--git-dir`、`--work-tree`、`--bare`），并按从本机 `git` 帮助机械生成的选项表逐参数 fail-closed 校验（拦截 `!` shell 别名、底层远端写与间接执行子命令、以及 `grep -O`/`--open-files-in-pager`、`fetch`/`pull`/`clone`/`ls-remote` 的 `--upload-pack` 与 `clone -u`/`-c`/`--template`、`archive --exec`、`rebase -x`/`--exec`、`push --receive-pack`/`--exec`、`bisect run`、`submodule foreach` 与未知/缩写参数）。以下情况仍超出 `PATH` 替身边界：
 
 - 直接用绝对路径调用真 `git`（例如 `/usr/bin/git push ...`）。
-- 仓库 `.git/config` 或 `$HOME/.gitconfig` 中**预先写入**的可执行配置项（如 `core.pager`、`core.sshCommand`、`core.fsmonitor`、`diff.external` 等）在常规本地命令中被真 `git` 读取并拉起子进程（因 Git 会把 `exec-path` 放在子进程 `PATH` 最前面，替身只阻断命令行与环境变量注入，不替代操作系统级账号隔离）。
+- 仓库 `.git/config` 或 `$HOME/.gitconfig` 中**预先写入**的可执行配置项（如 `core.pager`、`core.sshCommand`、`core.fsmonitor`、`diff.external` 等）在常规本地命令中被真 `git` 读取并拉起子进程（因 Git 会把 `exec-path` 放在子进程 `PATH` 最前面，替身只阻断命令行与环境变量注入，拦不住预先写进 git 配置的可执行项）。
 - 不走 `PATH` 里 `git` 的客户端（如直接用 libgit2 或编辑器内置的 git 二进制）。
 - 仅在 `git push` 这一次调用期间临时覆盖 `core.hooksPath`，若仓库配置了极少见的 `reference-transaction` 钩子，本次推送更新远端跟踪引用时不会触发它。

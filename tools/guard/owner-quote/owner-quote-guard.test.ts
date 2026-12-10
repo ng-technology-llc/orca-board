@@ -145,6 +145,17 @@ it("缓存锁超时或缓存目录不可用时按 fail-closed 报错，且绝不
   expect(dirMsg).toContain("cache_dir_unavailable:EACCES");
   expect(dirMsg).toContain("不能查就不发");
 
+  const invalidExcludeMsg = formatSafeOwnerQuoteError(new OwnerQuoteCacheError("exclude_list_invalid"), "推");
+  expect(invalidExcludeMsg).toContain("exclude_list_invalid");
+  expect(invalidExcludeMsg).toContain("不能查就不推");
+
+  const unreadableExcludeMsg = formatSafeOwnerQuoteError(
+    new OwnerQuoteCacheError("exclude_list_unreadable", "EACCES"),
+    "发",
+  );
+  expect(unreadableExcludeMsg).toContain("exclude_list_unreadable:EACCES");
+  expect(unreadableExcludeMsg).toContain("不能查就不发");
+
   // 用普通文件占住 XDG_CACHE_HOME，验证真实检查返回 error（不放行、不打放行码、不泄路径）
   const blockedCacheFile = join(tempDir, "not-a-dir");
   writeFileSync(blockedCacheFile, "blocker", "utf8");

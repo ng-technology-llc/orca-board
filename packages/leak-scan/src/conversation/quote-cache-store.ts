@@ -37,6 +37,7 @@ export const PASS_RAW_ONLY = 2;
 
 export class QuoteCacheStore {
   seed: ShingleHashSeed;
+  excludeHashHex: string;
   private readonly db: DatabaseSync;
   private readonly dbPath: string;
   private readonly stmtInsertDoc: StatementSync;
@@ -47,6 +48,7 @@ export class QuoteCacheStore {
   private bloom: Uint8Array | null;
   private bloomDirty = false;
   private bloomNeedsRebuild = false;
+  private excludeHashDirty = false;
   private inTx = false;
 
   private constructor(opened: OpenedQuoteCacheDb) {
@@ -54,13 +56,14 @@ export class QuoteCacheStore {
     this.dbPath = opened.dbPath;
     this.seed = opened.seed;
     this.postingCount = opened.postingCount;
+    this.excludeHashHex = opened.excludeHashHex;
     this.bloom = opened.bloom;
-    this.stmtInsertDoc = this.db.prepare("INSERT INTO docs (file_id) VALUES (?)");
+    this.stmtInsertDoc = this.db.prepare("INSERT INTO docs (file_id, at_ms) VALUES (?, ?)");
     this.stmtInsertPosting = this.db.prepare(
       "INSERT OR IGNORE INTO postings (hash, pass, doc_id, pos) VALUES (?, ?, ?, ?)",
     );
     this.stmtSelectPostings = this.db.prepare(
-      "SELECT pass, doc_id, pos FROM postings WHERE hash = ?",
+      "SELECT p.pass, p.doc_id, p.pos FROM postings p JOIN docs d ON d.doc_id = p.doc_id WHERE p.hash = ? AND d.at_ms >= ?",
     );
     this.stmtPutMeta = this.db.prepare(
       "INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
@@ -113,6 +116,7 @@ export class QuoteCacheStore {
       this.inTx = false;
       this.bloomDirty = false;
       this.bloomNeedsRebuild = false;
+      this.excludeHashDirty = false;
     }
   }
 
@@ -125,9 +129,16 @@ export class QuoteCacheStore {
     this.reloadMetaLocked();
   }
 
+  setExcludeHashHex(hex: string): void {
+    this.beginWrite();
+    if (this.excludeHashHex === hex) return;
+    this.excludeHashHex = hex;
+    this.excludeHashDirty = true;
+  }
+
   listFiles(): Map<string, StoredFileRow> {
     const stmt = this.db.prepare(
-      "SELECT file_id, path_hash, format, dev, ino, size, mtime_ns, offset, head_len, head_hash FROM files",
+      "SELECT file_id, path_hash, format, dev, ino, size, mtime_ns, offset, head_len, head_hash, role_state, excluded FROM files",
     );
     stmt.setReadBigInts(true);
     const out = new Map<string, StoredFileRow>();
@@ -150,11 +161,13 @@ export class QuoteCacheStore {
     readonly offset: number;
     readonly headLen: number;
     readonly headHash: Buffer;
+    readonly roleState?: number;
+    readonly excluded?: number;
   }): number {
     this.beginWrite();
     const stmt = this.db.prepare(`
-      INSERT INTO files (path_hash, format, dev, ino, size, mtime_ns, offset, head_len, head_hash)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      INSERT INTO files (path_hash, format, dev, ino, size, mtime_ns, offset, head_len, head_hash, role_state, excluded)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(path_hash) DO UPDATE SET
         format = excluded.format,
         dev = excluded.dev,
@@ -163,7 +176,9 @@ export class QuoteCacheStore {
         mtime_ns = excluded.mtime_ns,
         offset = excluded.offset,
         head_len = excluded.head_len,
-        head_hash = excluded.head_hash
+        head_hash = excluded.head_hash,
+        role_state = excluded.role_state,
+        excluded = excluded.excluded
       RETURNING file_id
     `);
     const row = stmt.get(
@@ -176,6 +191,8 @@ export class QuoteCacheStore {
       input.offset,
       input.headLen,
       input.headHash,
+      input.roleState ?? 0,
+      input.excluded ?? 0,
     );
     const fileId = toSafeNumber(row?.["file_id"]);
     if (fileId === null) {
@@ -199,9 +216,16 @@ export class QuoteCacheStore {
     this.db.prepare("DELETE FROM files WHERE file_id = ?").run(fileId);
   }
 
-  createDoc(fileId: number): number {
+  markFileExcluded(fileId: number): void {
+    this.deleteFilePostings(fileId);
+    this.db
+      .prepare("UPDATE files SET excluded = 1, offset = 0, head_len = 0, head_hash = ? WHERE file_id = ?")
+      .run(Buffer.alloc(0), fileId);
+  }
+
+  createDoc(fileId: number, atMs = Date.now()): number {
     this.beginWrite();
-    const res = this.stmtInsertDoc.run(fileId);
+    const res = this.stmtInsertDoc.run(fileId, Math.trunc(atMs));
     return Number(res.lastInsertRowid);
   }
 
@@ -216,12 +240,16 @@ export class QuoteCacheStore {
     }
   }
 
-  queryPostings(hash: bigint, passMode: OwnerQuotePass): readonly ShinglePosting[] {
+  queryPostings(
+    hash: bigint,
+    passMode: OwnerQuotePass,
+    minAtMs = 0,
+  ): readonly ShinglePosting[] {
     if (this.bloom !== null && !bloomMayContainHash(this.bloom, hash)) {
       return [];
     }
     const excludedPass = passMode === "prose" ? PASS_RAW_ONLY : PASS_PROSE_ONLY;
-    const rows = this.stmtSelectPostings.all(hash);
+    const rows = this.stmtSelectPostings.all(hash, Math.trunc(minAtMs));
     if (rows.length === 0) return [];
     const out: ShinglePosting[] = [];
     for (const row of rows) {
@@ -244,13 +272,19 @@ export class QuoteCacheStore {
     }
     this.seed = meta.seed;
     this.postingCount = meta.postingCount;
+    this.excludeHashHex = meta.excludeHashHex;
     this.bloom = meta.bloomCorrupt ? null : meta.bloom;
     this.bloomDirty = false;
     this.bloomNeedsRebuild = meta.bloomCorrupt;
+    this.excludeHashDirty = false;
   }
 
   private syncBloomAndMeta(): void {
     this.stmtPutMeta.run("posting_count", Buffer.from(String(this.postingCount), "utf8"));
+    if (this.excludeHashDirty) {
+      this.stmtPutMeta.run("exclude_hash", Buffer.from(this.excludeHashHex, "utf8"));
+      this.excludeHashDirty = false;
+    }
     const targetBytes = computeTargetBloomBytes(this.postingCount);
     if (targetBytes === 0) {
       this.clearBloomIfPresent();

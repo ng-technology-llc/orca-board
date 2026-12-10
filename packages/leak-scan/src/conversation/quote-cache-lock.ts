@@ -35,6 +35,8 @@ export type OwnerQuoteCacheErrorCode =
   | "cache_dir_unavailable"
   | "cache_io_error"
   | "transcript_unreadable"
+  | "exclude_list_invalid"
+  | "exclude_list_unreadable"
   | "invalid_options";
 
 /**
