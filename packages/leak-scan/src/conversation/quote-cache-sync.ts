@@ -1,42 +1,16 @@
 import { createHash } from "node:crypto";
 import { accessSync, constants, statSync } from "node:fs";
 import type { OwnerQuoteConversationFormat } from "../leak-guard/owner-quote-conversation.ts";
-import {
-  buildShingleKey,
-  stripCodeForProse,
-  tokenizeMixedUnits,
-  type QuoteToken,
-} from "../leak-guard/owner-quote-matcher.ts";
-import {
-  discoverConversationFiles,
-  type DiscoveredConversationFile,
-} from "./conversation-discovery.ts";
-import {
-  emptyOwnerQuoteExcludeList,
-  type OwnerQuoteExcludeList,
-} from "./exclude-list.ts";
-import {
-  isMissingTranscriptPathError,
-  toCacheIoError,
-  toTranscriptUnreadableError,
-} from "./quote-cache-lock.ts";
-import {
-  PASS_BOTH,
-  PASS_PROSE_ONLY,
-  PASS_RAW_ONLY,
-  type QuoteCacheStore,
-  type StoredFileRow,
-} from "./quote-cache-store.ts";
+import { buildShingleKey, stripCodeForProse, tokenizeMixedUnits, type QuoteToken } from "../leak-guard/owner-quote-matcher.ts";
+import { discoverConversationFiles, type DiscoveredConversationFile } from "./conversation-discovery.ts";
+import { emptyOwnerQuoteExcludeList, type OwnerQuoteExcludeList } from "./exclude-list.ts";
+import { isMissingTranscriptPathError, toCacheIoError, toTranscriptUnreadableError } from "./quote-cache-lock.ts";
+import { PASS_BOTH, PASS_PROSE_ONLY, PASS_RAW_ONLY, type QuoteCacheStore, type StoredFileRow } from "./quote-cache-store.ts";
 import { areTokenStreamsEqual, hashShingleToInt64 } from "./shingle-hash.ts";
 import {
-  ROLE_STATE_MARKED,
-  isClaudeTranscriptExcludedByContent,
-  isTranscriptUnchanged,
-  readTranscriptDiskUpdate,
-  toTranscriptStatSnapshot,
-  type DatedOwnerMessage,
-  type FileHeadFingerprint,
-  type TranscriptStatSnapshot,
+  ROLE_STATE_MARKED, isClaudeTranscriptExcludedByContent, isTranscriptUnchanged,
+  readTranscriptDiskUpdate, toTranscriptStatSnapshot,
+  type DatedOwnerMessage, type FileHeadFingerprint, type TranscriptStatSnapshot,
 } from "./transcript-scanner.ts";
 
 const FORMAT_CLAUDE = 1;
@@ -90,7 +64,7 @@ function indexOwnerMessages(
     const proseTokens = tokenizeMixedUnits(stripCodeForProse(trimmed));
     const rawTokens = tokenizeMixedUnits(trimmed);
     if (proseTokens.length < shingleK && rawTokens.length < shingleK) continue;
-    const docId = store.createDoc(fileId, rawMessage.atMs);
+    const docId = store.createDoc(fileId, rawMessage.atMs, rawMessage.hasTimestamp);
     if (areTokenStreamsEqual(proseTokens, rawTokens)) {
       indexTokensIntoStore(store, docId, proseTokens, PASS_BOTH, shingleK);
       continue;
@@ -164,19 +138,25 @@ function upsertAndIndexFile(params: {
   readonly offset: number;
   readonly head: FileHeadFingerprint;
   readonly roleState: number;
+  readonly reindex: boolean;
   readonly messages: readonly DatedOwnerMessage[];
   readonly shingleK: number;
 }): void {
-  const { store, item, st, offset, head, roleState, messages, shingleK } = params;
+  const { store, item, st, offset, head, roleState, reindex, messages, shingleK } = params;
   const fileId = store.upsertFile({
     pathHash: item.pathHash, format: item.formatCode,
     dev: st.dev, ino: st.ino, size: st.size, mtimeNs: st.mtimeNs,
     offset, headLen: head.headLen, headHash: head.headHash, roleState, excluded: 0,
   });
-  if (roleState !== ROLE_STATE_MARKED) indexOwnerMessages(store, fileId, messages, shingleK);
+  if (roleState !== ROLE_STATE_MARKED) {
+    if (!reindex) {
+      store.refreshFallbackDocTimestamps(fileId, Number(st.mtimeNs / 1_000_000n));
+    }
+    indexOwnerMessages(store, fileId, messages, shingleK);
+  }
 }
 
-function checkExcludedOnUnchangedFile(
+function checkExcludedOnFileStart(
   item: DiscoveredFileWithStat,
   excludeList: OwnerQuoteExcludeList,
 ): boolean | null {
@@ -194,24 +174,28 @@ function checkExcludedOnUnchangedFile(
   return false;
 }
 
-type UnchangedAction = "skip" | "missing" | "reindex";
+type CachedDisposition = "skip" | "missing" | "reindex" | "incremental";
 
-function resolveUnchangedCachedFile(params: {
+function resolveCachedDisposition(params: {
   readonly store: QuoteCacheStore;
   readonly item: DiscoveredFileWithStat;
   readonly cached: StoredFileRow;
   readonly excludeList: OwnerQuoteExcludeList;
   readonly excludeChanged: boolean;
-}): UnchangedAction {
+}): CachedDisposition {
   const { store, item, cached, excludeList, excludeChanged } = params;
-  if (!excludeChanged) return "skip";
-  const nowExcluded = checkExcludedOnUnchangedFile(item, excludeList);
+  const unchanged = isTranscriptUnchanged(cached, item.formatCode, item.st);
+  if (!excludeChanged) return unchanged ? "skip" : "incremental";
+  const nowExcluded = checkExcludedOnFileStart(item, excludeList);
   if (nowExcluded === null) return "missing";
   if (nowExcluded) {
-    if (cached.excluded === 0) store.markFileExcluded(cached.fileId);
+    if (cached.excluded === 0 || !unchanged) {
+      upsertExcludedFile(store, item, item.st, cached);
+    }
     return "skip";
   }
-  return cached.excluded === 0 ? "skip" : "reindex";
+  if (cached.excluded === 1) return "reindex";
+  return unchanged ? "skip" : "incremental";
 }
 
 function processSingleFileLocked(params: {
@@ -234,20 +218,17 @@ function processSingleFileLocked(params: {
   }
 
   let forceReindex = false;
-  if (cached !== undefined && isTranscriptUnchanged(cached, item.formatCode, item.st)) {
-    const action = resolveUnchangedCachedFile({ store, item, cached, excludeList, excludeChanged });
-    if (action !== "reindex") return { counted: action === "skip", bytesRead: 0 };
-    forceReindex = true;
+  if (cached !== undefined) {
+    const action = resolveCachedDisposition({ store, item, cached, excludeList, excludeChanged });
+    if (action === "skip" || action === "missing") {
+      return { counted: action === "skip", bytesRead: 0 };
+    }
+    forceReindex = action === "reindex";
   }
 
   const update = readTranscriptDiskUpdate({
-    filePath: item.file.path,
-    format: item.file.format,
-    formatCode: item.formatCode,
-    pathSessionId: item.file.sessionId,
-    cached,
-    excludeList,
-    forceReindex,
+    filePath: item.file.path, format: item.file.format, formatCode: item.formatCode,
+    pathSessionId: item.file.sessionId, cached, excludeList, forceReindex,
   });
   if (update.kind !== "write") {
     if (update.kind === "excluded") upsertExcludedFile(store, item, update.st, cached);
@@ -256,7 +237,7 @@ function processSingleFileLocked(params: {
   if (update.reindex && cached !== undefined) store.deleteFilePostings(cached.fileId);
   upsertAndIndexFile({
     store, item, st: update.st, offset: update.offset, head: update.head,
-    roleState: update.roleState, messages: update.messages, shingleK,
+    roleState: update.roleState, reindex: update.reindex, messages: update.messages, shingleK,
   });
   return { counted: true, bytesRead: update.bytesRead };
 }

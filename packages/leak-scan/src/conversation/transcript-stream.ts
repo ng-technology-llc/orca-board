@@ -36,6 +36,7 @@ const AGY_USER_INPUT_MARKER = Buffer.from("USER_INPUT", "utf8");
 export interface DatedOwnerMessage {
   readonly text: string;
   readonly atMs: number;
+  readonly hasTimestamp: boolean;
 }
 
 export interface TranscriptStatSnapshot {
@@ -157,7 +158,11 @@ function recordOwnerMessage(
   } else if (ctx.roleState === ROLE_STATE_MARKED) {
     return;
   }
-  ctx.messages.push({ text: ownerMessage, atMs: timestampMs ?? ctx.fallbackAtMs });
+  ctx.messages.push({
+    text: ownerMessage,
+    atMs: timestampMs ?? ctx.fallbackAtMs,
+    hasTimestamp: timestampMs !== null,
+  });
 }
 
 function processCandidateLine(ctx: ScanParseContext, line: Buffer): void {

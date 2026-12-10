@@ -12,7 +12,7 @@ import {
 } from "./shingle-hash.ts";
 
 export const CACHE_DB_FILENAME = "owner-quote.sqlite";
-const CACHE_SCHEMA_VERSION = "2";
+const CACHE_SCHEMA_VERSION = "3";
 const BLOOM_SHA256_BYTES = 32;
 const EXCLUDE_HASH_HEX_RE = /^[0-9a-f]{64}$/u;
 
@@ -22,14 +22,14 @@ const REQUIRED_TABLE_COLUMNS: Readonly<Record<string, readonly string[]>> = {
     "file_id", "path_hash", "format", "dev", "ino", "size",
     "mtime_ns", "offset", "head_len", "head_hash", "role_state", "excluded",
   ],
-  docs: ["doc_id", "file_id", "at_ms"],
+  docs: ["doc_id", "file_id", "at_ms", "has_ts"],
   postings: ["hash", "pass", "doc_id", "pos"],
 };
 
 const SCHEMA_SQL = [
   "CREATE TABLE meta (key TEXT PRIMARY KEY, value BLOB NOT NULL) WITHOUT ROWID;",
   "CREATE TABLE files (file_id INTEGER PRIMARY KEY AUTOINCREMENT, path_hash BLOB NOT NULL UNIQUE, format INTEGER NOT NULL, dev INTEGER NOT NULL, ino INTEGER NOT NULL, size INTEGER NOT NULL, mtime_ns INTEGER NOT NULL, offset INTEGER NOT NULL, head_len INTEGER NOT NULL, head_hash BLOB NOT NULL, role_state INTEGER NOT NULL DEFAULT 0, excluded INTEGER NOT NULL DEFAULT 0);",
-  "CREATE TABLE docs (doc_id INTEGER PRIMARY KEY AUTOINCREMENT, file_id INTEGER NOT NULL, at_ms INTEGER NOT NULL);",
+  "CREATE TABLE docs (doc_id INTEGER PRIMARY KEY AUTOINCREMENT, file_id INTEGER NOT NULL, at_ms INTEGER NOT NULL, has_ts INTEGER NOT NULL DEFAULT 0);",
   "CREATE INDEX idx_docs_file_id ON docs (file_id);",
   "CREATE TABLE postings (hash INTEGER NOT NULL, pass INTEGER NOT NULL, doc_id INTEGER NOT NULL, pos INTEGER NOT NULL, PRIMARY KEY (hash, pass, doc_id, pos)) WITHOUT ROWID;",
 ].join("\n");
