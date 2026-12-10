@@ -6,7 +6,7 @@ import type {
   TerminalId,
 } from "@orca-board/contract";
 import { t, type Locale, type LocalizedText } from "@orca-board/i18n";
-import type { ReactElement } from "react";
+import { useMemo, type ReactElement } from "react";
 import type { BoardApiClientBundle, BoardApiErrorCode } from "./shared/api-client.ts";
 import type { BoardStoreSnapshot } from "./agents/board-store.ts";
 import type { ConversationStreamAdapter } from "./conversation/session/conversation-stream.ts";
@@ -16,6 +16,7 @@ import type { OwnerSendClient } from "./conversation/composer/owner-send-client.
 import type { QuestionsController } from "./questions/use-questions.ts";
 import { ConversationView } from "./conversation/messages/ConversationView.tsx";
 import { ProjectSection } from "./agents/ProjectSection.tsx";
+import { buildTerminalTree } from "./agents/terminal-tree.ts";
 import { QuestionInboxView } from "./questions/QuestionInboxView.tsx";
 import { PlainTerminalDetailView } from "./terminals/TerminalScreenView.tsx";
 
@@ -124,6 +125,10 @@ function PendingQuestionsBar(props: {
 function BoardProjectList(props: BoardMainViewProps): ReactElement {
   const selectedAgentId = props.selection?.kind === "agent" ? props.selection.agentId : null;
   const selectedTerminalId = props.selection?.kind === "terminal" ? props.selection.terminalId : null;
+  const sections = useMemo(
+    () => buildTerminalTree(props.snapshot.projects),
+    [props.snapshot.projects],
+  );
 
   return (
     <div className="project-list-stack">
@@ -135,9 +140,9 @@ function BoardProjectList(props: BoardMainViewProps): ReactElement {
         />
       ) : null}
       <div className="project-grid" data-testid="project-list">
-        {props.snapshot.projects.map((group) => (
+        {sections.map((section) => (
           <ProjectSection
-            key={group.id} locale={props.locale} group={group}
+            key={section.project.id} locale={props.locale} section={section}
             referenceNowMs={props.referenceNowMs} markingAgentIds={props.markingAgentIds}
             selectedAgentId={selectedAgentId} selectedTerminalId={selectedTerminalId}
             onMarkRead={props.onMarkRead} onSelectAgent={props.onSelectAgent} onSelectTerminal={props.onSelectTerminal}
