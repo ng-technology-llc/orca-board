@@ -44,6 +44,32 @@ async function readHtmlOverflow(page: Page): Promise<number> {
   );
 }
 
+const SymbolAlignSchema = z.object({
+  symPipeRight: z.number(),
+  ascPipeRight: z.number(),
+  symOverflow: z.string(),
+});
+
+async function readNonAsciiSymbolAlignment(page: Page): Promise<z.infer<typeof SymbolAlignSchema>> {
+  const raw: unknown = await page.evaluate(`(() => {
+    const screen = document.querySelector('[data-testid="terminal-live-screen"]');
+    const rows = Array.from(screen?.querySelectorAll(".terminal-live-row") ?? []);
+    const symRow = rows.find((r) => r.textContent?.startsWith("SYM: "));
+    const ascRow = rows.find((r) => r.textContent?.startsWith("ASC: "));
+    const symSpans = Array.from(symRow?.querySelectorAll("span") ?? []);
+    const ascSpans = Array.from(ascRow?.querySelectorAll("span") ?? []);
+    const symPipe = symSpans.find((s) => s.textContent?.endsWith("|"));
+    const ascPipe = ascSpans.find((s) => s.textContent?.endsWith("|"));
+    const symCell = symSpans.find((s) => s.textContent === "⏺") ?? symPipe;
+    return {
+      symPipeRight: symPipe ? symPipe.getBoundingClientRect().right : -1,
+      ascPipeRight: ascPipe ? ascPipe.getBoundingClientRect().right : -2,
+      symOverflow: symCell ? getComputedStyle(symCell).overflow : "missing",
+    };
+  })()`);
+  return SymbolAlignSchema.parse(raw);
+}
+
 async function verifyPlainTerminalFlow(page: Page): Promise<void> {
   const toggle = page.locator('[data-testid^="plain-terminals-toggle-"]').first();
   await toggle.waitFor({ state: "visible" });
@@ -55,6 +81,10 @@ async function verifyPlainTerminalFlow(page: Page): Promise<void> {
   expect(text).toContain("PLAIN_TERMINAL_SCREEN_OK");
   expect(text).toContain("100% done");
   expect(text).toContain("CLEAN_BIDI");
+  const align = await readNonAsciiSymbolAlignment(page);
+  expect(align.symPipeRight).toBeGreaterThan(0);
+  expect(Math.abs(align.symPipeRight - align.ascPipeRight)).toBeLessThan(0.5);
+  expect(align.symOverflow).toBe("visible");
   await page.getByTestId("detail-back-button").click();
 }
 

@@ -47,15 +47,15 @@ it("renders exact viewport rows, applies CSSOM colors without style tags, and fo
   }
 });
 
-it("treats wide CJK and emojis as 2-cell wide spans aligned with ASCII columns without cropping single-width cells", async () => {
+it("treats wide CJK and emojis as 2-cell spans and non-ASCII single-width symbols as 1-cell spans aligned with ASCII", async () => {
   const container = document.createElement("div");
   document.body.appendChild(container);
   const renderer = createXtermDomRenderer(container);
   try {
-    renderer.resetAndResize(20, 3);
-    renderer.writeBase64(toBase64("A中B😀C\r\n😀🚀✅❌⚡\u001b[2;11H|\r\n0123456789\u001b[3;11H|"));
+    renderer.resetAndResize(20, 4);
+    renderer.writeBase64(toBase64("A中B😀C\r\n😀🚀✅❌⚡\u001b[2;11H|\r\n0123456789\u001b[3;11H|\r\n⏺⎿⠋|"));
     await waitFor(() => {
-      expect(container.children[2]?.textContent).toBe("0123456789|");
+      expect(container.children[3]?.textContent).toBe("⏺⎿⠋|");
     });
     const row0Spans = Array.from(container.children[0]?.querySelectorAll("span") ?? []).map((el) => ({
       text: el.textContent,
@@ -82,7 +82,16 @@ it("treats wide CJK and emojis as 2-cell wide spans aligned with ASCII columns w
       { text: "⚡", className: "terminal-wide-cell" },
       { text: "|", className: "" },
     ]);
-    expect(container.querySelectorAll(".terminal-single-cell")).toHaveLength(0);
+    const row3Spans = Array.from(container.children[3]?.querySelectorAll("span") ?? []).map((el) => ({
+      text: el.textContent,
+      className: el.className,
+    }));
+    expect(row3Spans).toEqual([
+      { text: "⏺", className: "terminal-single-cell" },
+      { text: "⎿", className: "terminal-single-cell" },
+      { text: "⠋", className: "terminal-single-cell" },
+      { text: "|", className: "" },
+    ]);
   } finally {
     renderer.dispose();
     container.remove();

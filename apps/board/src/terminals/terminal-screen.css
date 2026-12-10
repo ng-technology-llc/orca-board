@@ -48,6 +48,10 @@
   vertical-align: top;
 }
 
+.terminal-single-cell {
+  width: 1ch;
+}
+
 .terminal-wide-cell {
   width: 2ch;
 }

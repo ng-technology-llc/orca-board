@@ -9,10 +9,12 @@ export interface XtermDomRenderer {
   dispose(): void;
 }
 
+type RunCellMode = "ascii" | "single" | "wide";
+
 interface StyledRun {
   text: string;
   readonly style: ResolvedCellStyle;
-  readonly wide: boolean;
+  readonly cellMode: RunCellMode;
 }
 
 type RendererOp =
@@ -58,6 +60,12 @@ function findLastSignificantCol(line: IBufferLine, cols: number, cell: IBufferCe
   return -1;
 }
 
+function classifyCellMode(ch: string, width: number): RunCellMode {
+  if (width === 2) return "wide";
+  if (ch.length !== 1 || ch.charCodeAt(0) > 0x7f) return "single";
+  return "ascii";
+}
+
 function buildRowRuns(line: IBufferLine | undefined, cols: number, cell: IBufferCell): StyledRun[] {
   if (line === undefined) return [];
   const lastCol = findLastSignificantCol(line, cols, cell);
@@ -71,12 +79,12 @@ function buildRowRuns(line: IBufferLine | undefined, cols: number, cell: IBuffer
     const raw = loaded.getChars();
     const ch = raw.length > 0 ? raw : " ";
     const style = resolveCellStyle(loaded);
-    const wide = width === 2;
+    const cellMode = classifyCellMode(ch, width);
     const prev = runs.at(-1);
-    if (!wide && prev !== undefined && !prev.wide && prev.style.key === style.key) {
+    if (cellMode === "ascii" && prev !== undefined && prev.cellMode === "ascii" && prev.style.key === style.key) {
       prev.text += ch;
     } else {
-      runs.push({ text: ch, style, wide });
+      runs.push({ text: ch, style, cellMode });
     }
   }
   return runs;
@@ -84,14 +92,18 @@ function buildRowRuns(line: IBufferLine | undefined, cols: number, cell: IBuffer
 
 function computeRowSignature(runs: readonly StyledRun[]): string {
   if (runs.length === 0) return "";
-  return runs.map((run) => `${run.style.key}\u0002${run.wide ? "W" : "N"}\u0000${run.text}`).join("\u0001");
+  return runs.map((run) => `${run.style.key}\u0002${run.cellMode}\u0000${run.text}`).join("\u0001");
 }
 
 function createStyledSpan(doc: Document, run: StyledRun): HTMLSpanElement {
   const span = doc.createElement("span");
   const baseClass = run.style.className;
-  const fullClass = run.wide
-    ? (baseClass.length > 0 ? `${baseClass} terminal-wide-cell` : "terminal-wide-cell")
+  const widthClass =
+    run.cellMode === "wide" ? "terminal-wide-cell"
+      : run.cellMode === "single" ? "terminal-single-cell"
+        : "";
+  const fullClass = widthClass.length > 0
+    ? (baseClass.length > 0 ? `${baseClass} ${widthClass}` : widthClass)
     : baseClass;
   if (fullClass.length > 0) span.className = fullClass;
   if (run.style.fgHex !== null) span.style.color = run.style.fgHex;
