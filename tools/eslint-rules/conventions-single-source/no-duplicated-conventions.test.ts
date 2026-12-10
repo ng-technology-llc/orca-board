@@ -26,7 +26,7 @@ ruleTester.run("no-duplicated-conventions", noDuplicatedConventionsRule, {
       code: 'export const msg = "Listen port (default: {port}, env: ORCA_PORT)";',
     },
     {
-      filename: "tools/hub-boundary/manifest.ts",
+      filename: "tools/layout/vocabulary.ts",
       code: 'export const p = "apps/server/src/api/http-app.ts"; export const u = "https://api.github.com/repos/a/b";',
     },
   ],

@@ -86,7 +86,7 @@ export const zhCnCli = {
   "cli.config.hint.server_port": "请将 server.port 或 ORCA_PORT 设为 1 到 65535 之间的整数。",
   "cli.config.hint.invalid_url": "请将 ORCA_URL 或 --url 设为如 http://127.0.0.1:{port} 的地址。",
   "cli.config.hint.unrecognized_keys": "请删除未识别的字段（{keys}），或对照 defaults.toml 检查拼写。",
-  "cli.config.hint.removed_hub_section": "请从 config.toml 中删掉 [hub] 这一段。",
+  "cli.config.hint.removed_hub_section": "请删掉配置中的 [hub] 这一段。",
   "cli.config.hint.check_defaults": "请对照 defaults.toml 检查配置字段的类型与允许范围。",
   "cli.pair.screen_title": "orca-board 设备配对（备用屏幕，退出即清）",
   "cli.pair.scan_hint": "Android 与电脑请直接扫码；iPhone/iPad 请先扫码在 Safari 中添加到主屏幕，再从主屏幕打开并输入下方 8 位短码。",
