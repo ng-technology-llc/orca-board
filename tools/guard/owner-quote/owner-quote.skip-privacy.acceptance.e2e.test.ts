@@ -139,8 +139,8 @@ it("第 5 条：前提——新功能都用上时 update 都退出 0；角色对
   expect({
     updates: runs.filter((r) => r.what.startsWith("update")).map((r) => r.run.exitCode),
     verdicts,
-    old30: runs.find((r) => r.what.startsWith("check old"))?.run.exitCode,
-    normalShifted: runs.find((r) => r.what.startsWith("check normal"))?.run.exitCode,
+    old30: runs.find((r) => r.what === "check old（--days 30）")?.run.exitCode,
+    normalShifted: runs.find((r) => r.what === "check normal（--now 往后拨 2 天）")?.run.exitCode,
   }).toEqual({
     updates: [0, 0, 0],
     verdicts: {
