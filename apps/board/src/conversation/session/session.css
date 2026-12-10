@@ -25,7 +25,13 @@
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  max-width: 220px;
+  max-width: var(--size-stop-confirm-label-max-width);
+}
+
+.stop-confirm-hint {
+  font-size: var(--font-size-xs);
+  color: var(--color-text-secondary);
+  white-space: nowrap;
 }
 
 .stop-confirm-actions {

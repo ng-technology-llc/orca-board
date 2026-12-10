@@ -80,6 +80,7 @@ export const zhCnConversation = {
     "正在查看之前的会话，切回当前会话后才能发话。",
   "conversation.stop_button": "叫停",
   "conversation.stop_confirm_title": "确认叫停 {name}？",
+  "conversation.stop_confirm_hint": "不杀进程",
   "conversation.stop_confirm_body": "这会向终端发送停止按键，不会杀掉进程。",
   "conversation.stop_confirm_action": "确认叫停",
   "conversation.stop_cancel_action": "取消",

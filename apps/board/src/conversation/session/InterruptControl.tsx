@@ -5,7 +5,7 @@ import {
 } from "@orca-board/contract";
 import { t, type Locale } from "@orca-board/i18n";
 import { useMutation } from "@tanstack/react-query";
-import { useEffect, useRef, useState, type ReactElement } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent, type ReactElement } from "react";
 import {
   classifyApiError,
   type BoardApiClientBundle,
@@ -21,9 +21,8 @@ export interface InterruptControlProps {
   readonly onVersionMismatch: () => void;
 }
 
-function StopConfirmDialog(props: {
+function StopConfirmActions(props: {
   readonly locale: Locale;
-  readonly agentName: string;
   readonly submitting: boolean;
   readonly onCancel: () => void;
   readonly onConfirm: () => void;
@@ -34,71 +33,88 @@ function StopConfirmDialog(props: {
   }, []);
 
   return (
+    <div className="stop-confirm-actions">
+      <button
+        ref={cancelButtonRef}
+        type="button"
+        className="secondary-button stop-confirm-action-button"
+        data-testid="stop-cancel-button"
+        disabled={props.submitting}
+        onClick={props.onCancel}
+      >
+        {t(props.locale, "conversation.stop_cancel_action")}
+      </button>
+      <button
+        type="button"
+        className="danger-solid-button stop-confirm-action-button"
+        data-testid="stop-confirm-button"
+        disabled={props.submitting}
+        onClick={props.onConfirm}
+      >
+        {props.submitting
+          ? t(props.locale, "conversation.stop_stopping")
+          : t(props.locale, "conversation.stop_confirm_action")}
+      </button>
+    </div>
+  );
+}
+
+function StopConfirmDialog(props: {
+  readonly locale: Locale;
+  readonly agentName: string;
+  readonly submitting: boolean;
+  readonly onCancel: () => void;
+  readonly onConfirm: () => void;
+}): ReactElement {
+  const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>): void => {
+    if (event.key === "Escape" && !props.submitting) {
+      event.preventDefault();
+      event.stopPropagation();
+      props.onCancel();
+    }
+  };
+
+  return (
     <div
       className="stop-confirm-bar"
       role="alertdialog"
       aria-label={t(props.locale, "conversation.stop_confirm_title", { name: props.agentName })}
       title={t(props.locale, "conversation.stop_confirm_body")}
       data-testid="stop-confirm-dialog"
+      onKeyDown={handleKeyDown}
     >
       <span className="stop-confirm-label">
-        {t(props.locale, "conversation.stop_confirm_title", {
-          name: props.agentName,
-        })}
+        {t(props.locale, "conversation.stop_confirm_title", { name: props.agentName })}
       </span>
-      <div className="stop-confirm-actions">
-        <button
-          ref={cancelButtonRef}
-          type="button"
-          className="secondary-button stop-confirm-action-button"
-          data-testid="stop-cancel-button"
-          disabled={props.submitting}
-          onClick={props.onCancel}
-        >
-          {t(props.locale, "conversation.stop_cancel_action")}
-        </button>
-        <button
-          type="button"
-          className="danger-solid-button stop-confirm-action-button"
-          data-testid="stop-confirm-button"
-          disabled={props.submitting}
-          onClick={props.onConfirm}
-        >
-          {props.submitting
-            ? t(props.locale, "conversation.stop_stopping")
-            : t(props.locale, "conversation.stop_confirm_action")}
-        </button>
-      </div>
+      <span className="stop-confirm-hint">
+        {t(props.locale, "conversation.stop_confirm_hint")}
+      </span>
+      <StopConfirmActions
+        locale={props.locale}
+        submitting={props.submitting}
+        onCancel={props.onCancel}
+        onConfirm={props.onConfirm}
+      />
     </div>
   );
 }
 
-function useEscapeCancelAndFocusReturn(params: {
-  readonly confirming: boolean;
-  readonly pending: boolean;
-  readonly onCancel: () => void;
-}): React.RefObject<HTMLButtonElement | null> {
+function useFocusReturnOnCancel(
+  confirming: boolean,
+): React.RefObject<HTMLButtonElement | null> {
   const stopButtonRef = useRef<HTMLButtonElement | null>(null);
   const wasConfirmingRef = useRef<boolean>(false);
 
   useEffect(() => {
-    if (params.confirming) {
+    if (confirming) {
       wasConfirmingRef.current = true;
-      const onKeyDown = (event: KeyboardEvent): void => {
-        if (event.key === "Escape" && !params.pending) {
-          event.preventDefault();
-          params.onCancel();
-        }
-      };
-      window.addEventListener("keydown", onKeyDown);
-      return () => { window.removeEventListener("keydown", onKeyDown); };
+      return;
     }
     if (wasConfirmingRef.current) {
       wasConfirmingRef.current = false;
       stopButtonRef.current?.focus();
     }
-    return undefined;
-  }, [params]);
+  }, [confirming]);
 
   return stopButtonRef;
 }
@@ -147,11 +163,7 @@ export function InterruptControl(
   );
 
   const cancelConfirm = (): void => { if (!interruptMutation.isPending) setConfirming(false); };
-  const stopButtonRef = useEscapeCancelAndFocusReturn({
-    confirming,
-    pending: interruptMutation.isPending,
-    onCancel: cancelConfirm,
-  });
+  const stopButtonRef = useFocusReturnOnCancel(confirming);
 
   if (agent === null) return null;
   const canInterrupt = agent.status !== "error" && isAgentMachineReachable(agent);
