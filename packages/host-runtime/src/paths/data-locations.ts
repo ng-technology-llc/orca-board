@@ -58,7 +58,6 @@ export interface ResolvedRuntimePaths {
   readonly orcaHomeRoot: string | null;
   readonly configDir: string;
   readonly accountConfigDir: string;
-  readonly privateGitleaksConfigFile: string;
   readonly configFile: string;
   readonly credentialsFile: string;
   readonly dataDir: string;
@@ -303,10 +302,6 @@ export function resolveRuntimePaths(
     orcaHomeRoot,
     configDir,
     accountConfigDir,
-    privateGitleaksConfigFile: join(
-      accountConfigDir,
-      PRIVATE_GITLEAKS_CONFIG_FILE_NAME,
-    ),
     configFile: join(configDir, CONFIG_FILE_NAME),
     credentialsFile: join(configDir, OWNER_CREDENTIAL_FILE_NAME),
     dataDir,

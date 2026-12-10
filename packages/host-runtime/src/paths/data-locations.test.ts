@@ -120,9 +120,6 @@ it("resolves XDG base dirs, private gitleaks config path, and remote default pat
   expect(
     resolvePrivateGitleaksConfigFile({ env: { HOME: "/v/h", XDG_CONFIG_HOME: "/v/xc" } }),
   ).toBe(`/v/xc/orca-board/${PRIVATE_GITLEAKS_CONFIG_FILE_NAME}`);
-  expect(
-    resolveRuntimePaths({ env: { HOME: "/v/h", ORCA_HOME: "/iso" } }).privateGitleaksConfigFile,
-  ).toBe(`/v/h/.config/orca-board/${PRIVATE_GITLEAKS_CONFIG_FILE_NAME}`);
 
   expect(getDefaultAppDirSegments("config")).toEqual([".config", "orca-board"]);
   expect(getDefaultAppDirSegments("data")).toEqual([".local", "share", "orca-board"]);
