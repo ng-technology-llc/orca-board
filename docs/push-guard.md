@@ -5,7 +5,7 @@
 ## 工作方式与范围
 
 - **统一清洗环境与逐参数校验**：
-  - 调用真 `git` 前（含查别名、查 `remote.<name>.url`、`pre-push` 抽提交、`push` 执行与直通）统一按 `@orca-board/outbound-args` 的唯一环境变量白名单清洗，只传跑 `git` 必需的变量（`HOME`、`PATH`、终端与语言、`SSH_AUTH_SOCK` 等 SSH 代理、GPG/SSH 签名、严格正例白名单校验后的 `EDITOR`/`VISUAL`/`GIT_EDITOR`/`GIT_SEQUENCE_EDITOR`、作者/提交者身份、`GIT_TERMINAL_PROMPT=0|1`、代理/CA）；会改写行为的受禁变量（`GIT_CONFIG`、`GIT_CONFIG_COUNT`/`PARAMETERS`/`KEY_*`/`VALUE_*`、`GIT_DIR`、`GIT_COMMON_DIR`、`GIT_WORK_TREE`、`GIT_INDEX_FILE`、`GIT_SSH*`、`GIT_PAGER`、`GIT_EXTERNAL_DIFF`、`GIT_ASKPASS` 及白名单外的编辑器变量取值等）在 guard 与 AI 账号模式下均**明确拒绝并提示**（不悄悄丢弃）。
+  - 调用真 `git` 前（含查别名、查 `remote.<name>.url`、`pre-push` 抽提交、`push` 执行与直通）统一按 `@orca-board/outbound-args` 的唯一环境变量白名单清洗，只传跑 `git` 必需的变量（`HOME`、`PATH`、终端与语言、`SSH_AUTH_SOCK` 等 SSH 代理、GPG/SSH 签名、严格正例白名单校验后的 `EDITOR`/`VISUAL`/`GIT_EDITOR`/`GIT_SEQUENCE_EDITOR`、作者/提交者身份、`GIT_TERMINAL_PROMPT=0|1`、代理/CA）；会改写行为的受禁变量（`GIT_CONFIG`、`GIT_CONFIG_COUNT`/`PARAMETERS`/`KEY_*`/`VALUE_*`、`GIT_DIR`、`GIT_COMMON_DIR`、`GIT_WORK_TREE`、`GIT_INDEX_FILE`、`GIT_SSH*`、`GIT_PAGER`、`GIT_EXTERNAL_DIFF`、`GIT_ASKPASS` 及白名单外的编辑器变量取值等）在 guard 模式（交办人替身）下均**明确拒绝并提示**（不悄悄丢弃）。
   - 命令行上的 `--config-env`、`--exec-path`、`--git-dir`、`--work-tree`、`--bare` 一律拒绝；`-c` 仅精确比对窄 `(key, value)` 白名单（`gh` 调 `git` 所需的 `credential.helper` / `credential.https://<host>.helper` 等于空值、`!gh auth git-credential` 或安装时写死的受信任 `gh` 绝对路径，绝不放行 `/tmp` 或含 `.`/`..` 的任意路径；以及关闭外部执行的精确对 `core.hooksPath=/dev/null`、`core.fsmonitor=false`、`core.pager=cat`、`core.sshCommand=false`、`core.quotepath=false`、`diff.noprefix=false`），其余 `-c` 一律拒绝；带白名单 `-c` 的 `push` 仍照常走防泄露扫描。
   - 不再保留按子命令名整条原样放行的快速通道：bash 层仅对无子命令退出项（`--version`/`--help` 等）与逐 token 命中安全白名单的 `rev-parse` 免启 Node（执行前同样先核对无受禁环境变量并按白名单清洗环境），其余全部子命令与参数一律进入 TypeScript 对照从 `git` 帮助机械生成的选项表做 fail-closed 校验。
 - **不依赖运行时的 `HOME` 与 `PATH`**：
@@ -120,7 +120,7 @@ HOME="$(mktemp -d)" PATH="$HOME/.local/bin" git --version
 
 ## 已知绕过与边界
 
-替身靠 `PATH` 拦截 `git` 调用，已按共用包 `@orca-board/outbound-args` 统一环境变量白名单、拒绝命令行全局改写项（`-c`、`--config-env`、`--exec-path`、`--git-dir`、`--work-tree`、`--bare`），并按从本机 `git` 帮助机械生成的选项表逐参数 fail-closed 校验（拦截 `!` shell 别名、底层远端写与间接执行子命令、以及 `grep -O`/`--open-files-in-pager`、`fetch`/`pull`/`clone`/`ls-remote` 的 `--upload-pack` 与 `clone -u`/`-c`/`--template`、`archive --exec`、`rebase -x`/`--exec`、`push --receive-pack`/`--exec`、`bisect run`、`submodule foreach` 与未知/缩写参数）。以下情况仍超出 `PATH` 替身边界（需靠独立 AI 账号的系统隔离兜底）：
+替身靠 `PATH` 拦截 `git` 调用，已按共用包 `@orca-board/outbound-args` 统一环境变量白名单、拒绝命令行全局改写项（`-c`、`--config-env`、`--exec-path`、`--git-dir`、`--work-tree`、`--bare`），并按从本机 `git` 帮助机械生成的选项表逐参数 fail-closed 校验（拦截 `!` shell 别名、底层远端写与间接执行子命令、以及 `grep -O`/`--open-files-in-pager`、`fetch`/`pull`/`clone`/`ls-remote` 的 `--upload-pack` 与 `clone -u`/`-c`/`--template`、`archive --exec`、`rebase -x`/`--exec`、`push --receive-pack`/`--exec`、`bisect run`、`submodule foreach` 与未知/缩写参数）。以下情况仍超出 `PATH` 替身边界：
 
 - 直接用绝对路径调用真 `git`（例如 `/usr/bin/git push ...`）。
 - 仓库 `.git/config` 或 `$HOME/.gitconfig` 中**预先写入**的可执行配置项（如 `core.pager`、`core.sshCommand`、`core.fsmonitor`、`diff.external` 等）在常规本地命令中被真 `git` 读取并拉起子进程（因 Git 会把 `exec-path` 放在子进程 `PATH` 最前面，替身只阻断命令行与环境变量注入，不替代操作系统级账号隔离）。
