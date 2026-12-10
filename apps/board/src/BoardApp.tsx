@@ -1,8 +1,6 @@
 import type {
-  AgentId,
   AgentSummary,
   PlainTerminalSummary,
-  ProjectGroup,
 } from "@orca-board/contract";
 import { t, type Locale } from "@orca-board/i18n";
 import { QueryClientProvider } from "@tanstack/react-query";
@@ -118,9 +116,7 @@ function useBoardEffectsBundle(params: {
 }
 
 function createSelectionHandlers(params: {
-  readonly projects: readonly ProjectGroup[];
   readonly markRead: (agent: AgentSummary) => void;
-  readonly refreshQuestions: () => void;
   readonly setSelection: (next: BoardSelection | null) => void;
 }) {
   return {
@@ -128,22 +124,8 @@ function createSelectionHandlers(params: {
       params.setSelection({ kind: "agent", agentId: agent.id });
       if (agent.status === "new_reply") params.markRead(agent);
     },
-    selectAgentById: (agentId: AgentId): void => {
-      params.setSelection({ kind: "agent", agentId });
-      for (const group of params.projects) {
-        const matched = group.agents.find((a) => a.id === agentId);
-        if (matched !== undefined) {
-          if (matched.status === "new_reply") params.markRead(matched);
-          return;
-        }
-      }
-    },
     selectTerminal: (terminal: PlainTerminalSummary): void => {
       params.setSelection({ kind: "terminal", terminalId: terminal.id });
-    },
-    openQuestions: (focusAgentId: AgentId | null = null): void => {
-      params.setSelection({ kind: "questions", focusAgentId });
-      params.refreshQuestions();
     },
   };
 }
@@ -186,10 +168,7 @@ function useBoardRuntimeState(props: BoardRuntimeProps) {
     props, token, pendingAttempt, setPendingAttempt, setNowMs,
     triggerExchange, onUnauthorized: handleUnauthorized, onVersionMismatch: handleVersionMismatch,
   });
-  const nav = createSelectionHandlers({
-    projects: snapshot.projects, markRead,
-    refreshQuestions: questionsController.refresh, setSelection,
-  });
+  const nav = createSelectionHandlers({ markRead, setSelection });
   return {
     token, pendingAttempt, bannerError, setBannerError, versionMismatch,
     nowMs, snapshot, selection, setSelection, markRead,
@@ -216,17 +195,12 @@ function BoardRuntime(props: BoardRuntimeProps): ReactElement {
   const hasSidebar = state.token !== null && state.snapshot.hasSnapshot && (state.snapshot.projects.length > 0 || state.selection !== null);
   const isSidebarHeader = isWideViewport && hasSidebar;
   const isDisconnected = state.snapshot.connectionState === "reconnecting" || state.snapshot.connectionState === "offline";
-  const pendingQuestionCount = state.questionsController.snapshot.hasLoaded
-    ? state.questionsController.snapshot.totalCount
-    : (state.snapshot.hintPendingQuestionCount ?? 0);
-  const toggleQuestions = (): void => { if (state.selection?.kind === "questions") state.setSelection(null); else state.openQuestions(null); };
   const headerNode = (
     <BoardHeader
       locale={props.locale} variant={isSidebarHeader ? "sidebar" : "topbar"} isAuthenticated={state.token !== null}
       connectionState={state.snapshot.connectionState}
       totalAgentCount={state.snapshot.totalAgentCount} waitingAgentCount={state.snapshot.waitingAgentCount}
-      pendingQuestionCount={pendingQuestionCount} isQuestionsOpen={state.selection?.kind === "questions"}
-      onOpenQuestions={toggleQuestions} onToggleLocale={props.onToggleLocale}
+      onToggleLocale={props.onToggleLocale}
     />
   );
   const alertsNode = (
@@ -255,8 +229,8 @@ function BoardRuntime(props: BoardRuntimeProps): ReactElement {
           snapshot={state.snapshot} referenceNowMs={state.nowMs + state.snapshot.serverTimeOffsetMs}
           selection={state.selection}
           onSelectAgent={state.selectAgent} onMarkReadAgent={state.markRead}
-          onSelectAgentById={state.selectAgentById} onSelectTerminal={state.selectTerminal}
-          onOpenQuestions={state.openQuestions} onClearSelection={() => { state.setSelection(null); }}
+          onSelectTerminal={state.selectTerminal}
+          onClearSelection={() => { state.setSelection(null); }}
           onUnauthorized={state.handleUnauthorized} onVersionMismatch={state.handleVersionMismatch}
         />
       </main>

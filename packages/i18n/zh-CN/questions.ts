@@ -1,23 +1,9 @@
 /**
- * 中文第 5 段「问题集中答」界面文案（按功能模块拆分的 questions 词典）。
+ * 中文问题作答界面文案（按功能模块拆分的 questions 词典）。
  * 键名统一以 `questions.` 开头，使用 `lower_snake_case`。
  */
 export const zhCnQuestions = {
-  "questions.nav_button": "集中答",
-  "questions.nav_count": { other: "{count} 个问题" },
-  "questions.nav_button_aria": "打开问题集中答",
-  "questions.go_answer_button": "去集中答",
-  "questions.banner_pending_summary": { other: "当前有 {count} 个问题等你处理" },
-  "questions.view_title": "问题集中答",
   "questions.refresh_button": "刷新",
-  "questions.refreshing_button": "刷新中...",
-  "questions.loading": "正在获取待答问题...",
-  "questions.empty_title": "现在没有待答问题",
-  "questions.empty_body":
-    "当 AI 需要你批准命令、回答问题或登录时，会按等待最久排在前面、按项目分组显示在这里。",
-  "questions.project_unassigned": "未归入项目",
-  "questions.project_title": "{name}",
-  "questions.project_count": { other: "{count} 个问题" },
   "questions.number_label": "第 {number} 题",
   "questions.kind_approval": "要批准",
   "questions.kind_ask_user": "要回答",
@@ -26,7 +12,6 @@ export const zhCnQuestions = {
   "questions.source_login_only_badge": "去电脑登录",
   "questions.worker_role_badge": "工人角色",
   "questions.agent_unknown": "未关联 AI",
-  "questions.open_conversation_button": "看对话",
   "questions.raw_text": "{text}",
   "questions.approval_tool_label": "工具：{toolName}",
   "questions.approval_command_label": "命令原文",

@@ -67,9 +67,9 @@ export const zhCnConversation = {
   "conversation.composer_image_failed": "上传失败",
   "conversation.composer_image_alt": "待发送图片：{name}",
   "conversation.lock_waiting_approval":
-    "AI 正在等你批准，发话框已锁住以免误按。请前往问题处理或回到终端操作。",
+    "AI 正在等你批准，发话框已锁住以免误按。请在上方作答或回到终端操作。",
   "conversation.lock_waiting_answer":
-    "AI 正在等你回答问题，发话框已锁住。请前往问题处理或回到终端回答。",
+    "AI 正在等你回答问题，发话框已锁住。请在上方作答或回到终端回答。",
   "conversation.lock_waiting_login":
     "AI 正在等你登录，发话框已锁住，请回到终端完成登录。",
   "conversation.lock_unreported":

@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 // #349 验收测试：第 1 条（看板任何页面都没有「拦下」页、顶栏「拦下」按钮、「有待放行」横条，中英文都不出现这些字样）。
 // 假后台、假事件流、翻页和查字样的办法见 ./blocked-page-removed-test-fixture.ts。
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { BoardApp } from "../index.ts";
 import {
@@ -49,7 +49,9 @@ it("criterion 1: 一个 AI 都没有（空列表页）、有待答问题时，�
   const board = createBoardHarness({ withProjects: false });
   render(<BoardApp {...board.props} />);
   await screen.findByTestId("board-empty");
-  await screen.findByTestId("pending-questions-bar");
+  await waitFor(() => {
+    expect(board.requests.some((r) => r.method === "GET" && r.path === "/api/questions")).toBe(true);
+  });
   await settle();
   expect(screen.queryAllByRole("alert"), "看板报了错").toEqual([]);
   const findings = forbiddenWordingOnPage("中文空列表页");

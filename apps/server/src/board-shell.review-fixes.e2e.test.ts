@@ -4,7 +4,6 @@ import { join, resolve } from "node:path";
 import {
   CONTRACT_VERSION,
   CONTRACT_VERSION_HEADER,
-  ListQuestionsOutputSchema,
   parseJson,
 } from "@orca-board/contract";
 import react from "@vitejs/plugin-react";
@@ -79,65 +78,6 @@ it("#398 审查 1 叫停确认条：390/1024/1280 宽下点叫停后确认条完
       expect(overflow.scrollWidth, `${label}：页面不横向溢出`).toBeLessThanOrEqual(overflow.clientWidth);
       await page.context().close();
     }
-  });
-});
-
-function makeSampleQuestions(agentName: string) {
-  return ListQuestionsOutputSchema.parse({
-    serverTime: "2026-12-10T10:00:00.000Z",
-    totalCount: 1,
-    questions: [],
-    groups: [
-      {
-        projectId: null,
-        projectName: null,
-        oldestAskedAt: "2026-12-10T09:59:00.000Z",
-        questions: [
-          {
-            id: "q:login_agent_t1",
-            questionNumber: 1,
-            source: "observed",
-            answerableOnBoard: false,
-            kind: "login",
-            agentId: "m1:t1",
-            agentName,
-            provider: "claude_code",
-            machineCode: "m1",
-            machineLabel: null,
-            projectId: null,
-            projectName: null,
-            isWorkerRole: false,
-            askedAt: "2026-12-10T09:59:00.000Z",
-            login: { scope: "agent", reason: "Need sign in" },
-          },
-        ],
-      },
-    ],
-  });
-}
-
-async function seedPendingQuestion(page: Page, agentName: string): Promise<void> {
-  const payload = JSON.stringify(makeSampleQuestions(agentName));
-  await page.route("**/api/questions", async (route) => {
-    await route.fulfill({ status: 200, contentType: "application/json", body: payload });
-  });
-  await page.getByTestId("nav-questions-button").filter({ visible: true }).click();
-  await page.getByTestId("question-inbox-view").waitFor({ state: "visible", timeout: 5_000 });
-  await page.getByTestId("detail-back-button").click();
-}
-
-it("#398 审查 2 待回答提示条：宽屏没选终端时页面只渲染一份 pending-questions-bar", async () => {
-  const terminals: readonly ShellTerminal[] = [
-    { address: "t1", name: "alpha-waiting", project: "alpha-repo", status: "blocked" },
-  ];
-
-  await withShellBoard(terminals, async ({ openBoard }) => {
-    const page = await openBoard({ viewport: { width: 1280, height: 800 }, locale: "zh-CN" });
-    await seedPendingQuestion(page, "alpha-waiting");
-    await page.getByTestId("pending-questions-bar").first().waitFor({ state: "visible", timeout: 5_000 });
-
-    expect(await page.getByTestId("pending-questions-bar").count(), "宽屏没选终端时只渲染一条 pending-questions-bar").toBe(1);
-    await page.context().close();
   });
 });
 
@@ -244,7 +184,6 @@ it("#398 审查 4 吸顶报错条：滚到底后全局报错条不盖住左栏�
     for (const locator of [
       page.getByText("orca-board 看板", { exact: true }).filter({ visible: true }),
       page.getByTestId("connection-status").filter({ visible: true }),
-      page.getByTestId("nav-questions-button").filter({ visible: true }),
       page.getByTestId("locale-toggle").filter({ visible: true }),
     ]) {
       const itemBox = await boxOf(locator);
@@ -267,15 +206,12 @@ it("#398 审查 5 窄屏顶栏：320–360 宽中英文都不横向溢出且顶�
   await withShellBoard(terminals, async ({ openBoard }) => {
     for (const c of cases) {
       const page = await openBoard({ viewport: { width: c.width, height: c.height }, locale: c.locale });
-      await seedPendingQuestion(page, "alpha-working");
-      await page.getByTestId("nav-questions-count").filter({ visible: true }).waitFor({ state: "visible", timeout: 5_000 });
 
       const overflow = await readDocumentOverflow(page);
       expect(overflow.scrollWidth, `${String(c.width)}px ${c.locale}：页面不横向溢出`).toBeLessThanOrEqual(overflow.clientWidth);
       for (const locator of [
         page.getByText(c.title, { exact: true }).filter({ visible: true }),
         page.getByTestId("connection-status").filter({ visible: true }),
-        page.getByTestId("nav-questions-button").filter({ visible: true }),
         page.getByTestId("locale-toggle").filter({ visible: true }),
       ]) {
         const box = await boxOf(locator);

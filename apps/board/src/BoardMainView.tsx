@@ -24,13 +24,11 @@ import type { QuestionsController } from "./questions/use-questions.ts";
 import { ConversationView } from "./conversation/messages/ConversationView.tsx";
 import { ProjectSection } from "./agents/ProjectSection.tsx";
 import { buildTerminalTree } from "./agents/terminal-tree.ts";
-import { QuestionInboxView } from "./questions/QuestionInboxView.tsx";
 import { PlainTerminalDetailView } from "./terminals/TerminalScreenView.tsx";
 
 export type BoardSelection =
   | { readonly kind: "agent"; readonly agentId: AgentId }
-  | { readonly kind: "terminal"; readonly terminalId: TerminalId }
-  | { readonly kind: "questions"; readonly focusAgentId: AgentId | null };
+  | { readonly kind: "terminal"; readonly terminalId: TerminalId };
 
 export interface BoardAlertsProps {
   readonly locale: Locale;
@@ -106,30 +104,10 @@ export interface BoardMainViewProps {
   readonly selection: BoardSelection | null;
   readonly onSelectAgent: (agent: AgentSummary) => void;
   readonly onMarkReadAgent: (agent: AgentSummary) => void;
-  readonly onSelectAgentById: (agentId: AgentId) => void;
   readonly onSelectTerminal: (terminal: PlainTerminalSummary) => void;
-  readonly onOpenQuestions: (focusAgentId?: AgentId | null) => void;
   readonly onClearSelection: () => void;
   readonly onUnauthorized: () => void;
   readonly onVersionMismatch: () => void;
-}
-
-function PendingQuestionsBar(props: {
-  readonly locale: Locale;
-  readonly pendingQuestions: number;
-  readonly onOpenQuestions: () => void;
-}): ReactElement | null {
-  if (props.pendingQuestions <= 0) return null;
-  return (
-    <div className="pending-questions-bar" data-testid="pending-questions-bar" role="status">
-      <span className="pending-questions-bar-text">
-        {t(props.locale, "questions.banner_pending_summary", { count: props.pendingQuestions })}
-      </span>
-      <button type="button" className="primary-button" data-testid="pending-questions-bar-button" onClick={props.onOpenQuestions}>
-        {t(props.locale, "questions.go_answer_button")}
-      </button>
-    </div>
-  );
 }
 
 function toggleIdInSet(prev: ReadonlySet<string>, toggleId: string): ReadonlySet<string> {
@@ -154,28 +132,19 @@ function BoardProjectList(props: BoardProjectListProps): ReactElement {
   );
 
   return (
-    <div className="project-list-stack">
-      {!props.isSidebar && props.selection === null ? (
-        <PendingQuestionsBar
-          locale={props.locale}
-          pendingQuestions={props.questionsController.snapshot.totalCount}
-          onOpenQuestions={() => { props.onOpenQuestions(null); }}
+    <div className="project-grid" data-testid={props.isSidebar ? "sidebar-project-list" : "project-list"}>
+      {sections.map((section) => (
+        <ProjectSection
+          key={section.project.id} locale={props.locale} section={section}
+          isSidebar={props.isSidebar}
+          expandedToggleIds={props.expandedToggleIds}
+          referenceNowMs={props.referenceNowMs}
+          selectedAgentId={selectedAgentId} selectedTerminalId={selectedTerminalId}
+          onTogglePlainGroup={props.onTogglePlainGroup}
+          onSelectAgent={props.onSelectAgent} onMarkReadAgent={props.onMarkReadAgent}
+          onSelectTerminal={props.onSelectTerminal}
         />
-      ) : null}
-      <div className="project-grid" data-testid={props.isSidebar ? "sidebar-project-list" : "project-list"}>
-        {sections.map((section) => (
-          <ProjectSection
-            key={section.project.id} locale={props.locale} section={section}
-            isSidebar={props.isSidebar}
-            expandedToggleIds={props.expandedToggleIds}
-            referenceNowMs={props.referenceNowMs}
-            selectedAgentId={selectedAgentId} selectedTerminalId={selectedTerminalId}
-            onTogglePlainGroup={props.onTogglePlainGroup}
-            onSelectAgent={props.onSelectAgent} onMarkReadAgent={props.onMarkReadAgent}
-            onSelectTerminal={props.onSelectTerminal}
-          />
-        ))}
-      </div>
+      ))}
     </div>
   );
 }
@@ -185,15 +154,6 @@ function BoardDetailStage(props: {
   readonly selection: BoardSelection;
 }): ReactElement {
   const { main, selection } = props;
-  if (selection.kind === "questions") {
-    return (
-      <QuestionInboxView
-        locale={main.locale} controller={main.questionsController}
-        referenceNowMs={main.referenceNowMs} focusAgentId={selection.focusAgentId}
-        onBack={main.onClearSelection} onOpenAgentConversation={main.onSelectAgentById}
-      />
-    );
-  }
   if (selection.kind === "agent") {
     return (
       <ConversationView
@@ -202,7 +162,7 @@ function BoardDetailStage(props: {
         terminalScreenStreamAdapter={main.terminalScreenStreamAdapter}
         questionsController={main.questionsController} referenceNowMs={main.referenceNowMs}
         agentId={selection.agentId} agent={findAgentInProjects(main.snapshot.projects, selection.agentId)}
-        onBack={main.onClearSelection} onOpenQuestions={(agentId) => { main.onOpenQuestions(agentId); }}
+        onBack={main.onClearSelection}
         onUnauthorized={main.onUnauthorized} onVersionMismatch={main.onVersionMismatch}
       />
     );
@@ -229,14 +189,7 @@ function renderNonWorkspaceView(props: BoardMainViewProps): ReactElement | null 
   }
   if (props.snapshot.projects.length === 0 && props.selection === null) {
     return (
-      <div className="project-list-stack">
-        <PendingQuestionsBar
-          locale={props.locale}
-          pendingQuestions={props.questionsController.snapshot.totalCount}
-          onOpenQuestions={() => { props.onOpenQuestions(null); }}
-        />
-        <StateCard testId="board-empty" title={t(props.locale, "board.empty_title")} body={t(props.locale, "board.empty_body")} quiet />
-      </div>
+      <StateCard testId="board-empty" title={t(props.locale, "board.empty_title")} body={t(props.locale, "board.empty_body")} quiet />
     );
   }
   return null;

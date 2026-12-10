@@ -54,7 +54,7 @@ afterEach(() => {
   cleanup();
 });
 
-it("renders grouped oldest-first questions, prevents approve-all, renders XSS payloads as text, and answers batch ask_user", async () => {
+it("renders inline conversation questions, prevents approve-all, renders XSS payloads as text, and answers batch ask_user", async () => {
   const user = userEvent.setup();
   const state: FakeSeg5ServerState = {
     questions: makeDefaultSeg5Questions(),
@@ -63,32 +63,17 @@ it("renders grouped oldest-first questions, prevents approve-all, renders XSS pa
   };
   const { storage } = setupSeg5Board(state);
 
-  await waitFor(() => {
-    expect(screen.getByTestId("nav-questions-count").textContent).toBe("4 个问题");
-  });
-  await user.click(screen.getByTestId("nav-questions-button"));
-  await waitFor(() => {
-    expect(screen.getByTestId("question-inbox-view")).toBeTruthy();
-  });
-
-  const groupHeadings = screen
-    .getAllByRole("heading", { level: 3 })
-    .map((h) => h.textContent);
-  expect(groupHeadings).toEqual(["alpha-web", "beta-api", "未归入项目"]);
+  await user.click(within(await screen.findByTestId("project-list")).getByTestId("agent-open-m1:t1"));
+  const approvalCard = await screen.findByTestId("question-card-q:approval111111");
 
   expect(screen.queryByText(/全部批准|Approve all/iu)).toBeNull();
 
-  const approvalCard = screen.getByTestId("question-card-q:approval111111");
   const commandEl = within(approvalCard).getByTestId("question-command-text");
   expect(commandEl.textContent).toBe(XSS_COMMAND_PAYLOAD);
   expect(commandEl.querySelector("script")).toBeNull();
   expect(commandEl.querySelector("img")).toBeNull();
 
   expect(screen.getByTestId("question-worker-note-q:approval111111").textContent).toContain("本次会话");
-  expect(screen.getByTestId("question-observed-notice-q:obs_m1_t2").textContent).toContain("回到对应终端");
-  expect(screen.getByTestId("question-fallback-screen").textContent).toBe("Prompt: Allow?");
-  expect(screen.queryByTestId("question-allow-once-q:obs_m1_t2")).toBeNull();
-  expect(screen.getByTestId("question-login-notice-q:login_machine_m2").textContent).toContain("gpu-box");
 
   const askSubmit = screen.getByTestId("question-submit-ask-q:askuser222222");
   expect(askSubmit.hasAttribute("disabled")).toBe(true);
@@ -118,8 +103,12 @@ it("renders grouped oldest-first questions, prevents approve-all, renders XSS pa
   });
   expect(storage.getItem("orca-board.questions")).toBeNull();
 
+  await user.click(within(screen.getByTestId("sidebar-project-list")).getByTestId("agent-open-m1:t2"));
+  expect((await screen.findByTestId("question-observed-notice-q:obs_m1_t2")).textContent).toContain("回到对应终端");
+  expect(screen.getByTestId("question-fallback-screen").textContent).toBe("Prompt: Allow?");
+  expect(screen.queryByTestId("question-allow-once-q:obs_m1_t2")).toBeNull();
+
   await user.click(screen.getByTestId("locale-toggle"));
-  expect(screen.getByText("Pending Questions")).toBeTruthy();
   expect(screen.getByText("Answer in terminal")).toBeTruthy();
 });
 
@@ -136,10 +125,7 @@ it("blocks duplicate clicks on the same question while submission is in flight",
   };
   setupSeg5Board(state);
 
-  await waitFor(() => {
-    expect(screen.getByTestId("nav-questions-count")).toBeTruthy();
-  });
-  await user.click(screen.getByTestId("nav-questions-button"));
+  await user.click(within(await screen.findByTestId("project-list")).getByTestId("agent-open-m1:t1"));
   const allowBtn = await screen.findByTestId("question-allow-once-q:approval111111");
 
   await user.click(allowBtn);
@@ -149,7 +135,8 @@ it("blocks duplicate clicks on the same question while submission is in flight",
 
   answerGate.resolve(undefined);
   await waitFor(() => {
-    expect(screen.getByTestId("questions-empty")).toBeTruthy();
+    expect(screen.queryByTestId("question-card-q:approval111111")).toBeNull();
+    expect(screen.queryByTestId("conversation-questions")).toBeNull();
   });
   expect(state.answerCalls).toHaveLength(1);
 });
@@ -168,10 +155,7 @@ it("handles withdrawn 409/404 and 403 board-device errors gracefully and refresh
   };
   setupSeg5Board(state);
 
-  await waitFor(() => {
-    expect(screen.getByTestId("nav-questions-count")).toBeTruthy();
-  });
-  await user.click(screen.getByTestId("nav-questions-button"));
+  await user.click(within(await screen.findByTestId("project-list")).getByTestId("agent-open-m1:t1"));
   await screen.findByTestId("question-allow-once-q:approval111111");
 
   await user.click(screen.getByTestId("question-allow-once-q:approval111111"));
@@ -196,7 +180,7 @@ it("handles withdrawn 409/404 and 403 board-device errors gracefully and refresh
   expect(screen.queryByTestId("question-card-q:approval111111")).toBeNull();
 });
 
-it("resyncs pending questions list on incremental SSE reconnect without snapshot and supports jump from composer lock banner", async () => {
+it("resyncs pending questions list on incremental SSE reconnect without snapshot and locks composer in conversation", async () => {
   const user = userEvent.setup();
   const initialQuestions = makeDefaultSeg5Questions();
   const state: FakeSeg5ServerState = {
@@ -210,7 +194,8 @@ it("resyncs pending questions list on incremental SSE reconnect without snapshot
     expect(within(screen.getByTestId("project-list")).getByTestId("agent-open-m1:t1")).toBeTruthy();
   });
   await user.click(within(screen.getByTestId("project-list")).getByTestId("agent-open-m1:t1"));
-  await user.click(await screen.findByTestId("composer-go-questions-button"));
+  await screen.findByTestId("composer-lock-banner");
+  expect(screen.queryByTestId("composer-go-questions-button")).toBeNull();
   await screen.findByTestId("question-card-q:approval111111");
 
   state.questions = initialQuestions.slice(1, 2);
@@ -243,10 +228,7 @@ it("submits approval with suggestion or denial reason while keeping question con
   };
   const { storage } = setupSeg5Board(state);
 
-  await waitFor(() => {
-    expect(screen.getByTestId("nav-questions-count").textContent).toBe("2 个问题");
-  });
-  await user.click(screen.getByTestId("nav-questions-button"));
+  await user.click(within(await screen.findByTestId("project-list")).getByTestId("agent-open-m1:t1"));
 
   await user.click(await screen.findByTestId("question-allow-suggestion-q:approval111111-0"));
   await waitFor(() => {

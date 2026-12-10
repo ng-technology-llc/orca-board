@@ -254,10 +254,14 @@ export function forbiddenWordingOnPage(where: string): string[] {
   });
 }
 
-// 等看板把开头的数据都拿到：问题数已显示，并用一条普通活动事件确认实时流生效。
+// 等看板把开头的数据都拿到：题目列表已拉取，并用一条普通活动事件确认实时流生效。
 export async function loadWithPendingQuestions(board: BoardHarness): Promise<void> {
   await within(await screen.findByTestId("project-list")).findByTestId(`agent-row-${AGENTS[0].id}`);
-  await screen.findByTestId("nav-questions-count");
+  await waitFor(() => {
+    if (!board.requests.some((r) => r.method === "GET" && r.path === "/api/questions")) {
+      throw new Error("pending questions have not been loaded yet");
+    }
+  });
   firstFeed(board).push(agentActivity(1, AGENTS[1].id, "Marker after initial load"));
   await waitFor(() => {
     if (!within(screen.getByTestId("project-list")).getByTestId(`agent-row-${AGENTS[1].id}`).textContent.includes("Marker after initial load")) {
@@ -279,17 +283,13 @@ async function openTerminalPage(user: ReturnType<typeof userEvent.setup>): Promi
   });
 }
 
-// 依次打开 AI 列表页、集中答页、每个 AI 的对话页、普通终端画面页，再回到列表；
+// 依次打开 AI 列表页、每个 AI 的对话页、普通终端画面页，再回到列表；
 // 每到一页记下撞上的拦下字样（前面加 prefix），全部返回。
 export async function forbiddenWordingOnEveryPage(prefix: string): Promise<string[]> {
   const user = userEvent.setup({ advanceTimers: (ms) => vi.advanceTimersByTime(ms) });
   const findings: string[] = [];
   await within(await screen.findByTestId("project-list")).findByTestId(`agent-row-${AGENTS[0].id}`);
   findings.push(...forbiddenWordingOnPage(`${prefix} agent list page`));
-
-  await user.click(screen.getByTestId("nav-questions-button"));
-  await screen.findByTestId("question-groups");
-  findings.push(...forbiddenWordingOnPage(`${prefix} questions page`));
 
   for (const agent of AGENTS) {
     await user.click(within(screen.getByTestId("sidebar-project-list")).getByTestId(`agent-open-${agent.id}`));

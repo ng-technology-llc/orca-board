@@ -1,9 +1,5 @@
 /* Mobile (< 768px): zero horizontal overflow, stacked cards, full-bleed chat */
 @media (max-width: 767px) {
-  .question-inbox-scroll {
-    padding: var(--space-md);
-  }
-
   .question-card {
     padding: var(--space-lg);
   }
@@ -82,7 +78,6 @@
     max-width: 100%;
   }
 
-  .nav-questions-button,
   .locale-button {
     font-size: var(--font-size-xs);
     padding: var(--space-xs) var(--space-sm);
