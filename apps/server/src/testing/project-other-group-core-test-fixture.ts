@@ -19,6 +19,8 @@ export interface CoreTerminalSpec {
   readonly kind: "claude" | "shell";
   readonly cwd: string;
   readonly parent: string | null;
+  /** herdr-core labels on the terminal (e.g. `group`, `role`); none when left out. */
+  readonly labels?: Readonly<Record<string, string>>;
   /** Set for an AI whose process died (non-zero exit): the backend keeps it as a crashed AI. */
   readonly crashedAtMs?: number;
 }
@@ -64,7 +66,7 @@ function foreground(held: HeldTerminal): Record<string, unknown> | null {
 function toRecord(held: HeldTerminal): Record<string, unknown> {
   const { spec } = held;
   const base = {
-    address: spec.address, name: spec.name, parent: spec.parent, labels: {}, cwd: held.cwd,
+    address: spec.address, name: spec.name, parent: spec.parent, labels: { ...spec.labels }, cwd: held.cwd,
     created_ms: CREATED_MS + held.index * 1_000, title: "", pid: 3_000 + held.index, foreground: foreground(held),
   };
   if (spec.kind === "shell") {
