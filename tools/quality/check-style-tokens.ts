@@ -1,5 +1,4 @@
-import { type Dirent } from "node:fs";
-import { readdir, readFile } from "node:fs/promises";
+import { readdir, readFile, stat } from "node:fs/promises";
 import { extname, join, resolve } from "node:path";
 import {
   compareCodeUnitOrder,
@@ -28,12 +27,20 @@ function isExcludedBoardFile(relPath: string): boolean {
   return fileName.includes(".test.") || fileName.includes("-test-fixture.");
 }
 
-async function readDirSafe(absDir: string): Promise<readonly Dirent[] | null> {
+async function assertBoardDirExists(boardAbs: string): Promise<void> {
+  let stats;
   try {
-    return await readdir(absDir, { withFileTypes: true });
+    stats = await stat(boardAbs);
   } catch (err: unknown) {
-    if (isEnoentError(err)) return null;
+    if (isEnoentError(err)) {
+      throw new Error(`找不到看板目录：${boardAbs}（请检查 --root 参数或仓库根目录）`, {
+        cause: err,
+      });
+    }
     throw err;
+  }
+  if (!stats.isDirectory()) {
+    throw new Error(`看板路径不是目录：${boardAbs}`);
   }
 }
 
@@ -42,8 +49,7 @@ async function collectBoardFiles(
   relPrefix: string,
   out: string[],
 ): Promise<void> {
-  const entries = await readDirSafe(absDir);
-  if (entries === null) return;
+  const entries = await readdir(absDir, { withFileTypes: true });
   for (const entry of entries) {
     if (entry.isSymbolicLink()) continue;
     const relPath = `${relPrefix}/${entry.name}`;
@@ -188,6 +194,7 @@ export async function checkStyleTokens(
   root: string,
 ): Promise<readonly StyleTokenViolation[]> {
   const boardAbs = join(root, "apps", "board");
+  await assertBoardDirExists(boardAbs);
   const files: string[] = [];
   await collectBoardFiles(boardAbs, BOARD_DIR_REL, files);
   files.sort(compareCodeUnitOrder);

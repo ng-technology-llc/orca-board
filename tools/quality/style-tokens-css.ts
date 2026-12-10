@@ -19,38 +19,31 @@ const COLOR_FUNCTIONS: ReadonlySet<string> = new Set(
 
 // W3C CSS Color Module Level 4 全部 148 个命名颜色（不含放行的 transparent、currentColor）
 const CSS_NAMED_COLORS: ReadonlySet<string> = new Set(
-  [
-    "aliceblue antiquewhite aqua aquamarine azure beige bisque black blanchedalmond blue blueviolet brown burlywood",
-    "cadetblue chartreuse chocolate coral cornflowerblue cornsilk crimson cyan",
-    "darkblue darkcyan darkgoldenrod darkgray darkgreen darkgrey darkkhaki darkmagenta darkolivegreen darkorange darkorchid darkred darksalmon darkseagreen darkslateblue darkslategray darkslategrey darkturquoise darkviolet deeppink deepskyblue dimgray dimgrey dodgerblue",
-    "firebrick floralwhite forestgreen fuchsia gainsboro ghostwhite gold goldenrod gray green greenyellow grey",
-    "honeydew hotpink indianred indigo ivory khaki",
-    "lavender lavenderblush lawngreen lemonchiffon lightblue lightcoral lightcyan lightgoldenrodyellow lightgray lightgreen lightgrey lightpink lightsalmon lightseagreen lightskyblue lightslategray lightslategrey lightsteelblue lightyellow lime limegreen linen",
-    "magenta maroon mediumaquamarine mediumblue mediumorchid mediumpurple mediumseagreen mediumslateblue mediumspringgreen mediumturquoise mediumvioletred midnightblue mintcream mistyrose moccasin",
-    "navajowhite navy oldlace olive olivedrab orange orangered orchid",
-    "palegoldenrod palegreen paleturquoise palevioletred papayawhip peachpuff peru pink plum powderblue purple",
-    "rebeccapurple red rosybrown royalblue",
-    "saddlebrown salmon sandybrown seagreen seashell sienna silver skyblue slateblue slategray slategrey snow springgreen steelblue",
-    "tan teal thistle tomato turquoise violet wheat white whitesmoke yellow yellowgreen",
-  ].join(" ").split(" "),
+  (
+    "aliceblue antiquewhite aqua aquamarine azure beige bisque black blanchedalmond blue blueviolet brown burlywood cadetblue chartreuse chocolate coral cornflowerblue cornsilk crimson cyan " +
+    "darkblue darkcyan darkgoldenrod darkgray darkgreen darkgrey darkkhaki darkmagenta darkolivegreen darkorange darkorchid darkred darksalmon darkseagreen darkslateblue darkslategray darkslategrey darkturquoise darkviolet deeppink deepskyblue dimgray dimgrey dodgerblue " +
+    "firebrick floralwhite forestgreen fuchsia gainsboro ghostwhite gold goldenrod gray green greenyellow grey honeydew hotpink indianred indigo ivory khaki " +
+    "lavender lavenderblush lawngreen lemonchiffon lightblue lightcoral lightcyan lightgoldenrodyellow lightgray lightgreen lightgrey lightpink lightsalmon lightseagreen lightskyblue lightslategray lightslategrey lightsteelblue lightyellow lime limegreen linen " +
+    "magenta maroon mediumaquamarine mediumblue mediumorchid mediumpurple mediumseagreen mediumslateblue mediumspringgreen mediumturquoise mediumvioletred midnightblue mintcream mistyrose moccasin navajowhite navy oldlace olive olivedrab orange orangered orchid " +
+    "palegoldenrod palegreen paleturquoise palevioletred papayawhip peachpuff peru pink plum powderblue purple rebeccapurple red rosybrown royalblue " +
+    "saddlebrown salmon sandybrown seagreen seashell sienna silver skyblue slateblue slategray slategrey snow springgreen steelblue tan teal thistle tomato turquoise violet wheat white whitesmoke yellow yellowgreen"
+  ).split(" "),
 );
 
-const NON_COLOR_IDENT_PROPS: ReadonlySet<string> = new Set([
-  "font-family", "animation-name", "transition-property", "grid-area",
-  "grid-template-areas", "counter-reset", "counter-increment", "counter-set",
-  "will-change", "content",
-]);
-
-const FONT_SHORTHAND_PREFIX_KEYWORDS: ReadonlySet<string> = new Set([
-  "normal", "italic", "oblique", "small-caps", "bold", "bolder", "lighter",
-  "ultra-condensed", "extra-condensed", "condensed", "semi-condensed",
-  "semi-expanded", "expanded", "extra-expanded", "ultra-expanded",
-]);
-
-const SPACING_EXACT_PROPS: ReadonlySet<string> = new Set([
-  "padding", "margin", "gap", "row-gap", "column-gap",
-  "grid-gap", "grid-row-gap", "grid-column-gap",
-]);
+const NON_COLOR_IDENT_PROPS: ReadonlySet<string> = new Set(
+  "font-family animation-name transition-property grid-area grid-template-areas counter-reset counter-increment counter-set will-change content".split(" "),
+);
+const FONT_SHORTHAND_PREFIX_KEYWORDS: ReadonlySet<string> = new Set(
+  "normal italic oblique small-caps bold bolder lighter ultra-condensed extra-condensed condensed semi-condensed semi-expanded expanded extra-expanded ultra-expanded".split(" "),
+);
+const FONT_SIZE_KEYWORDS: ReadonlySet<string> = new Set(
+  "xx-small x-small small medium large x-large xx-large xxx-large smaller larger".split(" "),
+);
+const FONT_SIZE_LENGTH_RE =
+  /^[+-]?(?:\d+\.?\d*|\.\d+)(?:px|rem|em|pt|pc|cm|mm|in|q|ch|ex|cap|ic|lh|rlh|vw|vh|vi|vb|vmin|vmax|svw|svh|lvw|lvh|dvw|dvh|%)$/iu;
+const SPACING_EXACT_PROPS: ReadonlySet<string> = new Set(
+  "padding margin gap row-gap column-gap grid-gap grid-row-gap grid-column-gap".split(" "),
+);
 
 const HEX_COLOR_WORD_RE = /^#(?:[0-9a-f]{3}|[0-9a-f]{4}|[0-9a-f]{6}|[0-9a-f]{8})$/iu;
 const STRING_HEX_COLOR_RE =
@@ -85,15 +78,10 @@ function significantNodes(nodes: readonly ValueNode[]): readonly ValueNode[] {
   return nodes.filter((node) => node.type !== "space" && node.type !== "comment");
 }
 
-function extractVarParts(fn: FunctionNode): {
-  readonly name: string | null;
-  readonly fallback: readonly ValueNode[];
-} {
+function extractVarParts(fn: FunctionNode): { readonly name: string | null; readonly fallback: readonly ValueNode[] } {
   const nodes = significantNodes(fn.nodes);
   const first = nodes[0];
-  if (first === undefined || first.type !== "word" || !first.value.startsWith("--")) {
-    return { name: null, fallback: [] };
-  }
+  if (first?.type !== "word" || !first.value.startsWith("--")) return { name: null, fallback: [] };
   const commaIdx = nodes.findIndex((n) => n.type === "div" && n.value === ",");
   return commaIdx === -1
     ? { name: first.value, fallback: [] }
@@ -104,15 +92,9 @@ function checkColorWordNode(
   file: string, line: number, prop: string, word: string, checkNamed: boolean, out: StyleTokenViolation[],
 ): void {
   if (HEX_COLOR_WORD_RE.test(word)) {
-    out.push({
-      file, line, value: word,
-      message: `属性 "${prop}" 禁止写十六进制颜色 "${word}"；请改用 ${TOKENS_FILE_REL} 中的 --color-* 变量。`,
-    });
+    out.push({ file, line, value: word, message: `属性 "${prop}" 禁止写十六进制颜色 "${word}"；请改用 ${TOKENS_FILE_REL} 中的 --color-* 变量。` });
   } else if (checkNamed && CSS_NAMED_COLORS.has(word.toLowerCase())) {
-    out.push({
-      file, line, value: word,
-      message: `属性 "${prop}" 禁止写 CSS 颜色名 "${word}"；请改用 ${TOKENS_FILE_REL} 中的 --color-* 变量（仅放行 transparent、currentColor 与全局关键字）。`,
-    });
+    out.push({ file, line, value: word, message: `属性 "${prop}" 禁止写 CSS 颜色名 "${word}"；请改用 ${TOKENS_FILE_REL} 中的 --color-* 变量（仅放行 transparent、currentColor 与全局关键字）。` });
   }
 }
 
@@ -130,10 +112,7 @@ function collectColorViolationsFromNodes(
     if (fn === "url") continue;
     if (COLOR_FUNCTIONS.has(fn)) {
       const raw = valueParser.stringify(node);
-      out.push({
-        file, line, value: raw,
-        message: `属性 "${prop}" 禁止写颜色函数 "${raw}"；请改用 ${TOKENS_FILE_REL} 中的 --color-* 变量（或 transparent / currentColor / 全局关键字）。`,
-      });
+      out.push({ file, line, value: raw, message: `属性 "${prop}" 禁止写颜色函数 "${raw}"；请改用 ${TOKENS_FILE_REL} 中的 --color-* 变量（或 transparent / currentColor / 全局关键字）。` });
       continue;
     }
     const children = fn === "var" ? extractVarParts(node).fallback : node.nodes;
@@ -151,25 +130,63 @@ function isAllowedFontSizeNode(node: ValueNode): boolean {
   return parts.fallback.length === 1 && fb !== undefined && isAllowedFontSizeNode(fb);
 }
 
-function locateFontShorthandSizeNode(tokens: readonly ValueNode[]): ValueNode | null {
-  const slashIdx = tokens.findIndex((n) => n.type === "div" && n.value === "/");
-  if (slashIdx > 0) return tokens[slashIdx - 1] ?? null;
-  let idx = 0;
-  while (idx < tokens.length) {
-    const token = tokens[idx];
-    if (token === undefined) break;
-    if (token.type !== "word") return token;
+function isLiteralFontSizeToken(token: ValueNode): boolean {
+  if (token.type === "word") {
     const lower = token.value.toLowerCase();
-    if (FONT_SHORTHAND_PREFIX_KEYWORDS.has(lower)) {
+    return FONT_SIZE_KEYWORDS.has(lower) || FONT_SIZE_LENGTH_RE.test(token.value);
+  }
+  return token.type === "function" && token.value.toLowerCase() !== "var";
+}
+
+function findDisallowedFontShorthandNode(tokens: readonly ValueNode[]): ValueNode | null {
+  const slashIdx = tokens.findIndex((n) => n.type === "div" && n.value === "/");
+  if (slashIdx > 0) {
+    const sizeNode = tokens[slashIdx - 1];
+    return sizeNode !== undefined && isAllowedFontSizeNode(sizeNode) ? null : (sizeNode ?? null);
+  }
+  const commaIdx = tokens.findIndex((n) => n.type === "div" && n.value === ",");
+  return scanFontShorthandHead(commaIdx === -1 ? tokens : tokens.slice(0, commaIdx));
+}
+
+function isObliqueAnglePair(tokens: readonly ValueNode[], idx: number): boolean {
+  const token = tokens[idx];
+  const next = tokens[idx + 1];
+  return token?.type === "word" && token.value.toLowerCase() === "oblique" && next?.type === "word" && ANGLE_UNIT_RE.test(next.value);
+}
+
+function classifyFontHeadToken(token: ValueNode): "bad" | "var" | "other" {
+  if (isLiteralFontSizeToken(token)) return "bad";
+  if (token.type === "function" && token.value.toLowerCase() === "var") {
+    return isAllowedFontSizeNode(token) ? "var" : "bad";
+  }
+  return "other";
+}
+
+function scanFontShorthandHead(tokens: readonly ValueNode[]): ValueNode | null {
+  let hasAllowedVar = false;
+  for (let idx = 0; idx < tokens.length; idx += 1) {
+    if (isObliqueAnglePair(tokens, idx)) {
       idx += 1;
-      const next = tokens[idx];
-      if (lower === "oblique" && next?.type === "word" && ANGLE_UNIT_RE.test(next.value)) idx += 1;
       continue;
     }
-    if (!UNITLESS_NUMBER_RE.test(token.value)) return token;
-    idx += 1;
+    const token = tokens[idx];
+    if (token === undefined) break;
+    const kind = classifyFontHeadToken(token);
+    if (kind === "bad") return token;
+    if (kind === "var") hasAllowedVar = true;
   }
-  return null;
+  return hasAllowedVar ? null : locateNonPrefixFontToken(tokens);
+}
+
+function locateNonPrefixFontToken(tokens: readonly ValueNode[]): ValueNode | null {
+  for (const token of tokens) {
+    if (token.type !== "word") return token;
+    const lower = token.value.toLowerCase();
+    if (!FONT_SHORTHAND_PREFIX_KEYWORDS.has(lower) && !UNITLESS_NUMBER_RE.test(token.value)) {
+      return token;
+    }
+  }
+  return tokens[0] ?? null;
 }
 
 function checkFontDeclaration(
@@ -179,19 +196,13 @@ function checkFontDeclaration(
   const only = tokens[0];
   if (tokens.length === 1 && only !== undefined && isAllowedFontSizeNode(only)) return;
   if (prop === "font-size") {
-    out.push({
-      file, line, value: rawValue,
-      message: `属性 "font-size" 禁止写字面值 "${rawValue}"；请改用 ${TOKENS_FILE_REL} 中的 var(--font-size-*) 或全局关键字（inherit / initial / unset / revert）。`,
-    });
+    out.push({ file, line, value: rawValue, message: `属性 "font-size" 禁止写字面值 "${rawValue}"；请改用 ${TOKENS_FILE_REL} 中的 var(--font-size-*) 或全局关键字（inherit / initial / unset / revert）。` });
     return;
   }
-  const sizeNode = locateFontShorthandSizeNode(tokens);
-  if (sizeNode !== null && isAllowedFontSizeNode(sizeNode)) return;
-  const badValue = sizeNode !== null ? valueParser.stringify(sizeNode) : rawValue;
-  out.push({
-    file, line, value: badValue,
-    message: `属性 "font" 简写里的字号 "${badValue}" 不能写字面值；请改用 ${TOKENS_FILE_REL} 中的 var(--font-size-*) 或全局关键字（如 font: inherit）。`,
-  });
+  const badNode = findDisallowedFontShorthandNode(tokens);
+  if (badNode === null) return;
+  const badValue = valueParser.stringify(badNode);
+  out.push({ file, line, value: badValue, message: `属性 "font" 简写里的字号 "${badValue}" 不能写字面值；请改用 ${TOKENS_FILE_REL} 中的 var(--font-size-*) 或全局关键字（如 font: inherit）。` });
 }
 
 function formatSpacingHint(badNode: ValueNode): string {
@@ -260,38 +271,26 @@ function checkSpacingDeclaration(
   file: string, line: number, prop: string, tokens: readonly ValueNode[], out: StyleTokenViolation[],
 ): void {
   const only = tokens[0];
-  if (tokens.length === 1 && only?.type === "word" && GLOBAL_KEYWORDS.has(only.value.toLowerCase())) {
-    return;
-  }
+  if (tokens.length === 1 && only?.type === "word" && GLOBAL_KEYWORDS.has(only.value.toLowerCase())) return;
   for (const token of tokens) {
     const bad = validateSpacingSingleToken(token);
     if (bad === null) continue;
     const raw = valueParser.stringify(bad);
-    out.push({
-      file, line, value: raw,
-      message: `间距属性 "${prop}" 禁止写 "${raw}"；${formatSpacingHint(bad)}。`,
-    });
+    out.push({ file, line, value: raw, message: `间距属性 "${prop}" 禁止写 "${raw}"；${formatSpacingHint(bad)}。` });
   }
 }
 
 export function checkCssDeclaration(
-  file: string,
-  line: number,
-  rawProp: string,
-  rawValue: string,
+  file: string, line: number, rawProp: string, rawValue: string,
 ): readonly StyleTokenViolation[] {
   const prop = rawProp.trim().toLowerCase();
   const value = rawValue.trim();
   if (prop.startsWith("--")) {
-    return [{
-      file, line, value: `${prop}: ${value}`,
-      message: `禁止在取值表以外定义自定义属性 "${prop}"；请移到 ${TOKENS_FILE_REL}（颜色用 --color-*，字号用 --font-size-*，间距用 --space-*）。`,
-    }];
+    return [{ file, line, value: `${prop}: ${value}`, message: `禁止在取值表以外定义自定义属性 "${prop}"；请移到 ${TOKENS_FILE_REL}（颜色用 --color-*，字号用 --font-size-*，间距用 --space-*）。` }];
   }
   const violations: StyleTokenViolation[] = [];
   const parsed = valueParser(value);
   collectColorViolationsFromNodes(file, line, prop, parsed.nodes, violations);
-
   const tokens = significantNodes(parsed.nodes);
   if (isFontSizeProperty(prop) || isFontShorthandProperty(prop)) {
     checkFontDeclaration(file, line, prop, value, tokens, violations);
@@ -301,11 +300,7 @@ export function checkCssDeclaration(
   return violations;
 }
 
-export function checkCssText(
-  file: string,
-  cssText: string,
-  lineOffset = 0,
-): readonly StyleTokenViolation[] {
+export function checkCssText(file: string, cssText: string, lineOffset = 0): readonly StyleTokenViolation[] {
   const violations: StyleTokenViolation[] = [];
   const root = postcss.parse(cssText, { from: file });
   root.walkDecls((decl: Declaration) => {
