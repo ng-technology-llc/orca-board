@@ -144,13 +144,14 @@ function tryReadIncrementalFromFd(params: {
   readonly st: TranscriptStatSnapshot;
   readonly cached: CachedTranscriptMeta;
   readonly pathSessionId: string;
-  readonly excludeList: OwnerQuoteExcludeList;
 }): TranscriptDiskUpdate | null {
-  const { fd, format, st, cached, pathSessionId, excludeList } = params;
+  const { fd, format, st, cached, pathSessionId } = params;
   const currentHead = readHeadFingerprintFromFd(fd, cached.headLen);
   if (currentHead.headLen !== cached.headLen || !currentHead.headHash.equals(cached.headHash)) {
     return null;
   }
+  // Incremental appends never re-judge exclude-list membership from appended cwd/sessionId;
+  // those are determined strictly from the beginning of the conversation file.
   const scan = scanTranscriptFileRange({
     fd,
     format,
@@ -160,9 +161,8 @@ function tryReadIncrementalFromFd(params: {
     initialRoleState: cached.roleState,
     fallbackAtMs: statToFallbackAtMs(st),
     pathSessionId,
-    excludeList,
+    excludeList: emptyOwnerQuoteExcludeList(),
   });
-  if (scan.excluded) return { kind: "excluded", st };
   const head: FileHeadFingerprint =
     cached.headLen < HEAD_FINGERPRINT_MAX_BYTES && st.size > cached.headLen
       ? readHeadFingerprintFromFd(fd, HEAD_FINGERPRINT_MAX_BYTES)
@@ -213,7 +213,7 @@ function readUpdateFromOpenFd(params: {
     return { kind: "unchanged" };
   }
   if (canAttemptIncremental(cached, formatCode, fdStat, forceReindex)) {
-    const inc = tryReadIncrementalFromFd({ fd, format, st: fdStat, cached, pathSessionId, excludeList });
+    const inc = tryReadIncrementalFromFd({ fd, format, st: fdStat, cached, pathSessionId });
     if (inc !== null) return inc;
   }
   const scan = scanTranscriptFileRange({

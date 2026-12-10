@@ -8,6 +8,7 @@ import { z } from "zod";
 export type OwnerQuoteConversationFormat = "claude_code" | "agy";
 
 export const OWNER_QUOTE_ROLE_MARKER = "[orca-board:role]";
+const HC_OPENING_TAG_RE = /^<hc(?:\s+[^>]*)?>/iu;
 
 export interface ExtractedConversationLine {
   readonly ownerMessage: string | null;
@@ -63,10 +64,15 @@ function nonEmptyStringOrNull(raw: string | undefined): string | null {
 
 /**
  * Reports whether the first owner-authored message of a conversation begins
- * with the `[orca-board:role]` marker after stripping leading whitespace.
+ * with the `[orca-board:role]` marker after stripping leading whitespace and
+ * any leading `<hc ...>` transport wrapper tag.
  */
 export function isRoleMarkerOwnerMessage(message: string): boolean {
-  return message.trimStart().startsWith(OWNER_QUOTE_ROLE_MARKER);
+  let rest = message.trimStart();
+  for (let match = HC_OPENING_TAG_RE.exec(rest); match !== null; match = HC_OPENING_TAG_RE.exec(rest)) {
+    rest = rest.slice(match[0].length).trimStart();
+  }
+  return rest.startsWith(OWNER_QUOTE_ROLE_MARKER);
 }
 
 /**

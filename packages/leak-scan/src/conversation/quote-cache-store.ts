@@ -58,7 +58,7 @@ export class QuoteCacheStore {
     this.postingCount = opened.postingCount;
     this.excludeHashHex = opened.excludeHashHex;
     this.bloom = opened.bloom;
-    this.stmtInsertDoc = this.db.prepare("INSERT INTO docs (file_id, at_ms) VALUES (?, ?)");
+    this.stmtInsertDoc = this.db.prepare("INSERT INTO docs (file_id, at_ms, has_ts) VALUES (?, ?, ?)");
     this.stmtInsertPosting = this.db.prepare(
       "INSERT OR IGNORE INTO postings (hash, pass, doc_id, pos) VALUES (?, ?, ?, ?)",
     );
@@ -216,17 +216,17 @@ export class QuoteCacheStore {
     this.db.prepare("DELETE FROM files WHERE file_id = ?").run(fileId);
   }
 
-  markFileExcluded(fileId: number): void {
-    this.deleteFilePostings(fileId);
-    this.db
-      .prepare("UPDATE files SET excluded = 1, offset = 0, head_len = 0, head_hash = ? WHERE file_id = ?")
-      .run(Buffer.alloc(0), fileId);
+  createDoc(fileId: number, atMs = Date.now(), hasTs = true): number {
+    this.beginWrite();
+    const res = this.stmtInsertDoc.run(fileId, Math.trunc(atMs), hasTs ? 1 : 0);
+    return Number(res.lastInsertRowid);
   }
 
-  createDoc(fileId: number, atMs = Date.now()): number {
+  refreshFallbackDocTimestamps(fileId: number, fallbackAtMs: number): void {
     this.beginWrite();
-    const res = this.stmtInsertDoc.run(fileId, Math.trunc(atMs));
-    return Number(res.lastInsertRowid);
+    this.db
+      .prepare("UPDATE docs SET at_ms = ? WHERE file_id = ? AND has_ts = 0")
+      .run(Math.trunc(fallbackAtMs), fileId);
   }
 
   insertPosting(hash: bigint, pass: number, docId: number, pos: number): void {
