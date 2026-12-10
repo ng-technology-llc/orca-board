@@ -1,4 +1,4 @@
-import { CONTRACT_VERSION, computeContractVersion, contract, segment5Contract, segment6Contract, type AnyContractRouter, type BearerToken } from "@orca-board/contract";
+import { CONTRACT_VERSION, computeContractVersion, contract, segment5Contract, type AnyContractRouter, type BearerToken } from "@orca-board/contract";
 import { parseGeneratedCommandArgs } from "./api-definition/arg-input.ts";
 import { invalidOptionFailure, routeCliArgv, type GlobalCliFlags } from "./api-definition/arg-router.ts";
 import {
@@ -10,7 +10,7 @@ import {
   handleTailscaleCommand,
   type BuiltinHandlerContext,
 } from "./builtin-handlers.ts";
-import { callContractProcedure, resolveSegment5Router, resolveSegment6Router, type CliFetchFn } from "./shared/client.ts";
+import { callContractProcedure, resolveSegment5Router, type CliFetchFn } from "./shared/client.ts";
 import { readNonEmptyEnv, resolveCliConfig, type ResolvedCliConfig } from "./config/config.ts";
 import { resolveCliCredential } from "./credentials/credentials.ts";
 import { CLI_EXIT_CODES, type CliExitCode } from "./shared/exit-codes.ts";
@@ -167,7 +167,6 @@ async function handleRunBuiltin(
       provider: parsed.provider,
       providerArgs: parsed.providerArgs,
       isWorkerRole: parsed.isWorkerRole,
-      allowUnisolatedFallback: parsed.allowUnisolatedFallback,
       ...(parsed.machine !== undefined ? { machine: parsed.machine } : {}),
       ...(parsed.cwd !== undefined ? { cwd: parsed.cwd } : {}),
       ...(parsed.name !== undefined ? { name: parsed.name } : {}),
@@ -213,9 +212,7 @@ async function handleGeneratedCommand(
     const targetRouter =
       command.pathSegments[0] === "questions"
         ? resolveSegment5Router(opts.router, "questions")
-        : command.pathSegments[0] === "frontGate"
-          ? resolveSegment6Router(opts.router)
-          : opts.router;
+        : opts.router;
     return callContractProcedure({ ...opts, router: targetRouter }, command.pathSegments, parsed.input);
   });
 }
@@ -224,7 +221,7 @@ async function dispatchCli(argv: readonly string[], deps: CliRuntimeDeps): Promi
   const ver = deps.router === contract ? CONTRACT_VERSION : computeContractVersion(deps.router);
   const effectiveRouter: AnyContractRouter =
     deps.router === contract
-      ? { ...contract, questions: segment5Contract.questions, frontGate: segment6Contract.frontGate }
+      ? { ...contract, questions: segment5Contract.questions }
       : deps.router;
   const effectiveAliases: Readonly<Record<string, readonly (readonly string[])[]>> =
     deps.router === contract ? { "questions.register": [["ask"]], ...deps.aliases } : deps.aliases;

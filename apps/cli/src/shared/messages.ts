@@ -40,7 +40,6 @@ export const CLI_DETAIL_I18N_KEYS = {
   OPTION_RUN_NAME: "cli.help.option_run_name",
   OPTION_RUN_HOOK_URL: "cli.help.option_run_hook_url",
   OPTION_RUN_WORKER: "cli.help.option_run_worker",
-  OPTION_RUN_ALLOW_UNISOLATED: "cli.help.option_run_allow_unisolated",
   OPTION_INPUT_JSON: "cli.help.option_input_json",
   OPTION_HELP: "cli.help.option_help",
   OPTION_COMMAND_HELP: "cli.help.option_command_help",
@@ -55,9 +54,6 @@ export const CLI_DETAIL_I18N_KEYS = {
   COMMAND_TAILSCALE_SUMMARY: "cli.help.command.tailscale",
   COMMAND_TAILSCALE_CHECK_SUMMARY: "cli.help.command.tailscale.check",
   COMMAND_RUN_SUMMARY: "cli.help.command.run",
-  COMMAND_FRONT_GATE_PUSH_SUMMARY: "cli.help.command.front_gate.push_code",
-  COMMAND_FRONT_GATE_GITHUB_SUMMARY: "cli.help.command.front_gate.github_proxy",
-  COMMAND_FRONT_GATE_RESEARCH_SUMMARY: "cli.help.command.front_gate.research_proxy",
   COMMAND_AGENTS_LIST_SUMMARY: "cli.help.command.agents.list",
   COMMAND_QUESTIONS_REGISTER_SUMMARY: "cli.help.command.questions.register",
   COMMAND_QUESTIONS_WAIT_SUMMARY: "cli.help.command.questions.wait",
@@ -141,9 +137,6 @@ export const PROCEDURE_SUMMARY_I18N_KEYS: Readonly<
   "questions.register": CLI_DETAIL_I18N_KEYS.COMMAND_QUESTIONS_REGISTER_SUMMARY,
   "questions.wait": CLI_DETAIL_I18N_KEYS.COMMAND_QUESTIONS_WAIT_SUMMARY,
   "questions.cancel": CLI_DETAIL_I18N_KEYS.COMMAND_QUESTIONS_CANCEL_SUMMARY,
-  "frontGate.pushCode": CLI_DETAIL_I18N_KEYS.COMMAND_FRONT_GATE_PUSH_SUMMARY,
-  "frontGate.githubProxy": CLI_DETAIL_I18N_KEYS.COMMAND_FRONT_GATE_GITHUB_SUMMARY,
-  "frontGate.researchProxy": CLI_DETAIL_I18N_KEYS.COMMAND_FRONT_GATE_RESEARCH_SUMMARY,
 };
 
 const PLACEHOLDER_PATTERN = /\{([A-Za-z][A-Za-z0-9_]*)\}/gu;

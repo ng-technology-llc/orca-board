@@ -1,7 +1,7 @@
 // #298 验收预写，第 3 条：
 // - 命令行源码里只为 AI 单独账号的整个目录、外发参数包里 AI 推送规则那个文件都不存在；
 // - packages/outbound-args 下搜不到 FORBIDDEN_WORDS 里的词（不分大小写；GIT_AI_ENV_WHITELIST 这个名字本身不算）；
-// - apps/cli/src 下除 run 命令 --allow-unisolated 那几处、testing/data-location.acceptance.test.ts 外，也搜不到这些词（同样不分大小写）。
+// - apps/cli/src 下除 #343 验收预写测试 testing/removed-isolation-config.acceptance.test.ts 外，也搜不到这些词（同样不分大小写）。
 // 搜法跟 grep -i 一样：逐个文件逐行找子串，不分大小写（GH_…_ALLOWLIST、validate…GitPush、注释里大写开头的写法都算命中），跳过 node_modules。
 // 只豁免 GIT_AI_ENV_WHITELIST 这个名字本身：搜之前先把这个名字原样从行里去掉，同一行别处的命中照算。
 // 这几个词按片段拼出来，免得本文件（它自己也在 apps/cli/src 下）命中自己。
@@ -20,8 +20,7 @@ const FORBIDDEN_WORDS: readonly string[] = [
 ];
 const KEPT_ENV_WHITELIST_NAME = "GIT_AI_ENV_WHITELIST";
 const CLI_SRC = "apps/cli/src";
-const CLI_EXEMPT_FILE = "apps/cli/src/testing/data-location.acceptance.test.ts";
-const RUN_FLAG_LINE = /allow-unisolated|allowUnisolated|ALLOW_UNISOLATED/u;
+const CLI_EXEMPT_FILE = "apps/cli/src/testing/removed-isolation-config.acceptance.test.ts";
 
 interface Hit {
   readonly path: string;
@@ -80,10 +79,10 @@ it("#298 第 3 条：packages/outbound-args 下不分大小写搜不到这几个
   expect(hits, formatHits(hits)).toEqual([]);
 });
 
-it("#298 第 3 条：apps/cli/src 下除 run 的 --allow-unisolated 那几处与 data-location 验收测试外，不分大小写搜不到这几个词", () => {
+it("#298 第 3 条：apps/cli/src 下除 #343 验收预写测试外，不分大小写搜不到这几个词", () => {
   const hits = findWords(
     CLI_SRC,
-    (relPath, lineText) => relPath === CLI_EXEMPT_FILE || RUN_FLAG_LINE.test(lineText),
+    (relPath) => relPath === CLI_EXEMPT_FILE,
   );
   expect(hits, formatHits(hits)).toEqual([]);
 });

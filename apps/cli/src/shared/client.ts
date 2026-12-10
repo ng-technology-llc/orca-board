@@ -9,7 +9,6 @@ import {
   ErrorParamsSchema,
   segment2Contract,
   segment5Contract,
-  segment6Contract,
   type AnyContractRouter,
   type BearerToken,
 } from "@orca-board/contract";
@@ -230,12 +229,6 @@ export function resolveSegment5Router(
     return router;
   }
   return segment5Contract;
-}
-
-export function resolveSegment6Router(
-  router: AnyContractRouter,
-): AnyContractRouter {
-  return "frontGate" in router ? router : segment6Contract;
 }
 
 export async function callContractProcedure(
