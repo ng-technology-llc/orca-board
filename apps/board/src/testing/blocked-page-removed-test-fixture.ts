@@ -44,6 +44,7 @@ export const AGENTS = [
 export const LATE_AGENT = { id: "m1:t3", name: "late-worker", provider: "claude_code", status: "working", waitingKind: null, activity: "Fresh start" } as const;
 const TERMINAL = {
   id: "m1:t9", machineCode: "m1", machineLabel: null, projectId: REPO_ID, name: "dev-shell",
+  parentTerminalId: null, roleLabel: null, groupLabel: null,
   title: "zsh", command: "htop", startedAt: "2026-12-09T09:40:00.000Z",
 } as const;
 const PROJECT_SUMMARY = { kind: "remote_repo", id: REPO_ID, machineCode: null, name: "gate-free" } as const;
@@ -53,6 +54,7 @@ type AgentFixture = (typeof AGENTS)[number] | typeof LATE_AGENT;
 function agentSummary(agent: AgentFixture) {
   return {
     ...agent, terminalId: agent.id, machineCode: "m1", machineLabel: null, projectId: REPO_ID,
+    parentTerminalId: null, roleLabel: null, groupLabel: null,
     statusSince: "2026-12-09T09:50:00.000Z", turnSeq: 1,
   };
 }
