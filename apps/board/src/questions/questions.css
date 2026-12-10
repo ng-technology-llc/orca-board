@@ -92,7 +92,7 @@
 }
 
 .question-inline-error-text::before {
-  content: "▲";
+  content: "▲" / "";
   color: var(--color-danger-fg);
   font-size: var(--font-size-xs);
   flex-shrink: 0;
@@ -194,14 +194,18 @@
 .question-agent-label {
   font-weight: 600;
   color: var(--color-text-primary);
-  min-width: 0;
+  flex: 0 1 auto;
+  min-width: 48px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .question-card-header .machine-tag {
-  flex-shrink: 0;
+  flex: 0 2 auto;
+  min-width: 36px;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .question-duration {
@@ -484,6 +488,11 @@
   border-color: var(--color-accent);
 }
 
+.ask-option-button--recommended:hover:not(:disabled):not(.ask-option-button--selected) .ask-recommended-badge,
+.ask-option-button--recommended.ask-option-button--selected .ask-recommended-badge {
+  background: var(--color-accent-bg);
+}
+
 .ask-option-button--selected {
   background: var(--color-bg-selected);
   box-shadow: inset 0 0 0 1px var(--color-accent);
@@ -495,14 +504,16 @@
 
 .ask-option-top {
   display: flex;
-  align-items: center;
+  align-items: baseline;
   justify-content: space-between;
   width: 100%;
   gap: var(--space-md);
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
 }
 
 .ask-option-label {
+  flex: 0 1 auto;
+  min-width: 0;
   font-weight: 600;
   overflow-wrap: anywhere;
 }
@@ -514,6 +525,7 @@
   font-weight: 600;
   padding: var(--space-px) var(--space-sm);
   border-radius: var(--radius-full);
+  border: 1px solid var(--color-accent-border);
   background: var(--color-accent-bg-hover);
   color: var(--color-accent);
 }
