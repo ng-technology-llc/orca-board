@@ -140,32 +140,23 @@ function AgentOverviewCells(props: {
   );
 }
 
-function AgentStatusDotSlot(props: {
+function AgentSidebarCells(props: {
   readonly locale: Locale;
   readonly agent: AgentSummary;
+  readonly guides: readonly TreeGuide[];
   readonly dotKind: ReturnType<typeof resolveAgentDotKind>;
-  readonly onFocusRow: (() => void) | undefined;
-  readonly onMarkReadAgent: (agent: AgentSummary) => void;
 }): ReactElement {
-  const { locale, agent, dotKind, onFocusRow, onMarkReadAgent } = props;
   return (
-    <span className="agent-cell agent-cell--status">
-      <SidebarStatusDot
-        locale={locale}
-        kind={dotKind}
-        name={agent.name}
-        onMarkRead={
-          dotKind === "unseen"
-            ? (event) => {
-                event.stopPropagation();
-                onFocusRow?.();
-                focusEnclosingTreeItem(event.currentTarget);
-                onMarkReadAgent(agent);
-              }
-            : undefined
-        }
-      />
-    </span>
+    <>
+      <AgentNameCell locale={props.locale} agent={props.agent} guides={props.guides} />
+      <span className="agent-cell agent-cell--status">
+        {props.dotKind === "unseen" ? (
+          <span className="agent-cell--status-spacer" aria-hidden="true" />
+        ) : (
+          <SidebarStatusDot locale={props.locale} kind={props.dotKind} name={props.agent.name} />
+        )}
+      </span>
+    </>
   );
 }
 
@@ -181,48 +172,39 @@ function AgentRowView(props: AgentRowProps): ReactElement {
     ? formatSidebarRowTitle(locale, statusText, agent.roleLabel, agent.groupLabel)
     : (labelSummary ?? undefined);
 
+  const focusAndRun = (element: HTMLElement, action: () => void): void => {
+    onFocusRow?.();
+    focusEnclosingTreeItem(element);
+    action();
+  };
+
   return (
     <li
       className={`agent-row-item${isSelected ? " agent-row-item--selected" : ""}`}
-      role="treeitem"
-      aria-level={depth + 1}
-      aria-selected={isSelected}
+      role="treeitem" aria-level={depth + 1} aria-selected={isSelected}
       aria-label={isSidebar ? formatSidebarRowAriaLabel(locale, agent.name, statusText, agent.roleLabel, agent.groupLabel) : undefined}
-      aria-keyshortcuts={dotKind === "unseen" ? "Space" : undefined}
-      tabIndex={tabIndex}
-      data-terminal-id={agent.terminalId}
-      data-testid={`agent-row-${agent.id}`}
-      data-agent-status={agent.status}
-      onFocus={onFocusRow}
-      onKeyDown={onKeyDownRow}
+      aria-keyshortcuts={isSidebar && dotKind === "unseen" ? "Space" : undefined}
+      tabIndex={tabIndex} data-terminal-id={agent.terminalId}
+      data-testid={`agent-row-${agent.id}`} data-agent-status={agent.status}
+      onFocus={onFocusRow} onKeyDown={onKeyDownRow}
     >
       <div className="agent-row-container" title={isSidebar ? rowTitle : undefined}>
         <button
-          type="button"
-          tabIndex={-1}
-          className="agent-row agent-row--actionable"
-          data-testid={`agent-open-${agent.id}`}
-          title={rowTitle}
+          type="button" tabIndex={-1} className="agent-row agent-row--actionable"
+          data-testid={`agent-open-${agent.id}`} title={rowTitle}
           aria-label={formatOpenAgentAriaLabel(locale, agent)}
-          onClick={(event) => {
-            onFocusRow?.();
-            focusEnclosingTreeItem(event.currentTarget);
-            onSelectAgent(agent);
-          }}
+          onClick={(e) => { focusAndRun(e.currentTarget, () => { onSelectAgent(agent); }); }}
         >
           {isSidebar ? (
-            <AgentNameCell locale={locale} agent={agent} guides={guides} />
+            <AgentSidebarCells locale={locale} agent={agent} guides={guides} dotKind={dotKind} />
           ) : (
             <AgentOverviewCells locale={locale} agent={agent} guides={guides} referenceNowMs={referenceNowMs} />
           )}
         </button>
-        {isSidebar ? (
-          <AgentStatusDotSlot
-            locale={locale}
-            agent={agent}
-            dotKind={dotKind}
-            onFocusRow={onFocusRow}
-            onMarkReadAgent={onMarkReadAgent}
+        {isSidebar && dotKind === "unseen" ? (
+          <SidebarStatusDot
+            locale={locale} kind="unseen" name={agent.name}
+            onMarkRead={(e) => { e.stopPropagation(); focusAndRun(e.currentTarget, () => { onMarkReadAgent(agent); }); }}
           />
         ) : null}
       </div>

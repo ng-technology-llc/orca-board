@@ -133,13 +133,14 @@ function PlainTerminalRowView(props: PlainTerminalRowProps): ReactElement {
           }}
         >
           <PlainTerminalMain locale={locale} terminal={terminal} guides={guides} />
-          {!isSidebar ? <PlainTerminalOverviewMeta titleText={titleText} readonlyText={readonlyText} /> : null}
+          {isSidebar ? (
+            <span className="agent-cell agent-cell--status">
+              <SidebarStatusDot locale={locale} kind="seen" name={terminal.name} />
+            </span>
+          ) : (
+            <PlainTerminalOverviewMeta titleText={titleText} readonlyText={readonlyText} />
+          )}
         </button>
-        {isSidebar ? (
-          <span className="agent-cell agent-cell--status">
-            <SidebarStatusDot locale={locale} kind="seen" name={terminal.name} />
-          </span>
-        ) : null}
       </div>
     </li>
   );

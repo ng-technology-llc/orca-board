@@ -171,6 +171,7 @@ export function resolveTreeKeyAction(
   rows: readonly FlatTreeRow[],
   index: number,
   key: string,
+  options?: { readonly allowMarkRead?: boolean },
 ): TreeKeyAction | null {
   const row = rows[index];
   if (row === undefined) return null;
@@ -191,7 +192,11 @@ export function resolveTreeKeyAction(
       return { type: "activate", row };
     case " ":
       if (row.kind === "plain_toggle") return { type: "activate", row };
-      if (row.node.item.kind === "agent" && row.node.item.agent.status === "new_reply") {
+      if (
+        options?.allowMarkRead === true &&
+        row.node.item.kind === "agent" &&
+        row.node.item.agent.status === "new_reply"
+      ) {
         return { type: "mark_read", agent: row.node.item.agent };
       }
       return null;

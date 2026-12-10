@@ -232,7 +232,7 @@ function ProjectSectionView(props: ProjectSectionProps): ReactElement {
   const activeRowKey = resolveActiveRowKey(rows, focusedRowKey, selectedIndex);
 
   const handleKeyDown = (index: number, event: KeyboardEvent<HTMLLIElement>): void => {
-    const action = resolveTreeKeyAction(rows, index, event.key);
+    const action = resolveTreeKeyAction(rows, index, event.key, { allowMarkRead: isSidebar });
     if (action === null) {
       if (event.key === " " && event.target === event.currentTarget) event.preventDefault();
       return;
