@@ -1,9 +1,11 @@
 import {
   SharedMergedConfigSchema,
   SharedOverrideConfigSchema,
+  type SharedMergedConfig,
+} from "@orca-board/contract";
+import {
   findTomlPathLine,
   mergeConfigRecords,
-  type SharedMergedConfig,
 } from "@orca-board/host-runtime";
 import { parse as parseToml, TomlError } from "smol-toml";
 import type { z } from "zod";

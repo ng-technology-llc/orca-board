@@ -1,7 +1,6 @@
 import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
-import { parseJson } from "@orca-board/contract";
-import { OwnerCredentialFileSchema } from "@orca-board/host-runtime";
+import { OwnerCredentialFileSchema, parseJson } from "@orca-board/contract";
 
 type ReadOwnerCredentialOutcome =
   | { readonly ok: true; readonly token: string }

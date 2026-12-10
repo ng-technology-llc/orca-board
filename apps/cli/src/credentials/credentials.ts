@@ -1,11 +1,11 @@
 import { resolve } from "node:path";
 import {
   BearerTokenSchema,
+  OwnerCredentialFileSchema,
   RestrictedCredentialFileSchema,
   parseJson,
   type BearerToken,
 } from "@orca-board/contract";
-import { OwnerCredentialFileSchema } from "@orca-board/host-runtime";
 import { readNonEmptyEnv } from "../config/config.ts";
 import { defaultReadFileOutcome, type ReadFileOutcome } from "../shared/fs-defaults.ts";
 import {

@@ -5,6 +5,8 @@ export {
   type RestrictedCredentialFile,
   type StagedCredentialFile,
 } from "./agents/credentials.ts";
+export * from "./agents/owner-credential.ts";
+export * from "./agents/shared-config-schema.ts";
 export {
   compareAgentSummaries,
   compareProjectGroups,

@@ -1,6 +1,5 @@
-import { AgentProviderSchema, RoleKindSchema } from "@orca-board/contract";
 import { z } from "zod";
-import { LOOPBACK_HOST } from "../paths/data-locations.ts";
+import { AgentProviderSchema, RoleKindSchema } from "../shared/vocabulary.ts";
 
 export const RoleEffortSchema = z.enum(["low", "medium", "high", "max"]);
 
@@ -22,7 +21,7 @@ export const KnownCommandRuleSchema = z.strictObject({
 export type KnownCommandRule = z.infer<typeof KnownCommandRuleSchema>;
 
 export const ServerSectionSchema = z.strictObject({
-  host: z.literal(LOOPBACK_HOST),
+  host: z.literal("127.0.0.1"),
   port: z.number().int().min(0).max(65535),
   one_time_code_ttl_seconds: z.number().int().min(1).max(300),
   activity_throttle_ms: z.number().int().min(0).max(10000),

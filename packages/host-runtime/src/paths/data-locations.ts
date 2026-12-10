@@ -1,6 +1,6 @@
+import { createHash } from "node:crypto";
 import { homedir, userInfo } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
-import { sha256Hex } from "@orca-board/contract";
 
 export const ORCA_HOME_ENV = "ORCA_HOME";
 export const ORCA_DATA_DIR_ENV = "ORCA_DATA_DIR";
@@ -141,7 +141,10 @@ export function normalizeOrcaHome(
 
 export function deriveIsolatedPort(orcaHome: string): number {
   const canonical = resolve(orcaHome.trim());
-  const hexPrefix = sha256Hex(`orca-home-port:${canonical}`).slice(0, 8);
+  const hexPrefix = createHash("sha256")
+    .update(`orca-home-port:${canonical}`, "utf8")
+    .digest("hex")
+    .slice(0, 8);
   const hashInt = Number.parseInt(hexPrefix, 16);
   return ISOLATED_PORT_BASE + (hashInt % ISOLATED_PORT_RANGE);
 }

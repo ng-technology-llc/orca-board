@@ -1,5 +1,5 @@
-import { BearerTokenSchema } from "@orca-board/contract";
 import { z } from "zod";
+import { BearerTokenSchema } from "../shared/identifiers.ts";
 
 export const OwnerCredentialFileSchema = z.strictObject({
   token: BearerTokenSchema,

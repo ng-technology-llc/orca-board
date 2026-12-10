@@ -1,5 +1,5 @@
+import { createHash } from "node:crypto";
 import { resolve } from "node:path";
-import { sha256Hex } from "@orca-board/contract";
 import { DEFAULT_SERVICE_NAME } from "./owner-copy.ts";
 
 export const REAL_VERIFY_HC_SESSION_PREFIX = "orca-verify-";
@@ -14,7 +14,10 @@ export function deriveIsolatedServiceIdentity(
   orcaHome: string,
 ): IsolatedServiceIdentity {
   const canonical = resolve(orcaHome.trim());
-  const suffix = sha256Hex(`orca-home-service:${canonical}`).slice(0, 8);
+  const suffix = createHash("sha256")
+    .update(`orca-home-service:${canonical}`, "utf8")
+    .digest("hex")
+    .slice(0, 8);
   const serviceName = `${DEFAULT_SERVICE_NAME}-${suffix}`;
   return {
     serviceName,
@@ -29,6 +32,9 @@ export function deriveRealVerifyHcSession(orcaHome: string): string {
     throw new Error("orcaHome must be a non-empty directory path");
   }
   const canonical = resolve(trimmed);
-  const suffix = sha256Hex(`orca-verify-hc-session:${canonical}`).slice(0, 8);
+  const suffix = createHash("sha256")
+    .update(`orca-verify-hc-session:${canonical}`, "utf8")
+    .digest("hex")
+    .slice(0, 8);
   return `${REAL_VERIFY_HC_SESSION_PREFIX}${suffix}`;
 }
