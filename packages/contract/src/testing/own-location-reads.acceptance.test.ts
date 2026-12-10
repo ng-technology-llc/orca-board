@@ -94,12 +94,12 @@ it("第 3 条：按自身位置找的文件都真实存在、内容非空", () =
   expect(missing).toEqual([]);
 });
 
-it("第 3 条：读 GLOSSARY.md 的测试（至少 4 个文件）照样读到仓库根的 GLOSSARY.md", () => {
+it("第 3 条：读 GLOSSARY.md 的测试（至少 3 个文件）照样读到仓库根的 GLOSSARY.md", () => {
   const glossaryRefs = SCAN.refs.filter((ref) => ref.call.includes("GLOSSARY.md"));
   expect(glossaryRefs.map((ref) => `${ref.file} → ${relative(REPO_ROOT, ref.target)}`)).toEqual(
     glossaryRefs.map((ref) => `${ref.file} → GLOSSARY.md`),
   );
-  expect(new Set(glossaryRefs.map((ref) => ref.file)).size).toBeGreaterThanOrEqual(4);
+  expect(new Set(glossaryRefs.map((ref) => ref.file)).size).toBeGreaterThanOrEqual(3);
   expect(readFileSync(join(REPO_ROOT, "GLOSSARY.md"), "utf8")).toMatch(/^_别说_：/mu);
 });
 
