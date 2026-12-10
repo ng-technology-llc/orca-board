@@ -30,10 +30,6 @@ const ALLOWED: ReadonlyMap<string, string> = new Map([
     "apps/server/src/adapters/herdr-client.exec-bytes.integration.test.ts",
     "fake hc server for criterion 1: a standalone node script that answers machine.exec with base64 exactly like real hc",
   ],
-  [
-    "apps/server/src/board-isolation-restart.integration.test.ts",
-    "fake hc server: a standalone node script whose fallback JSON-RPC reply is a wire-format exec result",
-  ],
 ]);
 
 function testAndHelperFiles(): string[] {
