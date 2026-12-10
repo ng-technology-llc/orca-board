@@ -186,7 +186,7 @@ it("groups worktrees, enforces exclusive lock, streams SSE replay, and keeps act
     );
     expect(list.projects).toHaveLength(1);
     expect(list.projects[0]?.kind).toBe("remote_repo");
-    expect(list.projects[0]?.name).toBe("sample-project");
+    expect(list.projects[0]?.name).toBe("orca-sample");
     expect(list.projects[0]?.agents.map((a) => `${a.id}:${a.status}`)).toEqual(["m1:t2:waiting", "m1:t1:new_reply"]);
 
     const markRes = await fetch(`${server.baseUrl}/api/agents/m1:t1/read`, {
