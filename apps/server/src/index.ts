@@ -63,8 +63,7 @@ export interface RunningServer {
 
 interface AssembledRuntime {
   readonly store: StoragePort;
-  readonly herdrClient: HerdrClientPort;
-  readonly remoteQueue: PerMachineSerialQueue; readonly authService: AuthService;
+  readonly authService: AuthService;
   readonly ownerToken: string; readonly boardService: BoardService;
   readonly conversationService: ConversationService; readonly agentActionService: AgentActionService;
   readonly ownerSendService: OwnerSendService; readonly questionService: QuestionService;
@@ -133,7 +132,7 @@ function assembleRuntime(config: ServerConfig, logger: ServerLogger, options?: S
     ...(options?.claudeBin !== undefined ? { claudeBin: options.claudeBin } : {}),
     ...(options?.agyBin !== undefined ? { agyBin: options.agyBin } : {}), ...nowOpt,
   });
-  return { store, herdrClient, remoteQueue, authService, ownerToken: authService.ensureOwnerToken(), boardService, conversationService, agentActionService, ownerSendService, questionService, agentLaunchService, boundPortRef };
+  return { store, authService, ownerToken: authService.ensureOwnerToken(), boardService, conversationService, agentActionService, ownerSendService, questionService, agentLaunchService, boundPortRef };
 }
 
 function stopRuntimeServices(runtime: AssembledRuntime): Promise<void> {
