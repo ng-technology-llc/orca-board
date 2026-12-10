@@ -78,7 +78,7 @@ async function readDetailHeaderHeight(page: Page): Promise<number> {
   })()`));
 }
 
-async function verifyMultilineScrollAndResize(page: Page, convFile: string, pageErrors: readonly string[]): Promise<void> {
+async function verifyMultilineScrollAndResize(page: Page, convFile: string): Promise<void> {
   const initial = await readScrollBox(page);
   expect(initial.scrollHeight).toBeGreaterThan(initial.clientHeight + 200);
   expect(initial.scrollHeight - initial.scrollTop - initial.clientHeight).toBeLessThanOrEqual(2);
@@ -110,13 +110,34 @@ async function verifyMultilineScrollAndResize(page: Page, convFile: string, page
   const afterNewMsg = await readScrollBox(page);
   expect(afterNewMsg.scrollHeight - afterNewMsg.scrollTop - afterNewMsg.clientHeight).toBeLessThanOrEqual(2);
 
-  await page.setViewportSize({ width: 900, height: 700 });
+  await textarea.fill("这是一段会在窄屏折行的长草稿内容 ".repeat(10));
   await settleFrames(page);
-  await page.setViewportSize({ width: 390, height: 844 });
-  await settleFrames(page);
-  await page.setViewportSize({ width: 1440, height: 900 });
-  await settleFrames(page);
-  expect(pageErrors.filter((e) => e.includes("ResizeObserver"))).toEqual([]);
+  const wideWrappedHeight = z.number().parse(
+    await page.evaluate("document.querySelector('[data-testid=\"composer-textarea\"]').getBoundingClientRect().height"),
+  );
+  let narrowWrappedHeight = wideWrappedHeight;
+  for (const size of [
+    { width: 900, height: 700 },
+    { width: 390, height: 844 },
+    { width: 640, height: 800 },
+    { width: 390, height: 844 },
+    { width: 1440, height: 900 },
+  ]) {
+    await page.setViewportSize(size);
+    await settleFrames(page);
+    if (size.width === 390) {
+      narrowWrappedHeight = z.number().parse(
+        await page.evaluate("document.querySelector('[data-testid=\"composer-textarea\"]').getBoundingClientRect().height"),
+      );
+    }
+  }
+  const restoredWideHeight = z.number().parse(
+    await page.evaluate("document.querySelector('[data-testid=\"composer-textarea\"]').getBoundingClientRect().height"),
+  );
+  expect(narrowWrappedHeight, "窄屏折行后输入框高度比宽屏高").toBeGreaterThan(wideWrappedHeight + 10);
+  expect(Math.abs(restoredWideHeight - wideWrappedHeight), "恢复宽屏后输入框高度回缩").toBeLessThanOrEqual(2);
+  const windowErrors: unknown = await page.evaluate("window.__orcaWindowErrors ?? []");
+  expect(z.array(z.string()).parse(windowErrors)).toEqual([]);
 }
 
 async function verifyStopConfirmEscAndHint(page: Page): Promise<void> {
@@ -157,6 +178,21 @@ async function verifyStopConfirmEscAndHint(page: Page): Promise<void> {
   await page.keyboard.press("Escape");
   await expect.poll(() => dialog.isVisible(), { timeout: 2_000 }).toBe(false);
   expect(await page.evaluate("document.activeElement?.getAttribute('data-testid')")).toBe("stop-agent-button");
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await settleFrames(page);
+  const narrowBeforeHeight = await readDetailHeaderHeight(page);
+  await page.getByTestId("stop-agent-button").click();
+  await dialog.waitFor({ state: "visible" });
+  const narrowAfterHeight = await readDetailHeaderHeight(page);
+  expect(
+    Math.abs(narrowAfterHeight - narrowBeforeHeight),
+    `390 宽点叫停前页头 ${String(narrowBeforeHeight)}px，点叫停后 ${String(narrowAfterHeight)}px`,
+  ).toBeLessThanOrEqual(1);
+  await page.keyboard.press("Escape");
+  await expect.poll(() => dialog.isVisible(), { timeout: 2_000 }).toBe(false);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await settleFrames(page);
 }
 
 async function verifySendingVisualState(page: Page): Promise<void> {
@@ -193,6 +229,27 @@ async function verifySendingVisualState(page: Page): Promise<void> {
   await continued;
   await page.unroute("**/api/agents/*/messages");
   await page.getByText("Sending visual check").waitFor({ state: "visible" });
+}
+
+async function verifyNarrowEnStopHeaderHeight(browser: Browser, server: RunningServer): Promise<void> {
+  const enCode = await loginCode(server);
+  const enContext = await browser.newContext({ viewport: { width: 390, height: 844 }, locale: "en" });
+  const enPage = await enContext.newPage();
+  try {
+    await enPage.goto(`${server.baseUrl}/#code=${encodeURIComponent(enCode)}`);
+    await enPage.getByTestId("project-list").getByTestId("agent-open-m1:t1").click();
+    await enPage.getByText("History message #55").waitFor({ state: "visible" });
+    const enBeforeHeight = await readDetailHeaderHeight(enPage);
+    await enPage.getByTestId("stop-agent-button").click();
+    await enPage.getByTestId("stop-confirm-dialog").waitFor({ state: "visible" });
+    const enAfterHeight = await readDetailHeaderHeight(enPage);
+    expect(
+      Math.abs(enAfterHeight - enBeforeHeight),
+      `en 390 宽点叫停前页头 ${String(enBeforeHeight)}px，点叫停后 ${String(enAfterHeight)}px`,
+    ).toBeLessThanOrEqual(1);
+  } finally {
+    await enContext.close();
+  }
 }
 
 afterEach(() => {
@@ -233,17 +290,25 @@ it("审查复现：输入多行撑高输入框后对话仍在底部、ResizeObse
     });
     const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: "zh-CN" });
     const page = await context.newPage();
+    await page.addInitScript(`(() => {
+      window.__orcaWindowErrors = [];
+      window.addEventListener("error", (event) => {
+        window.__orcaWindowErrors.push(String(event.message || event.error || "unknown error"));
+      });
+    })()`);
     const pageErrors: string[] = [];
     page.on("pageerror", (err) => { pageErrors.push(err.message); });
 
     await page.goto(`${server.baseUrl}/#code=${encodeURIComponent(code)}`);
-    await page.getByTestId("agent-open-m1:t1").click();
+    await page.getByTestId("project-list").getByTestId("agent-open-m1:t1").click();
     await page.getByText("History message #55").waitFor({ state: "visible" });
 
-    await verifyMultilineScrollAndResize(page, fixture.convFile, pageErrors);
+    await verifyMultilineScrollAndResize(page, fixture.convFile);
     await verifyStopConfirmEscAndHint(page);
     await verifySendingVisualState(page);
     expect(pageErrors).toEqual([]);
+
+    await verifyNarrowEnStopHeaderHeight(browser, server);
   } finally {
     if (browser !== null) await browser.close();
     await server.stop();

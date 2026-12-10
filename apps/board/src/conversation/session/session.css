@@ -47,6 +47,41 @@
   line-height: var(--line-height-tight);
 }
 
+@media (max-width: 767px) {
+  .conversation-header .detail-header-right {
+    gap: var(--space-xs);
+  }
+
+  .conversation-header .detail-header-right > button,
+  .conversation-header .danger-outline-button {
+    font-size: var(--font-size-xs);
+    padding: var(--space-xs) var(--space-sm);
+  }
+
+  .stop-confirm-bar {
+    position: relative;
+    gap: var(--space-xs);
+    padding: 0 var(--space-xs);
+  }
+
+  .stop-confirm-label,
+  .stop-confirm-hint {
+    position: absolute;
+    width: var(--space-px);
+    height: var(--space-px);
+    padding: 0;
+    margin: 0;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  .stop-confirm-action-button {
+    padding: var(--space-2xs) var(--space-xs);
+    font-size: var(--font-size-xs);
+  }
+}
+
 .stop-outcome-text {
   font-size: var(--font-size-sm);
   color: var(--color-text-secondary);
