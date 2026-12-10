@@ -2,7 +2,6 @@ import { basename, dirname, posix } from "node:path";
 import {
   deriveLocalProjectId,
   deriveRemoteProjectId,
-  normalizeGitRemoteUrl,
   type MachineCode,
   type ProjectSummary,
 } from "@orca-board/contract";
@@ -46,7 +45,7 @@ function normalizeDisplayName(dirPath: string): string {
   return base.length > 0 ? base.slice(0, 200) : basename(trimmed).slice(0, 200);
 }
 
-export function deriveRepoRootFromCommonDir(commonDir: string): string {
+function deriveRepoRootFromCommonDir(commonDir: string): string {
   const cleaned = commonDir.trim().replace(/[\\/]+$/u, "");
   if (cleaned.endsWith("/.git") || cleaned.endsWith("\\.git")) {
     return dirname(cleaned);
@@ -54,11 +53,24 @@ export function deriveRepoRootFromCommonDir(commonDir: string): string {
   return cleaned;
 }
 
-export function extractRemoteProjectName(normalizedRemoteUrl: string): string {
-  const slashIdx = normalizedRemoteUrl.lastIndexOf("/");
-  const lastSeg =
-    slashIdx === -1 ? normalizedRemoteUrl : normalizedRemoteUrl.slice(slashIdx + 1);
-  return lastSeg.slice(0, 200);
+function extractRemoteProjectName(rawOriginUrl: string): string {
+  const trimmed = rawOriginUrl.trim();
+  const parsed = trimmed.includes("://") ? URL.parse(trimmed) : null;
+  const colonIdx = trimmed.indexOf(":");
+  const rawPath =
+    parsed !== null
+      ? parsed.pathname
+      : colonIdx === -1
+        ? trimmed
+        : trimmed.slice(colonIdx + 1);
+  const stripped = rawPath.replace(/^\/+/u, "").replace(/\/+$/u, "");
+  const lower = stripped.toLowerCase();
+  const withoutGit =
+    lower.endsWith(".git") && !lower.endsWith("/.git") && lower !== ".git"
+      ? stripped.slice(0, -".git".length)
+      : stripped;
+  const slashIdx = withoutGit.lastIndexOf("/");
+  return (slashIdx === -1 ? withoutGit : withoutGit.slice(slashIdx + 1)).slice(0, 200);
 }
 
 export function buildLocalProjectSummary(
@@ -170,19 +182,42 @@ function advanceIfUnvisited(params: {
   };
 }
 
-async function resolveOriginStep(params: {
+type TargetRepoCheck = "repo" | "not_repo" | "transient";
+
+async function verifyLocalTargetIsRepo(
+  probeCwd: string,
+  localTarget: string,
+  runGit: GitRunner,
+): Promise<TargetRepoCheck> {
+  // Run `--resolve-git-dir` from an existing `probeCwd` so missing paths exit 128 in git
+  // rather than failing remote exec spawn, and plain subdirectories inside an outer repo
+  // do not walk up to the outer repository.
+  const dotGitRes = await runGit(probeCwd, [
+    "rev-parse",
+    "--resolve-git-dir",
+    posix.join(localTarget, ".git"),
+  ]);
+  if (!dotGitRes.ok && dotGitRes.kind === "transient") return "transient";
+  if (dotGitRes.ok && dotGitRes.stdout.length > 0) return "repo";
+
+  const directRes = await runGit(probeCwd, ["rev-parse", "--resolve-git-dir", localTarget]);
+  if (!directRes.ok && directRes.kind === "transient") return "transient";
+  return directRes.ok && directRes.stdout.length > 0 ? "repo" : "not_repo";
+}
+
+interface StepContext {
   readonly machineCode: MachineCode;
   readonly initialRepoRoot: string;
   readonly currentRepoRoot: string;
-  readonly originUrl: string;
   readonly hops: number;
   readonly maxHops: number;
   readonly visitedRepoRoots: ReadonlySet<string>;
   readonly runGit: GitRunner;
-}): Promise<StepResult> {
-  const normalizedRemote = normalizeGitRemoteUrl(params.originUrl);
-  const remoteId = deriveRemoteProjectId(params.originUrl);
-  if (remoteId !== null && normalizedRemote !== null) {
+}
+
+async function resolveOriginStep(ctx: StepContext, originUrl: string): Promise<StepResult> {
+  const remoteId = deriveRemoteProjectId(originUrl);
+  if (remoteId !== null) {
     return {
       done: true,
       outcome: {
@@ -190,57 +225,53 @@ async function resolveOriginStep(params: {
           kind: "remote_repo",
           id: remoteId,
           machineCode: null,
-          name: extractRemoteProjectName(normalizedRemote),
+          name: extractRemoteProjectName(originUrl),
         },
         cacheable: true,
       },
     };
   }
-  const localTarget = parseLocalOriginTarget(params.originUrl, params.currentRepoRoot);
-  if (localTarget === null || params.hops >= params.maxHops) {
-    return doneLocalStep(params.machineCode, params.currentRepoRoot, true);
+  const localTarget = parseLocalOriginTarget(originUrl, ctx.currentRepoRoot);
+  if (localTarget === null || ctx.hops >= ctx.maxHops) {
+    return doneLocalStep(ctx.machineCode, ctx.currentRepoRoot, true);
   }
-  const targetRes = await params.runGit(localTarget, COMMON_DIR_ARGS);
+  const check = await verifyLocalTargetIsRepo(ctx.currentRepoRoot, localTarget, ctx.runGit);
+  if (check === "transient") return doneLocalStep(ctx.machineCode, ctx.initialRepoRoot, false);
+  if (check === "not_repo") return doneLocalStep(ctx.machineCode, ctx.currentRepoRoot, true);
+
+  const targetRes = await ctx.runGit(localTarget, COMMON_DIR_ARGS);
   if (!targetRes.ok && targetRes.kind === "transient") {
-    return doneLocalStep(params.machineCode, params.initialRepoRoot, false);
+    return doneLocalStep(ctx.machineCode, ctx.initialRepoRoot, false);
   }
   if (!targetRes.ok || targetRes.stdout.length === 0) {
-    return doneLocalStep(params.machineCode, params.currentRepoRoot, true);
+    return doneLocalStep(ctx.machineCode, ctx.currentRepoRoot, true);
   }
   return advanceIfUnvisited({
-    machineCode: params.machineCode,
-    initialRepoRoot: params.initialRepoRoot,
+    machineCode: ctx.machineCode,
+    initialRepoRoot: ctx.initialRepoRoot,
     nextRepoRoot: deriveRepoRootFromCommonDir(targetRes.stdout),
-    visitedRepoRoots: params.visitedRepoRoots,
+    visitedRepoRoots: ctx.visitedRepoRoots,
   });
 }
 
-async function resolveOuterRepoStep(params: {
-  readonly machineCode: MachineCode;
-  readonly initialRepoRoot: string;
-  readonly currentRepoRoot: string;
-  readonly hops: number;
-  readonly maxHops: number;
-  readonly visitedRepoRoots: ReadonlySet<string>;
-  readonly runGit: GitRunner;
-}): Promise<StepResult> {
-  const parentDir = posix.dirname(params.currentRepoRoot.replaceAll("\\", "/"));
-  if (parentDir === params.currentRepoRoot || parentDir.length === 0 || params.hops >= params.maxHops) {
-    return doneLocalStep(params.machineCode, params.currentRepoRoot, true);
+async function resolveOuterRepoStep(ctx: StepContext): Promise<StepResult> {
+  const parentDir = posix.dirname(ctx.currentRepoRoot.replaceAll("\\", "/"));
+  if (parentDir === ctx.currentRepoRoot || parentDir.length === 0 || ctx.hops >= ctx.maxHops) {
+    return doneLocalStep(ctx.machineCode, ctx.currentRepoRoot, true);
   }
-  const outerRes = await params.runGit(parentDir, OUTER_WORKTREE_ARGS);
+  const outerRes = await ctx.runGit(parentDir, OUTER_WORKTREE_ARGS);
   if (!outerRes.ok && outerRes.kind === "transient") {
-    return doneLocalStep(params.machineCode, params.initialRepoRoot, false);
+    return doneLocalStep(ctx.machineCode, ctx.initialRepoRoot, false);
   }
   const outerCommonDir = outerRes.ok ? parseOuterWorktreeOutput(outerRes.stdout) : null;
   if (outerCommonDir === null) {
-    return doneLocalStep(params.machineCode, params.currentRepoRoot, true);
+    return doneLocalStep(ctx.machineCode, ctx.currentRepoRoot, true);
   }
   return advanceIfUnvisited({
-    machineCode: params.machineCode,
-    initialRepoRoot: params.initialRepoRoot,
+    machineCode: ctx.machineCode,
+    initialRepoRoot: ctx.initialRepoRoot,
     nextRepoRoot: deriveRepoRootFromCommonDir(outerCommonDir),
-    visitedRepoRoots: params.visitedRepoRoots,
+    visitedRepoRoots: ctx.visitedRepoRoots,
   });
 }
 
@@ -260,41 +291,24 @@ export async function resolveGitRepositoryProject(params: {
   for (let hops = 0; hops <= maxHops; hops += 1) {
     const originRes = await params.runGit(currentProbeCwd, ORIGIN_ARGS);
     if (!originRes.ok && originRes.kind === "transient") {
-      return {
-        project: buildLocalProjectSummary(params.machineCode, initialRepoRoot),
-        cacheable: false,
-      };
+      return { project: buildLocalProjectSummary(params.machineCode, initialRepoRoot), cacheable: false };
     }
-    const originUrl =
-      originRes.ok && originRes.stdout.length > 0 ? originRes.stdout.trim() : null;
+    const originUrl = originRes.ok && originRes.stdout.length > 0 ? originRes.stdout.trim() : null;
+    const ctx: StepContext = {
+      machineCode: params.machineCode,
+      initialRepoRoot,
+      currentRepoRoot,
+      hops,
+      maxHops,
+      visitedRepoRoots,
+      runGit: params.runGit,
+    };
     const step =
-      originUrl !== null
-        ? await resolveOriginStep({
-            machineCode: params.machineCode,
-            initialRepoRoot,
-            currentRepoRoot,
-            originUrl,
-            hops,
-            maxHops,
-            visitedRepoRoots,
-            runGit: params.runGit,
-          })
-        : await resolveOuterRepoStep({
-            machineCode: params.machineCode,
-            initialRepoRoot,
-            currentRepoRoot,
-            hops,
-            maxHops,
-            visitedRepoRoots,
-            runGit: params.runGit,
-          });
+      originUrl !== null ? await resolveOriginStep(ctx, originUrl) : await resolveOuterRepoStep(ctx);
     if (step.done) return step.outcome;
     visitedRepoRoots.add(step.nextRepoRoot);
     currentRepoRoot = step.nextRepoRoot;
     currentProbeCwd = step.nextProbeCwd;
   }
-  return {
-    project: buildLocalProjectSummary(params.machineCode, currentRepoRoot),
-    cacheable: true,
-  };
+  return { project: buildLocalProjectSummary(params.machineCode, currentRepoRoot), cacheable: true };
 }

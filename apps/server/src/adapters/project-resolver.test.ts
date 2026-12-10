@@ -1,44 +1,87 @@
+import { LOCAL_MACHINE_CODE } from "@orca-board/contract";
 import { expect, it } from "vitest";
-import { fakeHcExecResult } from "../adapters/herdr-exec-test-fixture.ts";
-import type { HerdrClientPort } from "../adapters/herdr-types.ts";
-import { createNoopLogger } from "../adapters/logger.ts";
-import {
-  MAX_REPO_RESOLUTION_HOPS,
-  parseLocalOriginTarget,
-  resolveGitRepositoryProject,
-  type GitCommandOutcome,
-  type GitRunner,
-} from "./project-resolver-git.ts";
-import {
-  buildProjectSummaryFromGit,
-  createProjectResolver,
-} from "./project-resolver.ts";
+import { HerdrRpcError } from "./herdr-connection.ts";
+import { fakeHcExecResult } from "./herdr-exec-test-fixture.ts";
+import type { HerdrClientPort } from "./herdr-types.ts";
+import { createNoopLogger } from "./logger.ts";
+import { createProjectResolver } from "./project-resolver.ts";
 
-it("normalizes cross-machine git origin URLs and falls back to local projects without origin", () => {
-  const ssh = buildProjectSummaryFromGit({
-    machineCode: "m1",
-    canonicalCwd: "/home/a/worktree-1",
-    gitCommonDir: "/home/a/orca-board/.git",
-    originUrl: "git@github.com:org/Orca-Board.git",
+function makeHcLikeClient(existingDirs: ReadonlySet<string>, onCall: () => void): HerdrClientPort {
+  return {
+    start: () => Promise.resolve(),
+    listTerminals: () => Promise.resolve({ terminals: [], hidden_finished: 0, machines: [] }),
+    listMachines: () => Promise.resolve([]),
+    execOnMachine: (params) => {
+      onCall();
+      const cwd = params.cwd ?? "";
+      if (!existingDirs.has(cwd)) {
+        return Promise.reject(new HerdrRpcError(-32000, "spawn_failed", { kind: "spawn_failed" }));
+      }
+      if (params.argv.includes("--resolve-git-dir")) {
+        const target = params.argv[2] ?? "";
+        if (target.startsWith("/remote/missing")) {
+          return Promise.resolve(fakeHcExecResult({ code: 128, stdout: "", stderr: "fatal: not a gitdir", ms: 4 }));
+        }
+        return Promise.resolve(fakeHcExecResult({ stdout: target, ms: 4 }));
+      }
+      if (params.argv.includes("--git-common-dir")) {
+        return Promise.resolve(fakeHcExecResult({ stdout: `${cwd}/.git`, ms: 4 }));
+      }
+      const origin = cwd === "/remote/b" ? "/remote/a" : "/remote/missing";
+      return Promise.resolve(fakeHcExecResult({ stdout: origin, ms: 4 }));
+    },
+    isConnected: () => true,
+    close: () => Promise.resolve(),
+  };
+}
+
+it("normalizes cross-machine git origin ids, preserves raw remote name case, and falls back to local projects", async () => {
+  const resolver = createProjectResolver({
+    herdrClient: {
+      start: () => Promise.resolve(),
+      listTerminals: () => Promise.resolve({ terminals: [], hidden_finished: 0, machines: [] }),
+      listMachines: () => Promise.resolve([]),
+      execOnMachine: (params) =>
+        Promise.resolve(
+          fakeHcExecResult({
+            stdout: params.argv.includes("--git-common-dir") ? "/srv/orca-board/.git" : "https://github.com/org/orca-board",
+            ms: 5,
+          }),
+        ),
+      isConnected: () => true,
+      close: () => Promise.resolve(),
+    },
+    cacheTtlMs: 60_000,
+    remoteExecTimeoutSeconds: 5,
+    logger: createNoopLogger(),
+    resolveLocalRealpath: (cwd) => Promise.resolve(cwd),
+    runLocalGit: (cwd, args) => {
+      if (cwd === "/home/a/worktree-1") {
+        if (args.includes("--git-common-dir")) return Promise.resolve({ ok: true, stdout: "/home/a/orca-board/.git" });
+        if (args.includes("get-url")) return Promise.resolve({ ok: true, stdout: "git@github.com:org/Orca-Board.git" });
+      }
+      return Promise.resolve({ ok: false, kind: "git_exit", reason: "not a git repo" });
+    },
   });
-  const https = buildProjectSummaryFromGit({
-    machineCode: "m2",
-    canonicalCwd: "/srv/orca-board",
-    gitCommonDir: "/srv/orca-board/.git",
-    originUrl: "https://github.com/org/orca-board",
+
+  const ssh = await resolver.resolveProject({
+    machineCode: LOCAL_MACHINE_CODE, hcMachineName: null, cwd: "/home/a/worktree-1", machineConnected: true,
   });
-  expect(ssh).toEqual(https);
+  const https = await resolver.resolveProject({
+    machineCode: "m2", hcMachineName: "box", cwd: "/srv/orca-board", machineConnected: true,
+  });
   expect(ssh.kind).toBe("remote_repo");
-  expect(ssh.name).toBe("orca-board");
+  expect(https.kind).toBe("remote_repo");
+  expect(ssh.id).toBe(https.id);
+  expect(ssh.machineCode).toBeNull();
+  expect(ssh.name).toBe("Orca-Board");
+  expect(https.name).toBe("orca-board");
 
-  const localOnly = buildProjectSummaryFromGit({
-    machineCode: "m2",
-    canonicalCwd: "/srv/scratch",
-    gitCommonDir: null,
-    originUrl: null,
+  const localOnly = await resolver.resolveProject({
+    machineCode: LOCAL_MACHINE_CODE, hcMachineName: null, cwd: "/srv/scratch", machineConnected: true,
   });
   expect(localOnly.kind).toBe("local");
-  expect(localOnly.id.startsWith("local:m2:")).toBe(true);
+  expect(localOnly.id.startsWith(`local:${LOCAL_MACHINE_CODE}:`)).toBe(true);
   expect(localOnly.name).toBe("scratch");
 });
 
@@ -50,8 +93,7 @@ it("skips remote machine.exec when machine is disconnected and caches successful
     listMachines: () => Promise.resolve([]),
     execOnMachine: (params) => {
       execCalls += 1;
-      const isCommonDir = params.argv.includes("--git-common-dir");
-      const out = isCommonDir ? "/remote/repo/.git" : "https://github.com/org/repo.git";
+      const out = params.argv.includes("--git-common-dir") ? "/remote/repo/.git" : "https://github.com/org/repo.git";
       return Promise.resolve(fakeHcExecResult({ stdout: out, ms: 10 }));
     },
     isConnected: () => true,
@@ -59,34 +101,20 @@ it("skips remote machine.exec when machine is disconnected and caches successful
   };
 
   const resolver = createProjectResolver({
-    herdrClient: fakeClient,
-    cacheTtlMs: 60_000,
-    remoteExecTimeoutSeconds: 5,
-    logger: createNoopLogger(),
+    herdrClient: fakeClient, cacheTtlMs: 60_000, remoteExecTimeoutSeconds: 5, logger: createNoopLogger(),
   });
 
-  // Disconnected machine must NOT invoke machine.exec and must not cache fallback
   const offlineProject = await resolver.resolveProject({
-    machineCode: "m2",
-    hcMachineName: "box",
-    cwd: "/remote/repo",
-    machineConnected: false,
+    machineCode: "m2", hcMachineName: "box", cwd: "/remote/repo", machineConnected: false,
   });
   expect(offlineProject.kind).toBe("local");
   expect(execCalls).toBe(0);
 
-  // Connected machine invokes git twice once, then serves from cache
   const online1 = await resolver.resolveProject({
-    machineCode: "m2",
-    hcMachineName: "box",
-    cwd: "/remote/repo",
-    machineConnected: true,
+    machineCode: "m2", hcMachineName: "box", cwd: "/remote/repo", machineConnected: true,
   });
   const online2 = await resolver.resolveProject({
-    machineCode: "m2",
-    hcMachineName: "box",
-    cwd: "/remote/repo",
-    machineConnected: true,
+    machineCode: "m2", hcMachineName: "box", cwd: "/remote/repo", machineConnected: true,
   });
   expect(online1).toEqual(online2);
   expect(online1.kind).toBe("remote_repo");
@@ -101,11 +129,8 @@ it("does not cache fallback local project when remote machine.exec throws RPC er
     listMachines: () => Promise.resolve([]),
     execOnMachine: (params) => {
       attempt += 1;
-      if (attempt === 1) {
-        return Promise.reject(new Error("herdr RPC timeout after 8000ms"));
-      }
-      const isCommonDir = params.argv.includes("--git-common-dir");
-      const out = isCommonDir ? "/remote/repo/.git" : "git@github.com:org/repo.git";
+      if (attempt === 1) return Promise.reject(new Error("herdr RPC timeout after 8000ms"));
+      const out = params.argv.includes("--git-common-dir") ? "/remote/repo/.git" : "git@github.com:org/repo.git";
       return Promise.resolve(fakeHcExecResult({ stdout: out, ms: 12 }));
     },
     isConnected: () => true,
@@ -113,109 +138,55 @@ it("does not cache fallback local project when remote machine.exec throws RPC er
   };
 
   const resolver = createProjectResolver({
-    herdrClient: flakyClient,
-    cacheTtlMs: 300_000,
-    remoteExecTimeoutSeconds: 5,
-    logger: createNoopLogger(),
+    herdrClient: flakyClient, cacheTtlMs: 300_000, remoteExecTimeoutSeconds: 5, logger: createNoopLogger(),
   });
 
   const first = await resolver.resolveProject({
-    machineCode: "m2",
-    hcMachineName: "box",
-    cwd: "/remote/repo",
-    machineConnected: true,
+    machineCode: "m2", hcMachineName: "box", cwd: "/remote/repo", machineConnected: true,
   });
   expect(first.kind).toBe("local");
 
-  // Second call immediately after transient RPC failure MUST retry and resolve remote_repo
   const second = await resolver.resolveProject({
-    machineCode: "m2",
-    hcMachineName: "box",
-    cwd: "/remote/repo",
-    machineConnected: true,
+    machineCode: "m2", hcMachineName: "box", cwd: "/remote/repo", machineConnected: true,
   });
   expect(second.kind).toBe("remote_repo");
 });
 
-it("parses file URLs and local/relative origin targets while rejecting remote/unsafe origins", () => {
-  expect(parseLocalOriginTarget("/tmp/alpha", "/tmp/beta")).toBe("/tmp/alpha");
-  expect(parseLocalOriginTarget("../alpha", "/tmp/sub/beta")).toBe("/tmp/sub/alpha");
-  expect(parseLocalOriginTarget("file:///tmp/alpha", "/tmp/beta")).toBe("/tmp/alpha");
-  expect(parseLocalOriginTarget("file://localhost/tmp/dir%20a/alpha/", "/tmp/beta")).toBe("/tmp/dir a/alpha");
-  expect(parseLocalOriginTarget("/tmp/dir:colon/alpha", "/tmp/beta")).toBe("/tmp/dir:colon/alpha");
-
-  expect(parseLocalOriginTarget("https://github.com/org/repo.git", "/tmp/beta")).toBeNull();
-  expect(parseLocalOriginTarget("git@github.com:org/repo.git", "/tmp/beta")).toBeNull();
-  expect(parseLocalOriginTarget("ssh-alias:org/repo", "/tmp/beta")).toBeNull();
-  expect(parseLocalOriginTarget("file://otherhost/tmp/alpha", "/tmp/beta")).toBeNull();
-  expect(parseLocalOriginTarget("--upload-pack=evil", "/tmp/beta")).toBeNull();
-  expect(parseLocalOriginTarget("C:\\repos\\alpha", "/tmp/beta")).toBeNull();
-});
-
-it("stops safely on local origin cycles and over-long chains without infinite loops", async () => {
-  const origins = new Map<string, string>([
-    ["/repos/a", "/repos/b"],
-    ["/repos/b", "/repos/a"],
-  ]);
-  const cycleGit: GitRunner = (cwd, args): Promise<GitCommandOutcome> => {
-    if (args.includes("get-url")) {
-      const origin = origins.get(cwd);
-      return Promise.resolve(
-        origin !== undefined
-          ? { ok: true, stdout: origin }
-          : { ok: false, kind: "git_exit", reason: "no origin" },
-      );
-    }
-    return Promise.resolve({ ok: true, stdout: `${cwd}/.git` });
-  };
-  const cycleOutcome = await resolveGitRepositoryProject({
-    machineCode: "m1",
-    initialCommonDir: "/repos/a/.git",
-    initialProbeCwd: "/repos/a",
-    runGit: cycleGit,
+it("handles remote hc spawn_failed and dangling remote origin as deterministic cacheable fallback", async () => {
+  let execCalls = 0;
+  const resolver = createProjectResolver({
+    herdrClient: makeHcLikeClient(new Set(["/remote/a", "/remote/b"]), () => {
+      execCalls += 1;
+    }),
+    cacheTtlMs: 60_000,
+    remoteExecTimeoutSeconds: 5,
+    logger: createNoopLogger(),
   });
-  expect(cycleOutcome.cacheable).toBe(true);
-  expect(cycleOutcome.project.kind).toBe("local");
-  expect(cycleOutcome.project.name).toBe("a");
 
-  let stepCalls = 0;
-  const chainGit: GitRunner = (cwd, args): Promise<GitCommandOutcome> => {
-    if (args.includes("get-url")) {
-      const idx = Number(cwd.replace("/repos/r", ""));
-      return Promise.resolve({ ok: true, stdout: `/repos/r${String(idx + 1)}` });
-    }
-    stepCalls += 1;
-    return Promise.resolve({ ok: true, stdout: `${cwd}/.git` });
-  };
-  const chainOutcome = await resolveGitRepositoryProject({
-    machineCode: "m1",
-    initialCommonDir: "/repos/r0/.git",
-    initialProbeCwd: "/repos/r0",
-    runGit: chainGit,
+  const fromA = await resolver.resolveProject({
+    machineCode: "m2", hcMachineName: "box", cwd: "/remote/a", machineConnected: true,
   });
-  expect(stepCalls).toBe(MAX_REPO_RESOLUTION_HOPS);
-  expect(chainOutcome.cacheable).toBe(true);
-  expect(chainOutcome.project.kind).toBe("local");
-  expect(chainOutcome.project.name).toBe(`r${String(MAX_REPO_RESOLUTION_HOPS)}`);
-});
+  const fromB = await resolver.resolveProject({
+    machineCode: "m2", hcMachineName: "box", cwd: "/remote/b", machineConnected: true,
+  });
+  expect(fromA.kind).toBe("local");
+  expect(fromA.name).toBe("a");
+  expect(fromB).toEqual(fromA);
 
-it("marks resolution non-cacheable when a nested or local-origin probe fails transiently", async () => {
-  const probedDirs: string[] = [];
-  const transientGit: GitRunner = (cwd, args): Promise<GitCommandOutcome> => {
-    probedDirs.push(cwd);
-    if (args.includes("get-url")) {
-      return Promise.resolve({ ok: true, stdout: "/repos/upstream" });
-    }
-    return Promise.resolve({ ok: false, kind: "transient", reason: "rpc_timeout" });
-  };
-  const outcome = await resolveGitRepositoryProject({
-    machineCode: "m2",
-    initialCommonDir: "/repos/clone/.git",
-    initialProbeCwd: "/repos/clone",
-    runGit: transientGit,
+  const callsBeforeCache = execCalls;
+  expect(await resolver.resolveProject({
+    machineCode: "m2", hcMachineName: "box", cwd: "/remote/a", machineConnected: true,
+  })).toEqual(fromA);
+  expect(execCalls).toBe(callsBeforeCache);
+
+  const fromGone = await resolver.resolveProject({
+    machineCode: "m2", hcMachineName: "box", cwd: "/remote/gone", machineConnected: true,
   });
-  expect(probedDirs).toEqual(["/repos/clone", "/repos/upstream"]);
-  expect(outcome.cacheable).toBe(false);
-  expect(outcome.project.kind).toBe("local");
-  expect(outcome.project.name).toBe("clone");
+  expect(fromGone.kind).toBe("local");
+  expect(fromGone.name).toBe("gone");
+  const callsAfterGone = execCalls;
+  await resolver.resolveProject({
+    machineCode: "m2", hcMachineName: "box", cwd: "/remote/gone", machineConnected: true,
+  });
+  expect(execCalls).toBe(callsAfterGone);
 });

@@ -4,18 +4,15 @@ import { resolve } from "node:path";
 import { promisify } from "node:util";
 import {
   LOCAL_MACHINE_CODE,
-  deriveRemoteProjectId,
-  normalizeGitRemoteUrl,
   type MachineCode,
   type ProjectSummary,
 } from "@orca-board/contract";
+import { extractHerdrRpcErrorKind } from "./herdr-actions.ts";
 import type { HerdrClientPort } from "./herdr-types.ts";
 import type { ServerLogger } from "./logger.ts";
 import {
   COMMON_DIR_ARGS,
   buildLocalProjectSummary,
-  deriveRepoRootFromCommonDir,
-  extractRemoteProjectName,
   resolveGitRepositoryProject,
   type GitCommandOutcome,
   type GitRunner,
@@ -49,31 +46,6 @@ export interface ProjectResolverOptions {
 interface CacheEntry {
   readonly project: ProjectSummary;
   readonly expiresAtMs: number;
-}
-
-export function buildProjectSummaryFromGit(params: {
-  readonly machineCode: MachineCode;
-  readonly canonicalCwd: string;
-  readonly gitCommonDir: string | null;
-  readonly originUrl: string | null;
-}): ProjectSummary {
-  if (params.gitCommonDir !== null) {
-    const repoRoot = deriveRepoRootFromCommonDir(params.gitCommonDir);
-    if (params.originUrl !== null) {
-      const normalizedRemote = normalizeGitRemoteUrl(params.originUrl);
-      const remoteId = deriveRemoteProjectId(params.originUrl);
-      if (remoteId !== null && normalizedRemote !== null) {
-        return {
-          kind: "remote_repo",
-          id: remoteId,
-          machineCode: null,
-          name: extractRemoteProjectName(normalizedRemote),
-        };
-      }
-    }
-    return buildLocalProjectSummary(params.machineCode, repoRoot);
-  }
-  return buildLocalProjectSummary(params.machineCode, params.canonicalCwd);
 }
 
 async function defaultRunLocalGit(
@@ -148,6 +120,9 @@ class ProjectResolverImpl implements ProjectResolverPort {
       }
       return { ok: true, stdout: result.stdout.toString("utf8").trim() };
     } catch (err: unknown) {
+      if (extractHerdrRpcErrorKind(err) === "spawn_failed") {
+        return { ok: false, kind: "git_exit", reason: "remote_git_spawn_failed" };
+      }
       const reason = err instanceof Error ? err.message : String(err);
       this.options.logger.debug("remote_git_exec_failed", { machineCode, error: err });
       return { ok: false, kind: "transient", reason };

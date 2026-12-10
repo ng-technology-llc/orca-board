@@ -199,3 +199,49 @@ it("resolves a relative local origin path against the repo main directory", asyn
   expect(fromRelClone.name).toBe("primary-local-repo");
   expect(fromRelClone).toEqual(fromMain);
 });
+
+it("does not merge into an outer repo when origin points to a plain empty subfolder inside that outer repo", async () => {
+  const root = makeScratchRoot();
+  const resolver = createLocalResolver();
+
+  const outer = makeGitRepo(join(root, "outer-repo"));
+  const plainEmpty = join(outer, "plain-empty-dir");
+  mkdirSync(plainEmpty, { recursive: true });
+  const cloneWithNonRepoOrigin = makeGitRepo(join(root, "clone-of-empty"), plainEmpty);
+
+  const fromOuter = await resolver.resolveProject({
+    machineCode: LOCAL_MACHINE_CODE,
+    hcMachineName: null,
+    cwd: outer,
+    machineConnected: true,
+  });
+  const fromClone = await resolver.resolveProject({
+    machineCode: LOCAL_MACHINE_CODE,
+    hcMachineName: null,
+    cwd: cloneWithNonRepoOrigin,
+    machineConnected: true,
+  });
+
+  expect(fromClone.kind).toBe("local");
+  expect(fromClone.name).toBe("clone-of-empty");
+  expect(fromClone.id).not.toBe(fromOuter.id);
+});
+
+it("preserves original case in project name from raw remote origin URL", async () => {
+  const root = makeScratchRoot();
+  const resolver = createLocalResolver();
+
+  const mixedCaseRepo = makeGitRepo(
+    join(root, "local-folder-name"),
+    "https://example.com/Example-Org/Orca-Case-Test.git",
+  );
+  const resolved = await resolver.resolveProject({
+    machineCode: LOCAL_MACHINE_CODE,
+    hcMachineName: null,
+    cwd: mixedCaseRepo,
+    machineConnected: true,
+  });
+
+  expect(resolved.kind).toBe("remote_repo");
+  expect(resolved.name).toBe("Orca-Case-Test");
+});
