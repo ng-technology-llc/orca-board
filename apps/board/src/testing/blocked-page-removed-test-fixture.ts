@@ -77,19 +77,19 @@ function agentActivity(seq: number, agentId: string, activity: string): Segment5
   return Segment5BoardEventSchema.parse({ kind: "agent_activity", seq, serverTime: SERVER_TIME, agentId, activity });
 }
 
-const LOGIN_QUESTION = {
-  id: "q:login_machine_m2", questionNumber: 1, source: "observed", answerableOnBoard: false,
-  kind: "login", agentId: null, agentName: null, provider: null,
-  machineCode: "m2", machineLabel: "gpu-box", projectId: null, projectName: null,
+const PENDING_QUESTION = {
+  id: "q:approval_m1_t1", questionNumber: 1, source: "hook", answerableOnBoard: true,
+  kind: "approval", agentId: AGENTS[0].id, agentName: AGENTS[0].name, provider: AGENTS[0].provider,
+  machineCode: "m1", machineLabel: null, projectId: REPO_ID, projectName: PROJECT_SUMMARY.name,
   isWorkerRole: false, askedAt: "2026-12-09T09:55:00.000Z",
-  login: { scope: "machine", reason: "Session expired on remote" },
+  approval: { toolName: "Bash", summary: "Approve npm install", command: "npm install", inputPreview: null, suggestions: [] },
 } as const;
 
 const QUESTIONS_RESPONSE = ListQuestionsOutputSchema.parse({
   serverTime: SERVER_TIME,
   totalCount: 1,
-  questions: [LOGIN_QUESTION],
-  groups: [{ projectId: null, projectName: null, oldestAskedAt: LOGIN_QUESTION.askedAt, questions: [LOGIN_QUESTION] }],
+  questions: [PENDING_QUESTION],
+  groups: [{ projectId: REPO_ID, projectName: PROJECT_SUMMARY.name, oldestAskedAt: PENDING_QUESTION.askedAt, questions: [PENDING_QUESTION] }],
 });
 
 export class EventFeed<T> {
@@ -254,14 +254,14 @@ export function forbiddenWordingOnPage(where: string): string[] {
   });
 }
 
-// 等看板把开头的数据都拿到：题目列表已拉取，并用一条普通活动事件确认实时流生效。
+// 等看板把开头的数据都拿到：绑在 AI 上的待答问题已在对话里真显示出来，并用一条普通活动事件确认实时流生效。
 export async function loadWithPendingQuestions(board: BoardHarness): Promise<void> {
+  const user = userEvent.setup({ advanceTimers: (ms) => vi.advanceTimersByTime(ms) });
   await within(await screen.findByTestId("project-list")).findByTestId(`agent-row-${AGENTS[0].id}`);
-  await waitFor(() => {
-    if (!board.requests.some((r) => r.method === "GET" && r.path === "/api/questions")) {
-      throw new Error("pending questions have not been loaded yet");
-    }
-  });
+  await user.click(within(screen.getByTestId("sidebar-project-list")).getByTestId(`agent-open-${AGENTS[0].id}`));
+  await screen.findByTestId(`question-card-${PENDING_QUESTION.id}`);
+  await user.click(screen.getByTestId("detail-back-button"));
+  await screen.findByTestId("project-list");
   firstFeed(board).push(agentActivity(1, AGENTS[1].id, "Marker after initial load"));
   await waitFor(() => {
     if (!within(screen.getByTestId("project-list")).getByTestId(`agent-row-${AGENTS[1].id}`).textContent.includes("Marker after initial load")) {
@@ -294,6 +294,9 @@ export async function forbiddenWordingOnEveryPage(prefix: string): Promise<strin
   for (const agent of AGENTS) {
     await user.click(within(screen.getByTestId("sidebar-project-list")).getByTestId(`agent-open-${agent.id}`));
     await screen.findByTestId("conversation-view");
+    if (agent.id === PENDING_QUESTION.agentId) {
+      await screen.findByTestId(`question-card-${PENDING_QUESTION.id}`);
+    }
     findings.push(...forbiddenWordingOnPage(`${prefix} conversation page of ${agent.name}`));
   }
 

@@ -80,7 +80,6 @@ async function runSingleQuestionRefresh(
   if (state.token === null) return;
   const seq = state.requestSeq + 1;
   state.requestSeq = seq;
-  questionStore.setLoading(true);
   const outcome = await fetchQuestionsListSafe(apiBundle);
   if (isRefreshStale(state, seq)) return;
   if (outcome.ok) {

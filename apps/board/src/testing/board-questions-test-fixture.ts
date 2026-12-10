@@ -14,6 +14,24 @@ import { QueueStream } from "./board-conversation-test-fixture.ts";
 export const XSS_COMMAND_PAYLOAD =
   `<img src=x onerror="window.__xss=1"><script>window.__xss=2</script>rm -rf <b>tmp</b>`;
 
+function makeSeg5LocalM2Project() {
+  return {
+    kind: "local" as const,
+    id: "local:m2:3333333333333333",
+    machineCode: "m2",
+    name: "gpu-jobs",
+    agents: [
+      {
+        id: "m2:t3", terminalId: "m2:t3", machineCode: "m2", machineLabel: "gpu-box",
+        projectId: "local:m2:3333333333333333", name: "remote-worker", parentTerminalId: null,
+        roleLabel: null, groupLabel: null, provider: "claude_code" as const, status: "waiting" as const,
+        waitingKind: "login" as const, statusSince: "2026-12-07T10:06:00.000Z",
+        activity: "Login required", turnSeq: 1,
+      },
+    ],
+  };
+}
+
 export function makeSeg5BoardSnapshot(): Segment5BoardEvent {
   return Segment5BoardEventSchema.parse({
     kind: "snapshot",
@@ -22,55 +40,28 @@ export function makeSeg5BoardSnapshot(): Segment5BoardEvent {
     reason: "initial",
     projects: [
       {
-        kind: "remote_repo",
-        id: "repo:1111111111111111",
-        machineCode: null,
-        name: "alpha-web",
+        kind: "remote_repo", id: "repo:1111111111111111", machineCode: null, name: "alpha-web",
         agents: [
           {
-            id: "m1:t1",
-            terminalId: "m1:t1",
-            machineCode: "m1",
-            machineLabel: null,
-            projectId: "repo:1111111111111111",
-            name: "claude-worker",
-            parentTerminalId: null,
-            roleLabel: null,
-            groupLabel: null,
-            provider: "claude_code",
-            status: "waiting",
-            waitingKind: "approval",
-            statusSince: "2026-12-07T10:00:00.000Z",
-            activity: "Run command",
-            turnSeq: 1,
+            id: "m1:t1", terminalId: "m1:t1", machineCode: "m1", machineLabel: null,
+            projectId: "repo:1111111111111111", name: "claude-worker", parentTerminalId: null,
+            roleLabel: null, groupLabel: null, provider: "claude_code", status: "waiting",
+            waitingKind: "approval", statusSince: "2026-12-07T10:00:00.000Z", activity: "Run command", turnSeq: 1,
           },
         ],
       },
       {
-        kind: "remote_repo",
-        id: "repo:2222222222222222",
-        machineCode: null,
-        name: "beta-api",
+        kind: "remote_repo", id: "repo:2222222222222222", machineCode: null, name: "beta-api",
         agents: [
           {
-            id: "m1:t2",
-            terminalId: "m1:t2",
-            machineCode: "m1",
-            machineLabel: null,
-            projectId: "repo:2222222222222222",
-            name: "agy-manual",
-            parentTerminalId: null,
-            roleLabel: null,
-            groupLabel: null,
-            provider: "agy",
-            status: "waiting",
-            waitingKind: "approval",
-            statusSince: "2026-12-07T10:04:00.000Z",
-            activity: "Manual prompt",
-            turnSeq: 1,
+            id: "m1:t2", terminalId: "m1:t2", machineCode: "m1", machineLabel: null,
+            projectId: "repo:2222222222222222", name: "agy-manual", parentTerminalId: null,
+            roleLabel: null, groupLabel: null, provider: "agy", status: "waiting",
+            waitingKind: "approval", statusSince: "2026-12-07T10:04:00.000Z", activity: "Manual prompt", turnSeq: 1,
           },
         ],
       },
+      makeSeg5LocalM2Project(),
     ],
   });
 }
@@ -231,8 +222,9 @@ export function createFakeSeg5Fetch(
       });
     }
     if (path.startsWith("/api/agents/") && path.endsWith("/conversation")) {
+      const agentId = path.slice("/api/agents/".length, -"/conversation".length);
       return jsonRes({
-        agentId: "m1:t1", serverTime: "2026-12-07T10:10:00.000Z", conversationSeq: 0,
+        agentId, serverTime: "2026-12-07T10:10:00.000Z", conversationSeq: 0,
         hasPreviousSessions: false, mode: "empty", sessionId: null,
         isCurrentSession: true, blocks: [], olderCursor: null, hasMoreOlder: false,
       });

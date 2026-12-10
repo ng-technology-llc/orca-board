@@ -2,7 +2,6 @@ import type {
   AgentId,
   ListQuestionsOutput,
   PendingQuestion,
-  ProjectQuestionGroup,
   QuestionId,
 } from "@orca-board/contract";
 import type { BoardApiErrorCode } from "../shared/api-client.ts";
@@ -20,28 +19,21 @@ export type QuestionFeedbackNotice =
     };
 
 export interface QuestionStoreSnapshot {
-  readonly groups: readonly ProjectQuestionGroup[];
   readonly questions: readonly PendingQuestion[];
-  readonly totalCount: number;
-  readonly hasLoaded: boolean;
-  readonly isLoading: boolean;
   readonly errorCode: BoardApiErrorCode | null;
-  readonly serverTime: string | null;
   readonly submittingIds: ReadonlySet<QuestionId>;
-  readonly feedback: QuestionFeedbackNotice | null;
   readonly feedbackByAgent: Readonly<Record<string, QuestionFeedbackNotice>>;
 }
 
 export interface QuestionStore {
   getSnapshot(): QuestionStoreSnapshot;
   subscribe(listener: () => void): () => void;
-  setLoading(loading: boolean): void;
   replaceFromList(output: ListQuestionsOutput): void;
   setError(code: BoardApiErrorCode | null): void;
   beginSubmitting(questionId: QuestionId): boolean;
   finishSubmitting(questionId: QuestionId): void;
   removeQuestion(questionId: QuestionId): void;
-  setFeedback(feedback: QuestionFeedbackNotice | null): void;
+  setFeedback(feedback: QuestionFeedbackNotice): void;
   dismissAgentFeedback(agentId: AgentId): void;
   clearAll(): void;
 }
@@ -50,15 +42,9 @@ const EMPTY_SUBMITTING_IDS: ReadonlySet<QuestionId> = new Set();
 const EMPTY_FEEDBACK_BY_AGENT: Readonly<Record<string, QuestionFeedbackNotice>> = {};
 
 const EMPTY_SNAPSHOT: QuestionStoreSnapshot = {
-  groups: [],
   questions: [],
-  totalCount: 0,
-  hasLoaded: false,
-  isLoading: false,
   errorCode: null,
-  serverTime: null,
   submittingIds: EMPTY_SUBMITTING_IDS,
-  feedback: null,
   feedbackByAgent: EMPTY_FEEDBACK_BY_AGENT,
 };
 
@@ -74,24 +60,6 @@ function omitFeedbackForAgent(
   return next;
 }
 
-function pruneQuestionFromGroups(
-  groups: readonly ProjectQuestionGroup[],
-  questionId: QuestionId,
-): readonly ProjectQuestionGroup[] {
-  const nextGroups: ProjectQuestionGroup[] = [];
-  for (const group of groups) {
-    const remaining = group.questions.filter((q) => q.id !== questionId);
-    const first = remaining[0];
-    if (first === undefined) continue;
-    nextGroups.push({
-      ...group,
-      oldestAskedAt: first.askedAt,
-      questions: remaining,
-    });
-  }
-  return nextGroups;
-}
-
 class QuestionStoreImpl
   extends ObservableState<QuestionStoreSnapshot>
   implements QuestionStore
@@ -102,29 +70,18 @@ class QuestionStoreImpl
     super(EMPTY_SNAPSHOT);
   }
 
-  setLoading(loading: boolean): void {
-    if (this.snapshot.isLoading === loading) return;
-    this.setSnapshot({ ...this.snapshot, isLoading: loading });
-  }
-
   replaceFromList(output: ListQuestionsOutput): void {
     this.setSnapshot({
       ...this.snapshot,
-      groups: output.groups,
       questions: output.questions,
-      totalCount: output.totalCount,
-      hasLoaded: true,
-      isLoading: false,
       errorCode: null,
-      serverTime: output.serverTime,
     });
   }
 
   setError(code: BoardApiErrorCode | null): void {
-    if (this.snapshot.errorCode === code && !this.snapshot.isLoading) return;
+    if (this.snapshot.errorCode === code) return;
     this.setSnapshot({
       ...this.snapshot,
-      isLoading: false,
       errorCode: code,
     });
   }
@@ -154,39 +111,26 @@ class QuestionStoreImpl
       (q) => q.id !== questionId,
     );
     if (nextQuestions.length === this.snapshot.questions.length) return;
-    const nextGroups = pruneQuestionFromGroups(this.snapshot.groups, questionId);
     this.setSnapshot({
       ...this.snapshot,
-      groups: nextGroups,
       questions: nextQuestions,
-      totalCount: nextQuestions.length,
     });
   }
 
-  setFeedback(feedback: QuestionFeedbackNotice | null): void {
-    if (feedback === null) {
-      const previousAgentId = this.snapshot.feedback?.agentId ?? null;
-      const nextByAgent =
-        previousAgentId !== null
-          ? omitFeedbackForAgent(this.snapshot.feedbackByAgent, previousAgentId)
-          : this.snapshot.feedbackByAgent;
-      this.setSnapshot({ ...this.snapshot, feedback: null, feedbackByAgent: nextByAgent });
-      return;
-    }
-    const nextByAgent =
-      feedback.agentId !== null
-        ? { ...this.snapshot.feedbackByAgent, [feedback.agentId]: feedback }
-        : this.snapshot.feedbackByAgent;
-    this.setSnapshot({ ...this.snapshot, feedback, feedbackByAgent: nextByAgent });
+  setFeedback(feedback: QuestionFeedbackNotice): void {
+    if (feedback.agentId === null) return;
+    this.setSnapshot({
+      ...this.snapshot,
+      feedbackByAgent: { ...this.snapshot.feedbackByAgent, [feedback.agentId]: feedback },
+    });
   }
 
   dismissAgentFeedback(agentId: AgentId): void {
     const nextByAgent = omitFeedbackForAgent(this.snapshot.feedbackByAgent, agentId);
-    const nextGlobal = this.snapshot.feedback?.agentId === agentId ? null : this.snapshot.feedback;
-    if (nextByAgent === this.snapshot.feedbackByAgent && nextGlobal === this.snapshot.feedback) {
+    if (nextByAgent === this.snapshot.feedbackByAgent) {
       return;
     }
-    this.setSnapshot({ ...this.snapshot, feedback: nextGlobal, feedbackByAgent: nextByAgent });
+    this.setSnapshot({ ...this.snapshot, feedbackByAgent: nextByAgent });
   }
 
   clearAll(): void {
