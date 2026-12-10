@@ -29,6 +29,21 @@ export interface TerminalParentLabels {
   readonly groupLabel: string | null;
 }
 
+export const HERDR_SEEN_LABEL = "herdr.seen";
+const NON_NEGATIVE_INT_RE = /^[0-9]+$/u;
+
+/** Parses `herdr.seen` as a safe non-negative integer; missing or invalid values return null. */
+export function parseHerdrSeenLabel(
+  labels: Readonly<Record<string, string>>,
+): number | null {
+  const raw = labels[HERDR_SEEN_LABEL];
+  if (raw === undefined || !NON_NEGATIVE_INT_RE.test(raw)) {
+    return null;
+  }
+  const parsed = Number(raw);
+  return Number.isSafeInteger(parsed) ? parsed : null;
+}
+
 export interface ParsedTerminalAddress {
   readonly hcMachineName: string | null;
   readonly rawLocalId: string;

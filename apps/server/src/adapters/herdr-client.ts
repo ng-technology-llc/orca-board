@@ -2,6 +2,7 @@ import {
   callInterruptTerminal,
   callPutTerminalFile,
   callReadTerminalScreen,
+  callSetTerminalLabels,
 } from "./herdr-actions.ts";
 import {
   HerdrRpcError,
@@ -32,6 +33,8 @@ import {
   type HerdrPutResult,
   type HerdrReadParams,
   type HerdrReadResult,
+  type HerdrSetTerminalLabelsParams,
+  type HerdrTerminal,
   type RemoteExecParams,
 } from "./herdr-types.ts";
 import type { ServerLogger } from "./logger.ts";
@@ -285,6 +288,13 @@ class HerdrClientImpl implements HerdrClientPort {
       return Promise.reject(new Error("herdr client is stopped"));
     }
     return this.ensureFramedClient().attachObserve(params);
+  }
+
+  setTerminalLabels(params: HerdrSetTerminalLabelsParams): Promise<HerdrTerminal> {
+    if (this.stopped) {
+      return Promise.reject(new Error("herdr client is stopped"));
+    }
+    return callSetTerminalLabels(this.ensureRpcConnection(), params);
   }
 
   isConnected(): boolean {
