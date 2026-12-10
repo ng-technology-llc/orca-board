@@ -41,13 +41,17 @@ it("normalizes cross-machine git origin ids, preserves raw remote name case, and
       start: () => Promise.resolve(),
       listTerminals: () => Promise.resolve({ terminals: [], hidden_finished: 0, machines: [] }),
       listMachines: () => Promise.resolve([]),
-      execOnMachine: (params) =>
-        Promise.resolve(
-          fakeHcExecResult({
-            stdout: params.argv.includes("--git-common-dir") ? "/srv/orca-board/.git" : "https://github.com/org/orca-board",
-            ms: 5,
-          }),
-        ),
+      execOnMachine: (params) => {
+        if (params.cwd === "/srv/orca-board") {
+          return Promise.resolve(
+            fakeHcExecResult({
+              stdout: params.argv.includes("--git-common-dir") ? "/srv/orca-board/.git" : "https://github.com/org/orca-board",
+              ms: 5,
+            }),
+          );
+        }
+        return Promise.resolve(fakeHcExecResult({ code: 128, stdout: "", stderr: "fatal: not a git repository", ms: 5 }));
+      },
       isConnected: () => true,
       close: () => Promise.resolve(),
     },
@@ -70,18 +74,19 @@ it("normalizes cross-machine git origin ids, preserves raw remote name case, and
   const https = await resolver.resolveProject({
     machineCode: "m2", hcMachineName: "box", cwd: "/srv/orca-board", machineConnected: true,
   });
+  expect({ ...ssh, name: "compared-separately" }).toEqual({ ...https, name: "compared-separately" });
   expect(ssh.kind).toBe("remote_repo");
-  expect(https.kind).toBe("remote_repo");
-  expect(ssh.id).toBe(https.id);
   expect(ssh.machineCode).toBeNull();
+  expect(https.machineCode).toBeNull();
   expect(ssh.name).toBe("Orca-Board");
   expect(https.name).toBe("orca-board");
 
   const localOnly = await resolver.resolveProject({
-    machineCode: LOCAL_MACHINE_CODE, hcMachineName: null, cwd: "/srv/scratch", machineConnected: true,
+    machineCode: "m2", hcMachineName: "box", cwd: "/srv/scratch", machineConnected: true,
   });
   expect(localOnly.kind).toBe("local");
-  expect(localOnly.id.startsWith(`local:${LOCAL_MACHINE_CODE}:`)).toBe(true);
+  expect(localOnly.id.startsWith("local:m2:")).toBe(true);
+  expect(localOnly.machineCode).toBe("m2");
   expect(localOnly.name).toBe("scratch");
 });
 
