@@ -243,11 +243,7 @@ export function loadActiveCrashEntries(
     const project = buildRestoredProject(record);
     if (project === null) continue;
     const isolationMode: AgentIsolationMode =
-      resolveAuthoritativeAgentIsolationMode(
-        record.machineCode,
-        store,
-        record.agentId,
-      );
+      resolveAuthoritativeAgentIsolationMode();
     const summary: AgentSummary = {
       id: record.agentId,
       terminalId: record.terminalId,
