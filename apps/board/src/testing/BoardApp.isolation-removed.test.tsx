@@ -236,7 +236,7 @@ function expectNoUnisolatedWording(where: string): void {
   expect(findForbiddenWording(pageText()), `${where}出现了「未隔离」类字样`).toEqual([]);
 }
 
-// 依次打开 AI 列表页、每个 AI 的对话页、拦下/放行页、待答问题页；每到一页调一次 onPage。
+// 依次打开 AI 列表页、每个 AI 的对话页、待答问题页；每到一页调一次 onPage。
 async function visitEveryPage(onPage: (where: string) => void): Promise<void> {
   const user = userEvent.setup();
   for (const agent of AGENT_CASES) {
@@ -249,10 +249,6 @@ async function visitEveryPage(onPage: (where: string) => void): Promise<void> {
     await screen.findByTestId("conversation-view");
     onPage(`${agent.id}（isolationMode=${"isolationMode" in agent ? agent.isolationMode : "没有"}）对话页`);
   }
-
-  await user.click(screen.getByTestId("nav-blocked-button"));
-  await screen.findByTestId("blocked-list-view");
-  onPage("拦下/放行页");
 
   await user.click(screen.getByTestId("nav-questions-button"));
   await screen.findByTestId("question-inbox-view");
@@ -268,7 +264,7 @@ afterEach(() => {
 it("第 1 条：中文界面下，AI 的 isolationMode 为 ai_account / owner_account_degraded / owner_account_manual / 没有，各页面都不出现「未隔离」「尚未配置独立 AI 账号」", async () => {
   const { requests } = mountBoard({ feedAgents: true });
   await waitFor(() => {
-    expect(requests.some((r) => r.path === "/api/front-gate/blocked")).toBe(true);
+    expect(requests.some((r) => r.path === "/api/questions")).toBe(true);
   });
   await visitEveryPage((where) => {
     expectNoUnisolatedWording(`中文${where}`);

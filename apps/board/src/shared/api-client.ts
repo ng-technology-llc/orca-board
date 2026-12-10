@@ -7,19 +7,16 @@ import {
   ErrorCodeSchema,
   SEGMENT3_ERROR_CODES,
   SEGMENT5_ERROR_CODES,
-  SEGMENT6_ERROR_CODES,
   Segment6BoardEventSchema,
   SubscribeEventsInputSchema,
   contract,
   defineProcedure,
   segment3Contract,
   segment5Contract,
-  segment6Contract,
   type ErrorCode,
   type ErrorMessageI18nKey,
   type Segment3ErrorCode,
   type Segment5ErrorCode,
-  type Segment6ErrorCode,
 } from "@orca-board/contract";
 import { ORPCError, createORPCClient } from "@orpc/client";
 import { eventIterator, type ContractRouterClient } from "@orpc/contract";
@@ -54,10 +51,6 @@ export const boardClientContract = {
     list: segment5Contract.questions.list,
     answer: segment5Contract.questions.answer,
   },
-  frontGate: {
-    listBlocked: segment6Contract.frontGate.listBlocked,
-    approveBlocked: segment6Contract.frontGate.approveBlocked,
-  },
   events: {
     subscribe: boardEventsSubscribeProcedure,
   },
@@ -79,7 +72,6 @@ export type BoardOrpcQueryUtils = RouterUtils<BoardContractClient>;
 
 const Segment3ErrorCodeSchema = z.enum(SEGMENT3_ERROR_CODES);
 const Segment5ErrorCodeSchema = z.enum(SEGMENT5_ERROR_CODES);
-const Segment6ErrorCodeSchema = z.enum(SEGMENT6_ERROR_CODES);
 
 const AlreadyResolvedParamsSchema = z.object({
   params: z.object({
@@ -91,7 +83,6 @@ export type BoardApiErrorCode =
   | ErrorCode
   | Segment3ErrorCode
   | Segment5ErrorCode
-  | Segment6ErrorCode
   | "NETWORK_ERROR"
   | "UNKNOWN_ERROR";
 
@@ -153,8 +144,6 @@ function classifyOrpcCodeAndStatus(
   if (parsedSeg3.success) return parsedSeg3.data;
   const parsedSeg5 = Segment5ErrorCodeSchema.safeParse(code);
   if (parsedSeg5.success) return parsedSeg5.data;
-  const parsedSeg6 = Segment6ErrorCodeSchema.safeParse(code);
-  if (parsedSeg6.success) return parsedSeg6.data;
   if (status === 401) return "UNAUTHORIZED";
   if (status === 413) return "IMAGE_TOO_LARGE";
   if (status === 415) return "UNSUPPORTED_IMAGE_TYPE";
@@ -191,8 +180,6 @@ export function getErrorMessageKey(
     case "TERMINAL_NOT_READY":
     case "MACHINE_UNREACHABLE":
     case "AGENT_LAUNCH_FAILED":
-    case "FRONT_GATE_SCANNER_UNAVAILABLE":
-    case "FRONT_GATE_UPSTREAM_FAILED":
       return ERROR_MESSAGE_I18N_KEYS.BACKEND_UNAVAILABLE;
     case "UNKNOWN_ERROR":
       return ERROR_MESSAGE_I18N_KEYS.INTERNAL_ERROR;
@@ -202,24 +189,18 @@ export function getErrorMessageKey(
     case "IMAGE_ATTACHMENT_NOT_FOUND":
     case "QUESTION_NOT_FOUND":
     case "MACHINE_NOT_FOUND":
-    case "FRONT_GATE_BLOCK_NOT_FOUND":
-    case "PROJECT_REPO_NOT_REGISTERED":
       return ERROR_MESSAGE_I18N_KEYS.AGENT_NOT_FOUND;
     case "INVALID_CURSOR":
     case "IMAGE_TOO_LARGE":
     case "UNSUPPORTED_IMAGE_TYPE":
     case "INVALID_QUESTION_ANSWER":
     case "LAUNCH_PROVIDER_UNSUPPORTED":
-    case "FRONT_GATE_FINGERPRINT_MISMATCH":
       return ERROR_MESSAGE_I18N_KEYS.INVALID_INPUT;
     case "AGENT_STATUS_NOT_SENDABLE":
     case "AGENT_NOT_RUNNING":
     case "QUESTION_ALREADY_RESOLVED":
     case "QUESTION_NOT_ANSWERABLE_ON_BOARD":
     case "BOARD_DEVICE_CREDENTIAL_REQUIRED":
-    case "FRONT_GATE_APPROVAL_FORBIDDEN":
-    case "FRONT_GATE_BLOCK_ALREADY_APPROVED":
-    case "GITHUB_ACTION_NOT_ALLOWED":
       return ERROR_MESSAGE_I18N_KEYS.FORBIDDEN;
     case "UNAUTHORIZED":
     case "FORBIDDEN":

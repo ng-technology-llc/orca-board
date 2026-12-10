@@ -58,7 +58,6 @@ const KEPT_TEST_FILES = [
   "apps/board/src/conversation/messages/line-diff.test.ts",
   "apps/board/src/conversation/session/conversation-store.test.ts",
   "apps/board/src/conversation/session/conversation-stream.test.ts",
-  "apps/board/src/front-gate/front-gate-store.test.ts",
   "apps/board/src/pairing/auth.test.ts",
   "apps/board/src/questions/question-store.test.ts",
   "apps/board/src/shared/api-client.test.ts",
@@ -70,11 +69,9 @@ const KEPT_TEST_FILES = [
   "apps/board/src/testing/BoardApp.questions-inbox.test.tsx",
   "apps/board/src/testing/BoardApp.test.tsx",
   "apps/board/src/testing/ConversationScrollAndAuth.test.tsx",
-  "apps/board/src/testing/FrontGateBoard.test.tsx",
   "packages/i18n/src/i18n.test.ts",
   "apps/server/src/board-browser-test-fixture.test.ts",
   "apps/server/src/board.e2e.test.ts",
-  "apps/server/src/board-front-gate.e2e.test.ts",
   "apps/server/src/board-isolation-restart.integration.test.ts",
   "apps/server/src/board-seg3.e2e.test.ts",
   "apps/server/src/board-seg5.e2e.test.ts",
@@ -114,5 +111,5 @@ it("第 5 条（守护）：删掉的测试文件只限测被删代码的那几�
   const missing = KEPT_TEST_FILES.filter((rel) => !existsSync(join(REPO_ROOT, rel)));
   expect(missing).toEqual([]);
   const boardTestsOnMain = [...KEPT_TEST_FILES, ...DELETABLE_TEST_FILES].filter((rel) => rel.startsWith(`${BOARD_SRC}/`));
-  expect(boardTestsOnMain.length, "名单要覆盖主干上看板的全部 22 份测试").toBe(22);
+  expect(boardTestsOnMain.length, "名单要覆盖主干上除 #349 已删拦下测试外看板的全部 20 份测试").toBe(20);
 });

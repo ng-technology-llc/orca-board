@@ -70,13 +70,6 @@ export {
   type OwnerSendClient,
 } from "./conversation/composer/owner-send-client.ts";
 export {
-  createFrontGateStore,
-  type FrontGateFeedbackNotice,
-  type FrontGateFilterStatus,
-  type FrontGateStore,
-  type FrontGateStoreSnapshot,
-} from "./front-gate/front-gate-store.ts";
-export {
   createQuestionStore,
   type QuestionFeedbackNotice,
   type QuestionStore,

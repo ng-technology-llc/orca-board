@@ -151,22 +151,6 @@ export function formatInterruptOutcomeLabel(
   }
 }
 
-function formatFrontGateApiError(
-  locale: Locale,
-  code: BoardApiErrorCode,
-): LocalizedText | null {
-  if (code === "FRONT_GATE_BLOCK_NOT_FOUND") return t(locale, "blocked.feedback_not_found");
-  if (code === "FRONT_GATE_APPROVAL_FORBIDDEN") return t(locale, "blocked.feedback_approval_forbidden");
-  if (code === "FRONT_GATE_BLOCK_ALREADY_APPROVED") return t(locale, "blocked.feedback_already_approved");
-  if (code === "FRONT_GATE_FINGERPRINT_MISMATCH") return t(locale, "blocked.feedback_fingerprint_mismatch");
-  if (code === "GITHUB_ACTION_NOT_ALLOWED") return t(locale, "errors.message.forbidden");
-  if (code === "PROJECT_REPO_NOT_REGISTERED") return t(locale, "errors.message.agent_not_found");
-  if (code === "FRONT_GATE_SCANNER_UNAVAILABLE" || code === "FRONT_GATE_UPSTREAM_FAILED") {
-    return t(locale, "errors.message.backend_unavailable");
-  }
-  return null;
-}
-
 function formatConversationOrQuestionError(
   locale: Locale,
   code: BoardApiErrorCode,
@@ -202,8 +186,6 @@ export function formatBoardApiError(
   locale: Locale,
   code: BoardApiErrorCode,
 ): LocalizedText {
-  const frontGateMsg = formatFrontGateApiError(locale, code);
-  if (frontGateMsg !== null) return frontGateMsg;
   const domainMsg = formatConversationOrQuestionError(locale, code);
   if (domainMsg !== null) return domainMsg;
   return t(locale, getErrorMessageKey(code));
