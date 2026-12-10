@@ -112,6 +112,13 @@ function renderBoard(width: number, locale: Locale = "zh-CN") {
 
 async function openList(layout: Layout): Promise<HTMLElement> {
   const list = await screen.findByTestId(layout.listTestId);
+  if (layout.listTestId === "sidebar-project-list") {
+    const user = userEvent.setup();
+    await waitFor(() => { expect(within(list).getByTestId(`project-row-${P1}`)).toBeTruthy(); });
+    for (const toggle of list.querySelectorAll('[data-testid^="project-row-"] [aria-expanded="false"]')) {
+      if (toggle instanceof HTMLElement) await user.click(toggle);
+    }
+  }
   await waitFor(() => { expect(within(list).getByTestId("agent-row-m1:t7")).toBeTruthy(); });
   if (layout.otherTestId !== null) expect(screen.queryByTestId(layout.otherTestId), "窄屏时没有左栏").toBeNull();
   return list;

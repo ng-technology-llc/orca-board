@@ -2,6 +2,7 @@ import type {
   AgentId,
   AgentSummary,
   PlainTerminalSummary,
+  ProjectId,
   TerminalId,
 } from "@orca-board/contract";
 import { t, type Locale } from "@orca-board/i18n";
@@ -21,6 +22,11 @@ import {
 import { PlainTerminalRow } from "../terminals/PlainTerminalsSection.tsx";
 import { AgentRow } from "./AgentRow.tsx";
 import {
+  projectDisplayName,
+  ProjectHeader,
+  SidebarProjectRow,
+} from "./ProjectRowHeader.tsx";
+import {
   findSelectedRowIndex,
   flattenProjectTreeRows,
   resolveActiveRowKey,
@@ -34,10 +40,12 @@ export interface ProjectSectionProps {
   readonly locale: Locale;
   readonly section: ProjectTreeSection;
   readonly isSidebar: boolean;
+  readonly isProjectExpanded: boolean;
   readonly expandedToggleIds: ReadonlySet<string>;
   readonly referenceNowMs: number;
   readonly selectedAgentId: AgentId | null;
   readonly selectedTerminalId: TerminalId | null;
+  readonly onToggleProject: (projectId: ProjectId) => void;
   readonly onTogglePlainGroup: (toggleId: string) => void;
   readonly onSelectAgent: (agent: AgentSummary) => void;
   readonly onMarkReadAgent: (agent: AgentSummary) => void;
@@ -147,41 +155,6 @@ function TreeRowItem(props: {
   );
 }
 
-function projectDisplayName(locale: Locale, project: ProjectTreeSection["project"]): string {
-  return project.kind === "other"
-    ? t(locale, "board.project_other_name")
-    : project.name;
-}
-
-function ProjectHeader(props: {
-  readonly locale: Locale;
-  readonly section: ProjectTreeSection;
-}): ReactElement {
-  const { locale, section } = props;
-  return (
-    <header className="project-header">
-      <div className="project-header-main">
-        <h2 className="project-name">
-          {t(locale, "board.project_title", { name: projectDisplayName(locale, section.project) })}
-        </h2>
-        {section.waitingCount > 0 ? (
-          <span
-            className="project-waiting-badge"
-            data-testid={`project-waiting-mark-${section.project.id}`}
-          >
-            {t(locale, "board.project_waiting_badge", { count: section.waitingCount })}
-          </span>
-        ) : null}
-      </div>
-      <span className="project-agent-count">
-        {section.agentCount > 0
-          ? t(locale, "board.project_agent_count", { count: section.agentCount })
-          : t(locale, "board.project_terminal_count", { count: section.plainCount })}
-      </span>
-    </header>
-  );
-}
-
 function ProjectTableHeader(props: {
   readonly locale: Locale;
   readonly hasAgents: boolean;
@@ -228,20 +201,28 @@ function dispatchTreeAction(
   }
 }
 
-function ProjectSectionView(props: ProjectSectionProps): ReactElement {
-  const {
-    locale, section, isSidebar, expandedToggleIds,
-    onTogglePlainGroup, onSelectAgent, onMarkReadAgent, onSelectTerminal,
-  } = props;
+function ProjectTreeBlock(props: {
+  readonly locale: Locale;
+  readonly displayName: string;
+  readonly section: ProjectTreeSection;
+  readonly isSidebar: boolean;
+  readonly expandedToggleIds: ReadonlySet<string>;
+  readonly referenceNowMs: number;
+  readonly selectedAgentId: AgentId | null;
+  readonly selectedTerminalId: TerminalId | null;
+  readonly onSelectAgent: (agent: AgentSummary) => void;
+  readonly onMarkReadAgent: (agent: AgentSummary) => void;
+  readonly onSelectTerminal: (terminal: PlainTerminalSummary) => void;
+  readonly onTogglePlainGroup: (toggleId: string) => void;
+}): ReactElement {
   const [focusedRowKey, setFocusedRowKey] = useState<string | null>(null);
   const treeRef = useRef<HTMLUListElement>(null);
-
-  const rows = useMemo(() => flattenProjectTreeRows(section, expandedToggleIds), [section, expandedToggleIds]);
+  const rows = useMemo(() => flattenProjectTreeRows(props.section, props.expandedToggleIds), [props.section, props.expandedToggleIds]);
   const selectedIndex = findSelectedRowIndex(rows, props.selectedAgentId, props.selectedTerminalId);
   const activeRowKey = resolveActiveRowKey(rows, focusedRowKey, selectedIndex);
 
   const handleKeyDown = (index: number, event: KeyboardEvent<HTMLLIElement>): void => {
-    const action = resolveTreeKeyAction(rows, index, event.key, { allowMarkRead: isSidebar });
+    const action = resolveTreeKeyAction(rows, index, event.key, { allowMarkRead: props.isSidebar });
     if (action === null) {
       if (event.key === " " && event.target === event.currentTarget) event.preventDefault();
       return;
@@ -253,10 +234,37 @@ function ProjectSectionView(props: ProjectSectionProps): ReactElement {
         setFocusedRowKey(rowKey);
         focusTreeChild(treeRef.current, targetIndex);
       },
-      togglePlainGroup: onTogglePlainGroup, onSelectAgent, onMarkReadAgent, onSelectTerminal,
+      togglePlainGroup: props.onTogglePlainGroup,
+      onSelectAgent: props.onSelectAgent, onMarkReadAgent: props.onMarkReadAgent, onSelectTerminal: props.onSelectTerminal,
     });
   };
 
+  return (
+    <div className="project-table-scroll">
+      <ProjectTableHeader locale={props.locale} hasAgents={props.section.agentCount > 0} />
+      <ul
+        ref={treeRef} className="agent-list terminal-tree-list" role="tree"
+        aria-label={t(props.locale, "board.terminal_tree_aria", { name: props.displayName })}
+      >
+        {rows.map((row, index) => (
+          <TreeRowItem
+            key={row.key} locale={props.locale} row={row} isSidebar={props.isSidebar}
+            referenceNowMs={props.referenceNowMs}
+            selectedAgentId={props.selectedAgentId} selectedTerminalId={props.selectedTerminalId}
+            tabIndex={row.key === activeRowKey ? 0 : -1}
+            onFocusRow={() => { setFocusedRowKey(row.key); }}
+            onKeyDownRow={(event) => { handleKeyDown(index, event); }}
+            onSelectAgent={props.onSelectAgent} onMarkReadAgent={props.onMarkReadAgent}
+            onSelectTerminal={props.onSelectTerminal} onTogglePlainGroup={props.onTogglePlainGroup}
+          />
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+function ProjectSectionView(props: ProjectSectionProps): ReactElement {
+  const { locale, section, isSidebar } = props;
   const displayName = projectDisplayName(locale, section.project);
   return (
     <section
@@ -264,30 +272,23 @@ function ProjectSectionView(props: ProjectSectionProps): ReactElement {
       data-testid={`project-section-${section.project.id}`}
       data-project-name={displayName}
     >
-      <ProjectHeader locale={locale} section={section} />
-      <div className="project-table-scroll">
-        <ProjectTableHeader locale={locale} hasAgents={section.agentCount > 0} />
-        <ul
-          ref={treeRef}
-          className="agent-list terminal-tree-list"
-          role="tree"
-          aria-label={t(locale, "board.terminal_tree_aria", { name: displayName })}
-        >
-          {rows.map((row, index) => (
-            <TreeRowItem
-              key={row.key} locale={locale} row={row} isSidebar={isSidebar}
-              referenceNowMs={props.referenceNowMs}
-              selectedAgentId={props.selectedAgentId} selectedTerminalId={props.selectedTerminalId}
-              tabIndex={row.key === activeRowKey ? 0 : -1}
-              onFocusRow={() => { setFocusedRowKey(row.key); }}
-              onKeyDownRow={(event) => { handleKeyDown(index, event); }}
-              onSelectAgent={onSelectAgent}
-              onMarkReadAgent={onMarkReadAgent}
-              onSelectTerminal={onSelectTerminal} onTogglePlainGroup={onTogglePlainGroup}
-            />
-          ))}
-        </ul>
-      </div>
+      {isSidebar ? (
+        <SidebarProjectRow
+          locale={locale} section={section}
+          isExpanded={props.isProjectExpanded} onToggleProject={props.onToggleProject}
+        />
+      ) : (
+        <ProjectHeader locale={locale} section={section} />
+      )}
+      {!isSidebar || props.isProjectExpanded ? (
+        <ProjectTreeBlock
+          locale={locale} displayName={displayName} section={section} isSidebar={isSidebar}
+          expandedToggleIds={props.expandedToggleIds} referenceNowMs={props.referenceNowMs}
+          selectedAgentId={props.selectedAgentId} selectedTerminalId={props.selectedTerminalId}
+          onSelectAgent={props.onSelectAgent} onMarkReadAgent={props.onMarkReadAgent}
+          onSelectTerminal={props.onSelectTerminal} onTogglePlainGroup={props.onTogglePlainGroup}
+        />
+      ) : null}
     </section>
   );
 }

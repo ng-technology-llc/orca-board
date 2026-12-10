@@ -29,10 +29,14 @@ function layout(root: string): readonly CoreTerminalSpec[] {
   ];
 }
 
-/** 点总览里的 alpha-lead 让左栏出现。 */
+/** 点总览里的 alpha-lead 让左栏出现，并展开左栏收起的项目行。 */
 async function openSidebar(page: Page): Promise<void> {
   await page.getByTestId("project-list").getByText("alpha-lead", { exact: true }).first().click();
   await page.locator("aside.board-sidebar").waitFor({ state: "visible", timeout: 8_000 });
+  const collapsedProjects = page.locator('aside.board-sidebar [data-testid^="project-row-"] [aria-expanded="false"]');
+  while ((await collapsedProjects.count()) > 0) {
+    await collapsedProjects.first().click();
+  }
 }
 
 /** 左栏里只有一个 `otherText` 项目头，t2、t3 在它下面；t1 在别的项目头（仓库那组）下面。 */

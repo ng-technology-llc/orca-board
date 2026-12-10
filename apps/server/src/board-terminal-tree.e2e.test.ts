@@ -94,6 +94,9 @@ it("#352 1 树：三代 t1→t2→t3、父终端已不在的、父终端在别�
 
 it("#352 2 普通终端：下面挂着 AI 的普通终端和它下面的 AI 不用点就看得到；下面没有 AI 的普通终端默认收起，点开后列出", async () => {
   await withTreeBoard(MAIN_TERMINALS, "lead-claude", async ({ page, sidebar }) => {
+    const betaToggle = sidebar.locator('[data-project-name="beta-repo"] [data-testid^="project-row-"] [aria-expanded="false"]');
+    await betaToggle.waitFor({ state: "visible", timeout: 5_000 });
+    await betaToggle.click();
     const watched = ["m1:t6", "m1:t7", "m1:t8", "m1:t11"];
     const visibility = async (): Promise<Record<string, boolean>> => {
       const { shown } = await readSidebarTree(page);

@@ -1,6 +1,7 @@
 @import "./shared/tokens.css";
 @import "./shared/board-shell.css";
 @import "./agents/agents.css";
+@import "./shared/sidebar-rows.css";
 @import "./shared/disclosure-chevron.css";
 @import "./conversation/composer/remove-icon.css";
 @import "./terminals/plain-terminals.css";

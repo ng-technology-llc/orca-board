@@ -79,6 +79,10 @@ it("#398 验收 7 断线退灰：后台断线后左栏彩点、总览里的状�
 
     await (await firstInMainArea(page, page.getByText("alpha-idle", { exact: true }))).click();
     await page.getByTestId("conversation-view").waitFor({ state: "visible", timeout: 5_000 });
+    const collapsedProjects = page.locator('aside.board-sidebar [data-testid^="project-row-"] [aria-expanded="false"]');
+    while ((await collapsedProjects.count()) > 0) {
+      await collapsedProjects.first().click();
+    }
     const sidebar = await readPaint(page, false);
     expect(sidebar.filter((e) => e.key.startsWith("dot ")).length, "选了 AI：左栏每个 AI 的彩点都量到").toBe(TERMINALS.length);
     await expectGreyWhileCutOff(page, proxy, "选了 AI", false);

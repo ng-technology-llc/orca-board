@@ -232,6 +232,13 @@ function assertSidebarRowStatus(rowTestId: string, dotKind: string, statusText: 
   expect(row.getAttribute("aria-label")).toContain(statusText);
 }
 
+async function expandSidebarProject(user: ReturnType<typeof userEvent.setup>, projectId: string): Promise<void> {
+  const toggle = within(screen.getByTestId("sidebar-project-list"))
+    .getByTestId(`project-row-${projectId}`)
+    .querySelector('[aria-expanded="false"]');
+  if (toggle instanceof HTMLElement) await user.click(toggle);
+}
+
 it("exchanges hash one-time code, clears URL, renders grouped agents, marks read, and switches locale", async () => {
   const user = userEvent.setup();
   const credentialStore = createBrowserCredentialStore(createMemoryStorage());
@@ -242,58 +249,39 @@ it("exchanges hash one-time code, clears URL, renders grouped agents, marks read
   const apiBundle = createBoardApiClient({
     baseUrl: "http://127.0.0.1:47130",
     getToken: () => currentToken,
-    fetch: createFakeApiFetch(stream, seenHeaders, (tok) => {
-      currentToken = tok;
-    }),
+    fetch: createFakeApiFetch(stream, seenHeaders, (tok) => { currentToken = tok; }),
   });
 
   render(
     <BoardApp
-      apiBundle={apiBundle}
-      eventStreamAdapter={stream.toAdapter()}
-      conversationStreamAdapter={IDLE_CONV_ADAPTER}
-      credentialStore={credentialStore}
-      initialLocale="zh-CN"
-      now={() => Date.parse("2026-12-06T12:15:00.000Z")}
+      apiBundle={apiBundle} eventStreamAdapter={stream.toAdapter()}
+      conversationStreamAdapter={IDLE_CONV_ADAPTER} credentialStore={credentialStore}
+      initialLocale="zh-CN" now={() => Date.parse("2026-12-06T12:15:00.000Z")}
       locationHistory={{
         location: { pathname: "/", search: "", hash: "#code=otc_valid_123" },
-        history: {
-          replaceState: (...args) => {
-            replacedUrls.push(String(args[2] ?? ""));
-          },
-        },
+        history: { replaceState: (...args) => { replacedUrls.push(String(args[2] ?? "")); } },
       }}
     />,
   );
 
   expect(replacedUrls).toEqual(["/"]);
-  await waitFor(() => {
-    expect(credentialStore.read()).toBe("tok-exchanged-owner");
-  });
+  await waitFor(() => { expect(credentialStore.read()).toBe("tok-exchanged-owner"); });
 
   stream.push(createInitialSnapshotEvent());
-  await waitFor(() => {
-    expect(screen.getByTestId("project-list")).toBeTruthy();
-  });
+  await waitFor(() => { expect(screen.getByTestId("project-list")).toBeTruthy(); });
 
   const overview = screen.getByTestId("project-list");
   const sections = within(overview).getAllByRole("heading", { level: 2 });
-  expect(sections.map((el) => el.textContent)).toEqual([
-    "zebra-core",
-    "beta-app",
-  ]);
+  expect(sections.map((el) => el.textContent)).toEqual(["zebra-core", "beta-app"]);
   expect(screen.getByText("等你 · 要批准")).toBeTruthy();
   expect(screen.getByText("15 分钟")).toBeTruthy();
   expect(screen.getByText("待查看")).toBeTruthy();
 
-  await user.click(
-    within(overview).getByRole("button", { name: "打开 claude-reply 的对话" }),
-  );
-  await waitFor(() => {
-    assertSidebarRowStatus("agent-row-m1:t1", "seen", "完成");
-  });
+  await user.click(within(overview).getByRole("button", { name: "打开 claude-reply 的对话" }));
+  await waitFor(() => { assertSidebarRowStatus("agent-row-m1:t1", "seen", "完成"); });
 
   await user.click(screen.getByTestId("locale-toggle"));
+  await expandSidebarProject(user, "repo:2222222222222222");
   assertSidebarRowStatus("agent-row-m1:t2", "waiting", "Waiting · Approval");
   assertSidebarRowStatus("agent-row-m1:t1", "seen", "Done");
   expect(seenHeaders.every((v) => v === CONTRACT_VERSION)).toBe(true);

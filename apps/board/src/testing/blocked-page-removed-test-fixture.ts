@@ -254,10 +254,19 @@ export function forbiddenWordingOnPage(where: string): string[] {
   });
 }
 
+async function expandSidebarRepoRow(user: ReturnType<typeof userEvent.setup>): Promise<void> {
+  const sidebarList = screen.getByTestId("sidebar-project-list");
+  const toggle = within(sidebarList)
+    .getByTestId(`project-row-${REPO_ID}`)
+    .querySelector('[aria-expanded="false"]');
+  if (toggle instanceof HTMLElement) await user.click(toggle);
+}
+
 // 等看板把开头的数据都拿到：绑在 AI 上的待答问题已在对话里真显示出来，并用一条普通活动事件确认实时流生效。
 export async function loadWithPendingQuestions(board: BoardHarness): Promise<void> {
   const user = userEvent.setup({ advanceTimers: (ms) => vi.advanceTimersByTime(ms) });
   await within(await screen.findByTestId("project-list")).findByTestId(`agent-row-${AGENTS[0].id}`);
+  await expandSidebarRepoRow(user);
   await user.click(within(screen.getByTestId("sidebar-project-list")).getByTestId(`agent-open-${AGENTS[0].id}`));
   await screen.findByTestId(`question-card-${PENDING_QUESTION.id}`);
   await user.click(screen.getByTestId("detail-back-button"));
@@ -289,6 +298,7 @@ export async function forbiddenWordingOnEveryPage(prefix: string): Promise<strin
   const user = userEvent.setup({ advanceTimers: (ms) => vi.advanceTimersByTime(ms) });
   const findings: string[] = [];
   await within(await screen.findByTestId("project-list")).findByTestId(`agent-row-${AGENTS[0].id}`);
+  await expandSidebarRepoRow(user);
   findings.push(...forbiddenWordingOnPage(`${prefix} agent list page`));
 
   for (const agent of AGENTS) {

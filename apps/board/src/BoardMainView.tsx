@@ -3,6 +3,7 @@ import type {
   AgentSummary,
   PlainTerminalSummary,
   ProjectGroup,
+  ProjectId,
   TerminalId,
 } from "@orca-board/contract";
 import { t, type Locale, type LocalizedText } from "@orca-board/i18n";
@@ -23,7 +24,12 @@ import type { OwnerSendClient } from "./conversation/composer/owner-send-client.
 import type { QuestionsController } from "./questions/use-questions.ts";
 import { ConversationView } from "./conversation/messages/ConversationView.tsx";
 import { ProjectSection } from "./agents/ProjectSection.tsx";
-import { buildTerminalTree } from "./agents/terminal-tree.ts";
+import { SidebarTabStrip } from "./agents/SidebarTabStrip.tsx";
+import {
+  buildTerminalTree,
+  findProjectIdForSelection,
+  type ProjectTreeSection,
+} from "./agents/terminal-tree.ts";
 import { PlainTerminalDetailView } from "./terminals/TerminalScreenView.tsx";
 
 export type BoardSelection =
@@ -117,29 +123,44 @@ function toggleIdInSet(prev: ReadonlySet<string>, toggleId: string): ReadonlySet
   return next;
 }
 
+function addIdToSet(prev: ReadonlySet<string>, id: string): ReadonlySet<string> {
+  if (prev.has(id)) return prev;
+  const next = new Set(prev);
+  next.add(id);
+  return next;
+}
+
+function selectionKeyOf(selection: BoardSelection | null): string | null {
+  if (selection === null) return null;
+  return selection.kind === "agent"
+    ? `agent:${selection.agentId}`
+    : `terminal:${selection.terminalId}`;
+}
+
 interface BoardProjectListProps extends BoardMainViewProps {
   readonly isSidebar: boolean;
+  readonly sections: readonly ProjectTreeSection[];
+  readonly expandedProjectIds: ReadonlySet<string>;
   readonly expandedToggleIds: ReadonlySet<string>;
+  readonly onToggleProject: (projectId: ProjectId) => void;
   readonly onTogglePlainGroup: (toggleId: string) => void;
 }
 
 function BoardProjectList(props: BoardProjectListProps): ReactElement {
   const selectedAgentId = props.selection?.kind === "agent" ? props.selection.agentId : null;
   const selectedTerminalId = props.selection?.kind === "terminal" ? props.selection.terminalId : null;
-  const sections = useMemo(
-    () => buildTerminalTree(props.snapshot.projects),
-    [props.snapshot.projects],
-  );
 
   return (
     <div className="project-grid" data-testid={props.isSidebar ? "sidebar-project-list" : "project-list"}>
-      {sections.map((section) => (
+      {props.sections.map((section) => (
         <ProjectSection
           key={section.project.id} locale={props.locale} section={section}
           isSidebar={props.isSidebar}
+          isProjectExpanded={!props.isSidebar || props.expandedProjectIds.has(section.project.id)}
           expandedToggleIds={props.expandedToggleIds}
           referenceNowMs={props.referenceNowMs}
           selectedAgentId={selectedAgentId} selectedTerminalId={selectedTerminalId}
+          onToggleProject={props.onToggleProject}
           onTogglePlainGroup={props.onTogglePlainGroup}
           onSelectAgent={props.onSelectAgent} onMarkReadAgent={props.onMarkReadAgent}
           onSelectTerminal={props.onSelectTerminal}
@@ -195,10 +216,40 @@ function renderNonWorkspaceView(props: BoardMainViewProps): ReactElement | null 
   return null;
 }
 
+function useSidebarProjectExpandState(
+  sections: readonly ProjectTreeSection[],
+  selection: BoardSelection | null,
+) {
+  const [expandedProjectIds, setExpandedProjectIds] = useState<ReadonlySet<string>>(() => new Set());
+  const [prevSelectionKey, setPrevSelectionKey] = useState<string | null>(null);
+  const selectionKey = selectionKeyOf(selection);
+  const ownerProjectId = useMemo(
+    () => (selection === null ? null : findProjectIdForSelection(sections, selection)),
+    [sections, selection],
+  );
+  if (selectionKey === null && prevSelectionKey !== null) {
+    setPrevSelectionKey(null);
+  } else if (selectionKey !== null && ownerProjectId !== null && selectionKey !== prevSelectionKey) {
+    setPrevSelectionKey(selectionKey);
+    if (!expandedProjectIds.has(ownerProjectId)) {
+      setExpandedProjectIds((prev) => addIdToSet(prev, ownerProjectId));
+    }
+  }
+  const toggleProject = useCallback((projectId: ProjectId): void => {
+    setExpandedProjectIds((prev) => toggleIdInSet(prev, projectId));
+  }, []);
+  return { expandedProjectIds, toggleProject };
+}
+
 export function BoardMainView(props: BoardMainViewProps): ReactElement {
   const [expandedToggleIds, setExpandedToggleIds] = useState<ReadonlySet<string>>(() => new Set());
   const sidebarRef = useRef<HTMLElement>(null);
   const pendingSidebarFocusRef = useRef(false);
+  const sections = useMemo(
+    () => buildTerminalTree(props.snapshot.projects),
+    [props.snapshot.projects],
+  );
+  const { expandedProjectIds, toggleProject } = useSidebarProjectExpandState(sections, props.selection);
 
   const togglePlainGroup = useCallback((toggleId: string): void => {
     setExpandedToggleIds((prev) => toggleIdInSet(prev, toggleId));
@@ -228,7 +279,8 @@ export function BoardMainView(props: BoardMainViewProps): ReactElement {
     props.onSelectTerminal(terminal);
   };
   const sharedListProps = {
-    ...props, expandedToggleIds, onTogglePlainGroup: togglePlainGroup,
+    ...props, sections, expandedProjectIds, expandedToggleIds,
+    onToggleProject: toggleProject, onTogglePlainGroup: togglePlainGroup,
     onSelectAgent: handleSelectAgent, onSelectTerminal: handleSelectTerminal,
   };
 
@@ -239,6 +291,7 @@ export function BoardMainView(props: BoardMainViewProps): ReactElement {
     <div className="board-workspace" data-testid="board-workspace">
       <aside ref={sidebarRef} className="board-sidebar">
         {props.sidebarHeader}
+        <SidebarTabStrip locale={props.locale} />
         <BoardProjectList {...sharedListProps} isSidebar />
       </aside>
       <div className="board-detail-stage">

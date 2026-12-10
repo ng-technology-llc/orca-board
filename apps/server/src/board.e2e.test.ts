@@ -217,6 +217,10 @@ async function verifyBoardInteractions(
   timer.mark("mark_read");
 
   await page.getByTestId("locale-toggle").click();
+  const collapsedProjects = page.locator('aside.board-sidebar [data-testid^="project-row-"] [aria-expanded="false"]');
+  while ((await collapsedProjects.count()) > 0) {
+    await collapsedProjects.first().click();
+  }
   await page.locator('aside.board-sidebar [data-terminal-id="m1:t2"] [data-status-dot="waiting"]').waitFor({ state: "visible" });
   await expect.poll(() => page.locator('aside.board-sidebar [data-terminal-id="m1:t2"]').getAttribute("aria-label")).toContain("Waiting · Approval");
   await page.locator('aside.board-sidebar [data-terminal-id="m1:t1"] [data-status-dot="seen"]').waitFor({ state: "visible" });
