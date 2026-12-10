@@ -1,0 +1,11 @@
+/* Tablet & narrow desktop (< 1024px): single focused view when detail is open */
+@media (max-width: 1023px) {
+  .board-workspace {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .board-sidebar {
+    display: none;
+  }
+}

@@ -1,0 +1,99 @@
+/* Plain terminals section under projects */
+.plain-terminals-section {
+  border-top: 1px solid var(--border-subtle);
+  background: #fafbfd;
+}
+
+.plain-terminals-toggle {
+  appearance: none;
+  width: 100%;
+  border: 0;
+  background: transparent;
+  color: var(--text-secondary);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 16px;
+  font-size: 13px;
+  font-weight: 550;
+  cursor: pointer;
+  text-align: left;
+}
+
+.plain-terminals-toggle:hover {
+  background: var(--bg-subtle);
+}
+
+.plain-terminal-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.plain-terminal-item + .plain-terminal-item {
+  border-top: 1px solid var(--border-subtle);
+}
+
+.plain-terminal-row {
+  appearance: none;
+  width: 100%;
+  border: 0;
+  background: transparent;
+  padding: 9px 16px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  cursor: pointer;
+  text-align: left;
+  font: inherit;
+  color: inherit;
+}
+
+.plain-terminal-row:hover {
+  background: var(--bg-hover);
+}
+
+.plain-terminal-row--selected {
+  background: var(--bg-selected);
+}
+
+.plain-terminal-main,
+.plain-terminal-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.plain-terminal-name {
+  font-weight: 600;
+}
+
+.plain-terminal-command {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: var(--bg-subtle);
+  color: var(--text-secondary);
+}
+
+.plain-terminal-title {
+  color: var(--text-muted);
+  font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 240px;
+}
+
+.plain-terminal-readonly {
+  font-size: 11px;
+  color: var(--text-muted);
+  padding: 1px 6px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 999px;
+}

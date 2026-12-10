@@ -1,0 +1,41 @@
+/* Disclosure chevron & remove icon */
+.disclosure-chevron {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-right: 1.75px solid currentColor;
+  border-bottom: 1.75px solid currentColor;
+  transform: rotate(-45deg);
+  transition: transform 120ms ease;
+  flex-shrink: 0;
+}
+
+.disclosure-chevron--open {
+  transform: rotate(45deg);
+}
+
+.remove-icon {
+  position: relative;
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+}
+
+.remove-icon::before,
+.remove-icon::after {
+  content: "";
+  position: absolute;
+  top: 4px;
+  left: 0;
+  width: 10px;
+  height: 1.5px;
+  background: currentColor;
+}
+
+.remove-icon::before {
+  transform: rotate(45deg);
+}
+
+.remove-icon::after {
+  transform: rotate(-45deg);
+}

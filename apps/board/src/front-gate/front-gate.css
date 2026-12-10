@@ -1,0 +1,289 @@
+/* Front-gate blocked outbound queue */
+.nav-blocked-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.nav-blocked-button--pending {
+  border-color: var(--danger-border);
+  background: var(--danger-bg);
+  color: var(--danger-fg);
+}
+
+.nav-blocked-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 650;
+  background: rgba(185, 28, 28, 0.14);
+  color: var(--danger-fg);
+}
+
+.pending-blocked-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 10px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--danger-border);
+  background: var(--danger-bg);
+  color: var(--danger-fg);
+  font-size: 13.5px;
+  font-weight: 600;
+}
+
+.blocked-list-title-group,
+.blocked-header-controls,
+.blocked-filter-group {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.blocked-cards-list {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.blocked-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px 16px;
+  border-radius: 10px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface);
+  min-width: 0;
+}
+
+.blocked-card--non-approvable {
+  border-color: var(--danger-border);
+  background: #fffafb;
+}
+
+.blocked-card-header {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.blocked-card-badges,
+.blocked-card-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.blocked-status-badge,
+.blocked-channel-badge,
+.blocked-non-approvable-badge {
+  font-size: 12px;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+
+.blocked-status-badge--pending {
+  background: var(--danger-bg);
+  color: var(--danger-fg);
+}
+
+.blocked-status-badge--approved {
+  background: var(--status-working-bg);
+  color: var(--status-working-fg);
+}
+
+.blocked-status-badge--consumed {
+  background: var(--status-reply-bg);
+  color: var(--status-reply-fg);
+}
+
+.blocked-channel-badge {
+  background: var(--bg-subtle);
+  color: var(--text-secondary);
+}
+
+.blocked-non-approvable-badge {
+  background: var(--danger-fg);
+  color: #ffffff;
+}
+
+.blocked-card-meta {
+  font-size: 12.5px;
+  color: var(--text-secondary);
+}
+
+.blocked-meta-actor {
+  font-weight: 600;
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+
+.blocked-meta-target,
+.blocked-meta-project,
+.blocked-meta-fingerprint {
+  overflow-wrap: anywhere;
+}
+
+.blocked-meta-fingerprint {
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: var(--bg-subtle);
+}
+
+.blocked-findings-section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.blocked-findings-heading {
+  margin: 0;
+  font-size: 12.5px;
+  font-weight: 650;
+  color: var(--text-secondary);
+}
+
+.blocked-findings-list,
+.blocked-confirm-findings {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.blocked-finding-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 7px 10px;
+  border-radius: 8px;
+  background: var(--bg-subtle);
+  min-width: 0;
+}
+
+.blocked-finding-category {
+  font-size: 12px;
+  font-weight: 650;
+  padding: 2px 8px;
+  border-radius: 6px;
+  white-space: nowrap;
+}
+
+.blocked-finding-category--danger {
+  background: var(--danger-bg);
+  color: var(--danger-fg);
+}
+
+.blocked-finding-category--warning {
+  background: var(--status-waiting-bg);
+  color: var(--status-waiting-fg);
+}
+
+.blocked-finding-location {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+
+.blocked-finding-non-approvable {
+  font-size: 11.5px;
+  font-weight: 650;
+  color: var(--danger-fg);
+}
+
+.blocked-non-approvable-notice {
+  padding: 9px 12px;
+  border-radius: 8px;
+  background: var(--danger-bg);
+  border: 1px solid var(--danger-border);
+  color: var(--danger-fg);
+  font-size: 13px;
+  font-weight: 550;
+  overflow-wrap: anywhere;
+}
+
+.blocked-approve-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.blocked-confirm-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border-radius: 8px;
+  border: 1px solid var(--danger-border);
+  background: #fff7f7;
+}
+
+.blocked-confirm-title {
+  font-size: 13.5px;
+  color: #7f1d1d;
+}
+
+.blocked-confirm-scope,
+.blocked-confirm-intro {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+
+.blocked-confirm-intro {
+  font-weight: 600;
+}
+
+.blocked-confirm-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.blocked-status-note {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--text-secondary);
+}
+
+@media (max-width: 767px) {
+  .blocked-list-scroll {
+    padding: 10px;
+  }
+
+  .blocked-card {
+    padding: 12px;
+  }
+
+  .blocked-header-controls {
+    width: 100%;
+    justify-content: space-between;
+  }
+
+  .blocked-confirm-actions {
+    flex-direction: column;
+    align-items: stretch;
+  }
+}
