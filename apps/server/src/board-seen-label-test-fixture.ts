@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { CONTRACT_VERSION, CONTRACT_VERSION_HEADER, ListAgentsOutputSchema, parseJson } from "@orca-board/contract";
 import { expect, vi } from "vitest";
 import { z } from "zod";
+import { fakeHcExecWireResult } from "./adapters/herdr-exec-test-fixture.ts";
 import { HERDR_FRAME_DATA, encodeHerdrFrame } from "./adapters/herdr-framed-protocol.ts";
 import { API_PREFIX, startServer, type RunningServer } from "./index.ts";
 
@@ -170,7 +171,7 @@ class FakeSeenCore {
         return t === undefined ? fail(-32000, "not_found") : { result: this.record(t) };
       }
       case "terminal.label": return this.label(params);
-      case "machine.exec": return { result: { code: 128, signal: null, stdout: "", stderr: "", truncated: false, timed_out: false, ms: 1 } };
+      case "machine.exec": return { result: fakeHcExecWireResult({ code: 128 }) };
       default: return fail(-32601, "method_not_found");
     }
   }
