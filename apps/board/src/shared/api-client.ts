@@ -11,6 +11,7 @@ import {
   SubscribeEventsInputSchema,
   contract,
   defineProcedure,
+  renameAgentProcedure,
   segment3Contract,
   segment5Contract,
   type ErrorCode,
@@ -42,6 +43,7 @@ const boardEventsSubscribeProcedure = defineProcedure({
 export const boardClientContract = {
   agents: {
     ...contract.agents,
+    rename: renameAgentProcedure,
     uploadImage: segment3Contract.agents.uploadImage,
     interrupt: segment3Contract.agents.interrupt,
   },

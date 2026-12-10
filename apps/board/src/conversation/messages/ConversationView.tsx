@@ -4,6 +4,7 @@ import { useCallback, useState, type ReactElement } from "react";
 import type { BoardApiClientBundle } from "../../shared/api-client.ts";
 import type { ConversationStreamAdapter } from "../session/conversation-stream.ts";
 import {
+  formatAgentDisplayName,
   formatBoardApiError,
   formatFallbackReasonLabel,
 } from "../../agents/labels.ts";
@@ -95,7 +96,9 @@ function ConversationStageBody(props: {
           ? { terminalScreenStreamAdapter: props.terminalScreenStreamAdapter }
           : {})}
         terminalId={fallbackTerminalId}
-        titleText={t(locale, "board.agent_name", { name: agent?.name ?? agentId })}
+        titleText={t(locale, "board.agent_name", {
+          name: agent !== null ? formatAgentDisplayName(locale, agent) : t(locale, "board.agent_exited_fallback_name"),
+        })}
         noticeBanner={fallbackNotice}
         exited={agent === null}
         embedded
@@ -210,7 +213,6 @@ export function ConversationView(props: ConversationViewProps): ReactElement {
       <ConversationHeaderBar
         locale={locale}
         apiBundle={apiBundle}
-        agentId={agentId}
         agent={agent}
         sessionSwitchBus={sessionSwitchBus}
         sessionsOpen={conv.sessionsOpen}

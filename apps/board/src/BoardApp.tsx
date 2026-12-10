@@ -24,6 +24,7 @@ import {
   initBoardSession,
   useExchangeCodeAction,
   useMarkReadAction,
+  useRenameAgentAction,
   type BoardSessionOptions,
   type BoardSessionSetup,
   type PendingCodeAttempt,
@@ -159,6 +160,7 @@ function useBoardRuntimeState(props: BoardRuntimeProps) {
   };
   const triggerExchange = useExchangeCodeAction(actionParams);
   const markRead = useMarkReadAction(actionParams);
+  const renameAgent = useRenameAgentAction(actionParams);
   const questionsController = useQuestionsController({
     token, questionsSyncTrigger: snapshot.questionsSyncTrigger,
     apiBundle: props.session.apiBundle, questionStore: props.session.questionStore,
@@ -171,7 +173,7 @@ function useBoardRuntimeState(props: BoardRuntimeProps) {
   const nav = createSelectionHandlers({ markRead, setSelection });
   return {
     token, pendingAttempt, bannerError, setBannerError, versionMismatch,
-    nowMs, snapshot, selection, setSelection, markRead,
+    nowMs, snapshot, selection, setSelection, markRead, renameAgent,
     questionsController, ...nav, handleUnauthorized, handleVersionMismatch,
   };
 }
@@ -229,6 +231,7 @@ function BoardRuntime(props: BoardRuntimeProps): ReactElement {
           snapshot={state.snapshot} referenceNowMs={state.nowMs + state.snapshot.serverTimeOffsetMs}
           selection={state.selection}
           onSelectAgent={state.selectAgent} onMarkReadAgent={state.markRead}
+          onRenameAgent={(agent, name) => state.renameAgent(agent.id, name)}
           onSelectTerminal={state.selectTerminal}
           onClearSelection={() => { state.setSelection(null); }}
           onUnauthorized={state.handleUnauthorized} onVersionMismatch={state.handleVersionMismatch}

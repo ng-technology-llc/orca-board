@@ -150,6 +150,7 @@ export {
   IsoTimestampSchema,
   LOCAL_MACHINE_CODE,
   LocalProjectIdSchema,
+  MAX_AGENT_NAME_LENGTH,
   MachineCodeSchema,
   OTHER_PROJECT_ID,
   OneTimeCodeSchema,
@@ -252,6 +253,13 @@ export {
   type ProjectGroup,
   type ProjectSummary,
 } from "./agents/schemas.ts";
+export {
+  RenameAgentInputSchema,
+  RenameAgentOutputSchema,
+  renameAgentProcedure,
+  type RenameAgentInput,
+  type RenameAgentOutput,
+} from "./agents/rename.ts";
 export { sha256Hex } from "./shared/sha256.ts";
 export { computeContractVersion } from "./api-definition/version.ts";
 export * from "./shared/vocabulary.ts";

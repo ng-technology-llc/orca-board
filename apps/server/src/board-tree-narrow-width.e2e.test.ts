@@ -265,7 +265,7 @@ async function verifyLocaleLayout(page: Page, locale: "zh-CN" | "en"): Promise<v
 
   await setSidebarWidth(page, 300);
 
-  await page.locator('aside.board-sidebar [data-terminal-id="m1:t3"] button').click();
+  await page.locator('aside.board-sidebar [data-terminal-id="m1:t3"] button.agent-row--actionable').click();
   const convView = page.getByTestId("conversation-view");
   await convView.waitFor({ state: "visible" });
   await expect.poll(() => convView.locator('[data-label-key="role"]').textContent()).toContain("debugger");

@@ -11,6 +11,22 @@ import { t, type Locale, type LocalizedText } from "@orca-board/i18n";
 import { getErrorMessageKey, type BoardApiErrorCode } from "../shared/api-client.ts";
 import type { BoardConnectionState } from "./board-store.ts";
 
+export function formatAgentDisplayName(
+  locale: Locale,
+  agent: AgentSummary,
+): string {
+  if (agent.customName !== undefined && agent.customName !== null) {
+    return agent.customName;
+  }
+  if (agent.defaultFolderName !== undefined && agent.defaultFolderName !== null) {
+    return t(locale, "board.agent_default_name", {
+      provider: formatProviderLabel(locale, agent.provider),
+      folder: agent.defaultFolderName,
+    });
+  }
+  return agent.name;
+}
+
 export function formatProviderLabel(
   locale: Locale,
   provider: AgentProvider,

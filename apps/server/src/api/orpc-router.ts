@@ -3,6 +3,7 @@ import {
   SubscribeEventsInputSchema,
   contract,
   defineProcedure,
+  renameAgentProcedure,
   segment3Contract,
   segment5Contract,
   type Identity,
@@ -24,6 +25,7 @@ import {
   throwAgentActionError,
   throwConversationError,
   throwReadTerminalError,
+  throwRenameAgentError,
   wrapConversationEventStream,
 } from "./segment3-handlers.ts";
 import { throwQuestionServiceError } from "./segment5-handlers.ts";
@@ -52,6 +54,7 @@ const serverEventsSubscribeProcedure = defineProcedure({
 const serverContract = {
   agents: {
     ...contract.agents,
+    rename: renameAgentProcedure,
     uploadImage: segment3Contract.agents.uploadImage,
     interrupt: segment3Contract.agents.interrupt,
   },
@@ -109,6 +112,14 @@ function buildAgentHandlers(guarded: GuardedImplementer, options: CreateOrpcRout
         });
       }
       return result.output;
+    }),
+    rename: guarded.agents.rename.handler(async ({ input }) => {
+      if (options.boardService.renameAgent === undefined) {
+        throwRenameAgentError({ ok: false, code: "BACKEND_UNAVAILABLE" });
+      }
+      const res = await options.boardService.renameAgent(input.agentId, input.name);
+      if (!res.ok) throwRenameAgentError(res);
+      return res.output;
     }),
     uploadImage: guarded.agents.uploadImage.handler(async ({ input }) => {
       const res = await requireService(options.agentActionService).uploadImage(input);

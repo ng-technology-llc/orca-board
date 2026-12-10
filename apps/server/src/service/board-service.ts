@@ -1,12 +1,12 @@
-import type {
-  AgentId,
-  Identity,
-  ListAgentsOutput,
-  ProjectGroup,
-  QuestionId,
-  QuestionsChangedEvent,
-  Segment5BoardEvent,
-  TerminalId,
+import {
+  type AgentId,
+  type Identity,
+  type ListAgentsOutput,
+  type ProjectGroup,
+  type QuestionId,
+  type QuestionsChangedEvent,
+  type Segment5BoardEvent,
+  type TerminalId,
 } from "@orca-board/contract";
 import type { HerdrFactEvent, HerdrSnapshotPayload } from "../adapters/herdr-types.ts";
 import {
@@ -35,8 +35,10 @@ import {
   type BoardServiceOptions,
   type MarkReadResult,
   type ReadTerminalScreenResult,
+  type RenameAgentResult,
   type TerminalRuntimeTarget,
 } from "./board-terminal-screen.ts";
+import { executeRenameAgent } from "./board-agent-rename.ts";
 import { buildDecoratedOwnerProjects } from "./plain-terminal-registry.ts";
 import {
   executeWatchTerminalScreen,
@@ -49,6 +51,7 @@ export type {
   AgentRuntimeTarget,
   BoardService,
   ReadTerminalScreenResult,
+  RenameAgentResult,
 };
 
 class BoardServiceImpl implements BoardService {
@@ -81,11 +84,14 @@ class BoardServiceImpl implements BoardService {
     });
   }
 
-  private enqueueWork(work: () => Promise<void>): Promise<void> {
+  private enqueueWork<T>(work: () => Promise<T>): Promise<T> {
     const run = this.workQueue.then(work, work);
-    this.workQueue = run.catch((err: unknown) => {
-      this.state.options.logger.error("board_work_queue_failed", { error: err });
-    });
+    this.workQueue = run.then(
+      () => undefined,
+      (err: unknown) => {
+        this.state.options.logger.error("board_work_queue_failed", { error: err });
+      },
+    );
     return run;
   }
 
@@ -125,10 +131,12 @@ class BoardServiceImpl implements BoardService {
       clearInterval(this.crashPruneTimer);
       this.crashPruneTimer = null;
     }
+    this.state.nameLabelWriter.markStopping();
     this.state.seenLabelWriter.markStopping();
     this.state.statusClearTracker.close();
     await this.state.options.herdrClient.close();
     await this.workQueue;
+    await this.state.nameLabelWriter.waitIdle();
     await this.state.seenLabelWriter.waitIdle();
     this.state.statusClearTracker.close();
     this.state.throttler.close();
@@ -155,6 +163,16 @@ class BoardServiceImpl implements BoardService {
 
   markAgentRead(agentId: AgentId, upToTurn?: number): MarkReadResult {
     return markAgentReadOnBoard(this.state, agentId, upToTurn);
+  }
+
+  renameAgent(agentId: AgentId, rawName: string): Promise<RenameAgentResult> {
+    return executeRenameAgent({
+      state: this.state,
+      runtime: this.getAgentRuntime(agentId),
+      agentId,
+      rawName,
+      enqueueWork: (work) => this.enqueueWork(work),
+    });
   }
 
   subscribeEvents(

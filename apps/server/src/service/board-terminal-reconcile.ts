@@ -203,6 +203,7 @@ export interface ApplyPreparedTerminalParams {
     readonly crashedAgentRetentionHours: number;
     readonly project: ProjectSummary;
     readonly store: StoragePort;
+    readonly homeDir?: string;
   }) => ReconcileOutcome;
   readonly removeAgent: (agentId: AgentId, deletePersisted: boolean) => void;
   readonly publishAgent: (
@@ -233,6 +234,7 @@ function applyAgentPreparedTerminal(
     crashedAgentRetentionHours: params.crashedAgentRetentionHours,
     project,
     store: params.store,
+    ...(params.homeDir !== undefined ? { homeDir: params.homeDir } : {}),
   });
   if (outcome.action === "remove") {
     params.lineage.delete(prepared.terminalId);

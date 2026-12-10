@@ -1,8 +1,8 @@
 {
   "info": {
     "title": "orca-board API",
-    "version": "v1-1bdad7499fd6af14",
-    "description": "Generated from packages/contract. Every request must send x-orca-contract-version: v1-1bdad7499fd6af14. Do not edit manually; run pnpm run generate:openapi."
+    "version": "v1-2ac653a0f21ddcc9",
+    "description": "Generated from packages/contract. Every request must send x-orca-contract-version: v1-2ac653a0f21ddcc9. Do not edit manually; run pnpm run generate:openapi."
   },
   "components": {
     "securitySchemes": {
@@ -286,6 +286,30 @@
                   }
                 ]
               },
+              "customName": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 120
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "defaultFolderName": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 120
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
               "provider": {
                 "enum": [
                   "claude_code",
@@ -438,6 +462,30 @@
                 ]
               },
               "groupLabel": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 120
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "customName": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 120
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "defaultFolderName": {
                 "anyOf": [
                   {
                     "type": "string",

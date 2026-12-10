@@ -110,6 +110,7 @@ export interface BoardMainViewProps {
   readonly selection: BoardSelection | null;
   readonly onSelectAgent: (agent: AgentSummary) => void;
   readonly onMarkReadAgent: (agent: AgentSummary) => void;
+  readonly onRenameAgent?: (agent: AgentSummary, name: string) => Promise<void>;
   readonly onSelectTerminal: (terminal: PlainTerminalSummary) => void;
   readonly onClearSelection: () => void;
   readonly onUnauthorized: () => void;
@@ -163,6 +164,7 @@ function BoardProjectList(props: BoardProjectListProps): ReactElement {
           onToggleProject={props.onToggleProject}
           onTogglePlainGroup={props.onTogglePlainGroup}
           onSelectAgent={props.onSelectAgent} onMarkReadAgent={props.onMarkReadAgent}
+          {...(props.onRenameAgent !== undefined ? { onRenameAgent: props.onRenameAgent } : {})}
           onSelectTerminal={props.onSelectTerminal}
         />
       ))}

@@ -119,6 +119,7 @@ export function TreeRowItem(props: {
   readonly onKeyDownRow: (event: KeyboardEvent<HTMLLIElement>) => void;
   readonly onSelectAgent: (agent: AgentSummary) => void;
   readonly onMarkReadAgent: (agent: AgentSummary) => void;
+  readonly onRenameAgent?: (agent: AgentSummary, name: string) => Promise<void>;
   readonly onSelectTerminal: (terminal: PlainTerminalSummary) => void;
   readonly onTogglePlainGroup: (toggleId: string) => void;
 }): ReactElement {
@@ -152,6 +153,7 @@ export function TreeRowItem(props: {
         isSelected={props.selectedAgentId === agent.id}
         tabIndex={props.tabIndex} onFocusRow={props.onFocusRow} onKeyDownRow={props.onKeyDownRow}
         onSelectAgent={props.onSelectAgent} onMarkReadAgent={props.onMarkReadAgent}
+        {...(props.onRenameAgent !== undefined ? { onRenameAgent: props.onRenameAgent } : {})}
       />
     );
   }

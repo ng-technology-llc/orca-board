@@ -1,5 +1,13 @@
-import type { AgentStatus, WaitingKind } from "@orca-board/contract";
+import { basename } from "node:path";
+import {
+  MAX_AGENT_NAME_LENGTH,
+  type AgentProvider,
+  type AgentStatus,
+  type WaitingKind,
+} from "@orca-board/contract";
 import type { HerdrStatus, HerdrTerminal } from "../adapters/herdr-types.ts";
+import { scrubHomePaths } from "../adapters/path-scrubber.ts";
+import { HERDR_WHERE_LABEL, ORCA_NAME_LABEL, parseHerdrAddress } from "./board-helpers.ts";
 
 const POSIX_SIGNAL_EXIT_OFFSET = 128;
 const NORMAL_SHUTDOWN_SIGNALS: ReadonlySet<number> = new Set([1, 2, 15]);
@@ -134,13 +142,97 @@ export function extractAgentActivity(terminal: HerdrTerminal): string | null {
   return normalizeOptionalText(terminal.title);
 }
 
-export function extractAgentDisplayName(terminal: HerdrTerminal): string {
+export interface AgentDisplayParts {
+  readonly name: string;
+  readonly customName: string | null;
+  readonly defaultFolderName: string | null;
+}
+
+const MAX_DEFAULT_FOLDER_LENGTH = 80;
+const TERMINAL_ADDRESS_NAME_RE = /^(?:[A-Za-z0-9._-]+[:/])?t\d+p?$/iu;
+
+function normalizeDisplayText(raw: string | null | undefined, maxLength: number): string | null {
+  if (raw === undefined || raw === null) {
+    return null;
+  }
+  const cleaned = raw.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+/gu, " ").trim();
+  if (cleaned.length === 0) {
+    return null;
+  }
+  return cleaned.slice(0, maxLength);
+}
+
+function isTerminalAddressLike(candidate: string, address: string): boolean {
+  const { rawLocalId } = parseHerdrAddress(address);
+  if (candidate === address || candidate === rawLocalId) {
+    return true;
+  }
+  return TERMINAL_ADDRESS_NAME_RE.test(candidate);
+}
+
+function formatDefaultProviderName(provider: AgentProvider): string {
+  switch (provider) {
+    case "claude_code":
+      return "Claude Code";
+    case "agy":
+      return "agy";
+    case "codex":
+      return "Codex";
+    case "other":
+      return "AI";
+  }
+}
+
+function extractFolderDisplayName(terminal: HerdrTerminal, homeDir?: string): string {
+  const fgCwd = terminal.foreground?.cwd;
+  const rawCwd = fgCwd !== undefined && fgCwd.length > 0 ? fgCwd : terminal.cwd;
+  const scrubbed = scrubHomePaths(rawCwd, homeDir).replaceAll("\\", "/").replace(/\/+$/u, "");
+  if (scrubbed.length === 0) {
+    return "/";
+  }
+  if (scrubbed === "~") {
+    return "~";
+  }
+  const base = normalizeDisplayText(basename(scrubbed), MAX_DEFAULT_FOLDER_LENGTH);
+  return base ?? "/";
+}
+
+/**
+ * Resolves an AI conversation's display name in priority order:
+ * 1. `orca.name` terminal label
+ * 2. Herdr `where` terminal label
+ * 3. Non-address `terminal.name` (preserves explicitly named non-address terminals)
+ * 4. `<provider> · <folderName>` (never exposing terminal addresses like `t2` or `t13p`)
+ */
+export function resolveAgentDisplayParts(
+  terminal: HerdrTerminal,
+  provider: AgentProvider,
+  homeDir?: string,
+): AgentDisplayParts {
+  const customName = normalizeDisplayText(terminal.labels[ORCA_NAME_LABEL], MAX_AGENT_NAME_LENGTH);
+  if (customName !== null) {
+    return { name: customName, customName, defaultFolderName: null };
+  }
+  const whereLabel = normalizeDisplayText(terminal.labels[HERDR_WHERE_LABEL], MAX_AGENT_NAME_LENGTH);
+  if (whereLabel !== null) {
+    return { name: whereLabel, customName: null, defaultFolderName: null };
+  }
+  const terminalName = normalizeDisplayText(terminal.name, MAX_AGENT_NAME_LENGTH);
+  if (terminalName !== null && !isTerminalAddressLike(terminalName, terminal.address)) {
+    return { name: terminalName, customName: null, defaultFolderName: null };
+  }
+  const folderName = extractFolderDisplayName(terminal, homeDir);
+  const name = `${formatDefaultProviderName(provider)} · ${folderName}`.slice(0, MAX_AGENT_NAME_LENGTH);
+  return { name, customName: null, defaultFolderName: folderName };
+}
+
+export function extractPlainTerminalDisplayName(terminal: HerdrTerminal): string {
   const named = terminal.name?.trim();
   if (named !== undefined && named.length > 0) {
-    return named.slice(0, 120);
+    return named.slice(0, MAX_AGENT_NAME_LENGTH);
   }
   const slashIdx = terminal.address.lastIndexOf("/");
   const fallback =
     slashIdx >= 0 ? terminal.address.slice(slashIdx + 1) : terminal.address;
-  return fallback.slice(0, 120);
+  return fallback.slice(0, MAX_AGENT_NAME_LENGTH);
 }
