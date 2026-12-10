@@ -16,6 +16,7 @@ import { isLocalMachineCode, plainTerminalSummaryEquals, projectSummaryEquals } 
 import type { MachineRegistry, MachineRuntimeInfo, PublishedEntry } from "./board-machine-registry.ts";
 import { projectLivePlainTerminal, type ResolvedMachineTarget } from "./board-reconciler.ts";
 import type { BoardEventBus } from "./event-bus.ts";
+import type { WatchTerminalScreenResult } from "./terminal-screen-stream.ts";
 
 export interface BoardServiceOptions {
   readonly herdrClient: HerdrClientPort;
@@ -54,6 +55,7 @@ export interface BoardService {
   notifyIsolationChanged?(status: IsolationStatusOutput): void;
   onAgentLifecycleChange(listener: AgentLifecycleListener): () => void;
   readTerminalScreen(terminalId: TerminalId, lines?: number): Promise<ReadTerminalScreenResult>;
+  watchTerminalScreen?(terminalId: TerminalId, signal?: AbortSignal): Promise<WatchTerminalScreenResult>;
 }
 
 export interface PublishedPlainTerminal {
@@ -142,17 +144,9 @@ export function buildDecoratedOwnerProjects(params: {
 export class PlainTerminalRegistry {
   private readonly items = new Map<TerminalId, PublishedPlainTerminal>();
 
-  get(terminalId: TerminalId): PublishedPlainTerminal | undefined {
-    return this.items.get(terminalId);
-  }
-
-  keys(): IterableIterator<TerminalId> {
-    return this.items.keys();
-  }
-
-  values(): IterableIterator<PublishedPlainTerminal> {
-    return this.items.values();
-  }
+  get(terminalId: TerminalId): PublishedPlainTerminal | undefined { return this.items.get(terminalId); }
+  keys(): IterableIterator<TerminalId> { return this.items.keys(); }
+  values(): IterableIterator<PublishedPlainTerminal> { return this.items.values(); }
 
   publishIfChanged(
     summary: PlainTerminalSummary,

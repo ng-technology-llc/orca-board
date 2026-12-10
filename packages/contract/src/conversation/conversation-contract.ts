@@ -45,6 +45,10 @@ import {
   ReadTerminalScreenInputSchema,
   ReadTerminalScreenOutputSchema,
 } from "../terminals/terminals.ts";
+import {
+  TerminalScreenStreamEventSchema,
+  WatchTerminalScreenInputSchema,
+} from "../terminals/terminal-screen-stream.ts";
 import { computeContractVersion } from "../api-definition/version.ts";
 import { SENDABLE_AGENT_STATUSES } from "../shared/vocabulary.ts";
 
@@ -228,6 +232,23 @@ export const readTerminalScreenProcedure = defineProcedure({
   .input(ReadTerminalScreenInputSchema)
   .output(ReadTerminalScreenOutputSchema);
 
+export const watchTerminalScreenProcedure = defineProcedure({
+  method: "GET",
+  path: "/terminals/{terminalId}/screen/stream",
+  summary: "Stream live read-only terminal screen output over SSE",
+  description:
+    "Owner-only read-only SSE stream backed by herdr-core terminal.attach in observe mode. Emits init with current terminal dimensions first, followed by base64 raw output bytes, resize updates from herdr-core, and end when the terminal exits or the stream closes. Never resizes or writes input to the terminal.",
+  tags: ["terminals"],
+  access: OWNER_ONLY_ACCESS,
+  cli: { exposeToAiCli: false },
+})
+  .errors({
+    ...TERMINAL_NOT_FOUND_ERROR,
+    ...MACHINE_UNREACHABLE_ERROR,
+  })
+  .input(WatchTerminalScreenInputSchema)
+  .output(eventIterator(TerminalScreenStreamEventSchema));
+
 /**
  * Segment 3 conversation, messaging, interrupt, and plain-terminal sub-contract
  * (ADR 0015 & decisions #47/#51). Merged into `contract` when #81 implements
@@ -247,6 +268,7 @@ export const segment3Contract = {
   },
   terminals: {
     readScreen: readTerminalScreenProcedure,
+    watchScreen: watchTerminalScreenProcedure,
   },
 } as const;
 
@@ -276,4 +298,6 @@ export const SEGMENT3_COMMON_SCHEMAS = {
   InterruptAgentOutput: { schema: InterruptAgentOutputSchema },
   ReadTerminalScreenInput: { schema: ReadTerminalScreenInputSchema },
   ReadTerminalScreenOutput: { schema: ReadTerminalScreenOutputSchema },
+  WatchTerminalScreenInput: { schema: WatchTerminalScreenInputSchema },
+  TerminalScreenStreamEvent: { schema: TerminalScreenStreamEventSchema },
 } as const;

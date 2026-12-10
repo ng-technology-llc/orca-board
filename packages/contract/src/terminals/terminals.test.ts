@@ -9,6 +9,8 @@ import {
   Segment3BoardEventSchema,
   SnapshotEventSchema,
   TERMINAL_SCREEN_MAX_LINES,
+  TerminalScreenStreamEventSchema,
+  WatchTerminalScreenInputSchema,
   deriveLocalProjectId,
   deriveRemoteProjectId,
   groupAndSortProjectItems,
@@ -167,6 +169,15 @@ describe("groupAndSortProjectItems and ReadTerminalScreen schemas", () => {
     expect(ReadTerminalScreenOutputSchema.safeParse({ terminalId: "m1:t9", serverTime: TS, cols: 120, rows: 40, content: "running", incomplete: true, incompleteReason: "working" }).success).toBe(true);
     expect(ReadTerminalScreenOutputSchema.safeParse({ terminalId: "m1:t9", serverTime: TS, cols: 120, rows: 40, content: "x", incomplete: true, incompleteReason: null }).success).toBe(false);
     expect(ReadTerminalScreenOutputSchema.safeParse({ terminalId: "m1:t9", serverTime: TS, cols: 120, rows: 40, content: "x", incomplete: false, incompleteReason: "truncated" }).success).toBe(false);
+
+    expect(WatchTerminalScreenInputSchema.safeParse({ terminalId: "m1:t9" }).success).toBe(true);
+    expect(WatchTerminalScreenInputSchema.safeParse({ terminalId: "bad" }).success).toBe(false);
+    expect(TerminalScreenStreamEventSchema.safeParse({ kind: "init", cols: 113, rows: 37 }).success).toBe(true);
+    expect(TerminalScreenStreamEventSchema.safeParse({ kind: "output", data: "aGVsbG8=" }).success).toBe(true);
+    expect(TerminalScreenStreamEventSchema.safeParse({ kind: "resize", cols: 140, rows: 45 }).success).toBe(true);
+    expect(TerminalScreenStreamEventSchema.safeParse({ kind: "end", reason: "exited" }).success).toBe(true);
+    expect(TerminalScreenStreamEventSchema.safeParse({ kind: "init", cols: 0, rows: 37 }).success).toBe(false);
+    expect(TerminalScreenStreamEventSchema.safeParse({ kind: "end", reason: "" }).success).toBe(false);
   });
 });
 

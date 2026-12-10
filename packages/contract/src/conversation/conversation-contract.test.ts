@@ -18,6 +18,7 @@ import {
   SEGMENT3_CONTRACT_VERSION,
   SENDABLE_AGENT_STATUSES,
   TERMINAL_SCREEN_INCOMPLETE_REASONS,
+  TERMINAL_SCREEN_STREAM_EVENT_KINDS,
   TOOL_CALL_STATUSES,
   UploadAgentImageInputSchema,
   baseProcedure,
@@ -31,7 +32,7 @@ import {
 } from "../index.ts";
 
 describe("Segment 3 sub-contract procedures and access rules", () => {
-  it("exports all 8 Segment 3 procedures with explicit caller access, CLI flags, and sendable status policy", () => {
+  it("exports all 9 Segment 3 procedures with explicit caller access, CLI flags, and sendable status policy", () => {
     expect(listContractProcedures(segment3Contract).map((e) => e.keyPath)).toEqual([
       "agents.interrupt",
       "agents.sendMessage",
@@ -41,6 +42,7 @@ describe("Segment 3 sub-contract procedures and access rules", () => {
       "conversations.listSessions",
       "conversations.subscribe",
       "terminals.readScreen",
+      "terminals.watchScreen",
     ]);
     expect(SEGMENT3_CONTRACT_VERSION).toMatch(/^v1-[0-9a-f]{16}$/u);
     expect(validateContractMetadata(segment3Contract)).toEqual([]);
@@ -60,6 +62,7 @@ describe("Segment 3 sub-contract procedures and access rules", () => {
       segment3Contract.agents.interrupt,
       segment3Contract.conversations.subscribe,
       segment3Contract.terminals.readScreen,
+      segment3Contract.terminals.watchScreen,
     ]) {
       expect(ownerOnlyProc["~orpc"].meta).toEqual({
         access: { auth: "bearer", allowedIdentities: ["owner"] },
@@ -145,6 +148,7 @@ describe("Segment 3 GLOSSARY.md alignment", () => {
       ...CONVERSATION_EVENT_KINDS,
       ...INTERRUPT_OUTCOMES,
       ...TERMINAL_SCREEN_INCOMPLETE_REASONS,
+      ...TERMINAL_SCREEN_STREAM_EVENT_KINDS,
       ...ALL_ERROR_CODES,
       ...ALL_AI_HINT_CODES,
       ...listContractProcedures(segment3Contract).flatMap((entry) => [
