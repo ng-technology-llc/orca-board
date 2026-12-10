@@ -12,21 +12,6 @@ export {
   type ResolveRuntimePortOptions,
   type ResolveRuntimePortResult,
 } from "./config/port.ts";
-export {
-  AgentsSectionSchema,
-  HerdrSectionSchema,
-  KnownCommandRuleSchema,
-  LoggingSectionSchema,
-  ModelAssignmentSchema,
-  RoleEffortSchema,
-  ServerSectionSchema,
-  SharedMergedConfigSchema,
-  SharedOverrideConfigSchema,
-  refineSharedHerdrSection,
-  type KnownCommandRule,
-  type ModelAssignmentConfig,
-  type SharedMergedConfig,
-} from "./config/shared-config-schema.ts";
 export { findTomlPathLine, mergeConfigRecords } from "./config/toml-merge.ts";
 export {
   extractAgyOwnerMessageFromStep,
@@ -38,10 +23,6 @@ export {
   isClaudeOwnerRecord,
   stripAgyUserWrappers,
 } from "./conversation/owner-message-rules.ts";
-export {
-  OwnerCredentialFileSchema,
-  type OwnerCredentialFile,
-} from "./credentials/owner-credential.ts";
 export {
   BASE_SUBPROCESS_ENV_KEYS,
   buildScrubbedSubprocessEnv,

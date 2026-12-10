@@ -4,11 +4,13 @@ import {
   LoggingSectionSchema,
   ModelAssignmentSchema,
   ServerSectionSchema,
-  findTomlPathLine,
-  mergeConfigRecords as mergeRawConfigObjects,
   refineSharedHerdrSection,
   type KnownCommandRule,
   type ModelAssignmentConfig,
+} from "@orca-board/contract";
+import {
+  findTomlPathLine,
+  mergeConfigRecords as mergeRawConfigObjects,
 } from "@orca-board/host-runtime";
 import { z } from "zod";
 

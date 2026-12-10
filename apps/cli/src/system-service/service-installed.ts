@@ -1,6 +1,6 @@
+import { SharedOverrideConfigSchema } from "@orca-board/contract";
 import {
   LOOPBACK_HOST,
-  SharedOverrideConfigSchema,
   resolveRuntimePaths,
   resolveRuntimePort,
 } from "@orca-board/host-runtime";
