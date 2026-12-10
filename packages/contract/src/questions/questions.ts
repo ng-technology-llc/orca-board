@@ -28,7 +28,7 @@ import {
   ResolvedQuestionAnswerSchema,
   SubmitQuestionAnswerPayloadSchema,
 } from "./question-types.ts";
-import { AgentProviderSchema, ProjectKindSchema } from "../shared/vocabulary.ts";
+import { AgentProviderSchema } from "../shared/vocabulary.ts";
 
 export const PendingQuestionSchema = z
   .strictObject({
@@ -43,7 +43,6 @@ export const PendingQuestionSchema = z
     machineCode: MachineCodeSchema,
     machineLabel: z.string().min(1).max(120).nullable(),
     projectId: ProjectIdSchema.nullable(),
-    projectKind: ProjectKindSchema.nullable().optional(),
     projectName: z.string().min(1).max(200).nullable(),
     isWorkerRole: z.boolean(),
     askedAt: IsoTimestampSchema,
@@ -104,7 +103,6 @@ export type PendingQuestion = z.infer<typeof PendingQuestionSchema>;
 
 export const ProjectQuestionGroupSchema = z.strictObject({
   projectId: ProjectIdSchema.nullable(),
-  projectKind: ProjectKindSchema.nullable().optional(),
   projectName: z.string().min(1).max(200).nullable(),
   oldestAskedAt: IsoTimestampSchema,
   questions: z.array(PendingQuestionSchema).min(1),
