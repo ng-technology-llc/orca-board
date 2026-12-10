@@ -14,6 +14,7 @@ import {
 } from "@orca-board/contract";
 import type { Locale } from "@orca-board/i18n";
 import { screen, waitFor, within } from "@testing-library/react";
+import { userEvent } from "@testing-library/user-event";
 import { expect } from "vitest";
 import type { EventStreamAdapter } from "../agents/event-stream.ts";
 import type { BoardAppProps } from "../BoardApp.tsx";
@@ -254,9 +255,18 @@ export function teamBoardProps(specs: readonly TermSpec[], locale: Locale = "zh-
   return { props, conversationRequests };
 }
 
-/** 等左栏里这几个项目块都出来、各有至少一行。 */
+/**
+ * 等左栏里这几个项目块都出来、各有至少一行。
+ * #457 起左栏项目一行一行、默认收起：先点项目行（`project-row-<项目 id>`）上 aria-expanded="false" 的展开按钮，
+ * 点开后才有里面的树（找法照 #457 改过的看板测试）。
+ */
 export async function waitForSidebar(projectIds: readonly string[] = [PROJECT_A]): Promise<void> {
-  await screen.findByTestId("sidebar-project-list");
+  const sidebar = await screen.findByTestId("sidebar-project-list");
+  const user = userEvent.setup();
+  for (const id of projectIds) {
+    const toggle = (await within(sidebar).findByTestId(`project-row-${id}`)).querySelector('[aria-expanded="false"]');
+    if (toggle instanceof HTMLElement) await user.click(toggle);
+  }
   await waitFor(() => {
     for (const id of projectIds) expect(within(sidebarSection(id)).getAllByRole("treeitem").length).toBeGreaterThan(0);
   });
