@@ -3,10 +3,12 @@ import { join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
 import {
-  MIGRATION_V4_HUB_SQL,
   MIGRATION_V5_FRONT_GATE_SQL,
-  MIGRATION_V5_HUB_INBOX_DROP_AUDIT_SQL,
   MIGRATION_V8_ISOLATION_STATUS_SQL,
+} from "./sqlite/sqlite-legacy-isolation-front-gate-migrations.ts";
+import {
+  MIGRATION_V4_HUB_SQL,
+  MIGRATION_V5_HUB_INBOX_DROP_AUDIT_SQL,
 } from "./sqlite/sqlite-legacy-migrations.ts";
 import {
   SQLITE_FOLDER_MIGRATIONS,

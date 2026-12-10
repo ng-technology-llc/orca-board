@@ -34,7 +34,7 @@ const FORBIDDEN_WORDING: readonly RegExp[] = [
   /outbound requests?/iu,
 ];
 
-export const AGENTS = [
+const AGENTS = [
   { id: "m1:t1", name: "waiting-claude", provider: "claude_code", status: "waiting", waitingKind: "approval", activity: "Approve npm install" },
   { id: "m1:t2", name: "busy-agy", provider: "agy", status: "working", waitingKind: null, activity: "Refactor tests" },
 ] as const;
@@ -73,7 +73,7 @@ export function questionsChanged(seq: number, pendingCount: number): Segment5Boa
   });
 }
 
-export function agentActivity(seq: number, agentId: string, activity: string): Segment5BoardEvent {
+function agentActivity(seq: number, agentId: string, activity: string): Segment5BoardEvent {
   return Segment5BoardEventSchema.parse({ kind: "agent_activity", seq, serverTime: SERVER_TIME, agentId, activity });
 }
 
