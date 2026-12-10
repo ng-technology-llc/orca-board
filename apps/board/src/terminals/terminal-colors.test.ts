@@ -1,9 +1,23 @@
-import { Terminal } from "@xterm/xterm";
+import { Terminal } from "@xterm/headless";
+import postcss from "postcss";
 import { describe, expect, it } from "vitest";
+import { readTextFile } from "../testing/board-files-test-fixture.ts";
 import { palette256ToHex, resolveCellStyle } from "./terminal-colors.ts";
 
+const TERMINAL_SCREEN_CSS = readTextFile(new URL("./terminal-screen.css", import.meta.url));
+
+function cssRuleDecl(selector: string, prop: string): string | null {
+  const root = postcss.parse(TERMINAL_SCREEN_CSS);
+  let found: string | null = null;
+  root.walkRules((rule) => {
+    if (rule.selector.trim() !== selector) return;
+    rule.walkDecls(prop, (decl) => { found = decl.value.trim(); });
+  });
+  return found;
+}
+
 function renderAndReadCell(ansi: string, col = 0) {
-  const term = new Terminal({ cols: 40, rows: 4, allowProposedApi: false });
+  const term = new Terminal({ cols: 40, rows: 4, allowProposedApi: true });
   return new Promise<ReturnType<typeof resolveCellStyle>>((done) => {
     term.write(ansi, () => {
       const cell = term.buffer.active.getLine(0)?.getCell(col);
@@ -49,5 +63,32 @@ describe("terminal-colors", () => {
     const invRgb = await renderAndReadCell("\u001b[7;38;2;0;200;0m \u001b[0m");
     expect(invRgb.className).toBe("terminal-fg-inv-default");
     expect(invRgb.bgHex).toBe("#00c800");
+  });
+
+  it("hides only foreground text for invisible cells and dims only foreground for dim cells", async () => {
+    const invisible = await renderAndReadCell("\u001b[8;38;2;255;0;0;48;2;0;255;0mS\u001b[0m");
+    expect(invisible.className).toBe("terminal-invisible");
+    expect(invisible.fgHex).toBeNull();
+    expect(invisible.bgHex).toBe("#00ff00");
+
+    const dimRgb = await renderAndReadCell("\u001b[2;38;2;255;140;0;48;2;0;200;0mD\u001b[0m");
+    expect(dimRgb.className).toBe("terminal-dim");
+    expect(dimRgb.fgHex).toBe("#ff8c0080");
+    expect(dimRgb.bgHex).toBe("#00c800");
+
+    expect(cssRuleDecl(".terminal-invisible", "opacity")).toBeNull();
+    expect(cssRuleDecl(".terminal-invisible", "color")).toBe("transparent");
+    expect(cssRuleDecl(".terminal-dim", "opacity")).toBeNull();
+    expect(cssRuleDecl(".terminal-dim", "color")).toBe("color-mix(in srgb, var(--color-terminal-fg) 50%, transparent)");
+    expect(cssRuleDecl(".terminal-dim.terminal-fg-1", "color")).toBe("color-mix(in srgb, var(--color-terminal-ansi-1) 50%, transparent)");
+  });
+
+  it("renders combined underline, strikethrough, and overline decorations without dropping any line", () => {
+    expect(cssRuleDecl(".terminal-underline.terminal-strikethrough", "text-decoration-line")).toBe("underline line-through");
+    expect(cssRuleDecl(".terminal-underline.terminal-overline", "text-decoration-line")).toBe("underline overline");
+    expect(cssRuleDecl(".terminal-strikethrough.terminal-overline", "text-decoration-line")).toBe("line-through overline");
+    expect(cssRuleDecl(".terminal-underline.terminal-strikethrough.terminal-overline", "text-decoration-line")).toBe("underline line-through overline");
+    expect(cssRuleDecl(".terminal-wide-cell", "width")).toBe("2ch");
+    expect(cssRuleDecl(".terminal-single-cell", "width")).toBe("1ch");
   });
 });

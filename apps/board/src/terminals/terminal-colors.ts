@@ -1,4 +1,4 @@
-import type { IBufferCell } from "@xterm/xterm";
+import type { IBufferCell } from "@xterm/headless";
 
 export interface ResolvedCellStyle {
   readonly className: string;
@@ -18,6 +18,7 @@ const ANSI16_LIMIT = 16;
 const CUBE_END = 232;
 const GRAY_BASE = 8;
 const GRAY_STEP = 10;
+const DIM_HEX_ALPHA = "80";
 
 function formatRgbHex(rgb: number): string {
   return `#${(rgb & 0xffffff).toString(16).padStart(6, "0")}`;
@@ -103,10 +104,15 @@ export function resolveCellStyle(cell: IBufferCell): ResolvedCellStyle {
     cell.getBgColor(),
   );
   const inverse = cell.isInverse() !== 0;
+  const invisible = cell.isInvisible() !== 0;
+  const dim = cell.isDim() !== 0;
   const effFg = inverse ? rawBg : rawFg;
   const effBg = inverse ? rawFg : rawBg;
   const classes: string[] = [];
-  const fgHex = applyColorSpec(effFg, "terminal-fg-inv-default", "terminal-fg-", inverse, classes);
+  const rawFgHex = invisible
+    ? null
+    : applyColorSpec(effFg, "terminal-fg-inv-default", "terminal-fg-", inverse, classes);
+  const fgHex = rawFgHex !== null && dim ? `${rawFgHex}${DIM_HEX_ALPHA}` : rawFgHex;
   const bgHex = applyColorSpec(effBg, "terminal-bg-inv-default", "terminal-bg-", inverse, classes);
   collectFlagClasses(cell, classes);
   const className = classes.join(" ");

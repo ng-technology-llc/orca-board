@@ -48,13 +48,26 @@
   vertical-align: top;
 }
 
+.terminal-single-cell {
+  width: 1ch;
+  overflow: hidden;
+}
+
+.terminal-wide-cell {
+  width: 2ch;
+  overflow: hidden;
+}
+
 .terminal-bold { font-weight: 700; }
 .terminal-italic { font-style: italic; }
-.terminal-dim { opacity: 0.65; }
-.terminal-underline { text-decoration: underline; }
-.terminal-strikethrough { text-decoration: line-through; }
-.terminal-overline { text-decoration: overline; }
-.terminal-invisible { opacity: 0; }
+.terminal-underline { text-decoration-line: underline; }
+.terminal-strikethrough { text-decoration-line: line-through; }
+.terminal-overline { text-decoration-line: overline; }
+.terminal-underline.terminal-strikethrough { text-decoration-line: underline line-through; }
+.terminal-underline.terminal-overline { text-decoration-line: underline overline; }
+.terminal-strikethrough.terminal-overline { text-decoration-line: line-through overline; }
+.terminal-underline.terminal-strikethrough.terminal-overline { text-decoration-line: underline line-through overline; }
+.terminal-invisible { color: transparent; }
 
 .terminal-fg-inv-default { color: var(--color-terminal-bg); }
 .terminal-bg-inv-default { background-color: var(--color-terminal-fg); }
@@ -75,6 +88,25 @@
 .terminal-fg-13 { color: var(--color-terminal-ansi-13); }
 .terminal-fg-14 { color: var(--color-terminal-ansi-14); }
 .terminal-fg-15 { color: var(--color-terminal-ansi-15); }
+
+.terminal-dim { color: color-mix(in srgb, var(--color-terminal-fg) 50%, transparent); }
+.terminal-dim.terminal-fg-inv-default { color: color-mix(in srgb, var(--color-terminal-bg) 50%, transparent); }
+.terminal-dim.terminal-fg-0 { color: color-mix(in srgb, var(--color-terminal-ansi-0) 50%, transparent); }
+.terminal-dim.terminal-fg-1 { color: color-mix(in srgb, var(--color-terminal-ansi-1) 50%, transparent); }
+.terminal-dim.terminal-fg-2 { color: color-mix(in srgb, var(--color-terminal-ansi-2) 50%, transparent); }
+.terminal-dim.terminal-fg-3 { color: color-mix(in srgb, var(--color-terminal-ansi-3) 50%, transparent); }
+.terminal-dim.terminal-fg-4 { color: color-mix(in srgb, var(--color-terminal-ansi-4) 50%, transparent); }
+.terminal-dim.terminal-fg-5 { color: color-mix(in srgb, var(--color-terminal-ansi-5) 50%, transparent); }
+.terminal-dim.terminal-fg-6 { color: color-mix(in srgb, var(--color-terminal-ansi-6) 50%, transparent); }
+.terminal-dim.terminal-fg-7 { color: color-mix(in srgb, var(--color-terminal-ansi-7) 50%, transparent); }
+.terminal-dim.terminal-fg-8 { color: color-mix(in srgb, var(--color-terminal-ansi-8) 50%, transparent); }
+.terminal-dim.terminal-fg-9 { color: color-mix(in srgb, var(--color-terminal-ansi-9) 50%, transparent); }
+.terminal-dim.terminal-fg-10 { color: color-mix(in srgb, var(--color-terminal-ansi-10) 50%, transparent); }
+.terminal-dim.terminal-fg-11 { color: color-mix(in srgb, var(--color-terminal-ansi-11) 50%, transparent); }
+.terminal-dim.terminal-fg-12 { color: color-mix(in srgb, var(--color-terminal-ansi-12) 50%, transparent); }
+.terminal-dim.terminal-fg-13 { color: color-mix(in srgb, var(--color-terminal-ansi-13) 50%, transparent); }
+.terminal-dim.terminal-fg-14 { color: color-mix(in srgb, var(--color-terminal-ansi-14) 50%, transparent); }
+.terminal-dim.terminal-fg-15 { color: color-mix(in srgb, var(--color-terminal-ansi-15) 50%, transparent); }
 
 .terminal-bg-0 { background-color: var(--color-terminal-ansi-0); }
 .terminal-bg-1 { background-color: var(--color-terminal-ansi-1); }
