@@ -9,7 +9,7 @@
 - **不依赖运行时的 `HOME` 与 `PATH`**：
   - 安装脚本会从可信路径解析并探针校验真 `gh`、真 `git`（供 `--fill` 读提交说明）、`node`、`gitleaks` 和本机私人词配置的绝对路径，将检查代码及依赖打包到账号级带版本的只读独立快照目录（默认 `${XDG_DATA_HOME:-$HOME/.local/share}/orca-board-shims/releases/<版本>/`，不跟 `ORCA_HOME` 走），把全部路径与快照完整 SHA-256 写死进启动文件，运行时校验快照完整性，不直接跑主检出里的 `tools/`。
   - 缺少任何一项必需的绝对路径（`ORCA_BOARD_REAL_GH`、`ORCA_BOARD_GITLEAKS_BIN`、`ORCA_BOARD_PRIVATE_GITLEAKS`，以及 `--fill` 时的 `ORCA_BOARD_REAL_GIT`）时，替身直接报错并提示运行 `node tools/install-shims.ts` 重装，不会悄悄退回按 `HOME` 或 `PATH` 推导。
-- **查法与兜底**：通过共享扫描逻辑统一调用 `gitleaks stdin --redact --ignore-gitleaks-allow`（空工作目录隔离 `.gitleaksignore`，并对标点/中文边界附带仅用于扫描的规整副本）扫两遍——默认规则一遍、本机私人词配置一遍。命中时输出打码后的规则与位置并以非 0 退出，不调用真 `gh`；`gitleaks` 不可执行、缺私人词配置或引用文件读不了时，发文字命令同样拦下，别的命令不受影响。
+- **查法与兜底**：通过共享扫描逻辑统一调用 `gitleaks stdin --redact --ignore-gitleaks-allow`（空工作目录隔离 `.gitleaksignore`，并对标点/中文边界附带仅用于扫描的规整副本）扫两遍——默认规则一遍、本机私人词配置一遍，同时对照本机哈希原话库检查全部外发文字是否夹带交办人原话。任意一项命中即以非 0 退出，不调用真 `gh`；`gitleaks` 不可执行、缺私人词配置、引用文件读不了、原话库等锁超时或不可用时，发文字命令同样按 fail-closed 拦下，别的命令不受影响。
 - **防递归保护**：安装时会自动跳过已有替身发现真 `gh`；运行时超过递归上限直接中止，真 `gh` 的输出与退出码原样透传。
 
 ## 前置准备
@@ -34,6 +34,12 @@ node tools/install-shims.ts
 旧版替身快照默认装在 `${XDG_DATA_HOME:-$HOME/.local/share}/orca-board/shims/`，现在默认迁至账号级独立目录 `${XDG_DATA_HOME:-$HOME/.local/share}/orca-board-shims/`。在仓库根目录运行一次 `node tools/install-shims.ts`（不传 `--bin-dir` 或传默认的 `~/.local/bin`），脚本会先在新位置装好快照并原子切换 `~/.local/bin/gh`、`~/.local/bin/git`，再自动删掉旧的 `orca-board/shims/` 目录（不碰 `orca-board/` 下其他文件）。
 
 迁移完成后，输出中会明确列出旧位置路径、新位置路径以及「旧位置已清掉」；若本次传了非默认 `--bin-dir`，旧位置不会被删，输出会提示不传 `--bin-dir` 重装一次即可迁走；若因权限删除失败，新启动文件已生效，脚本会非 0 退出并给出旧路径和手动删除命令。迁完后再次运行不会再打印迁移提示。
+
+## 交办人原话库、预建与放行码
+
+`gh` 替身与 `git` 替身共用同一份本机哈希原话库（默认位于 `${XDG_CACHE_HOME:-$HOME/.cache}/orca-board/owner-quote/`，只存哈希不存明文；装好替身后可运行 `node "${XDG_DATA_HOME:-$HOME/.local/share}/orca-board-shims/current/owner-quote.mjs" update` 提前预建）。
+
+被原话检查误拦时，替身会打印只绑定本次命令和实际外发内容（含 `--body-file`、标准输入与 `--fill`）的 `ORCA_BOARD_OWNER_QUOTE_PASS=<放行码>`；保持原命令和内容不变，带上该环境变量重试即可放行原话这一项，密钥与本机私人词仍照常检查。详细说明见 [push-guard.md](push-guard.md#交办人原话库首次预建与放行码)。
 
 ## 安装后自检
 

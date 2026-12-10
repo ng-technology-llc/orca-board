@@ -39,6 +39,14 @@ export {
 } from "./git/git-extract.ts";
 export { extractPrePushFiles } from "./git/git-pre-push-extract.ts";
 export {
+  extractPrePushAddedTexts,
+  type ExtractPrePushAddedOutcome,
+  type PrePushAddedCommit,
+  type PrePushAddedFile,
+  type PrePushAddedLine,
+  type PrePushAddedTag,
+} from "./git/git-pre-push-added.ts";
+export {
   extractGitRangeContent,
   parseRawDiffTreeZ,
   type ExtractedGitChangedFile,
@@ -131,9 +139,12 @@ export {
 } from "./conversation/conversation-discovery.ts";
 export {
   checkTextAgainstOwnerQuoteCache,
+  openOwnerQuoteCacheSession,
   updateOwnerQuoteCache,
   type CheckOwnerQuoteCacheOptions,
+  type OpenOwnerQuoteCacheSessionOptions,
   type OwnerQuoteCacheCheckResult,
+  type OwnerQuoteCacheSession,
   type OwnerQuoteCacheUpdateResult,
   type UpdateOwnerQuoteCacheOptions,
 } from "./conversation/owner-quote-cache.ts";

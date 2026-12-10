@@ -1,7 +1,13 @@
 import { spawn } from "node:child_process";
 import { sanitizeGitEnv, type GitAliasLookupFn } from "@orca-board/outbound-args";
+import type { PrePushUpdate, ScanVirtualFile } from "@orca-board/leak-scan";
 import { REINSTALL_SHIMS_HINT } from "./shim-config.ts";
-import type { LinesScanResult } from "../scan/types.ts";
+import {
+  checkGitPushOwnerQuotes,
+  formatOwnerQuoteGuardFailure,
+} from "../owner-quote/owner-quote-guard.ts";
+import { scanVirtualFilesWithGitleaks } from "../scan/virtual-scan.ts";
+import { DEFAULT_GIT_GITLEAKS_TIMEOUT_MS, type LinesScanResult } from "../scan/types.ts";
 
 export function createGitAliasConfigLookup(
   realGit: string,
@@ -19,7 +25,7 @@ export function createGitAliasConfigLookup(
   };
 }
 
-export function formatPrePushScanFailure(outcome: LinesScanResult): string | null {
+function formatPrePushScanFailure(outcome: LinesScanResult): string | null {
   if (outcome.kind === "clean") return null;
   if (outcome.kind === "missing_binary") {
     return `已拦下 git push：未找到 gitleaks，无法检查密钥和隐私。${REINSTALL_SHIMS_HINT}\n`;
@@ -32,6 +38,45 @@ export function formatPrePushScanFailure(outcome: LinesScanResult): string | nul
     ...outcome.findings,
     "",
   ].join("\n");
+}
+
+export async function runPrePushLeakAndQuoteChecks(params: {
+  readonly files: readonly ScanVirtualFile[];
+  readonly updates: readonly PrePushUpdate[];
+  readonly remoteName: string;
+  readonly remoteUrl: string;
+  readonly realGitPath: string;
+  readonly cwd: string;
+  readonly gitEnv: Readonly<Record<string, string | undefined>>;
+  readonly guardEnv: Readonly<Record<string, string | undefined>>;
+  readonly homeDir?: string;
+  readonly gitleaksBin: string;
+  readonly privateConfigPath: string;
+}): Promise<string | null> {
+  const [gitleaksOutcome, quoteOutcome] = await Promise.all([
+    scanVirtualFilesWithGitleaks({
+      files: params.files,
+      env: params.guardEnv,
+      gitleaksBin: params.gitleaksBin,
+      privateConfigPath: params.privateConfigPath,
+      timeoutMs: DEFAULT_GIT_GITLEAKS_TIMEOUT_MS,
+    }),
+    checkGitPushOwnerQuotes({
+      updates: params.updates,
+      remoteName: params.remoteName,
+      remoteUrl: params.remoteUrl,
+      gitBin: params.realGitPath,
+      cwd: params.cwd,
+      gitEnv: params.gitEnv,
+      guardEnv: params.guardEnv,
+      ...(params.homeDir !== undefined ? { homeDir: params.homeDir } : {}),
+    }),
+  ]);
+  const failures = [
+    formatPrePushScanFailure(gitleaksOutcome)?.trimEnd(),
+    formatOwnerQuoteGuardFailure({ summary: "git push", actionVerb: "推", outcome: quoteOutcome }),
+  ].filter((msg): msg is string => msg !== undefined && msg !== null && msg.length > 0);
+  return failures.length > 0 ? `${failures.join("\n\n")}\n` : null;
 }
 
 export function captureStdout(

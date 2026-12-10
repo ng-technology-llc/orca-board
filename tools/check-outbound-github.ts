@@ -4,9 +4,8 @@ import { fileURLToPath } from "node:url";
 import { runCliIfMain } from "./quality/check-shared.ts";
 import { analyzeGhArgs, type OutboundCommandPlan } from "./guard/outbound-github/gh-args.ts";
 import {
-  assembleOutboundScanPayload,
-  evaluateOutboundScanOutcomes,
   readLocalGitFillMessages,
+  runOutboundLeakAndQuoteChecks,
   spawnRealGhProcess,
   type OutboundTextPart,
   type RealGhResult,
@@ -22,6 +21,7 @@ import {
   type AbsolutePathResult,
 } from "./guard/git-push/shim-config.ts";
 import { verifyRuntimeSnapshotIntegrity } from "./guard/install-shims/shim-integrity.ts";
+import type { OwnerQuoteGuardOutcome } from "./guard/owner-quote/owner-quote-guard.ts";
 import {
   checkPrivateConfigReadable,
   findRealBinary,
@@ -56,6 +56,11 @@ export interface GuardDeps {
     readonly mode: "default" | "private";
     readonly configPath?: string;
   }) => Promise<GitleaksScanOutcome>;
+  readonly checkOwnerQuotes?: (params: {
+    readonly args: readonly string[];
+    readonly parts: readonly OutboundTextPart[];
+    readonly boundRepo?: string;
+  }) => OwnerQuoteGuardOutcome | Promise<OwnerQuoteGuardOutcome>;
   readonly findRealGh: () => Promise<string | null>;
   readonly resolveRealGh?: () => Promise<AbsolutePathResult>;
   readonly execRealGh: (params: {
@@ -170,20 +175,18 @@ export async function checkGhInvocation(
   const collected = await collectOutboundParts(plan, deps);
   if (!collected.ok) return { action: "deny", reason: collected.reason };
 
-  const payload = assembleOutboundScanPayload(collected.parts);
-  const [defaultOutcome, privateOutcome] = await Promise.all([
-    deps.runGitleaksStdin({ input: payload.buffer, mode: "default" }),
-    deps.runGitleaksStdin({ input: payload.buffer, mode: "private", configPath: privRes.path }),
-  ]);
-
-  const denyReason = evaluateOutboundScanOutcomes(
-    plan.summary,
-    [
-      ["默认密钥规则", defaultOutcome],
-      ["本机私人词规则", privateOutcome],
-    ],
-    payload.locate,
-  );
+  const denyReason = await runOutboundLeakAndQuoteChecks({
+    summary: plan.summary,
+    args,
+    parts: collected.parts,
+    ...(boundRepo !== undefined && boundRepo.length > 0 ? { boundRepo } : {}),
+    cwd: deps.cwd,
+    env: deps.env,
+    ...(deps.homeDir !== undefined ? { homeDir: deps.homeDir } : {}),
+    privateConfigPath: privRes.path,
+    runGitleaksStdin: deps.runGitleaksStdin,
+    ...(deps.checkOwnerQuotes !== undefined ? { checkOwnerQuotes: deps.checkOwnerQuotes } : {}),
+  });
   return denyReason !== null
     ? { action: "deny", reason: denyReason }
     : { action: "allow", stdinBytes: collected.stdinBytes };

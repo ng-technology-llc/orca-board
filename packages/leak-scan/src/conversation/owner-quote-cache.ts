@@ -2,6 +2,7 @@ import { performance } from "node:perf_hooks";
 import {
   DEFAULT_OWNER_QUOTE_SHINGLE_K,
   inspectTextWithPostingLookup,
+  type OwnerQuoteCheckResult,
 } from "../leak-guard/owner-quote-matcher.ts";
 import { QuoteCacheStore, type OpenQuoteCacheOptions } from "./quote-cache-store.ts";
 import { syncStoreWithRoots } from "./quote-cache-sync.ts";
@@ -18,12 +19,22 @@ export interface OwnerQuoteCacheUpdateResult {
   readonly ms: number;
 }
 
-export interface CheckOwnerQuoteCacheOptions extends UpdateOwnerQuoteCacheOptions {
-  readonly text: string;
+export interface OpenOwnerQuoteCacheSessionOptions extends UpdateOwnerQuoteCacheOptions {
   readonly proseThresholdUnits?: number;
   readonly unstrippedThresholdUnits?: number;
   readonly shingleK?: number;
   readonly maxGapTokens?: number;
+}
+
+export interface OwnerQuoteCacheSession {
+  readonly files: number;
+  readonly bytesRead: number;
+  readonly checkText: (text: string) => OwnerQuoteCheckResult;
+  readonly close: () => void;
+}
+
+export interface CheckOwnerQuoteCacheOptions extends OpenOwnerQuoteCacheSessionOptions {
+  readonly text: string;
 }
 
 export interface OwnerQuoteCacheCheckResult {
@@ -66,13 +77,13 @@ export function updateOwnerQuoteCache(
 }
 
 /**
- * Incrementally updates the owner-quote cache and checks `options.text` for
- * substantial verbatim owner quotes via the shared two-pass matcher helper.
+ * Opens and incrementally syncs the owner-quote cache once, returning a
+ * reusable query session so callers checking multiple commits or parts avoid
+ * re-opening SQLite and re-scanning transcripts per item.
  */
-export function checkTextAgainstOwnerQuoteCache(
-  options: CheckOwnerQuoteCacheOptions,
-): OwnerQuoteCacheCheckResult {
-  const t0 = performance.now();
+export function openOwnerQuoteCacheSession(
+  options: OpenOwnerQuoteCacheSessionOptions,
+): OwnerQuoteCacheSession {
   const shingleK = options.shingleK ?? DEFAULT_OWNER_QUOTE_SHINGLE_K;
   const store = QuoteCacheStore.open(
     options.cacheDir,
@@ -81,19 +92,45 @@ export function checkTextAgainstOwnerQuoteCache(
   try {
     const { files, bytesRead } = syncStoreWithRoots(store, options.roots, shingleK);
     store.refreshReadState();
-    const verdict = inspectTextWithPostingLookup({
-      text: options.text,
-      shingleK,
-      ...(options.proseThresholdUnits !== undefined
-        ? { proseThresholdUnits: options.proseThresholdUnits }
-        : {}),
-      ...(options.unstrippedThresholdUnits !== undefined
-        ? { unstrippedThresholdUnits: options.unstrippedThresholdUnits }
-        : {}),
-      ...(options.maxGapTokens !== undefined ? { maxGapTokens: options.maxGapTokens } : {}),
-      lookupPostings: (key, pass) =>
-        store.queryPostings(hashShingleToInt64(key, store.seed), pass),
-    });
+    const checkText = (text: string): OwnerQuoteCheckResult =>
+      inspectTextWithPostingLookup({
+        text,
+        shingleK,
+        ...(options.proseThresholdUnits !== undefined
+          ? { proseThresholdUnits: options.proseThresholdUnits }
+          : {}),
+        ...(options.unstrippedThresholdUnits !== undefined
+          ? { unstrippedThresholdUnits: options.unstrippedThresholdUnits }
+          : {}),
+        ...(options.maxGapTokens !== undefined ? { maxGapTokens: options.maxGapTokens } : {}),
+        lookupPostings: (key, pass) =>
+          store.queryPostings(hashShingleToInt64(key, store.seed), pass),
+      });
+    return {
+      files,
+      bytesRead,
+      checkText,
+      close: () => {
+        store.close();
+      },
+    };
+  } catch (err: unknown) {
+    store.close();
+    throw err;
+  }
+}
+
+/**
+ * Incrementally updates the owner-quote cache and checks `options.text` for
+ * substantial verbatim owner quotes via the shared two-pass matcher helper.
+ */
+export function checkTextAgainstOwnerQuoteCache(
+  options: CheckOwnerQuoteCacheOptions,
+): OwnerQuoteCacheCheckResult {
+  const t0 = performance.now();
+  const session = openOwnerQuoteCacheSession(options);
+  try {
+    const verdict = session.checkText(options.text);
     const scoreUnits =
       verdict.mode === "prose"
         ? verdict.proseScoreUnits
@@ -106,11 +143,11 @@ export function checkTextAgainstOwnerQuoteCache(
       scoreUnits,
       proseScoreUnits: verdict.proseScoreUnits,
       unstrippedScoreUnits: verdict.unstrippedScoreUnits,
-      files,
-      bytesRead,
+      files: session.files,
+      bytesRead: session.bytesRead,
       ms: roundMs(performance.now() - t0),
     };
   } finally {
-    store.close();
+    session.close();
   }
 }

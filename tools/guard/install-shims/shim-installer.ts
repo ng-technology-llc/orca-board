@@ -65,6 +65,7 @@ async function bundleGuardEntries(sourceRoot: string, stagingDir: string): Promi
         input: {
           "check-git-push": join(sourceRoot, "tools", "check-git-push.ts"),
           "check-outbound-github": join(sourceRoot, "tools", "check-outbound-github.ts"),
+          "owner-quote": join(sourceRoot, "tools", "guard", "owner-quote", "owner-quote.ts"),
         },
         external: [/^node:/u],
         output: {
