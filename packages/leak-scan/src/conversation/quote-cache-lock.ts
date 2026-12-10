@@ -17,8 +17,18 @@ const STALE_RESET_LOCK_MS = 120_000;
 const LOCK_SPIN_SLEEP_MS = 10;
 const SQLITE_ERROR_PRIMARY_CODE = 1;
 const SQLITE_CORRUPT_PRIMARY_CODES = new Set([11, 24, 26]);
-const SQLITE_BUSY_PRIMARY_CODE = 5;
-const SQLITE_LOCKED_PRIMARY_CODE = 6;
+const SQLITE_SAFE_CODE_NAMES: Readonly<Record<number, string>> = {
+  4: "SQLITE_ABORT",
+  5: "SQLITE_BUSY",
+  6: "SQLITE_LOCKED",
+  8: "SQLITE_READONLY",
+  10: "SQLITE_IOERR",
+  11: "SQLITE_CORRUPT",
+  13: "SQLITE_FULL",
+  14: "SQLITE_CANTOPEN",
+  19: "SQLITE_CONSTRAINT",
+  26: "SQLITE_NOTADB",
+};
 const SLEEP_WAIT_ARRAY = new Int32Array(new SharedArrayBuffer(4));
 
 export type OwnerQuoteCacheErrorCode =
@@ -77,9 +87,16 @@ export function toTranscriptUnreadableError(err: unknown): OwnerQuoteCacheError 
 
 export function extractSafeCacheErrorCode(err: unknown): string | null {
   const primary = readSqlitePrimaryErrorCode(err);
-  if (primary === SQLITE_BUSY_PRIMARY_CODE) return "SQLITE_BUSY";
-  if (primary === SQLITE_LOCKED_PRIMARY_CODE) return "SQLITE_LOCKED";
+  if (primary !== null) {
+    const mapped = SQLITE_SAFE_CODE_NAMES[primary];
+    if (mapped !== undefined) return mapped;
+  }
   return getErrorCode(err) ?? null;
+}
+
+export function toCacheIoError(err: unknown): OwnerQuoteCacheError {
+  if (err instanceof OwnerQuoteCacheError) return err;
+  return new OwnerQuoteCacheError("cache_io_error", extractSafeCacheErrorCode(err));
 }
 
 export function ensureCacheDirWritable(cacheDir: string): void {

@@ -1,4 +1,4 @@
-import { decodeBytesToScanLines } from "../shared/binary-text.ts";
+import { extractBinaryQuoteCandidateLines } from "./binary-quote-extract.ts";
 import { captureReadOnlyGitBuffer, formatGitFailure } from "./git-command.ts";
 import { parseDiffEntries, type DiffLocationFormatter } from "./diff-parser.ts";
 import { runGitTextOrError, type GitExecContext } from "./git-extract.ts";
@@ -39,17 +39,7 @@ const LINE_NUMBER_FORMATTER: DiffLocationFormatter = {
 const TEXT_HUNK_HEADER_RE = /^@{2,}\s+(?:-\d+(?:,\d+)?\s+)+\+\d+(?:,\d+)?\s+@{2,}/u;
 
 function decodeBlobToAddedLines(bytes: Buffer): readonly PrePushAddedLine[] {
-  const decoded = decodeBytesToScanLines(bytes, "", {
-    formatLine: (lineNumber) => String(lineNumber),
-  });
-  const lines: PrePushAddedLine[] = [];
-  for (const item of decoded) {
-    const parsed = Number.parseInt(item.location, 10);
-    if (Number.isSafeInteger(parsed) && parsed > 0) {
-      lines.push({ lineNumber: parsed, text: item.text });
-    }
-  }
-  return lines;
+  return extractBinaryQuoteCandidateLines(bytes);
 }
 
 function parseCombinedRawDiffZ(output: string): readonly CombinedRawDiffEntry[] {

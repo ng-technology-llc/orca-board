@@ -1,11 +1,15 @@
 import { createHash } from "node:crypto";
-import { closeSync, openSync, readSync } from "node:fs";
+import { closeSync, fstatSync, openSync, readSync } from "node:fs";
 import {
   extractOwnerMessageFromLine,
   type OwnerQuoteConversationFormat,
 } from "../leak-guard/owner-quote-conversation.ts";
+import {
+  isMissingTranscriptPathError,
+  toTranscriptUnreadableError,
+} from "./quote-cache-lock.ts";
 
-export const HEAD_FINGERPRINT_MAX_BYTES = 4096;
+const HEAD_FINGERPRINT_MAX_BYTES = 4096;
 const READ_CHUNK_BYTES = 256 * 1024;
 const NEWLINE_BYTE = 0x0a;
 
@@ -23,7 +27,7 @@ export interface FileHeadFingerprint {
   readonly headHash: Buffer;
 }
 
-export interface IncrementalTranscriptScanResult {
+interface IncrementalTranscriptScanResult {
   readonly messages: readonly string[];
   readonly newOffset: number;
   readonly bytesRead: number;
@@ -38,7 +42,7 @@ function sha256Buffer(data: Buffer): Buffer {
  * Reads up to `maxBytes` from byte offset 0 of an already-opened file descriptor
  * and returns its SHA-256 fingerprint.
  */
-export function readHeadFingerprintFromFd(fd: number, maxBytes: number): FileHeadFingerprint {
+function readHeadFingerprintFromFd(fd: number, maxBytes: number): FileHeadFingerprint {
   const limit = Math.max(0, Math.min(maxBytes, HEAD_FINGERPRINT_MAX_BYTES));
   if (limit === 0) {
     return { headLen: 0, headHash: sha256Buffer(Buffer.alloc(0)) };
@@ -151,7 +155,7 @@ function consumeChunkLines(
  * Streams a JSONL conversation file starting from `startOffset` up to `maxEndOffset`,
  * advancing `newOffset` only past complete newline-terminated lines.
  */
-export function scanTranscriptFileRange(params: {
+function scanTranscriptFileRange(params: {
   readonly fd: number;
   readonly format: OwnerQuoteConversationFormat;
   readonly startOffset: number;
@@ -196,15 +200,124 @@ export function scanTranscriptFileRange(params: {
   };
 }
 
-/**
- * Convenience wrapper that opens a file, runs a callback with its descriptor,
- * and always closes the descriptor.
- */
-export function withOpenedReadFd<T>(filePath: string, fn: (fd: number) => T): T {
+function withOpenedReadFd<T>(filePath: string, fn: (fd: number) => T): T {
   const fd = openSync(filePath, "r");
   try {
     return fn(fd);
   } finally {
     closeSync(fd);
+  }
+}
+
+export interface TranscriptStatSnapshot {
+  readonly dev: bigint;
+  readonly ino: bigint;
+  readonly size: number;
+  readonly mtimeNs: bigint;
+}
+
+export interface CachedTranscriptMeta {
+  readonly format: number;
+  readonly dev: bigint;
+  readonly ino: bigint;
+  readonly size: number;
+  readonly mtimeNs: bigint;
+  readonly offset: number;
+  readonly headLen: number;
+  readonly headHash: Buffer;
+}
+
+export type TranscriptDiskUpdate =
+  | { readonly kind: "missing" }
+  | { readonly kind: "unchanged" }
+  | {
+      readonly kind: "write";
+      readonly reindex: boolean;
+      readonly st: TranscriptStatSnapshot;
+      readonly offset: number;
+      readonly head: FileHeadFingerprint;
+      readonly messages: readonly string[];
+      readonly bytesRead: number;
+    };
+
+export function toTranscriptStatSnapshot(
+  st: { isFile(): boolean; dev: bigint; ino: bigint; size: bigint; mtimeNs: bigint },
+): TranscriptStatSnapshot | null {
+  if (!st.isFile()) return null;
+  const size = Number(st.size);
+  return Number.isSafeInteger(size) && size >= 0
+    ? { dev: st.dev, ino: st.ino, size, mtimeNs: st.mtimeNs }
+    : null;
+}
+
+export function isTranscriptUnchanged(
+  cached: CachedTranscriptMeta,
+  formatCode: number,
+  st: TranscriptStatSnapshot,
+): boolean {
+  return (
+    cached.format === formatCode &&
+    cached.dev === st.dev &&
+    cached.ino === st.ino &&
+    cached.size === st.size &&
+    cached.mtimeNs === st.mtimeNs
+  );
+}
+
+function tryReadIncrementalFromFd(params: {
+  readonly fd: number;
+  readonly format: OwnerQuoteConversationFormat;
+  readonly st: TranscriptStatSnapshot;
+  readonly cached: CachedTranscriptMeta;
+}): TranscriptDiskUpdate | null {
+  const { fd, format, st, cached } = params;
+  const currentHead = readHeadFingerprintFromFd(fd, cached.headLen);
+  if (currentHead.headLen !== cached.headLen || !currentHead.headHash.equals(cached.headHash)) {
+    return null;
+  }
+  const scan = scanTranscriptFileRange({ fd, format, startOffset: cached.offset, fileSize: st.size, captureHead: false });
+  const head: FileHeadFingerprint =
+    cached.headLen < HEAD_FINGERPRINT_MAX_BYTES && st.size > cached.headLen
+      ? readHeadFingerprintFromFd(fd, HEAD_FINGERPRINT_MAX_BYTES)
+      : { headLen: cached.headLen, headHash: cached.headHash };
+  return { kind: "write", reindex: false, st, offset: scan.newOffset, head, messages: scan.messages, bytesRead: scan.bytesRead };
+}
+
+/**
+ * Reads either an incremental append or full reindex payload from disk while
+ * classifying only transcript-filesystem errors as `transcript_unreadable`.
+ */
+export function readTranscriptDiskUpdate(params: {
+  readonly filePath: string;
+  readonly format: OwnerQuoteConversationFormat;
+  readonly formatCode: number;
+  readonly cached: CachedTranscriptMeta | undefined;
+}): TranscriptDiskUpdate {
+  const { filePath, format, formatCode, cached } = params;
+  try {
+    return withOpenedReadFd(filePath, (fd) => {
+      const fdStat = toTranscriptStatSnapshot(fstatSync(fd, { bigint: true }));
+      if (fdStat === null) return { kind: "unchanged" };
+      if (cached !== undefined && isTranscriptUnchanged(cached, formatCode, fdStat)) {
+        return { kind: "unchanged" };
+      }
+      if (
+        cached !== undefined &&
+        cached.format === formatCode &&
+        cached.dev === fdStat.dev &&
+        cached.ino === fdStat.ino &&
+        cached.offset > 0 &&
+        fdStat.size >= cached.offset
+      ) {
+        const inc = tryReadIncrementalFromFd({ fd, format, st: fdStat, cached });
+        if (inc !== null) return inc;
+      }
+      const scan = scanTranscriptFileRange({ fd, format, startOffset: 0, fileSize: fdStat.size, captureHead: true });
+      const head = scan.head ?? readHeadFingerprintFromFd(fd, HEAD_FINGERPRINT_MAX_BYTES);
+      return { kind: "write", reindex: true, st: fdStat, offset: scan.newOffset, head, messages: scan.messages, bytesRead: scan.bytesRead };
+    });
+  } catch (err: unknown) {
+    if (isMissingTranscriptPathError(err)) return { kind: "missing" };
+    throw toTranscriptUnreadableError(err);
   }
 }

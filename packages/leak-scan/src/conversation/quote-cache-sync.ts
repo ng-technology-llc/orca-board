@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { accessSync, constants, fstatSync, statSync } from "node:fs";
+import { accessSync, constants, statSync } from "node:fs";
 import type { OwnerQuoteConversationFormat } from "../leak-guard/owner-quote-conversation.ts";
 import {
   buildShingleKey,
@@ -13,6 +13,7 @@ import {
 } from "./conversation-discovery.ts";
 import {
   isMissingTranscriptPathError,
+  toCacheIoError,
   toTranscriptUnreadableError,
 } from "./quote-cache-lock.ts";
 import {
@@ -24,26 +25,19 @@ import {
 } from "./quote-cache-store.ts";
 import { areTokenStreamsEqual, hashShingleToInt64 } from "./shingle-hash.ts";
 import {
-  HEAD_FINGERPRINT_MAX_BYTES,
-  readHeadFingerprintFromFd,
-  scanTranscriptFileRange,
-  withOpenedReadFd,
+  isTranscriptUnchanged,
+  readTranscriptDiskUpdate,
+  toTranscriptStatSnapshot,
   type FileHeadFingerprint,
+  type TranscriptStatSnapshot,
 } from "./transcript-scanner.ts";
 
 const FORMAT_CLAUDE = 1;
 const FORMAT_AGY = 2;
 
-interface StatSnapshot {
-  readonly dev: bigint;
-  readonly ino: bigint;
-  readonly size: number;
-  readonly mtimeNs: bigint;
-}
-
 interface DiscoveredFileWithStat {
   readonly file: DiscoveredConversationFile;
-  readonly st: StatSnapshot;
+  readonly st: TranscriptStatSnapshot;
   readonly pathHash: Buffer;
   readonly pathHashHex: string;
   readonly formatCode: number;
@@ -95,17 +89,9 @@ function indexOwnerMessages(
   }
 }
 
-function toStatSnapshot(st: { isFile(): boolean; dev: bigint; ino: bigint; size: bigint; mtimeNs: bigint }): StatSnapshot | null {
-  if (!st.isFile()) return null;
-  const size = Number(st.size);
-  return Number.isSafeInteger(size) && size >= 0
-    ? { dev: st.dev, ino: st.ino, size, mtimeNs: st.mtimeNs }
-    : null;
-}
-
-function statFileQuietly(filePath: string): StatSnapshot | null {
+function statFileQuietly(filePath: string): TranscriptStatSnapshot | null {
   try {
-    const snap = toStatSnapshot(statSync(filePath, { bigint: true }));
+    const snap = toTranscriptStatSnapshot(statSync(filePath, { bigint: true }));
     if (snap === null) return null;
     accessSync(filePath, constants.R_OK);
     return snap;
@@ -134,20 +120,6 @@ function collectDiscoveredStats(
   return out;
 }
 
-function isUnchangedFile(
-  cached: StoredFileRow,
-  formatCode: number,
-  st: StatSnapshot,
-): boolean {
-  return (
-    cached.format === formatCode &&
-    cached.dev === st.dev &&
-    cached.ino === st.ino &&
-    cached.size === st.size &&
-    cached.mtimeNs === st.mtimeNs
-  );
-}
-
 function needsAnyWrite(
   items: readonly DiscoveredFileWithStat[],
   cachedFiles: ReadonlyMap<string, StoredFileRow>,
@@ -155,83 +127,29 @@ function needsAnyWrite(
   if (items.length !== cachedFiles.size) return true;
   for (const item of items) {
     const cached = cachedFiles.get(item.pathHashHex);
-    if (cached === undefined || !isUnchangedFile(cached, item.formatCode, item.st)) {
+    if (cached === undefined || !isTranscriptUnchanged(cached, item.formatCode, item.st)) {
       return true;
     }
   }
   return false;
 }
 
-function canAttemptIncrementalAppend(
-  cached: StoredFileRow | undefined,
-  formatCode: number,
-  st: StatSnapshot,
-): cached is StoredFileRow {
-  if (cached === undefined) return false;
-  return (
-    cached.format === formatCode &&
-    cached.dev === st.dev &&
-    cached.ino === st.ino &&
-    cached.offset > 0 &&
-    st.size >= cached.offset
-  );
-}
-
 function upsertAndIndexFile(params: {
   readonly store: QuoteCacheStore;
   readonly item: DiscoveredFileWithStat;
+  readonly st: TranscriptStatSnapshot;
   readonly offset: number;
   readonly head: FileHeadFingerprint;
   readonly messages: readonly string[];
   readonly shingleK: number;
 }): void {
-  const { store, item, offset, head, messages, shingleK } = params;
+  const { store, item, st, offset, head, messages, shingleK } = params;
   const fileId = store.upsertFile({
     pathHash: item.pathHash, format: item.formatCode,
-    dev: item.st.dev, ino: item.st.ino, size: item.st.size, mtimeNs: item.st.mtimeNs,
+    dev: st.dev, ino: st.ino, size: st.size, mtimeNs: st.mtimeNs,
     offset, headLen: head.headLen, headHash: head.headHash,
   });
   indexOwnerMessages(store, fileId, messages, shingleK);
-}
-
-function applyIncrementalAppend(params: {
-  readonly store: QuoteCacheStore;
-  readonly item: DiscoveredFileWithStat;
-  readonly cached: StoredFileRow;
-  readonly fd: number;
-  readonly shingleK: number;
-}): number | null {
-  const { store, item, cached, fd, shingleK } = params;
-  const currentHead = readHeadFingerprintFromFd(fd, cached.headLen);
-  if (currentHead.headLen !== cached.headLen || !currentHead.headHash.equals(cached.headHash)) {
-    return null;
-  }
-  const scan = scanTranscriptFileRange({
-    fd, format: item.file.format, startOffset: cached.offset, fileSize: item.st.size, captureHead: false,
-  });
-  const head: FileHeadFingerprint =
-    cached.headLen < HEAD_FINGERPRINT_MAX_BYTES && item.st.size > cached.headLen
-      ? readHeadFingerprintFromFd(fd, HEAD_FINGERPRINT_MAX_BYTES)
-      : { headLen: cached.headLen, headHash: cached.headHash };
-  upsertAndIndexFile({ store, item, offset: scan.newOffset, head, messages: scan.messages, shingleK });
-  return scan.bytesRead;
-}
-
-function applyFullReindex(params: {
-  readonly store: QuoteCacheStore;
-  readonly item: DiscoveredFileWithStat;
-  readonly cached: StoredFileRow | undefined;
-  readonly fd: number;
-  readonly shingleK: number;
-}): number {
-  const { store, item, cached, fd, shingleK } = params;
-  if (cached !== undefined) store.deleteFilePostings(cached.fileId);
-  const scan = scanTranscriptFileRange({
-    fd, format: item.file.format, startOffset: 0, fileSize: item.st.size, captureHead: true,
-  });
-  const head = scan.head ?? readHeadFingerprintFromFd(fd, HEAD_FINGERPRINT_MAX_BYTES);
-  upsertAndIndexFile({ store, item, offset: scan.newOffset, head, messages: scan.messages, shingleK });
-  return scan.bytesRead;
 }
 
 function processSingleFileLocked(params: {
@@ -244,26 +162,30 @@ function processSingleFileLocked(params: {
   const { store, item, cachedFiles, seenHashes, shingleK } = params;
   seenHashes.add(item.pathHashHex);
   const cached = cachedFiles.get(item.pathHashHex);
-  if (cached !== undefined && isUnchangedFile(cached, item.formatCode, item.st)) {
+  if (cached !== undefined && isTranscriptUnchanged(cached, item.formatCode, item.st)) {
     return { counted: true, bytesRead: 0 };
   }
-  try {
-    const bytesRead = withOpenedReadFd(item.file.path, (fd) => {
-      const fdStat = toStatSnapshot(fstatSync(fd, { bigint: true }));
-      if (fdStat === null) return 0;
-      const liveItem: DiscoveredFileWithStat = { ...item, st: fdStat };
-      if (cached !== undefined && isUnchangedFile(cached, liveItem.formatCode, fdStat)) return 0;
-      if (canAttemptIncrementalAppend(cached, liveItem.formatCode, fdStat)) {
-        const appended = applyIncrementalAppend({ store, item: liveItem, cached, fd, shingleK });
-        if (appended !== null) return appended;
-      }
-      return applyFullReindex({ store, item: liveItem, cached, fd, shingleK });
-    });
-    return { counted: true, bytesRead };
-  } catch (err: unknown) {
-    if (isMissingTranscriptPathError(err)) return { counted: false, bytesRead: 0 };
-    throw toTranscriptUnreadableError(err);
+  const update = readTranscriptDiskUpdate({
+    filePath: item.file.path,
+    format: item.file.format,
+    formatCode: item.formatCode,
+    cached,
+  });
+  if (update.kind === "missing") return { counted: false, bytesRead: 0 };
+  if (update.kind === "unchanged") return { counted: true, bytesRead: 0 };
+  if (update.reindex && cached !== undefined) {
+    store.deleteFilePostings(cached.fileId);
   }
+  upsertAndIndexFile({
+    store,
+    item,
+    st: update.st,
+    offset: update.offset,
+    head: update.head,
+    messages: update.messages,
+    shingleK,
+  });
+  return { counted: true, bytesRead: update.bytesRead };
 }
 
 export function syncStoreWithRoots(
@@ -279,7 +201,11 @@ export function syncStoreWithRoots(
   // Acquire the write lock FIRST, then re-discover/re-stat disk files and re-read
   // SQLite file offsets, Bloom, and posting count inside the transaction so
   // concurrent writers never roll back newer appends or prune newly added files.
-  store.beginWrite();
+  try {
+    store.beginWrite();
+  } catch (err: unknown) {
+    throw toCacheIoError(err);
+  }
   try {
     const items = collectDiscoveredStats(roots);
     const cachedFiles = store.listFiles();
@@ -308,6 +234,6 @@ export function syncStoreWithRoots(
     return { files, bytesRead };
   } catch (err: unknown) {
     store.rollback();
-    throw err;
+    throw toCacheIoError(err);
   }
 }

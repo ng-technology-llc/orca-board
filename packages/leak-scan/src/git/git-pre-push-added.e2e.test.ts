@@ -1,4 +1,5 @@
 import { execFileSync } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -7,6 +8,7 @@ import {
   captureReadOnlyGitText,
   createOwnerQuoteMatcher,
   extractPrePushAddedTexts,
+  inspectTextWithPostingLookup,
   resolveNonShimGitBinary,
   type PrePushAddedBlob,
   type PrePushAddedCommit,
@@ -246,4 +248,71 @@ it("覆盖合并提交、多分支去重推送与强推重写历史", async () =
   // 顺便确认只读查询未被损坏
   const revCheck = await captureReadOnlyGitText(realGit, ["rev-parse", "HEAD"], localRepo, gitEnv);
   expect(revCheck.exitCode).toBe(0);
+});
+
+it("审查二轮 #1：随机二进制文件不产生海量假文本与比对开销，同时仍能抓出嵌在随机二进制中的 UTF-8 与 UTF-16 原话", async () => {
+  const remoteBefore = gitLocal(["rev-parse", "HEAD"]);
+  // 256KB 纯随机二进制（不含原话）
+  writeFileSync(join(localRepo, "random.bin"), randomBytes(256 * 1024));
+  gitLocal(["add", "random.bin"]);
+  gitLocal(["commit", "-q", "-m", "add random bin"]);
+  const headRandom = gitLocal(["rev-parse", "HEAD"]);
+
+  const randomRes = await extractPrePushAddedTexts({
+    updates: [{ localRef: "refs/heads/main", localSha: headRandom, remoteRef: "refs/heads/main", remoteSha: remoteBefore }],
+    remoteName: "origin",
+    remoteUrl: remoteRepo,
+    gitBin: realGit,
+    cwd: localRepo,
+    env: gitEnv,
+  });
+  expect(randomRes.ok).toBe(true);
+  if (!randomRes.ok) return;
+
+  const extractedRandomChars = allExtractedTexts(randomRes).reduce((sum, t) => sum + t.length, 0);
+  let lookupCalls = 0;
+  for (const text of allExtractedTexts(randomRes)) {
+    inspectTextWithPostingLookup({
+      text,
+      lookupPostings: () => {
+        lookupCalls += 1;
+        return undefined;
+      },
+    });
+  }
+  expect(extractedRandomChars, "随机二进制不应被整块解码成海量文本").toBeLessThan(512);
+  expect(lookupCalls, "随机二进制不应触发大量 shingle 查询").toBeLessThan(100);
+
+  // 256KB 随机二进制末尾夹带 UTF-8、奇偏移 UTF-16LE 与 UTF-16BE 原话，仍能全部抓出
+  const utf16Be = Buffer.from(QUOTE_UTF16, "utf16le");
+  utf16Be.swap16();
+  const embedded = Buffer.concat([
+    randomBytes(128 * 1024),
+    Buffer.from([0x00]),
+    Buffer.from(QUOTE_NUL, "utf8"),
+    Buffer.from([0x00, 0x7f, 0x00]), // 奇对齐前缀
+    Buffer.from(QUOTE_DIFF_ATTR, "utf16le"),
+    Buffer.from([0x00, 0x00]),
+    utf16Be,
+  ]);
+  writeFileSync(join(localRepo, "embedded.bin"), embedded);
+  gitLocal(["add", "embedded.bin"]);
+  gitLocal(["commit", "-q", "-m", "add embedded bin"]);
+  const headEmbedded = gitLocal(["rev-parse", "HEAD"]);
+
+  const embeddedRes = await extractPrePushAddedTexts({
+    updates: [{ localRef: "refs/heads/main", localSha: headEmbedded, remoteRef: "refs/heads/main", remoteSha: headRandom }],
+    remoteName: "origin",
+    remoteUrl: remoteRepo,
+    gitBin: realGit,
+    cwd: localRepo,
+    env: gitEnv,
+  });
+  expect(embeddedRes.ok).toBe(true);
+  if (!embeddedRes.ok) return;
+
+  const embeddedTexts = allExtractedTexts(embeddedRes);
+  expect(matcherMatchesAny(QUOTE_NUL, embeddedTexts)).toBe(true);
+  expect(matcherMatchesAny(QUOTE_DIFF_ATTR, embeddedTexts)).toBe(true);
+  expect(matcherMatchesAny(QUOTE_UTF16, embeddedTexts)).toBe(true);
 });

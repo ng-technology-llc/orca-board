@@ -1,8 +1,9 @@
-import { mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, expect, it } from "vitest";
-import { OwnerQuoteCacheError, createOwnerQuoteMatcher } from "@orca-board/leak-scan";
+import { OwnerQuoteCacheError, createOwnerQuoteMatcher, updateOwnerQuoteCache } from "@orca-board/leak-scan";
 import {
   OWNER_QUOTE_PASS_ENV,
   buildGhOutboundPassScope,
@@ -192,4 +193,48 @@ it("先完成 gitleaks 扫描再进入同步的原话库检查，避免原话库
   expect(deny).not.toBeNull();
   expect(deny).toContain("SQLITE_BUSY");
   expect(deny).not.toContain("gitleaks 扫描超时");
+});
+
+it("审查二轮 #3：原话库 SQLite 写库出错时按原话库故障拦下，不误报成对话文件读不了", () => {
+  const homeDir = join(tempDir, "home");
+  const xdgCache = join(tempDir, "xdg-cache");
+  const sessionFile = join(homeDir, ".claude", "projects", "-repo", "s1.jsonl");
+  mkdirSync(dirname(sessionFile), { recursive: true });
+  writeFileSync(
+    sessionFile,
+    `${JSON.stringify({ type: "user", message: { role: "user", content: "发布之前先把测试环境里的旧数据全部清掉，再用新的种子数据从头跑一遍完整的回归测试" } })}\n`,
+    "utf8",
+  );
+  const cacheDir = join(xdgCache, "orca-board", "owner-quote");
+  updateOwnerQuoteCache({ roots: [join(homeDir, ".claude")], cacheDir });
+
+  // 追加一条新原话迫使同步写库，同时在 SQLite postings 表注入写库异常（对话文件本身完全可读）
+  appendFileSync(
+    sessionFile,
+    `${JSON.stringify({ type: "user", message: { role: "user", content: "导入联系人的时候遇到重复的手机号不要直接覆盖，先列出来让人逐条确认保留哪一份再合并" } })}\n`,
+    "utf8",
+  );
+  const dbPath = join(cacheDir, "owner-quote.sqlite");
+  const rawDb = new DatabaseSync(dbPath);
+  try {
+    rawDb.exec(
+      "CREATE TRIGGER fail_postings_insert BEFORE INSERT ON postings BEGIN SELECT RAISE(ABORT, 'simulated sqlite write failure'); END;",
+    );
+  } finally {
+    rawDb.close();
+  }
+  const outcome = checkGhOutboundOwnerQuotes({
+    args: ["issue", "comment", "1", "--body", "干净文字"],
+    parts: [{ label: "--body", text: "干净文字" }],
+    cwd: tempDir,
+    env: { HOME: homeDir, XDG_CACHE_HOME: xdgCache },
+  });
+  expect(outcome.kind).toBe("error");
+  if (outcome.kind !== "error") {
+    throw new Error(`Expected error outcome, got ${outcome.kind}`);
+  }
+  expect(outcome.message).toContain("原话库不可用");
+  expect(outcome.message).not.toContain("对话文件或目录无法读取");
+  expect(outcome.message).not.toContain(homeDir);
+  expect(outcome.message).not.toContain(xdgCache);
 });
