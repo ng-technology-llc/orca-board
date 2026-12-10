@@ -27,6 +27,7 @@ export interface BlockStreamState {
   readonly blockStartOffsets: number[];
   readonly toolIndexById: Map<string, number>;
   readonly pendingToolIndices: number[];
+  lastSlashCommandBlockId: ConversationBlockId | null;
   consecutiveUnreadable: number;
   maxConsecutiveUnreadable: number;
   unreadableTotal: number;
@@ -40,6 +41,7 @@ export function createBlockStreamState(): BlockStreamState {
     blockStartOffsets: [],
     toolIndexById: new Map(),
     pendingToolIndices: [],
+    lastSlashCommandBlockId: null,
     consecutiveUnreadable: 0,
     maxConsecutiveUnreadable: 0,
     unreadableTotal: 0,
@@ -62,6 +64,7 @@ function recordUnreadableLine(
   appended: ConversationBlock[],
   updated: ConversationBlock[],
 ): void {
+  state.lastSlashCommandBlockId = null;
   state.consecutiveUnreadable += 1;
   state.unreadableTotal += 1;
   if (state.consecutiveUnreadable > state.maxConsecutiveUnreadable) {
@@ -74,12 +77,7 @@ function recordUnreadableLine(
       ...lastBlock,
       count: lastBlock.count + 1,
     });
-    state.blocks[lastIdx] = merged;
-    if (appended.length > 0 && appended[appended.length - 1]?.id === lastBlock.id) {
-      appended[appended.length - 1] = merged;
-    } else {
-      updated.push(merged);
-    }
+    replaceBlockAndRecordUpdate(state, lastIdx, merged, appended, updated);
     return;
   }
   const fresh = ConversationBlockSchema.parse({
@@ -92,6 +90,22 @@ function recordUnreadableLine(
   state.blocks.push(fresh);
   state.blockStartOffsets.push(lineStartOffset);
   appended.push(fresh);
+}
+
+function replaceBlockAndRecordUpdate(
+  state: BlockStreamState,
+  targetIdx: number,
+  nextBlock: ConversationBlock,
+  appended: ConversationBlock[],
+  updated: ConversationBlock[],
+): void {
+  state.blocks[targetIdx] = nextBlock;
+  const appIdx = appended.findIndex((b) => b.id === nextBlock.id);
+  if (appIdx >= 0) {
+    appended[appIdx] = nextBlock;
+  } else {
+    updated.push(nextBlock);
+  }
 }
 
 function applyToolUpdateAtIndex(
@@ -111,13 +125,30 @@ function applyToolUpdateAtIndex(
     outputTotalBytes: eff.outputTotalBytes,
     outputId: eff.outputId,
   };
-  state.blocks[targetIdx] = nextTool;
-  const appIdx = appended.findIndex((b) => b.id === nextTool.id);
-  if (appIdx >= 0) {
-    appended[appIdx] = nextTool;
-  } else {
-    updated.push(nextTool);
+  replaceBlockAndRecordUpdate(state, targetIdx, nextTool, appended, updated);
+}
+
+function applyAttachLoadedSkill(
+  state: BlockStreamState,
+  skillName: string,
+  appended: ConversationBlock[],
+  updated: ConversationBlock[],
+): void {
+  state.consecutiveUnreadable = 0;
+  const lastIdx = state.blocks.length - 1;
+  const lastBlock = lastIdx >= 0 ? state.blocks[lastIdx] : undefined;
+  if (
+    lastBlock !== undefined &&
+    lastBlock.kind === "owner_message" &&
+    state.lastSlashCommandBlockId === lastBlock.id
+  ) {
+    const nextOwner = ConversationBlockSchema.parse({
+      ...lastBlock,
+      loadedSkill: skillName,
+    });
+    replaceBlockAndRecordUpdate(state, lastIdx, nextOwner, appended, updated);
   }
+  state.lastSlashCommandBlockId = null;
 }
 
 function applyAppendEffect(params: {
@@ -156,6 +187,10 @@ function applyAppendEffect(params: {
   const idx = state.blocks.length;
   state.blocks.push(block);
   state.blockStartOffsets.push(params.lineStartOffset);
+  state.lastSlashCommandBlockId =
+    block.kind === "owner_message" && eff.isSlashCommand === true
+      ? block.id
+      : null;
   if (block.kind === "tool_call") {
     state.toolIndexById.set(block.toolCallId, idx);
     state.pendingToolIndices.push(idx);
@@ -188,7 +223,11 @@ function applySingleEffect(params: {
     case "append":
       applyAppendEffect({ ...params, eff });
       return;
+    case "attach_loaded_skill":
+      applyAttachLoadedSkill(state, eff.skillName, params.appended, params.updated);
+      return;
     case "update_tool": {
+      state.lastSlashCommandBlockId = null;
       state.consecutiveUnreadable = 0;
       const targetIdx = state.toolIndexById.get(eff.toolCallId);
       if (targetIdx !== undefined) {
@@ -197,6 +236,7 @@ function applySingleEffect(params: {
       return;
     }
     case "update_last_pending_tool": {
+      state.lastSlashCommandBlockId = null;
       state.consecutiveUnreadable = 0;
       const targetIdx = state.pendingToolIndices.shift();
       if (targetIdx !== undefined) {

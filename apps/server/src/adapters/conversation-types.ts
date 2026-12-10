@@ -80,6 +80,11 @@ export type ParsedLineEffect =
       readonly kind: "append";
       readonly block: ConversationBlock;
       readonly rawOwnerText?: string;
+      readonly isSlashCommand?: boolean;
+    }
+  | {
+      readonly kind: "attach_loaded_skill";
+      readonly skillName: string;
     }
   | {
       readonly kind: "update_tool";

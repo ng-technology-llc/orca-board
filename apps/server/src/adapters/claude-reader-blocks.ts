@@ -3,7 +3,7 @@ import {
   ConversationBlockSchema,
   type OutputRefId,
 } from "@orca-board/contract";
-import { extractClaudeOwnerTextFromContent } from "@orca-board/host-runtime";
+import { extractClaudeConversationOwnerFromContent } from "@orca-board/host-runtime";
 import { z } from "zod";
 import {
   extractFileEditDiff,
@@ -93,27 +93,52 @@ function buildToolResultEffect(
   };
 }
 
+function buildOwnerMessageEffect(params: {
+  readonly text: string;
+  readonly imageCount: number;
+  readonly isSlashCommand: boolean;
+  readonly timestamp: string | null;
+  readonly idx: number;
+  readonly ctx: ParseLineContext;
+}): ParsedLineEffect {
+  const truncated = truncateConversationText(params.text, params.ctx);
+  const block = ConversationBlockSchema.parse({
+    kind: "owner_message",
+    id: makeBlockId("cl_u", params.ctx.byteOffset, params.idx),
+    sessionId: params.ctx.sessionId,
+    timestamp: params.timestamp,
+    text: truncated.preview,
+    imageCount: params.imageCount,
+    truncated: truncated.truncated,
+    outputId: truncated.outputId,
+  });
+  return {
+    kind: "append",
+    block,
+    rawOwnerText: params.text,
+    ...(params.isSlashCommand ? { isSlashCommand: true } : {}),
+  };
+}
+
 export function parseClaudeUserString(
   rawText: string,
   timestamp: string | null,
   ctx: ParseLineContext,
 ): readonly ParsedLineEffect[] {
-  const cleaned = extractClaudeOwnerTextFromContent(rawText);
-  if (cleaned === null) {
+  const extracted = extractClaudeConversationOwnerFromContent(rawText);
+  if (extracted === null) {
     return [{ kind: "ignore" }];
   }
-  const truncated = truncateConversationText(cleaned, ctx);
-  const block = ConversationBlockSchema.parse({
-    kind: "owner_message",
-    id: makeBlockId("cl_u", ctx.byteOffset, 0),
-    sessionId: ctx.sessionId,
-    timestamp,
-    text: truncated.preview,
-    imageCount: 0,
-    truncated: truncated.truncated,
-    outputId: truncated.outputId,
-  });
-  return [{ kind: "append", block, rawOwnerText: cleaned }];
+  return [
+    buildOwnerMessageEffect({
+      text: extracted.text,
+      imageCount: 0,
+      isSlashCommand: extracted.isSlashCommand,
+      timestamp,
+      idx: 0,
+      ctx,
+    }),
+  ];
 }
 
 function collectNonTextUserContentItem(
@@ -143,20 +168,19 @@ export function parseClaudeUserArray(
     imageCount += collectNonTextUserContentItem(parsed.data, ctx, effects);
   }
 
-  const combinedText = extractClaudeOwnerTextFromContent(items) ?? "";
+  const extracted = extractClaudeConversationOwnerFromContent(items);
+  const combinedText = extracted?.text ?? "";
   if (combinedText.length > 0 || imageCount > 0) {
-    const truncated = truncateConversationText(combinedText, ctx);
-    const block = ConversationBlockSchema.parse({
-      kind: "owner_message",
-      id: makeBlockId("cl_u", ctx.byteOffset, effects.length),
-      sessionId: ctx.sessionId,
-      timestamp,
-      text: truncated.preview,
-      imageCount,
-      truncated: truncated.truncated,
-      outputId: truncated.outputId,
-    });
-    effects.push({ kind: "append", block, rawOwnerText: combinedText });
+    effects.push(
+      buildOwnerMessageEffect({
+        text: combinedText,
+        imageCount,
+        isSlashCommand: extracted?.isSlashCommand === true,
+        timestamp,
+        idx: effects.length,
+        ctx,
+      }),
+    );
   }
   return effects.length > 0 ? effects : [{ kind: "ignore" }];
 }

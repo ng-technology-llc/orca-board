@@ -31,6 +31,7 @@ export const zhCnConversation = {
   "conversation.role_assistant": "AI",
   "conversation.raw_text": "{text}",
   "conversation.owner_image_count": { other: "附 {count} 张图片" },
+  "conversation.loaded_skill": "已加载技能 {skill}",
   "conversation.delivery_delivered": "已送达",
   "conversation.delivery_read": "它读到了",
   "conversation.delivery_queued": "排队中",
