@@ -115,7 +115,7 @@ function UnreadableBlockView(props: {
       </span>
       <button
         type="button"
-        className="secondary-button"
+        className="link-action-button"
         onClick={props.onOpenTerminalFallback}
       >
         {t(props.locale, "conversation.view_terminal_screen")}
@@ -130,6 +130,7 @@ export interface ConversationBlockItemProps {
   readonly agentId: AgentId;
   readonly block: ConversationBlock;
   readonly resolvedDeliveryState: MessageDeliveryState | undefined;
+  readonly isLastOwnerMessage: boolean;
   readonly onOpenSession: (sessionId: ConversationSessionId) => void;
   readonly onOpenTerminalFallback: () => void;
   readonly onUnauthorized: () => void;
@@ -149,6 +150,7 @@ function ConversationBlockItemView(
           {...common}
           block={block}
           resolvedDeliveryState={props.resolvedDeliveryState}
+          isLastOwnerMessage={props.isLastOwnerMessage}
         />
       );
     case "assistant_reply":

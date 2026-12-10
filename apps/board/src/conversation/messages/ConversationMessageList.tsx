@@ -67,6 +67,15 @@ function computePrependHeightDelta(
   return Math.max(0, scroller.scrollHeight - anchor.scrollHeight);
 }
 
+function findLastOwnerBlockId(snapshot: ConversationStoreSnapshot): string | null {
+  if (snapshot.trackedMessages.length > 0) return null;
+  for (let i = snapshot.blocks.length - 1; i >= 0; i -= 1) {
+    const block = snapshot.blocks[i];
+    if (block !== undefined && block.kind === "owner_message") return block.id;
+  }
+  return null;
+}
+
 function ConversationMessageContent(props: {
   readonly locale: Locale;
   readonly apiBundle: BoardApiClientBundle;
@@ -93,6 +102,7 @@ function ConversationMessageContent(props: {
       </div>
     );
   }
+  const lastOwnerBlockId = findLastOwnerBlockId(snapshot);
   return (
     <div className="conversation-blocks" data-testid="conversation-blocks">
       {snapshot.blocks.map((block) => (
@@ -103,6 +113,7 @@ function ConversationMessageContent(props: {
             agentId={props.agentId}
             block={block}
             resolvedDeliveryState={snapshot.deliveryByBlockId[block.id]}
+            isLastOwnerMessage={block.kind === "owner_message" && block.id === lastOwnerBlockId}
             onOpenSession={props.onOpenSession}
             onOpenTerminalFallback={props.onOpenTerminalFallback}
             onUnauthorized={props.onUnauthorized}
@@ -110,14 +121,29 @@ function ConversationMessageContent(props: {
           />
         </div>
       ))}
-      {snapshot.trackedMessages.map((msg) => (
-        <TrackedOutboundBubble key={msg.messageId} locale={locale} message={msg} />
+      {snapshot.trackedMessages.map((msg, idx) => (
+        <TrackedOutboundBubble
+          key={msg.messageId}
+          locale={locale}
+          message={msg}
+          isLastOwnerMessage={idx === snapshot.trackedMessages.length - 1}
+        />
       ))}
     </div>
   );
 }
 
-function useScrollEffects(params: {
+function scrollElementToBottom(
+  el: HTMLDivElement,
+  nearBottomRef: React.RefObject<boolean>,
+  onScrolledChange: (scrolled: boolean) => void,
+): void {
+  el.scrollTop = el.scrollHeight;
+  nearBottomRef.current = true;
+  onScrolledChange(el.scrollTop > 0);
+}
+
+interface ScrollEffectsParams {
   readonly scrollRef: React.RefObject<HTMLDivElement | null>;
   readonly anchorRef: React.RefObject<ScrollAnchorSnapshot | null>;
   readonly nearBottomRef: React.RefObject<boolean>;
@@ -125,29 +151,21 @@ function useScrollEffects(params: {
   readonly snapshot: ConversationStoreSnapshot;
   readonly forceScrollBottomNonce: number;
   readonly onUnseen: (version: number) => void;
-}): void {
-  const {
-    scrollRef,
-    anchorRef,
-    nearBottomRef,
-    initialScrolledRef,
-    snapshot,
-    forceScrollBottomNonce,
-    onUnseen,
-  } = params;
+  readonly onScrolledChange: (scrolled: boolean) => void;
+}
+
+function useScrollEffects(params: ScrollEffectsParams): void {
+  const { scrollRef, anchorRef, nearBottomRef, initialScrolledRef, snapshot, forceScrollBottomNonce, onUnseen, onScrolledChange } = params;
   const lastForceNonceRef = useRef<number>(0);
   const lastAppendVersionRef = useRef<number>(0);
   const lastPrependVersionRef = useRef<number>(0);
 
   useLayoutEffect(() => {
     const el = scrollRef.current;
-    if (el === null) return;
-    if (!initialScrolledRef.current && snapshot.mode === "conversation") {
-      el.scrollTop = el.scrollHeight;
-      initialScrolledRef.current = true;
-      nearBottomRef.current = true;
-    }
-  }, [initialScrolledRef, nearBottomRef, scrollRef, snapshot.mode]);
+    if (el === null || initialScrolledRef.current || snapshot.mode !== "conversation") return;
+    initialScrolledRef.current = true;
+    scrollElementToBottom(el, nearBottomRef, onScrolledChange);
+  }, [initialScrolledRef, nearBottomRef, onScrolledChange, scrollRef, snapshot.mode]);
 
   useLayoutEffect(() => {
     const el = scrollRef.current;
@@ -157,7 +175,8 @@ function useScrollEffects(params: {
     anchorRef.current = null;
     if (anchor === null) return;
     el.scrollTop = anchor.scrollTop + computePrependHeightDelta(el, anchor);
-  }, [anchorRef, scrollRef, snapshot.prependVersion]);
+    onScrolledChange(el.scrollTop > 0);
+  }, [anchorRef, onScrolledChange, scrollRef, snapshot.prependVersion]);
 
   useLayoutEffect(() => {
     const el = scrollRef.current;
@@ -165,76 +184,77 @@ function useScrollEffects(params: {
     if (forceScrollBottomNonce > lastForceNonceRef.current) {
       lastForceNonceRef.current = forceScrollBottomNonce;
       lastAppendVersionRef.current = snapshot.liveAppendVersion;
-      el.scrollTop = el.scrollHeight;
-      nearBottomRef.current = true;
+      scrollElementToBottom(el, nearBottomRef, onScrolledChange);
       return;
     }
     if (snapshot.liveAppendVersion <= lastAppendVersionRef.current) return;
     lastAppendVersionRef.current = snapshot.liveAppendVersion;
-    if (nearBottomRef.current) el.scrollTop = el.scrollHeight;
+    if (nearBottomRef.current) scrollElementToBottom(el, nearBottomRef, onScrolledChange);
     else onUnseen(snapshot.liveAppendVersion);
-  }, [forceScrollBottomNonce, nearBottomRef, onUnseen, scrollRef, snapshot.liveAppendVersion]);
+  }, [forceScrollBottomNonce, nearBottomRef, onScrolledChange, onUnseen, scrollRef, snapshot.liveAppendVersion]);
 }
 
-export function ConversationMessageList(
-  props: ConversationMessageListProps,
-): ReactElement {
+function LoadOlderBar(props: {
+  readonly locale: Locale;
+  readonly loading: boolean;
+  readonly onTrigger: () => void;
+}): ReactElement {
+  return (
+    <div className="load-older-bar">
+      <button type="button" className="secondary-button" data-testid="load-older-button" disabled={props.loading} onClick={props.onTrigger}>
+        {props.loading ? t(props.locale, "conversation.loading_older") : t(props.locale, "conversation.load_older")}
+      </button>
+    </div>
+  );
+}
+
+export function ConversationMessageList(props: ConversationMessageListProps): ReactElement {
   const { locale, snapshot, onLoadOlder } = props;
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const anchorRef = useRef<ScrollAnchorSnapshot | null>(null);
   const nearBottomRef = useRef<boolean>(true);
   const initialScrolledRef = useRef<boolean>(false);
   const [unseenVersion, setUnseenVersion] = useState<number>(0);
+  const [isScrolled, setIsScrolled] = useState<boolean>(false);
 
   useScrollEffects({
     scrollRef, anchorRef, nearBottomRef, initialScrolledRef, snapshot,
-    forceScrollBottomNonce: props.forceScrollBottomNonce,
-    onUnseen: setUnseenVersion,
+    forceScrollBottomNonce: props.forceScrollBottomNonce, onUnseen: setUnseenVersion, onScrolledChange: setIsScrolled,
   });
 
   const triggerLoadOlder = (): void => {
     onLoadOlder({
-      onBeforePrepend: () => {
-        if (scrollRef.current !== null) anchorRef.current = capturePrependAnchor(scrollRef.current);
-      },
-      onSettled: (loaded) => {
-        if (!loaded) anchorRef.current = null;
-      },
+      onBeforePrepend: () => { if (scrollRef.current !== null) anchorRef.current = capturePrependAnchor(scrollRef.current); },
+      onSettled: (loaded) => { if (!loaded) anchorRef.current = null; },
     });
   };
   const jumpToLatest = (): void => {
-    if (scrollRef.current !== null) scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
-    nearBottomRef.current = true;
+    if (scrollRef.current !== null) scrollElementToBottom(scrollRef.current, nearBottomRef, setIsScrolled);
     setUnseenVersion(0);
   };
   const handleScroll = (): void => {
     const el = scrollRef.current;
     if (el === null) return;
+    setIsScrolled(el.scrollTop > 0);
     const isNear = el.scrollHeight - el.scrollTop - el.clientHeight <= NEAR_BOTTOM_THRESHOLD_PX;
     nearBottomRef.current = isNear;
     if (isNear && unseenVersion !== 0) setUnseenVersion(0);
-    if (el.scrollTop <= AUTO_LOAD_OLDER_THRESHOLD_PX && snapshot.hasMoreOlder && !snapshot.loadingOlder) {
-      triggerLoadOlder();
-    }
+    if (el.scrollTop <= AUTO_LOAD_OLDER_THRESHOLD_PX && snapshot.hasMoreOlder && !snapshot.loadingOlder) triggerLoadOlder();
   };
   const hasUnseenNew = unseenVersion > 0 && unseenVersion <= snapshot.liveAppendVersion;
   return (
-    <div className="conversation-scroll-wrap">
+    <div className="conversation-scroll-wrap" data-scrolled={isScrolled ? "true" : undefined}>
       <div ref={scrollRef} className="conversation-scroll" data-testid="conversation-scroll" onScroll={handleScroll}>
-        {snapshot.hasMoreOlder ? (
-          <div className="load-older-bar">
-            <button type="button" className="secondary-button" data-testid="load-older-button" disabled={snapshot.loadingOlder} onClick={triggerLoadOlder}>
-              {snapshot.loadingOlder ? t(locale, "conversation.loading_older") : t(locale, "conversation.load_older")}
+        {snapshot.hasMoreOlder ? <LoadOlderBar locale={locale} loading={snapshot.loadingOlder} onTrigger={triggerLoadOlder} /> : null}
+        <ConversationMessageContent {...props} />
+        {hasUnseenNew ? (
+          <div className="jump-latest-anchor">
+            <button type="button" className="jump-latest-pill" data-testid="jump-latest-button" onClick={jumpToLatest}>
+              {t(locale, "conversation.jump_to_latest")}
             </button>
           </div>
         ) : null}
-        <ConversationMessageContent {...props} />
       </div>
-      {hasUnseenNew ? (
-        <button type="button" className="jump-latest-pill" data-testid="jump-latest-button" onClick={jumpToLatest}>
-          {t(locale, "conversation.jump_to_latest")}
-        </button>
-      ) : null}
     </div>
   );
 }

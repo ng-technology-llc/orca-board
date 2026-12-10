@@ -86,35 +86,59 @@ function RichMessageText(props: {
   );
 }
 
+function OwnerMessageFooter(props: {
+  readonly locale: Locale;
+  readonly id: string;
+  readonly imageCount: number;
+  readonly delivery: MessageDeliveryState | undefined;
+  readonly isLastOwnerMessage: boolean;
+}): ReactElement | null {
+  const { locale, id, imageCount, delivery, isLastOwnerMessage } = props;
+  if (imageCount === 0 && delivery === undefined) return null;
+  return (
+    <div className="chat-message-footer">
+      {imageCount > 0 ? (
+        <span className="chat-image-count">
+          {t(locale, "conversation.owner_image_count", { count: imageCount })}
+        </span>
+      ) : null}
+      {delivery !== undefined ? (
+        <span
+          className={`delivery-badge delivery-badge--${delivery}${isLastOwnerMessage ? " delivery-badge--latest" : ""}`}
+          data-testid={`delivery-badge-${id}`}
+        >
+          {formatDeliveryStateLabel(locale, delivery)}
+        </span>
+      ) : null}
+    </div>
+  );
+}
+
 export function OwnerMessageView(
   props: BlockLoaderContext & {
     readonly block: OwnerMessageBlock;
     readonly resolvedDeliveryState: MessageDeliveryState | undefined;
+    readonly isLastOwnerMessage: boolean;
   },
 ): ReactElement {
-  const { locale, block, resolvedDeliveryState } = props;
+  const { locale, block, resolvedDeliveryState, isLastOwnerMessage } = props;
   const delivery = resolvedDeliveryState ?? block.deliveryState;
   return (
     <article className="chat-message chat-message--owner" data-testid={`block-owner-${block.id}`}>
+      <span className="chat-role-label sr-only">{t(locale, "conversation.role_owner")}</span>
       <div className="chat-bubble chat-bubble--owner">
-        <div className="chat-bubble-meta">
-          <span className="chat-role-label">{t(locale, "conversation.role_owner")}</span>
-          {block.imageCount > 0 ? (
-            <span className="image-count-pill">
-              {t(locale, "conversation.owner_image_count", { count: block.imageCount })}
-            </span>
-          ) : null}
-          {delivery !== undefined ? (
-            <span className={`delivery-badge delivery-badge--${delivery}`} data-testid={`delivery-badge-${block.id}`}>
-              {formatDeliveryStateLabel(locale, delivery)}
-            </span>
-          ) : null}
-        </div>
         {block.text.length > 0 ? (
           <p className="message-paragraph">{t(locale, "conversation.raw_text", { text: block.text })}</p>
         ) : null}
         <OptionalTruncatedLoader ctx={props} sessionId={block.sessionId} truncated={block.truncated} outputId={block.outputId} />
       </div>
+      <OwnerMessageFooter
+        locale={locale}
+        id={block.id}
+        imageCount={block.imageCount}
+        delivery={delivery}
+        isLastOwnerMessage={isLastOwnerMessage}
+      />
     </article>
   );
 }
@@ -122,29 +146,24 @@ export function OwnerMessageView(
 export function TrackedOutboundBubble(props: {
   readonly locale: Locale;
   readonly message: TrackedOutboundMessage;
+  readonly isLastOwnerMessage: boolean;
 }): ReactElement {
-  const { locale, message } = props;
+  const { locale, message, isLastOwnerMessage } = props;
   return (
     <article className="chat-message chat-message--owner" data-testid={`outbound-msg-${message.messageId}`}>
+      <span className="chat-role-label sr-only">{t(locale, "conversation.role_owner")}</span>
       <div className="chat-bubble chat-bubble--owner chat-bubble--pending">
-        <div className="chat-bubble-meta">
-          <span className="chat-role-label">{t(locale, "conversation.role_owner")}</span>
-          {message.imageCount > 0 ? (
-            <span className="image-count-pill">
-              {t(locale, "conversation.owner_image_count", { count: message.imageCount })}
-            </span>
-          ) : null}
-          <span
-            className={`delivery-badge delivery-badge--${message.deliveryState}`}
-            data-testid={`delivery-badge-${message.messageId}`}
-          >
-            {formatDeliveryStateLabel(locale, message.deliveryState)}
-          </span>
-        </div>
         {message.text.length > 0 ? (
           <p className="message-paragraph">{t(locale, "conversation.raw_text", { text: message.text })}</p>
         ) : null}
       </div>
+      <OwnerMessageFooter
+        locale={locale}
+        id={message.messageId}
+        imageCount={message.imageCount}
+        delivery={message.deliveryState}
+        isLastOwnerMessage={isLastOwnerMessage}
+      />
     </article>
   );
 }
@@ -158,13 +177,13 @@ export function AssistantReplyView(
       className={`chat-message chat-message--assistant${block.isError ? " chat-message--error" : ""}`}
       data-testid={`block-assistant-${block.id}`}
     >
-      <div className="chat-bubble chat-bubble--assistant">
-        <div className="chat-bubble-meta">
-          <span className="chat-role-label">{t(locale, "conversation.role_assistant")}</span>
-          {block.truncated ? (
+      <span className="chat-role-label sr-only">{t(locale, "conversation.role_assistant")}</span>
+      <div className="chat-assistant-body">
+        {block.truncated ? (
+          <div className="chat-message-flags">
             <span className="truncated-pill">{t(locale, "conversation.truncated_badge")}</span>
-          ) : null}
-        </div>
+          </div>
+        ) : null}
         <RichMessageText locale={locale} text={block.text} />
         <OptionalTruncatedLoader ctx={props} sessionId={block.sessionId} truncated={block.truncated} outputId={block.outputId} />
       </div>
