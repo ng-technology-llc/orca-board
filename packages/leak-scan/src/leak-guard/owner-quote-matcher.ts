@@ -28,7 +28,7 @@ export interface ShinglePosting {
   readonly pos: number;
 }
 
-export interface ShingleHit {
+interface ShingleHit {
   readonly queryPos: number;
   readonly docPos: number;
 }
@@ -132,7 +132,19 @@ function canExtendMatchChain(
   return false;
 }
 
-export function scoreSortedHitsForDoc(
+export type OwnerQuotePass = "prose" | "raw";
+export type OwnerQuotePostingLookup = (shingleKey: string, pass: OwnerQuotePass) => readonly ShinglePosting[] | undefined;
+
+export interface InspectOwnerQuoteParams {
+  readonly text: string;
+  readonly lookupPostings: OwnerQuotePostingLookup;
+  readonly proseThresholdUnits?: number;
+  readonly unstrippedThresholdUnits?: number;
+  readonly shingleK?: number;
+  readonly maxGapTokens?: number;
+}
+
+function scoreSortedHitsForDoc(
   queryTokens: readonly QuoteToken[],
   hits: readonly ShingleHit[],
   shingleK: number,
@@ -165,7 +177,7 @@ export function scoreSortedHitsForDoc(
   return Math.max(bestUnits, matchedUnits);
 }
 
-export function scoreHitsByDoc(
+function scoreHitsByDoc(
   queryTokens: readonly QuoteToken[],
   hitsByDoc: ReadonlyMap<number, ShingleHit[]>,
   shingleK: number,
@@ -180,18 +192,19 @@ export function scoreHitsByDoc(
   return maxScore;
 }
 
-function scoreTokensAgainstIndex(
+function scoreTokensWithPostingLookup(
   queryTokens: readonly QuoteToken[],
-  index: ReadonlyMap<string, readonly ShinglePosting[]>,
+  pass: OwnerQuotePass,
+  lookupPostings: OwnerQuotePostingLookup,
   shingleK: number,
   maxGapTokens: number,
 ): number {
-  if (queryTokens.length < shingleK || index.size === 0) return 0;
+  if (queryTokens.length < shingleK) return 0;
   const hitsByDoc = new Map<number, ShingleHit[]>();
   const lastStart = queryTokens.length - shingleK;
   for (let qPos = 0; qPos <= lastStart; qPos += 1) {
-    const postings = index.get(buildShingleKey(queryTokens, qPos, shingleK));
-    if (postings === undefined) continue;
+    const postings = lookupPostings(buildShingleKey(queryTokens, qPos, shingleK), pass);
+    if (postings === undefined || postings.length === 0) continue;
     for (const posting of postings) {
       let list = hitsByDoc.get(posting.docIdx);
       if (list === undefined) {
@@ -202,6 +215,29 @@ function scoreTokensAgainstIndex(
     }
   }
   return scoreHitsByDoc(queryTokens, hitsByDoc, shingleK, maxGapTokens);
+}
+
+/**
+ * Runs the two-pass (prose-stripped, then unstripped fallback) owner-quote
+ * inspection against any posting-list backend (in-memory map or hash cache).
+ */
+export function inspectTextWithPostingLookup(params: InspectOwnerQuoteParams): OwnerQuoteCheckResult {
+  const proseThreshold = params.proseThresholdUnits ?? DEFAULT_OWNER_QUOTE_PROSE_THRESHOLD_UNITS;
+  const unstrippedThreshold = params.unstrippedThresholdUnits ?? DEFAULT_OWNER_QUOTE_UNSTRIPPED_THRESHOLD_UNITS;
+  const shingleK = params.shingleK ?? DEFAULT_OWNER_QUOTE_SHINGLE_K;
+  const maxGapTokens = params.maxGapTokens ?? DEFAULT_OWNER_QUOTE_MAX_GAP_TOKENS;
+
+  const proseTokens = tokenizeMixedUnits(stripCodeForProse(params.text));
+  const proseScoreUnits = scoreTokensWithPostingLookup(proseTokens, "prose", params.lookupPostings, shingleK, maxGapTokens);
+  if (proseScoreUnits >= proseThreshold) {
+    return { matched: true, mode: "prose", proseScoreUnits, unstrippedScoreUnits: proseScoreUnits };
+  }
+  const rawTokens = tokenizeMixedUnits(params.text);
+  const unstrippedScoreUnits = scoreTokensWithPostingLookup(rawTokens, "raw", params.lookupPostings, shingleK, maxGapTokens);
+  if (unstrippedScoreUnits >= unstrippedThreshold) {
+    return { matched: true, mode: "unstripped", proseScoreUnits, unstrippedScoreUnits };
+  }
+  return { matched: false, mode: null, proseScoreUnits, unstrippedScoreUnits };
 }
 
 function indexMessageTokens(
@@ -285,17 +321,15 @@ class OwnerQuoteMatcherImpl implements OwnerQuoteMatcher {
   }
 
   inspect(text: string): OwnerQuoteCheckResult {
-    const proseTokens = tokenizeMixedUnits(stripCodeForProse(text));
-    const proseScoreUnits = scoreTokensAgainstIndex(proseTokens, this.proseIndex, this.shingleK, this.maxGapTokens);
-    if (proseScoreUnits >= this.proseThresholdUnits) {
-      return { matched: true, mode: "prose", proseScoreUnits, unstrippedScoreUnits: proseScoreUnits };
-    }
-    const rawTokens = tokenizeMixedUnits(text);
-    const unstrippedScoreUnits = scoreTokensAgainstIndex(rawTokens, this.rawIndex, this.shingleK, this.maxGapTokens);
-    if (unstrippedScoreUnits >= this.unstrippedThresholdUnits) {
-      return { matched: true, mode: "unstripped", proseScoreUnits, unstrippedScoreUnits };
-    }
-    return { matched: false, mode: null, proseScoreUnits, unstrippedScoreUnits };
+    return inspectTextWithPostingLookup({
+      text,
+      proseThresholdUnits: this.proseThresholdUnits,
+      unstrippedThresholdUnits: this.unstrippedThresholdUnits,
+      shingleK: this.shingleK,
+      maxGapTokens: this.maxGapTokens,
+      lookupPostings: (key, pass) =>
+        pass === "prose" ? this.proseIndex.get(key) : this.rawIndex.get(key),
+    });
   }
 }
 

@@ -1,12 +1,18 @@
 import { join } from "node:path";
 import type { DatabaseSync, StatementSync } from "node:sqlite";
+import type { OwnerQuotePass, ShinglePosting } from "../leak-guard/owner-quote-matcher.ts";
 import {
   CACHE_DB_FILENAME,
   OwnerQuoteCacheError,
+  computeBloomSha256,
   ensureCacheDirWritable,
   openOrResetQuoteCacheDb,
   parseStoredFileRow,
+  readCacheMetaState,
+  rebuildAndPersistBloomInTx,
+  tightenDbFilePermissions,
   toSafeNumber,
+  type OpenQuoteCacheOptions,
   type OpenedQuoteCacheDb,
   type OwnerQuoteCacheErrorCode,
   type StoredFileRow,
@@ -20,6 +26,7 @@ import {
 
 export {
   OwnerQuoteCacheError,
+  type OpenQuoteCacheOptions,
   type OwnerQuoteCacheErrorCode,
   type StoredFileRow,
 };
@@ -28,26 +35,10 @@ export const PASS_BOTH = 0;
 export const PASS_PROSE_ONLY = 1;
 export const PASS_RAW_ONLY = 2;
 
-export interface UpsertFileInput {
-  readonly pathHash: Buffer;
-  readonly format: number;
-  readonly dev: bigint;
-  readonly ino: bigint;
-  readonly size: number;
-  readonly mtimeNs: bigint;
-  readonly offset: number;
-  readonly headLen: number;
-  readonly headHash: Buffer;
-}
-
-export interface PostingMatch {
-  readonly docId: number;
-  readonly pos: number;
-}
-
 export class QuoteCacheStore {
-  readonly seed: ShingleHashSeed;
+  seed: ShingleHashSeed;
   private readonly db: DatabaseSync;
+  private readonly dbPath: string;
   private readonly stmtInsertDoc: StatementSync;
   private readonly stmtInsertPosting: StatementSync;
   private readonly stmtSelectPostings: StatementSync;
@@ -55,10 +46,12 @@ export class QuoteCacheStore {
   private postingCount: number;
   private bloom: Uint8Array | null;
   private bloomDirty = false;
+  private bloomNeedsRebuild = false;
   private inTx = false;
 
   private constructor(opened: OpenedQuoteCacheDb) {
     this.db = opened.db;
+    this.dbPath = opened.dbPath;
     this.seed = opened.seed;
     this.postingCount = opened.postingCount;
     this.bloom = opened.bloom;
@@ -74,10 +67,10 @@ export class QuoteCacheStore {
     );
   }
 
-  static open(cacheDir: string): QuoteCacheStore {
+  static open(cacheDir: string, options?: OpenQuoteCacheOptions): QuoteCacheStore {
     ensureCacheDirWritable(cacheDir);
     const dbPath = join(cacheDir, CACHE_DB_FILENAME);
-    return new QuoteCacheStore(openOrResetQuoteCacheDb(dbPath));
+    return new QuoteCacheStore(openOrResetQuoteCacheDb(dbPath, options));
   }
 
   close(): void {
@@ -87,10 +80,21 @@ export class QuoteCacheStore {
     this.db.close();
   }
 
+  /**
+   * Acquires an immediate SQLite write lock and reloads `seed`, `postingCount`,
+   * and `bloom` inside the lock so concurrent writers never overwrite newer
+   * Bloom bits or posting counts with stale pre-lock snapshots.
+   */
   beginWrite(): void {
     if (this.inTx) return;
     this.db.exec("BEGIN IMMEDIATE;");
     this.inTx = true;
+    try {
+      this.reloadMetaLocked();
+    } catch (err: unknown) {
+      this.rollback();
+      throw err;
+    }
   }
 
   commitWrite(): void {
@@ -98,6 +102,7 @@ export class QuoteCacheStore {
     this.syncBloomAndMeta();
     this.db.exec("COMMIT;");
     this.inTx = false;
+    tightenDbFilePermissions(this.dbPath);
   }
 
   rollback(): void {
@@ -106,7 +111,18 @@ export class QuoteCacheStore {
       this.db.exec("ROLLBACK;");
     } finally {
       this.inTx = false;
+      this.bloomDirty = false;
+      this.bloomNeedsRebuild = false;
     }
+  }
+
+  /**
+   * Refreshes in-memory `seed`, `postingCount`, and `bloom` from committed
+   * SQLite state so read-only queries observe writes committed by other stores.
+   */
+  refreshReadState(): void {
+    if (this.inTx) return;
+    this.reloadMetaLocked();
   }
 
   listFiles(): Map<string, StoredFileRow> {
@@ -124,7 +140,17 @@ export class QuoteCacheStore {
     return out;
   }
 
-  upsertFile(input: UpsertFileInput): number {
+  upsertFile(input: {
+    readonly pathHash: Buffer;
+    readonly format: number;
+    readonly dev: bigint;
+    readonly ino: bigint;
+    readonly size: number;
+    readonly mtimeNs: bigint;
+    readonly offset: number;
+    readonly headLen: number;
+    readonly headHash: Buffer;
+  }): number {
     this.beginWrite();
     const stmt = this.db.prepare(`
       INSERT INTO files (path_hash, format, dev, ino, size, mtime_ns, offset, head_len, head_hash)
@@ -183,32 +209,44 @@ export class QuoteCacheStore {
     const res = this.stmtInsertPosting.run(hash, pass, docId, pos);
     if (Number(res.changes) > 0) {
       this.postingCount += 1;
-      if (this.bloom !== null) {
+      if (this.bloom !== null && !this.bloomNeedsRebuild) {
         bloomAddHash(this.bloom, hash);
         this.bloomDirty = true;
       }
     }
   }
 
-  queryPostings(hash: bigint, mode: "prose" | "raw"): readonly PostingMatch[] {
+  queryPostings(hash: bigint, passMode: OwnerQuotePass): readonly ShinglePosting[] {
     if (this.bloom !== null && !bloomMayContainHash(this.bloom, hash)) {
       return [];
     }
-    const excludedPass = mode === "prose" ? PASS_RAW_ONLY : PASS_PROSE_ONLY;
+    const excludedPass = passMode === "prose" ? PASS_RAW_ONLY : PASS_PROSE_ONLY;
     const rows = this.stmtSelectPostings.all(hash);
     if (rows.length === 0) return [];
-    const out: PostingMatch[] = [];
+    const out: ShinglePosting[] = [];
     for (const row of rows) {
       const pass = row["pass"];
-      const docId = row["doc_id"];
+      const docIdx = row["doc_id"];
       const pos = row["pos"];
-      if (typeof pass !== "number" || typeof docId !== "number" || typeof pos !== "number") {
+      if (typeof pass !== "number" || typeof docIdx !== "number" || typeof pos !== "number") {
         continue;
       }
       if (pass === excludedPass) continue;
-      out.push({ docId, pos });
+      out.push({ docIdx, pos });
     }
     return out;
+  }
+
+  private reloadMetaLocked(): void {
+    const meta = readCacheMetaState(this.db);
+    if (meta === null) {
+      throw new OwnerQuoteCacheError("cache_io_error");
+    }
+    this.seed = meta.seed;
+    this.postingCount = meta.postingCount;
+    this.bloom = meta.bloomCorrupt ? null : meta.bloom;
+    this.bloomDirty = false;
+    this.bloomNeedsRebuild = meta.bloomCorrupt;
   }
 
   private syncBloomAndMeta(): void {
@@ -218,35 +256,28 @@ export class QuoteCacheStore {
       this.clearBloomIfPresent();
       return;
     }
-    if (this.bloom === null || this.bloom.byteLength < targetBytes) {
-      this.rebuildBloom(targetBytes);
+    if (
+      this.bloomNeedsRebuild ||
+      this.bloom === null ||
+      this.bloom.byteLength < targetBytes
+    ) {
+      this.bloom = rebuildAndPersistBloomInTx(this.db, targetBytes);
+      this.bloomDirty = false;
+      this.bloomNeedsRebuild = false;
       return;
     }
     if (this.bloomDirty) {
       this.stmtPutMeta.run("bloom", this.bloom);
+      this.stmtPutMeta.run("bloom_sha256", computeBloomSha256(this.bloom));
       this.bloomDirty = false;
     }
   }
 
   private clearBloomIfPresent(): void {
-    if (this.bloom === null) return;
-    this.db.prepare("DELETE FROM meta WHERE key = 'bloom'").run();
+    if (this.bloom === null && !this.bloomNeedsRebuild) return;
+    this.db.prepare("DELETE FROM meta WHERE key IN ('bloom', 'bloom_sha256')").run();
     this.bloom = null;
     this.bloomDirty = false;
-  }
-
-  private rebuildBloom(targetBytes: number): void {
-    const rebuilt = new Uint8Array(targetBytes);
-    const stmt = this.db.prepare("SELECT DISTINCT hash FROM postings");
-    stmt.setReadBigInts(true);
-    for (const row of stmt.all()) {
-      const hash = row["hash"];
-      if (typeof hash === "bigint") {
-        bloomAddHash(rebuilt, hash);
-      }
-    }
-    this.bloom = rebuilt;
-    this.stmtPutMeta.run("bloom", rebuilt);
-    this.bloomDirty = false;
+    this.bloomNeedsRebuild = false;
   }
 }
