@@ -106,4 +106,10 @@
   --radius-md: 6px;
   --radius-lg: 8px;
   --radius-full: 9999px;
+
+  /* Tree guide & label sizing (adapted from herdr-app agents.js 9px+4px slot & 1.5px stroke, scaled for dense <=24px rows) */
+  --size-tree-guide-width: 12px;
+  --size-tree-guide-stroke: 1px;
+  --size-label-tag-max-width: 84px;
+  --size-sidebar-name-max-width: 140px;
 }

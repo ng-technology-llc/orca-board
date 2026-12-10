@@ -49,6 +49,11 @@
   text-align: left;
   font: inherit;
   color: inherit;
+  overflow: hidden;
+}
+
+.tree-plain-toggle {
+  overflow: hidden;
 }
 
 .plain-terminal-row:not(.plain-terminal-row--selected):hover {
@@ -106,6 +111,13 @@
   font-size: var(--font-size-sm);
 }
 
+.board-sidebar .tree-plain-toggle {
+  padding: var(--space-2xs) var(--space-md);
+  gap: var(--space-xs);
+  font-size: var(--font-size-xs);
+  line-height: var(--line-height-tight);
+}
+
 .board-sidebar .plain-terminal-row {
   padding: var(--space-2xs) var(--space-md);
   gap: var(--space-xs);
@@ -135,6 +147,7 @@
   overflow: hidden;
   text-overflow: ellipsis;
   flex-shrink: 0;
+  max-width: var(--size-sidebar-name-max-width);
 }
 
 .board-sidebar .plain-terminal-command {

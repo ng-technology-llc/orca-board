@@ -5,11 +5,18 @@ import {
 import { t, type Locale, type LocalizedText } from "@orca-board/i18n";
 import { memo, type ReactElement } from "react";
 import { formatStatusDuration } from "../shared/duration.ts";
+import {
+  TerminalLabelTags,
+  TreeGuides,
+  type TreeGuide,
+} from "../shared/TerminalTreeParts.tsx";
 import { formatAgentStatusLabel, formatProviderLabel } from "./labels.ts";
 
 export interface AgentRowProps {
   readonly locale: Locale;
   readonly agent: AgentSummary;
+  readonly depth?: number;
+  readonly guides?: readonly TreeGuide[];
   readonly referenceNowMs: number;
   readonly isMarkingRead: boolean;
   readonly isSelected: boolean;
@@ -60,17 +67,24 @@ function AgentActivityCell(props: {
 function AgentRowCells(props: {
   readonly locale: Locale;
   readonly agent: AgentSummary;
+  readonly guides: readonly TreeGuide[];
   readonly referenceNowMs: number;
 }): ReactElement {
-  const { locale, agent, referenceNowMs } = props;
+  const { locale, agent, guides, referenceNowMs } = props;
   const machineReachable = isAgentMachineReachable(agent);
 
   return (
     <>
       <span className="agent-cell agent-cell--name">
+        <TreeGuides guides={guides} />
         <span className="agent-name-main">
           {t(locale, "board.agent_name", { name: agent.name })}
         </span>
+        <TerminalLabelTags
+          locale={locale}
+          roleLabel={agent.roleLabel}
+          groupLabel={agent.groupLabel}
+        />
         {agent.machineLabel !== null ? (
           <span className="machine-tag">
             {t(locale, "board.machine_label", { label: agent.machineLabel })}
@@ -102,6 +116,8 @@ function AgentRowView(props: AgentRowProps): ReactElement {
   const {
     locale,
     agent,
+    depth = 0,
+    guides = [],
     referenceNowMs,
     isMarkingRead,
     isSelected,
@@ -113,6 +129,9 @@ function AgentRowView(props: AgentRowProps): ReactElement {
   return (
     <li
       className={`agent-row-item${isSelected ? " agent-row-item--selected" : ""}`}
+      role="treeitem"
+      aria-level={depth + 1}
+      data-terminal-id={agent.terminalId}
       data-testid={`agent-row-${agent.id}`}
       data-agent-status={agent.status}
     >
@@ -131,6 +150,7 @@ function AgentRowView(props: AgentRowProps): ReactElement {
           <AgentRowCells
             locale={locale}
             agent={agent}
+            guides={guides}
             referenceNowMs={referenceNowMs}
           />
         </button>
