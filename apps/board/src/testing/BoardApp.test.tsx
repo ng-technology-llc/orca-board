@@ -6,7 +6,7 @@ import {
   type BoardEvent,
   type ConversationEvent,
 } from "@orca-board/contract";
-import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { afterEach, expect, it } from "vitest";
 import { createBoardApiClient } from "../shared/api-client.ts";
@@ -226,6 +226,12 @@ afterEach(() => {
   cleanup();
 });
 
+function assertSidebarRowStatus(rowTestId: string, dotKind: string, statusText: string): void {
+  const row = screen.getByTestId(rowTestId);
+  expect(row.querySelector(`[data-status-dot="${dotKind}"]`)).toBeTruthy();
+  expect(row.getAttribute("aria-label")).toContain(statusText);
+}
+
 it("exchanges hash one-time code, clears URL, renders grouped agents, marks read, and switches locale", async () => {
   const user = userEvent.setup();
   const credentialStore = createBrowserCredentialStore(createMemoryStorage());
@@ -283,12 +289,12 @@ it("exchanges hash one-time code, clears URL, renders grouped agents, marks read
     screen.getByRole("button", { name: "打开 claude-reply 的对话" }),
   );
   await waitFor(() => {
-    expect(within(screen.getByTestId("agent-row-m1:t1")).getByText("空着")).toBeTruthy();
+    assertSidebarRowStatus("agent-row-m1:t1", "seen", "空着");
   });
 
   await user.click(screen.getByTestId("locale-toggle"));
-  expect(within(screen.getByTestId("agent-row-m1:t2")).getByText("Waiting · Approval")).toBeTruthy();
-  expect(within(screen.getByTestId("agent-row-m1:t1")).getByText("Idle")).toBeTruthy();
+  assertSidebarRowStatus("agent-row-m1:t2", "waiting", "Waiting · Approval");
+  assertSidebarRowStatus("agent-row-m1:t1", "seen", "Idle");
   expect(seenHeaders.every((v) => v === CONTRACT_VERSION)).toBe(true);
 });
 

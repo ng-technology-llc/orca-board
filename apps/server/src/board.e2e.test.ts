@@ -209,12 +209,15 @@ async function verifyBoardInteractions(
   timer.mark("viewport_check");
 
   await page.getByRole("button", { name: "打开 claude-reply 的对话" }).click();
-  await page.locator("aside.board-sidebar").getByText("空着").waitFor({ state: "visible" });
+  await page.locator('aside.board-sidebar [data-terminal-id="m1:t1"] [data-status-dot="seen"]').waitFor({ state: "visible" });
+  await expect.poll(() => page.locator('aside.board-sidebar [data-terminal-id="m1:t1"]').getAttribute("aria-label")).toContain("空着");
   timer.mark("mark_read");
 
   await page.getByTestId("locale-toggle").click();
-  await page.locator("aside.board-sidebar").getByText("Waiting · Approval").waitFor({ state: "visible" });
-  await page.locator("aside.board-sidebar").getByText("Idle").waitFor({ state: "visible" });
+  await page.locator('aside.board-sidebar [data-terminal-id="m1:t2"] [data-status-dot="waiting"]').waitFor({ state: "visible" });
+  await expect.poll(() => page.locator('aside.board-sidebar [data-terminal-id="m1:t2"]').getAttribute("aria-label")).toContain("Waiting · Approval");
+  await page.locator('aside.board-sidebar [data-terminal-id="m1:t1"] [data-status-dot="seen"]').waitFor({ state: "visible" });
+  await expect.poll(() => page.locator('aside.board-sidebar [data-terminal-id="m1:t1"]').getAttribute("aria-label")).toContain("Idle");
   timer.mark("locale_switch");
 
   await page.reload();

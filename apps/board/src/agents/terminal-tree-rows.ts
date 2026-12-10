@@ -1,4 +1,4 @@
-import type { AgentId, TerminalId } from "@orca-board/contract";
+import type { AgentId, AgentSummary, TerminalId } from "@orca-board/contract";
 import type { TreeGuide } from "../shared/TerminalTreeParts.tsx";
 import type { ProjectTreeSection, TerminalTreeNode } from "./terminal-tree.ts";
 
@@ -27,7 +27,8 @@ export type FlatTreeRow =
 export type TreeKeyAction =
   | { readonly type: "focus"; readonly rowKey: string; readonly index: number }
   | { readonly type: "toggle"; readonly toggleId: string }
-  | { readonly type: "activate"; readonly row: FlatTreeRow };
+  | { readonly type: "activate"; readonly row: FlatTreeRow }
+  | { readonly type: "mark_read"; readonly agent: AgentSummary };
 
 const childGuide = (ancestors: readonly TreeGuide[], isLast: boolean): readonly TreeGuide[] => [
   ...ancestors, isLast ? "elbow" : "tee",
@@ -189,7 +190,11 @@ export function resolveTreeKeyAction(
     case "Enter":
       return { type: "activate", row };
     case " ":
-      return row.kind === "plain_toggle" ? { type: "activate", row } : null;
+      if (row.kind === "plain_toggle") return { type: "activate", row };
+      if (row.node.item.kind === "agent" && row.node.item.agent.status === "new_reply") {
+        return { type: "mark_read", agent: row.node.item.agent };
+      }
+      return null;
     default:
       return null;
   }

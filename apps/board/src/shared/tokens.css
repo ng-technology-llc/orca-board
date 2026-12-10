@@ -115,4 +115,8 @@
   /* Sidebar label tag truncation targets (self-defined: shrink to 18px ellipsis before hiding at narrow container widths) */
   --size-label-tag-min-width: 18px;
   --size-label-tag-max-width: 84px;
+
+  /* Sidebar status dots (self-defined: 12px icon inside 16px hit slot so single-line row stays <= 24px) */
+  --size-status-dot-slot: 16px;
+  --size-status-dot: 12px;
 }

@@ -170,7 +170,7 @@ async function measureRow(page: Page, terminalId: string): Promise<RowMeasure> {
     if (row === null) throw new Error("Row not found: " + ${JSON.stringify(terminalId)});
     const button = row.querySelector("button.agent-row");
     const slot = row.querySelector(".agent-name-content");
-    const status = row.querySelector(".status-badge");
+    const status = row.querySelector("[data-status-dot]");
     const name = row.querySelector(".agent-name-main");
     const role = row.querySelector('[data-label-key="role"]');
     const group = row.querySelector('[data-label-key="group"]');
@@ -215,8 +215,8 @@ async function measureGuideGap(page: Page, upperId: string): Promise<number> {
 }
 
 function assertCommonRowRules(measure: RowMeasure, label: string, roleVal: string, groupVal: string): void {
-  expect(measure.statusWidth, `${label} 状态宽度 > 0`).toBeGreaterThan(0);
-  expect(measure.statusScrollWidth, `${label} 状态文字完整不切`).toBeLessThanOrEqual(measure.statusClientWidth);
+  expect(measure.statusWidth, `${label} 状态彩点宽度 > 0`).toBeGreaterThan(0);
+  expect(measure.statusScrollWidth, `${label} 状态彩点完整不切`).toBeLessThanOrEqual(measure.statusClientWidth);
   expect(measure.hasMarkReadButton, `${label} 行里无标为已读按钮`).toBe(false);
   expect(measure.rowHeight, `${label} 行高 <= 24px`).toBeLessThanOrEqual(MAX_ROW_HEIGHT_PX);
   expect(measure.buttonTitle, `${label} 悬停提示含 role`).toContain(roleVal);

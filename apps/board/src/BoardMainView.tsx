@@ -101,6 +101,7 @@ export interface BoardMainViewProps {
   readonly referenceNowMs: number;
   readonly selection: BoardSelection | null;
   readonly onSelectAgent: (agent: AgentSummary) => void;
+  readonly onMarkReadAgent: (agent: AgentSummary) => void;
   readonly onSelectAgentById: (agentId: AgentId) => void;
   readonly onSelectTerminal: (terminal: PlainTerminalSummary) => void;
   readonly onOpenQuestions: (focusAgentId?: AgentId | null) => void;
@@ -135,6 +136,7 @@ function toggleIdInSet(prev: ReadonlySet<string>, toggleId: string): ReadonlySet
 }
 
 interface BoardProjectListProps extends BoardMainViewProps {
+  readonly isSidebar: boolean;
   readonly expandedToggleIds: ReadonlySet<string>;
   readonly onTogglePlainGroup: (toggleId: string) => void;
 }
@@ -160,11 +162,13 @@ function BoardProjectList(props: BoardProjectListProps): ReactElement {
         {sections.map((section) => (
           <ProjectSection
             key={section.project.id} locale={props.locale} section={section}
+            isSidebar={props.isSidebar}
             expandedToggleIds={props.expandedToggleIds}
             referenceNowMs={props.referenceNowMs}
             selectedAgentId={selectedAgentId} selectedTerminalId={selectedTerminalId}
             onTogglePlainGroup={props.onTogglePlainGroup}
-            onSelectAgent={props.onSelectAgent} onSelectTerminal={props.onSelectTerminal}
+            onSelectAgent={props.onSelectAgent} onMarkReadAgent={props.onMarkReadAgent}
+            onSelectTerminal={props.onSelectTerminal}
           />
         ))}
       </div>
@@ -260,7 +264,7 @@ export function BoardMainView(props: BoardMainViewProps): ReactElement {
     );
   }
   const listProps: BoardProjectListProps = {
-    ...props, expandedToggleIds, onTogglePlainGroup: togglePlainGroup,
+    ...props, isSidebar: props.selection !== null, expandedToggleIds, onTogglePlainGroup: togglePlainGroup,
     onSelectAgent: handleSelectAgent, onSelectTerminal: handleSelectTerminal,
   };
   if (props.selection === null) return <BoardProjectList {...listProps} />;

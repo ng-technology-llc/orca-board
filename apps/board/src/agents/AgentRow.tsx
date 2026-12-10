@@ -7,7 +7,11 @@ import { memo, type KeyboardEvent, type ReactElement } from "react";
 import { formatStatusDuration } from "../shared/duration.ts";
 import {
   focusEnclosingTreeItem,
+  formatSidebarRowAriaLabel,
+  formatSidebarRowTitle,
   formatTerminalLabelSummary,
+  resolveAgentDotKind,
+  SidebarStatusDot,
   TerminalLabelTags,
   TreeGuides,
   type TreeGuide,
@@ -17,6 +21,7 @@ import { formatAgentStatusLabel, formatProviderLabel } from "./labels.ts";
 export interface AgentRowProps {
   readonly locale: Locale;
   readonly agent: AgentSummary;
+  readonly isSidebar: boolean;
   readonly depth?: number;
   readonly guides?: readonly TreeGuide[];
   readonly referenceNowMs: number;
@@ -25,6 +30,7 @@ export interface AgentRowProps {
   readonly onFocusRow?: () => void;
   readonly onKeyDownRow?: (event: KeyboardEvent<HTMLLIElement>) => void;
   readonly onSelectAgent: (agent: AgentSummary) => void;
+  readonly onMarkReadAgent: (agent: AgentSummary) => void;
 }
 
 function getRowActivityText(locale: Locale, agent: AgentSummary): LocalizedText | null {
@@ -72,40 +78,52 @@ function AgentActivityCell(props: {
   );
 }
 
-function AgentRowCells(props: {
+function AgentNameCell(props: {
+  readonly locale: Locale;
+  readonly agent: AgentSummary;
+  readonly guides: readonly TreeGuide[];
+}): ReactElement {
+  const { locale, agent, guides } = props;
+  const machineReachable = isAgentMachineReachable(agent);
+
+  return (
+    <span className="agent-cell agent-cell--name">
+      <TreeGuides guides={guides} />
+      <span className="agent-name-content">
+        <span className="agent-name-main">
+          {t(locale, "board.agent_name", { name: agent.name })}
+        </span>
+        <TerminalLabelTags
+          locale={locale}
+          roleLabel={agent.roleLabel}
+          groupLabel={agent.groupLabel}
+        />
+        {agent.machineLabel !== null ? (
+          <span className="machine-tag">
+            {t(locale, "board.machine_label", { label: agent.machineLabel })}
+          </span>
+        ) : null}
+        {!machineReachable ? (
+          <span className="machine-unreachable-tag">
+            {t(locale, "board.machine_unreachable")}
+          </span>
+        ) : null}
+      </span>
+    </span>
+  );
+}
+
+function AgentOverviewCells(props: {
   readonly locale: Locale;
   readonly agent: AgentSummary;
   readonly guides: readonly TreeGuide[];
   readonly referenceNowMs: number;
 }): ReactElement {
   const { locale, agent, guides, referenceNowMs } = props;
-  const machineReachable = isAgentMachineReachable(agent);
 
   return (
     <>
-      <span className="agent-cell agent-cell--name">
-        <TreeGuides guides={guides} />
-        <span className="agent-name-content">
-          <span className="agent-name-main">
-            {t(locale, "board.agent_name", { name: agent.name })}
-          </span>
-          <TerminalLabelTags
-            locale={locale}
-            roleLabel={agent.roleLabel}
-            groupLabel={agent.groupLabel}
-          />
-          {agent.machineLabel !== null ? (
-            <span className="machine-tag">
-              {t(locale, "board.machine_label", { label: agent.machineLabel })}
-            </span>
-          ) : null}
-          {!machineReachable ? (
-            <span className="machine-unreachable-tag">
-              {t(locale, "board.machine_unreachable")}
-            </span>
-          ) : null}
-        </span>
-      </span>
+      <AgentNameCell locale={locale} agent={agent} guides={guides} />
       <span className="agent-cell agent-cell--provider">
         {formatProviderLabel(locale, agent.provider)}
       </span>
@@ -122,12 +140,46 @@ function AgentRowCells(props: {
   );
 }
 
+function AgentStatusDotSlot(props: {
+  readonly locale: Locale;
+  readonly agent: AgentSummary;
+  readonly dotKind: ReturnType<typeof resolveAgentDotKind>;
+  readonly onFocusRow: (() => void) | undefined;
+  readonly onMarkReadAgent: (agent: AgentSummary) => void;
+}): ReactElement {
+  const { locale, agent, dotKind, onFocusRow, onMarkReadAgent } = props;
+  return (
+    <span className="agent-cell agent-cell--status">
+      <SidebarStatusDot
+        locale={locale}
+        kind={dotKind}
+        name={agent.name}
+        onMarkRead={
+          dotKind === "unseen"
+            ? (event) => {
+                event.stopPropagation();
+                onFocusRow?.();
+                focusEnclosingTreeItem(event.currentTarget);
+                onMarkReadAgent(agent);
+              }
+            : undefined
+        }
+      />
+    </span>
+  );
+}
+
 function AgentRowView(props: AgentRowProps): ReactElement {
   const {
-    locale, agent, depth = 0, guides = [], referenceNowMs,
-    isSelected, tabIndex = -1, onFocusRow, onKeyDownRow, onSelectAgent,
+    locale, agent, isSidebar, depth = 0, guides = [], referenceNowMs,
+    isSelected, tabIndex = -1, onFocusRow, onKeyDownRow, onSelectAgent, onMarkReadAgent,
   } = props;
+  const statusText = formatAgentStatusLabel(locale, agent);
+  const dotKind = resolveAgentDotKind(agent.status);
   const labelSummary = formatTerminalLabelSummary(locale, agent.roleLabel, agent.groupLabel);
+  const rowTitle = isSidebar
+    ? formatSidebarRowTitle(locale, statusText, agent.roleLabel, agent.groupLabel)
+    : (labelSummary ?? undefined);
 
   return (
     <li
@@ -135,6 +187,8 @@ function AgentRowView(props: AgentRowProps): ReactElement {
       role="treeitem"
       aria-level={depth + 1}
       aria-selected={isSelected}
+      aria-label={isSidebar ? formatSidebarRowAriaLabel(locale, agent.name, statusText, agent.roleLabel, agent.groupLabel) : undefined}
+      aria-keyshortcuts={dotKind === "unseen" ? "Space" : undefined}
       tabIndex={tabIndex}
       data-terminal-id={agent.terminalId}
       data-testid={`agent-row-${agent.id}`}
@@ -142,13 +196,13 @@ function AgentRowView(props: AgentRowProps): ReactElement {
       onFocus={onFocusRow}
       onKeyDown={onKeyDownRow}
     >
-      <div className="agent-row-container">
+      <div className="agent-row-container" title={isSidebar ? rowTitle : undefined}>
         <button
           type="button"
           tabIndex={-1}
           className="agent-row agent-row--actionable"
           data-testid={`agent-open-${agent.id}`}
-          title={labelSummary ?? undefined}
+          title={rowTitle}
           aria-label={formatOpenAgentAriaLabel(locale, agent)}
           onClick={(event) => {
             onFocusRow?.();
@@ -156,13 +210,21 @@ function AgentRowView(props: AgentRowProps): ReactElement {
             onSelectAgent(agent);
           }}
         >
-          <AgentRowCells
+          {isSidebar ? (
+            <AgentNameCell locale={locale} agent={agent} guides={guides} />
+          ) : (
+            <AgentOverviewCells locale={locale} agent={agent} guides={guides} referenceNowMs={referenceNowMs} />
+          )}
+        </button>
+        {isSidebar ? (
+          <AgentStatusDotSlot
             locale={locale}
             agent={agent}
-            guides={guides}
-            referenceNowMs={referenceNowMs}
+            dotKind={dotKind}
+            onFocusRow={onFocusRow}
+            onMarkReadAgent={onMarkReadAgent}
           />
-        </button>
+        ) : null}
       </div>
     </li>
   );

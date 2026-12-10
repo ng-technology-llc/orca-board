@@ -366,7 +366,7 @@
   flex-wrap: nowrap;
   align-items: stretch;
   gap: var(--space-xs);
-  padding: 0 var(--space-md);
+  padding: 0 0 0 var(--space-md);
   font-size: var(--font-size-sm);
   line-height: var(--line-height-tight);
 }
@@ -382,7 +382,8 @@
   padding: 0;
 }
 
-.board-sidebar .agent-name-content {
+.board-sidebar .agent-name-content,
+.board-sidebar .plain-terminal-content {
   flex: 1 1 0;
   flex-wrap: nowrap;
   gap: var(--space-xs);
@@ -425,10 +426,75 @@
   flex: 0 0 auto;
   display: inline-flex;
   align-items: center;
+  padding: var(--space-2xs) var(--space-md) var(--space-2xs) var(--space-xs);
 }
 
-.board-sidebar .status-badge {
-  padding: 0 var(--space-2xs);
-  font-size: var(--font-size-xs);
-  line-height: var(--line-height-tight);
+.status-dot {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--size-status-dot-slot);
+  height: var(--size-status-dot-slot);
+  flex: 0 0 auto;
+  border-radius: var(--radius-full);
+}
+
+.status-dot-icon {
+  width: var(--size-status-dot);
+  height: var(--size-status-dot);
+  display: block;
+  flex-shrink: 0;
+}
+
+.status-dot--waiting {
+  color: var(--color-status-waiting-fg);
+}
+
+.status-dot--working {
+  color: var(--color-status-working-fg);
+}
+
+.status-dot--working .status-dot-icon {
+  animation: status-dot-spin 0.9s linear infinite;
+}
+
+@keyframes status-dot-spin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .status-dot--working .status-dot-icon {
+    animation: none;
+  }
+}
+
+.status-dot--unseen {
+  color: var(--color-status-reply-fg);
+}
+
+.status-dot--seen {
+  color: var(--color-status-idle-fg);
+}
+
+.status-dot--button {
+  appearance: none;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  cursor: pointer;
+}
+
+.status-dot--button:hover {
+  background: var(--color-status-reply-bg);
+}
+
+.status-dot--button:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: -1px;
 }
