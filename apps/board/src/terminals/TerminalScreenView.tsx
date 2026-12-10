@@ -2,7 +2,7 @@ import type { PlainTerminalSummary, TerminalId } from "@orca-board/contract";
 import { t, type Locale, type LocalizedText } from "@orca-board/i18n";
 import { useEffect, useMemo, useRef, useState, type ReactElement } from "react";
 import type { BoardApiClientBundle } from "../shared/api-client.ts";
-import { TerminalLabelTags } from "../shared/TerminalTreeParts.tsx";
+import { TerminalLabelTags } from "./TerminalTreeParts.tsx";
 import {
   createOrpcTerminalScreenStreamAdapter,
   startTerminalScreenStream,

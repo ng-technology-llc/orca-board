@@ -17,7 +17,7 @@ import {
   TerminalLabelTags,
   TreeGuides,
   type TreeGuide,
-} from "../shared/TerminalTreeParts.tsx";
+} from "../terminals/TerminalTreeParts.tsx";
 import { formatAgentStatusLabel, formatProviderLabel } from "./labels.ts";
 
 export interface AgentRowProps {

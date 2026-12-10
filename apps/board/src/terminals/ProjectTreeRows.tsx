@@ -10,10 +10,10 @@ import {
   focusEnclosingTreeItem,
   TreeGuides,
   type TreeGuide,
-} from "../shared/TerminalTreeParts.tsx";
+} from "./TerminalTreeParts.tsx";
 import { PlainTerminalRow } from "../terminals/PlainTerminalsSection.tsx";
-import { AgentRow } from "./AgentRow.tsx";
-import type { FlatTreeRow } from "./terminal-tree-rows.ts";
+import { AgentRow } from "../agents/AgentRow.tsx";
+import type { FlatTreeRow } from "../agents/terminal-tree-rows.ts";
 
 function PlainToggleRow(props: {
   readonly locale: Locale;

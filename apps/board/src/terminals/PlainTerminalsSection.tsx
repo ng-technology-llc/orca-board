@@ -11,7 +11,7 @@ import {
   TerminalLabelTags,
   TreeGuides,
   type TreeGuide,
-} from "../shared/TerminalTreeParts.tsx";
+} from "./TerminalTreeParts.tsx";
 
 export interface PlainTerminalRowProps {
   readonly locale: Locale;
