@@ -1,14 +1,14 @@
-// #343 验收预写，第 4 条后半：旧库升级后后台照常启动，事件流按序号重放过校验。
+// #343 验收预写，第 4 条后半（12-09 改单后的版本）：旧库升级后后台照常启动，事件流按序号重放过校验。
 // 用的夹具跟库层面那份测试是同一份：apps/server/src/adapters/sqlite/sqlite-removed-isolation-upgrade.acceptance-fixture.sql
-// （主干 9c576d1 上造的库导出的 SQL 文本，停在版本 14，全是假数据，带被删的两张表、三条带 AI 隔离字段的 agent_upserted、
-// 序号 3 和 6 两条隔离状态变化事件，最后一条事件序号 9）。先核对校验和，夹具被改过就直接失败。
+// （主干 544f227 上造的库导出的 SQL 文本，停在版本 15，全是假数据，带被删的五张表和其中的行、三条带 AI 隔离字段的 agent_upserted、
+// 序号 3、7 两条隔离状态变化事件和序号 5、9 两条前台变化事件，最后一条事件序号 11）。先核对校验和，夹具被改过就直接失败。
 // 把夹具写成临时 ORCA_HOME 里后台的库文件：本目录不许直接用 node:sqlite，所以借存储入口 createSqliteStore 现成的 migrations 选项，
-// 把夹具当成唯一一条「版本 14」迁移执行进去（去掉夹具里自带的事务和版本号三行，由迁移框架代办），库停在版本 14；
+// 把夹具当成唯一一条「版本 15」迁移执行进去（去掉夹具里自带的事务和版本号三行，由迁移框架代办），库停在版本 15；
 // 再真起后台（startServer，端口 0，进程内假 herdr-core）用新代码升级，
-// 从序号 0 开始订阅事件流：要按序号重放出夹具里留下的 1、2、4、5、7、8、9，不出现被删的事件类型，也不带被删的字段。
+// 从序号 0 开始订阅事件流：要按序号重放出夹具里留下的 1、2、4、6、8、10、11，不出现被删的两种事件类型，也不带被删的字段。
 // 库层面的检查（表、行、字段、别的数据原样、新库从头建）见上面那份夹具旁边的
 // sqlite-removed-isolation-upgrade.acceptance.integration.test.ts。
-// 被删的字段名和事件类型按片段拼，免得本文件被第 6 条的搜索测试搜到。
+// 本文件是 #343 验收预写的测试文件，按第 6 条搜索测试的例外不参与搜索。
 import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -26,13 +26,13 @@ import { createSqliteStore } from "../adapters/sqlite-store.ts";
 import { loadServerConfig, startServer, type RunningServer } from "../index.ts";
 
 const FIXTURE_FILE = resolve(import.meta.dirname, "../adapters/sqlite/sqlite-removed-isolation-upgrade.acceptance-fixture.sql");
-const FIXTURE_SHA256 = "2630f4fa4b36b9502308aaf89f1ecf55dce2e0fb2ff9098b22bbe9a191265717";
-const REMOVED_FIELD = ["isolation", "Mode"].join("");
-const REMOVED_EVENT_KIND = ["isolation", "changed"].join("_");
-const FIXTURE_VERSION = 14;
+const FIXTURE_SHA256 = "2eab6d8ef5cd5604b82383a542755d86d14cff7dfcdc42492a061ccb3ae99f62";
+const REMOVED_FIELD = "isolationMode";
+const REMOVED_EVENT_KINDS: readonly unknown[] = ["isolation_changed", "front_gate_changed"];
+const FIXTURE_VERSION = 15;
 const FIXTURE_CONTROL_LINES = new Set(["BEGIN TRANSACTION;", "COMMIT;", `PRAGMA user_version = ${String(FIXTURE_VERSION)};`]);
-const LAST_FIXTURE_SEQ = 9;
-const KEPT_FIXTURE_SEQS = [1, 2, 4, 5, 7, 8, 9];
+const LAST_FIXTURE_SEQ = 11;
+const KEPT_FIXTURE_SEQS = [1, 2, 4, 6, 8, 10, 11];
 // 夹具里的事件时间都在这之前一小时内；把后台时钟拨到这里，免得按 24 小时保留期把夹具事件清掉。
 const SERVER_NOW = "2026-12-08T10:00:00.000Z";
 
@@ -132,6 +132,6 @@ it("criterion 4：旧库升级后后台照常启动，事件流按序号重放�
   const events = await readReplayedEvents(server);
   const fixtureEvents = events.filter((e) => typeof e["seq"] === "number" && e["seq"] <= LAST_FIXTURE_SEQ && e["kind"] !== "snapshot");
   expect(fixtureEvents.map((e) => e["seq"]), JSON.stringify(events).slice(0, 2000)).toEqual(KEPT_FIXTURE_SEQS);
-  expect(events.filter((e) => e["kind"] === REMOVED_EVENT_KIND)).toEqual([]);
+  expect(events.filter((e) => REMOVED_EVENT_KINDS.includes(e["kind"]))).toEqual([]);
   expect(JSON.stringify(events)).not.toContain(REMOVED_FIELD);
 });

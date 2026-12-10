@@ -1,17 +1,20 @@
-// #343 验收预写，第 4 条：旧库升级。
-// 夹具 sqlite-removed-isolation-upgrade.acceptance-fixture.sql 是在主干 9c576d1 上用当时的存储代码造的库导出的 SQL 文本，
-// 停在当时的最高版本（14），全是假数据：
-// - 单里列的：isolation_status 表和一行、front_gate_pushed_commits 表和两行、
-//   board_events 里三条带 agent.isolationMode 的 agent_upserted（ai_account / owner_account_manual / owner_account_degraded）、
-//   两条 isolation_changed（序号 3 和 6，夹在中间）；
-// - 对照的：machines、agent_records、credentials、conversation_sessions、staged_hook_assets、
-//   front_gate_blocked、front_gate_audit_log、front_gate_project_repos 各有普通行，
-//   board_events 里还有不带这个字段的 agent_upserted、terminal_upserted、agent_removed、terminal_removed（最后一条序号 9）。
+// #343 验收预写，第 4 条：旧库升级（12-09 改单后的版本）。
+// 夹具 sqlite-removed-isolation-upgrade.acceptance-fixture.sql 是在主干 544f227 上用当时的存储代码造的库导出的 SQL 文本，
+// 停在当时的最高版本（15），全是假数据：
+// - 单里列的：isolation_status 表和一行；四张前台表 front_gate_blocked（两行，一条待放行、一条已放行）、
+//   front_gate_audit_log（两行）、front_gate_project_repos（一行）、front_gate_pushed_commits（两行）；
+//   board_events 里三条带 agent.isolationMode 的 agent_upserted（序号 2、4、8，值分别是 owner_account_manual / ai_account / owner_account_degraded）、
+//   两条 isolation_changed（序号 3、7）、两条 front_gate_changed（序号 5、9），都夹在中间；
+// - 对照的：machines、agent_records、credentials、one_time_codes、conversation_sessions、staged_hook_assets 各有普通行，
+//   board_events 里还有不带这个字段的 agent_upserted（序号 1，带父终端、角色、分组标签）、terminal_upserted、agent_removed、
+//   terminal_removed（最后一条，序号 11）。
+// 夹具里的建表、建索引语句压成了一行、关键字小写（SQLite 不分大小写，语义不变），免得跟 #342 的旧库夹具被重复代码检查当成重复。
 // 夹具不靠运行时调要删的代码来造，删完代码照样能用；测试先核对夹具的校验和，夹具被改过就直接失败。
 // 用新代码的存储入口 createSqliteStore 打开去升级，只看库里的内容和存储按序号重放的结果。
 // 「升级后后台照常启动、事件流重放」那条要真起后台，后台入口不许从存储适配目录引用，放在
 // apps/server/src/testing/removed-isolation-old-db-start.acceptance.integration.test.ts（同一份夹具，同样核对校验和）。
-// 本文件和夹具是「本单新迁移的升级测试」，文件名含 upgrade，按第 6 条搜索测试的例外规则不参与搜索。
+// 新迁移号接在主干最大号后面：只要求比夹具版本大（合入前主干上有了更大的号就顺延，这里不写死）。
+// 本文件和夹具是本单验收预写的测试文件和夹具，按第 6 条搜索测试的例外不参与搜索。
 // 放在存储适配目录、按 sqlite-* 起名：这里是允许直接用 node:sqlite 的位置。
 import { createHash } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
@@ -24,15 +27,33 @@ import { z } from "zod";
 import { createSqliteStore } from "../sqlite-store.ts";
 
 const FIXTURE_FILE = join(import.meta.dirname, "sqlite-removed-isolation-upgrade.acceptance-fixture.sql");
-const FIXTURE_SHA256 = "2630f4fa4b36b9502308aaf89f1ecf55dce2e0fb2ff9098b22bbe9a191265717";
-const FIXTURE_VERSION = 14;
-const REMOVED_TABLES = ["isolation_status", "front_gate_pushed_commits"] as const;
-const REMOVED_EVENT_KIND = "isolation_changed";
+const FIXTURE_SHA256 = "2eab6d8ef5cd5604b82383a542755d86d14cff7dfcdc42492a061ccb3ae99f62";
+const FIXTURE_VERSION = 15;
+const REMOVED_TABLE_ROWS: Readonly<Record<string, number>> = {
+  isolation_status: 1,
+  front_gate_blocked: 2,
+  front_gate_audit_log: 2,
+  front_gate_project_repos: 1,
+  front_gate_pushed_commits: 2,
+};
+const REMOVED_TABLES = Object.keys(REMOVED_TABLE_ROWS);
+const REMOVED_EVENT_SEQS: Readonly<Record<string, readonly number[]>> = {
+  isolation_changed: [3, 7],
+  front_gate_changed: [5, 9],
+};
+const REMOVED_EVENT_KINDS = Object.keys(REMOVED_EVENT_SEQS);
 const REMOVED_FIELD = "isolationMode";
-const REMOVED_EVENT_SEQS = [3, 6] as const;
-const LAST_FIXTURE_SEQ = 9;
+const FIELD_CARRYING_SEQS = [2, 4, 8] as const;
+const LAST_FIXTURE_SEQ = 11;
+const KEPT_FIXTURE_SEQS = [1, 2, 4, 6, 8, 10, 11] as const;
 // 被删的字段、枚举值、事件类型：升级后库里任何一列的值里都不该再有。
-const REMOVED_VALUE_MARKERS = [REMOVED_FIELD, REMOVED_EVENT_KIND, "owner_account_manual", "owner_account_degraded", '"ai_account"'] as const;
+const REMOVED_VALUE_MARKERS = [
+  REMOVED_FIELD,
+  ...REMOVED_EVENT_KINDS,
+  "owner_account_manual",
+  "owner_account_degraded",
+  '"ai_account"',
+] as const;
 const CONTROL_TABLES = [
   "machines",
   "agent_records",
@@ -40,9 +61,6 @@ const CONTROL_TABLES = [
   "one_time_codes",
   "conversation_sessions",
   "staged_hook_assets",
-  "front_gate_blocked",
-  "front_gate_audit_log",
-  "front_gate_project_repos",
 ] as const;
 
 const JsonObjectSchema = z.record(z.string(), z.unknown());
@@ -164,18 +182,21 @@ it("criterion 4（夹具自检，守护用）：夹具没被改过，停在主�
   expect(createHash("sha256").update(readFileSync(FIXTURE_FILE)).digest("hex")).toBe(FIXTURE_SHA256);
   const before = openFixtureInMemory();
   expect(userVersion(before)).toBe(FIXTURE_VERSION);
-  expect(count(before, "SELECT COUNT(*) AS n FROM isolation_status")).toBe(1);
-  expect(count(before, "SELECT COUNT(*) AS n FROM front_gate_pushed_commits")).toBe(2);
+  for (const [table, rows] of Object.entries(REMOVED_TABLE_ROWS)) {
+    expect(count(before, `SELECT COUNT(*) AS n FROM "${table}"`), table).toBe(rows);
+  }
   const events = eventRows(before);
-  expect(events.filter((e) => e.kind === REMOVED_EVENT_KIND).map((e) => e.seq)).toEqual([...REMOVED_EVENT_SEQS]);
-  expect(events.filter((e) => e.kind === "agent_upserted" && e.payload_json.includes(`"${REMOVED_FIELD}"`)).length).toBe(3);
+  for (const [kind, seqs] of Object.entries(REMOVED_EVENT_SEQS)) {
+    expect(events.filter((e) => e.kind === kind).map((e) => e.seq), kind).toEqual([...seqs]);
+  }
+  expect(events.filter((e) => e.kind === "agent_upserted" && e.payload_json.includes(`"${REMOVED_FIELD}"`)).map((e) => e.seq)).toEqual([...FIELD_CARRYING_SEQS]);
   expect(events.at(-1)?.seq).toBe(LAST_FIXTURE_SEQ);
-  for (const table of CONTROL_TABLES.filter((name) => name !== "one_time_codes")) {
+  for (const table of CONTROL_TABLES) {
     expect(tableRows(before, table).length, table).toBeGreaterThan(0);
   }
 });
 
-it("criterion 4：旧库升级后 isolation_status 和 front_gate_pushed_commits 两张表（连同行和索引）都没了", () => {
+it("criterion 4：旧库升级后 isolation_status 和四张前台表（连同行和索引）都没了", () => {
   const { after } = prepareUpgradedDb();
   expect(masterEntriesFor(after, REMOVED_TABLES)).toEqual([]);
 });
@@ -185,11 +206,11 @@ it("criterion 4：新迁移号接在夹具版本后面", () => {
   expect(userVersion(after)).toBeGreaterThan(FIXTURE_VERSION);
 });
 
-it("criterion 4：旧库升级后 isolation_changed 事件删掉，agent_upserted 里的 isolationMode 去掉，别的事件和序号原样", () => {
+it("criterion 4：旧库升级后 isolation_changed、front_gate_changed 事件删掉，agent_upserted 里的 isolationMode 去掉，别的事件和序号原样", () => {
   const before = openFixtureInMemory();
   const { after } = prepareUpgradedDb();
   const expected = eventRows(before)
-    .filter((row) => row.kind !== REMOVED_EVENT_KIND)
+    .filter((row) => !REMOVED_EVENT_KINDS.includes(row.kind))
     .map((row) => ({ seq: row.seq, kind: row.kind, serverTime: row.server_time, payload: withoutRemovedField(parseJson(row.payload_json, JsonObjectSchema)) }));
   const actual = eventRows(after).map((row) => ({
     seq: row.seq,
@@ -220,14 +241,15 @@ it("criterion 4：升级后的库按序号重放全部事件，过存储的校�
   const store = createSqliteStore({ dbFile: ws.dbFile, backupsDir: ws.backupsDir });
   try {
     const replayed = store.listBoardEventsAfter(0);
-    expect(replayed.map((event) => event.seq)).toEqual([1, 2, 4, 5, 7, 8, 9]);
+    expect(replayed.map((event) => event.seq)).toEqual([...KEPT_FIXTURE_SEQS]);
+    expect(replayed.filter((event) => REMOVED_EVENT_KINDS.includes(event.kind))).toEqual([]);
     expect(JSON.stringify(replayed)).not.toContain(REMOVED_FIELD);
   } finally {
     store.close();
   }
 });
 
-it("criterion 4：新库从头建也没有这两张表，版本号跟旧库升级后的一样", () => {
+it("criterion 4：新库从头建也没有这五张表，版本号跟旧库升级后的一样", () => {
   const fresh = makeWorkspace();
   upgradeWithStore(fresh);
   const freshDb = new DatabaseSync(fresh.dbFile, { readOnly: true });
