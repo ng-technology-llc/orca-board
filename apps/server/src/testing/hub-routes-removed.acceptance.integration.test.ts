@@ -1,0 +1,133 @@
+// #342 验收预写：第 2 条（接口）。#342 = 308-2 删中枢、快车道、合入门和中枢边界检查。
+// 主干 9c576d1 上 owner-role-spawn-route 挂的接口（照 packages/contract/src/hub/ 里 segment7Contract.roles / quota 的定义抄下来写死）：
+//   roles.list  GET  /roles
+//   roles.spawn POST /roles/spawn
+//   roles.stop  POST /roles/{roleInstanceId}/stop
+//   quota.list  GET  /quota
+// 做完后用交办人凭证请求这些路径，后台应回「没有这个接口」（404，code = NOT_FOUND，跟其它不存在的路径一样）。
+// 另查 docs/reference/openapi.json：没有这些接口，也没有中枢和工作组的接口和定义（名字照主干 segment7Contract 抄下来写死）。
+// 「重新生成」由 tools/testing/boundary-rules/hub-removal.acceptance.integration.test.ts 里第 2 条那项核对。
+import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { CONTRACT_VERSION, CONTRACT_VERSION_HEADER, parseJson } from "@orca-board/contract";
+import { afterEach, expect, it } from "vitest";
+import { z } from "zod";
+import { API_PREFIX, startServer, type RunningServer } from "../index.ts";
+
+const REPO_ROOT = resolve(import.meta.dirname, "../../../..");
+
+const REMOVED_ROUTES = [
+  { procedure: "roles.list", method: "GET", path: "/roles" },
+  { procedure: "roles.spawn", method: "POST", path: "/roles/spawn" },
+  { procedure: "roles.stop", method: "POST", path: "/roles/rol:acceptance342/stop" },
+  { procedure: "quota.list", method: "GET", path: "/quota" },
+] as const;
+
+// 主干 segment7Contract 的全部路径前缀（中枢、工作组、角色、额度、对接档案、合议审查）。
+const HUB_PATH_RE = /^\/(?:roles|quota|role-questions|role-reports|work-groups)(?:\/|$)|\/liaison(?:\/|$)|\/panel-review/u;
+const HUB_TAGS = ["roles", "quota", "role-questions", "role-reports", "work-groups", "liaison", "panel-reviews"];
+// 主干 SEGMENT7_COMMON_SCHEMAS 的全部名字。
+const HUB_SCHEMA_NAMES = [
+  "HubAlert", "FrozenScope", "WorkGroupSummary", "WorkGroupDetail", "ListWorkGroupsInput", "ListWorkGroupsOutput",
+  "GetWorkGroupInput", "DecidePlanInput", "DecidePlanOutput", "RequestScopeChangeInput", "RequestScopeChangeOutput",
+  "DecideScopeChangeInput", "DecideScopeChangeOutput", "RoleInstance", "ListRolesInput", "ListRolesOutput",
+  "SpawnRoleInput", "SpawnRoleOutput", "StopRoleInput", "StopRoleOutput", "RoleQuestion", "ListRoleQuestionsInput",
+  "ListRoleQuestionsOutput", "AskRoleQuestionInput", "AskRoleQuestionOutput", "AnswerRoleQuestionInput",
+  "AnswerRoleQuestionOutput", "RoleReportRecord", "SubmitRoleReportInput", "SubmitRoleReportOutput",
+  "ListRoleReportsInput", "ListRoleReportsOutput", "LiaisonNote", "ProjectDossier", "GetLiaisonDossierInput",
+  "UpsertLiaisonNoteInput", "UpsertLiaisonNoteOutput", "DeleteLiaisonNoteInput", "DeleteLiaisonNoteOutput",
+  "ProviderQuotaPool", "ListQuotaInput", "ListQuotaOutput", "PanelReview", "GetPanelReviewInput",
+  "GetPanelReviewOutput", "DecidePanelDivergencesInput", "DecidePanelDivergencesOutput", "Segment7BoardEvent",
+  "WakeRule", "WakeRuleTable",
+];
+
+const tempDirs: string[] = [];
+
+afterEach(() => {
+  for (const dir of tempDirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
+
+function writeFakeHc(dir: string): string {
+  const binPath = join(dir, "fake-hc");
+  const script = [
+    "#!/usr/bin/env node",
+    'import { createInterface } from "node:readline";',
+    "const rl = createInterface({ input: process.stdin });",
+    "rl.on('line', (line) => {",
+    "  if (!line.trim()) return;",
+    "  const { id, method } = JSON.parse(line);",
+    "  if (method === 'events.subscribe') process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id, result: { seq: 1, terminals: [] } }) + '\\n');",
+    "  else if (method === 'terminal.list') process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id, result: { terminals: [], hidden_finished: 0, machines: [] } }) + '\\n');",
+    "  else if (method === 'machine.list') process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id, result: { machines: [] } }) + '\\n');",
+    "});",
+  ].join("\n");
+  writeFileSync(binPath, `${script}\n`, { encoding: "utf8", mode: 0o755 });
+  chmodSync(binPath, 0o755);
+  return binPath;
+}
+
+async function startIsolatedServer(): Promise<RunningServer> {
+  const root = mkdtempSync(join(tmpdir(), "orca-342-routes-"));
+  tempDirs.push(root);
+  const env = {
+    ORCA_HOME: join(root, "orca-home"),
+    ORCA_PORT: "0",
+    ORCA_HC_BIN: writeFakeHc(root),
+    HC_SESSION: "orca-342-acceptance-isolated",
+  };
+  return startServer({ configOptions: { env } });
+}
+
+async function request(server: RunningServer, method: string, path: string): Promise<{ status: number; code: string | null }> {
+  const res = await fetch(`${server.baseUrl}${API_PREFIX}${path}`, {
+    method,
+    headers: {
+      [CONTRACT_VERSION_HEADER]: CONTRACT_VERSION,
+      authorization: `Bearer ${server.ownerToken}`,
+      ...(method === "POST" ? { "content-type": "application/json" } : {}),
+    },
+    ...(method === "POST" ? { body: JSON.stringify({}) } : {}),
+  });
+  const body = parseJson(await res.text(), z.unknown());
+  const withCode = z.object({ code: z.string() }).safeParse(body);
+  return { status: res.status, code: withCode.success ? withCode.data.code : null };
+}
+
+it("criterion 2: roles.* and quota.list (owner-role-spawn-route on main) answer 'no such endpoint' (404 NOT_FOUND), with the owner's credential", async () => {
+  const server = await startIsolatedServer();
+  try {
+    const control = await request(server, "GET", "/agents");
+    expect(control.status, "前提：同一个凭证请求现有接口应成功").toBe(200);
+    const outcomes: Record<string, { status: number; code: string | null }> = {};
+    for (const route of REMOVED_ROUTES) {
+      outcomes[`${route.procedure} ${route.method} ${route.path}`] = await request(server, route.method, route.path);
+    }
+    expect(outcomes).toEqual(
+      Object.fromEntries(REMOVED_ROUTES.map((route) => [`${route.procedure} ${route.method} ${route.path}`, { status: 404, code: "NOT_FOUND" }])),
+    );
+  } finally {
+    await server.stop();
+  }
+});
+
+const OpenApiSchema = z.object({
+  paths: z.record(z.string(), z.record(z.string(), z.unknown())),
+  components: z.object({ schemas: z.record(z.string(), z.unknown()).optional() }).optional(),
+});
+const OperationTagsSchema = z.object({ tags: z.array(z.string()).optional() });
+
+it("criterion 2: docs/reference/openapi.json has none of these endpoints and no hub or work-group endpoints/definitions", () => {
+  const spec = parseJson(readFileSync(join(REPO_ROOT, "docs/reference/openapi.json"), "utf8"), OpenApiSchema);
+  const paths = Object.keys(spec.paths);
+  expect(paths.filter((path) => HUB_PATH_RE.test(path))).toEqual([]);
+  const tags = Object.values(spec.paths).flatMap((ops) =>
+    Object.values(ops).flatMap((op) => {
+      const parsed = OperationTagsSchema.safeParse(op);
+      return parsed.success ? (parsed.data.tags ?? []) : [];
+    }),
+  );
+  expect(tags.filter((tag) => HUB_TAGS.includes(tag))).toEqual([]);
+  const schemaNames = Object.keys(spec.components?.schemas ?? {});
+  expect(schemaNames.filter((name) => HUB_SCHEMA_NAMES.includes(name) || /^(?:Hub|WorkGroup)/u.test(name))).toEqual([]);
+});
