@@ -53,25 +53,24 @@ export async function runPrePushLeakAndQuoteChecks(params: {
   readonly gitleaksBin: string;
   readonly privateConfigPath: string;
 }): Promise<string | null> {
-  const [gitleaksOutcome, quoteOutcome] = await Promise.all([
-    scanVirtualFilesWithGitleaks({
-      files: params.files,
-      env: params.guardEnv,
-      gitleaksBin: params.gitleaksBin,
-      privateConfigPath: params.privateConfigPath,
-      timeoutMs: DEFAULT_GIT_GITLEAKS_TIMEOUT_MS,
-    }),
-    checkGitPushOwnerQuotes({
-      updates: params.updates,
-      remoteName: params.remoteName,
-      remoteUrl: params.remoteUrl,
-      gitBin: params.realGitPath,
-      cwd: params.cwd,
-      gitEnv: params.gitEnv,
-      guardEnv: params.guardEnv,
-      ...(params.homeDir !== undefined ? { homeDir: params.homeDir } : {}),
-    }),
-  ]);
+  // 先完成 gitleaks 扫描，再执行同步的原话库检查，避免原话库冷建或等锁阻塞事件循环把 gitleaks 误报成超时。
+  const gitleaksOutcome = await scanVirtualFilesWithGitleaks({
+    files: params.files,
+    env: params.guardEnv,
+    gitleaksBin: params.gitleaksBin,
+    privateConfigPath: params.privateConfigPath,
+    timeoutMs: DEFAULT_GIT_GITLEAKS_TIMEOUT_MS,
+  });
+  const quoteOutcome = await checkGitPushOwnerQuotes({
+    updates: params.updates,
+    remoteName: params.remoteName,
+    remoteUrl: params.remoteUrl,
+    gitBin: params.realGitPath,
+    cwd: params.cwd,
+    gitEnv: params.gitEnv,
+    guardEnv: params.guardEnv,
+    ...(params.homeDir !== undefined ? { homeDir: params.homeDir } : {}),
+  });
   const failures = [
     formatPrePushScanFailure(gitleaksOutcome)?.trimEnd(),
     formatOwnerQuoteGuardFailure({ summary: "git push", actionVerb: "推", outcome: quoteOutcome }),

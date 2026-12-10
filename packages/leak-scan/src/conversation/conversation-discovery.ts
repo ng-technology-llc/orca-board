@@ -7,7 +7,10 @@ import {
   resolveXdgDataHome,
 } from "@orca-board/host-runtime";
 import type { OwnerQuoteConversationFormat } from "../leak-guard/owner-quote-conversation.ts";
-import { isIgnorableFsProbeError } from "../shared/types.ts";
+import {
+  isMissingTranscriptPathError,
+  toTranscriptUnreadableError,
+} from "./quote-cache-lock.ts";
 
 export interface DiscoveredConversationFile {
   readonly format: OwnerQuoteConversationFormat;
@@ -20,8 +23,8 @@ function readDirEntriesQuietly(dirPath: string): readonly Dirent[] {
   try {
     return readdirSync(dirPath, { withFileTypes: true });
   } catch (err: unknown) {
-    if (isIgnorableFsProbeError(err)) return [];
-    throw err;
+    if (isMissingTranscriptPathError(err)) return [];
+    throw toTranscriptUnreadableError(err);
   }
 }
 
@@ -29,8 +32,8 @@ function isRegularFileQuietly(filePath: string): boolean {
   try {
     return statSync(filePath).isFile();
   } catch (err: unknown) {
-    if (isIgnorableFsProbeError(err)) return false;
-    throw err;
+    if (isMissingTranscriptPathError(err)) return false;
+    throw toTranscriptUnreadableError(err);
   }
 }
 
@@ -38,8 +41,8 @@ function isDirectoryQuietly(dirPath: string): boolean {
   try {
     return statSync(dirPath).isDirectory();
   } catch (err: unknown) {
-    if (isIgnorableFsProbeError(err)) return false;
-    throw err;
+    if (isMissingTranscriptPathError(err)) return false;
+    throw toTranscriptUnreadableError(err);
   }
 }
 
@@ -47,8 +50,8 @@ function canonicalizeQuietly(filePath: string): string {
   try {
     return realpathSync(filePath);
   } catch (err: unknown) {
-    if (isIgnorableFsProbeError(err)) return resolve(filePath);
-    throw err;
+    if (isMissingTranscriptPathError(err)) return resolve(filePath);
+    throw toTranscriptUnreadableError(err);
   }
 }
 

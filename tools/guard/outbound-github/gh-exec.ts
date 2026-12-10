@@ -93,6 +93,7 @@ export interface OutboundLeakAndQuoteParams {
   readonly args: readonly string[];
   readonly parts: readonly OutboundTextPart[];
   readonly boundRepo?: string;
+  readonly targetRepo?: string;
   readonly cwd: string;
   readonly env: Readonly<Record<string, string | undefined>>;
   readonly homeDir?: string;
@@ -106,14 +107,81 @@ export interface OutboundLeakAndQuoteParams {
     readonly args: readonly string[];
     readonly parts: readonly OutboundTextPart[];
     readonly boundRepo?: string;
+    readonly targetRepo?: string;
+    readonly localGitTarget?: string;
   }) => OwnerQuoteGuardOutcome | Promise<OwnerQuoteGuardOutcome>;
+}
+
+async function readGitOutputIfOk(
+  realGit: string,
+  args: readonly string[],
+  cwd: string,
+  env: Readonly<Record<string, string | undefined>>,
+): Promise<string> {
+  const res = await captureCommand(realGit, args, cwd, env);
+  return res.exitCode === 0 ? res.stdout.trim() : "";
+}
+
+function resolvePinnedRealGit(env: Readonly<Record<string, string | undefined>>) {
+  return resolvePinnedRealBinary({
+    env,
+    envVar: "ORCA_BOARD_REAL_GIT",
+    shimEnvVar: "ORCA_BOARD_GIT_SHIM",
+    label: "真 git",
+    selfPaths: [],
+    wrapperMarkers: GIT_WRAPPER_MARKERS,
+  });
+}
+
+async function resolveLocalGitTargetContext(params: {
+  readonly cwd: string;
+  readonly env: Readonly<Record<string, string | undefined>>;
+}): Promise<string> {
+  const realGitRes = await resolvePinnedRealGit(params.env);
+  if (!realGitRes.ok) return "";
+  const realGit = realGitRes.path;
+  const topLevel = await readGitOutputIfOk(realGit, ["rev-parse", "--show-toplevel"], params.cwd, params.env);
+  if (topLevel.length === 0) return "";
+
+  const headRef = await readGitOutputIfOk(realGit, ["symbolic-ref", "--quiet", "HEAD"], params.cwd, params.env);
+  const headTarget =
+    headRef.length > 0
+      ? headRef
+      : await readGitOutputIfOk(realGit, ["rev-parse", "--verify", "--quiet", "HEAD"], params.cwd, params.env);
+  const shortBranch = headRef.startsWith("refs/heads/") ? headRef.slice("refs/heads/".length) : "";
+  const branchRemote =
+    shortBranch.length > 0
+      ? await readGitOutputIfOk(realGit, ["config", "--get", `branch.${shortBranch}.remote`], params.cwd, params.env)
+      : "";
+  const branchMerge =
+    shortBranch.length > 0
+      ? await readGitOutputIfOk(realGit, ["config", "--get", `branch.${shortBranch}.merge`], params.cwd, params.env)
+      : "";
+  const branchPr =
+    shortBranch.length > 0
+      ? await readGitOutputIfOk(
+          realGit,
+          ["config", "--get", `branch.${shortBranch}.github-pr-owner-number`],
+          params.cwd,
+          params.env,
+        )
+      : "";
+  const remoteName = branchRemote.length > 0 ? branchRemote : "origin";
+  const remoteUrl = await readGitOutputIfOk(
+    realGit,
+    ["config", "--get", `remote.${remoteName}.url`],
+    params.cwd,
+    params.env,
+  );
+  return JSON.stringify([topLevel, headTarget, branchRemote, branchMerge, branchPr, remoteUrl]);
 }
 
 export async function runOutboundLeakAndQuoteChecks(
   params: OutboundLeakAndQuoteParams,
 ): Promise<string | null> {
   const payload = assembleOutboundScanPayload(params.parts);
-  const gitleaksPromise = Promise.all([
+  // 先完成 gitleaks 扫描，再执行同步的原话库检查，避免原话库冷建或等锁阻塞事件循环把 gitleaks 误报成超时。
+  const [defaultOutcome, privateOutcome] = await Promise.all([
     params.runGitleaksStdin({ input: payload.buffer, mode: "default" }),
     params.runGitleaksStdin({
       input: payload.buffer,
@@ -121,14 +189,19 @@ export async function runOutboundLeakAndQuoteChecks(
       configPath: params.privateConfigPath,
     }),
   ]);
+  const localGitTarget = await resolveLocalGitTargetContext({ cwd: params.cwd, env: params.env });
   const ownerQuoteReq = {
     args: params.args,
     parts: params.parts,
     ...(params.boundRepo !== undefined && params.boundRepo.length > 0
       ? { boundRepo: params.boundRepo }
       : {}),
+    ...(params.targetRepo !== undefined && params.targetRepo.length > 0
+      ? { targetRepo: params.targetRepo }
+      : {}),
+    ...(localGitTarget.length > 0 ? { localGitTarget } : {}),
   };
-  const ownerQuotePromise = Promise.resolve(
+  const ownerQuoteOutcome = await Promise.resolve(
     params.checkOwnerQuotes !== undefined
       ? params.checkOwnerQuotes(ownerQuoteReq)
       : checkGhOutboundOwnerQuotes({
@@ -138,10 +211,6 @@ export async function runOutboundLeakAndQuoteChecks(
           ...(params.homeDir !== undefined ? { homeDir: params.homeDir } : {}),
         }),
   );
-  const [[defaultOutcome, privateOutcome], ownerQuoteOutcome] = await Promise.all([
-    gitleaksPromise,
-    ownerQuotePromise,
-  ]);
   const gitleaksDeny = evaluateOutboundScanOutcomes(
     params.summary,
     [
@@ -171,14 +240,7 @@ export async function readLocalGitFillMessages(params: {
   readonly env: Readonly<Record<string, string | undefined>>;
   readonly baseBranch?: string;
 }): Promise<string> {
-  const realGitRes = await resolvePinnedRealBinary({
-    env: params.env,
-    envVar: "ORCA_BOARD_REAL_GIT",
-    shimEnvVar: "ORCA_BOARD_GIT_SHIM",
-    label: "真 git",
-    selfPaths: [],
-    wrapperMarkers: GIT_WRAPPER_MARKERS,
-  });
+  const realGitRes = await resolvePinnedRealGit(params.env);
   if (!realGitRes.ok) throw new Error(realGitRes.reason);
   const realGit = realGitRes.path;
 

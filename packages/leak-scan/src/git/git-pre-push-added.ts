@@ -1,5 +1,14 @@
-import { parseDiffEntries, type DiffLocationFormatter } from "./diff-parser.ts";
 import { runGitTextOrError, type GitExecContext } from "./git-extract.ts";
+import {
+  appendBinaryFallbackFiles,
+  collectFilesWithTextHunks,
+  extractBareBlobObject,
+  extractTreeBlobObjects,
+  parseAddedFilesFromDiff,
+  type PrePushAddedBlob,
+  type PrePushAddedFile,
+  type PrePushAddedLine,
+} from "./git-pre-push-added-blobs.ts";
 import {
   buildPrePushUpdateRevArgs,
   peelAnnotatedTagChain,
@@ -7,15 +16,7 @@ import {
 } from "./git-pre-push-range.ts";
 import { formatRefToken, isZeroSha, type PrePushUpdate } from "../shared/types.ts";
 
-export interface PrePushAddedLine {
-  readonly lineNumber: number;
-  readonly text: string;
-}
-
-export interface PrePushAddedFile {
-  readonly path: string;
-  readonly addedLines: readonly PrePushAddedLine[];
-}
+export type { PrePushAddedBlob, PrePushAddedFile, PrePushAddedLine };
 
 export interface PrePushAddedCommit {
   readonly sha: string;
@@ -36,13 +37,9 @@ export type ExtractPrePushAddedOutcome =
       readonly ok: true;
       readonly commits: readonly PrePushAddedCommit[];
       readonly tags: readonly PrePushAddedTag[];
+      readonly blobs: readonly PrePushAddedBlob[];
     }
   | { readonly ok: false; readonly message: string };
-
-const LINE_NUMBER_FORMATTER: DiffLocationFormatter = {
-  filePrefix: (prefix, filePath) => `${prefix}${filePath}`,
-  fileLine: (prefix, filePath, lineNumber) => `${prefix}${filePath}\0${String(lineNumber)}`,
-};
 
 function extractAnnotatedTagBody(rawTag: string): string {
   const sepIdx = rawTag.indexOf("\n\n");
@@ -77,27 +74,6 @@ function peelUpdateTags(params: {
   });
 }
 
-function parseAddedFilesFromDiff(diffStdout: string): readonly PrePushAddedFile[] {
-  const entries = parseDiffEntries(diffStdout, "", LINE_NUMBER_FORMATTER);
-  const files: PrePushAddedFile[] = [];
-  for (const entry of entries) {
-    if (entry.relPath === undefined || entry.lines.length === 0) continue;
-    const addedLines: PrePushAddedLine[] = [];
-    for (const line of entry.lines) {
-      const sepIdx = line.location.lastIndexOf("\0");
-      const rawLineNo = sepIdx === -1 ? line.location : line.location.slice(sepIdx + 1);
-      const parsed = Number.parseInt(rawLineNo, 10);
-      if (Number.isSafeInteger(parsed) && parsed > 0) {
-        addedLines.push({ lineNumber: parsed, text: line.text });
-      }
-    }
-    if (addedLines.length > 0) {
-      files.push({ path: entry.relPath, addedLines });
-    }
-  }
-  return files;
-}
-
 async function extractCommitAddedContent(
   ctx: GitExecContext,
   sha: string,
@@ -127,14 +103,18 @@ async function extractCommitAddedContent(
   );
   if (!diffRes.ok) return diffRes;
 
+  const files: PrePushAddedFile[] = [...parseAddedFilesFromDiff(diffRes.stdout)];
+  const binaryErr = await appendBinaryFallbackFiles({
+    ctx,
+    sha,
+    filesWithTextHunk: collectFilesWithTextHunks(diffRes.stdout),
+    files,
+  });
+  if (binaryErr !== null) return { ok: false, message: binaryErr };
+
   return {
     ok: true,
-    commit: {
-      sha,
-      shortSha: sha.slice(0, 8),
-      message: msgRes.stdout,
-      files: parseAddedFilesFromDiff(diffRes.stdout),
-    },
+    commit: { sha, shortSha: sha.slice(0, 8), message: msgRes.stdout, files },
   };
 }
 
@@ -162,10 +142,61 @@ async function collectCommitsForRange(params: {
   return null;
 }
 
+async function processSingleAddedUpdate(params: {
+  readonly ctx: GitExecContext;
+  readonly update: PrePushUpdate;
+  readonly remoteName: string;
+  readonly isConfiguredRemote: boolean;
+  readonly seenRanges: Set<string>;
+  readonly seenCommits: Set<string>;
+  readonly seenTags: Set<string>;
+  readonly seenObjects: Set<string>;
+  readonly commits: PrePushAddedCommit[];
+  readonly tags: PrePushAddedTag[];
+  readonly blobs: PrePushAddedBlob[];
+}): Promise<string | null> {
+  const { ctx, update } = params;
+  if (isZeroSha(update.localSha)) return null;
+  const refToken = formatRefToken(update.localRef);
+  const peeled = await peelUpdateTags({
+    ctx,
+    refToken,
+    initialSha: update.localSha,
+    seenTags: params.seenTags,
+    tags: params.tags,
+  });
+  if (!peeled.ok) return peeled.message;
+
+  if (peeled.finalType === "blob") {
+    if (params.seenObjects.has(peeled.targetSha)) return null;
+    params.seenObjects.add(peeled.targetSha);
+    return extractBareBlobObject({ ctx, blobSha: peeled.targetSha, refToken, blobs: params.blobs });
+  }
+  if (peeled.finalType === "tree") {
+    if (params.seenObjects.has(peeled.targetSha)) return null;
+    params.seenObjects.add(peeled.targetSha);
+    return extractTreeBlobObjects({ ctx, treeSha: peeled.targetSha, refToken, blobs: params.blobs });
+  }
+  if (peeled.finalType !== "commit") {
+    return `unrecognized git object type: ${peeled.finalType}`;
+  }
+  const revArgs = await buildPrePushUpdateRevArgs({
+    ctx,
+    update,
+    targetSha: peeled.targetSha,
+    remoteName: params.remoteName,
+    isConfiguredRemote: params.isConfiguredRemote,
+  });
+  const rangeKey = revArgs.join("\0");
+  if (params.seenRanges.has(rangeKey)) return null;
+  params.seenRanges.add(rangeKey);
+  return collectCommitsForRange({ ctx, revArgs, seenCommits: params.seenCommits, commits: params.commits });
+}
+
 /**
- * Extracts only newly pushed commit messages, newly added diff lines (with
- * new-file line numbers), and annotated tag bodies for a git pre-push hook.
- * Pre-existing unchanged lines in modified files are excluded.
+ * Extracts newly pushed commit messages, newly added diff lines (with
+ * multi-encoding fallback for `-diff`/NUL/UTF-16 blobs), annotated tag bodies,
+ * and pushed blob/tree targets for a git pre-push hook.
  */
 export async function extractPrePushAddedTexts(params: {
   readonly updates: readonly PrePushUpdate[];
@@ -181,44 +212,30 @@ export async function extractPrePushAddedTexts(params: {
     ...(params.remoteUrl !== undefined ? { remoteUrl: params.remoteUrl } : {}),
   });
   if (!prepared.ok) return prepared;
-  const { remoteName, isConfiguredRemote } = prepared.context;
 
   const commits: PrePushAddedCommit[] = [];
   const tags: PrePushAddedTag[] = [];
+  const blobs: PrePushAddedBlob[] = [];
   const seenRanges = new Set<string>();
   const seenCommits = new Set<string>();
   const seenTags = new Set<string>();
+  const seenObjects = new Set<string>();
 
   for (const update of params.updates) {
-    if (isZeroSha(update.localSha)) continue;
-    const peeled = await peelUpdateTags({
-      ctx: params,
-      refToken: formatRefToken(update.localRef),
-      initialSha: update.localSha,
-      seenTags,
-      tags,
-    });
-    if (!peeled.ok) return peeled;
-    if (peeled.finalType !== "commit") continue;
-
-    const revArgs = await buildPrePushUpdateRevArgs({
+    const err = await processSingleAddedUpdate({
       ctx: params,
       update,
-      targetSha: peeled.targetSha,
-      remoteName,
-      isConfiguredRemote,
-    });
-    const rangeKey = revArgs.join("\0");
-    if (seenRanges.has(rangeKey)) continue;
-    seenRanges.add(rangeKey);
-
-    const err = await collectCommitsForRange({
-      ctx: params,
-      revArgs,
+      remoteName: prepared.context.remoteName,
+      isConfiguredRemote: prepared.context.isConfiguredRemote,
+      seenRanges,
       seenCommits,
+      seenTags,
+      seenObjects,
       commits,
+      tags,
+      blobs,
     });
     if (err !== null) return { ok: false, message: err };
   }
-  return { ok: true, commits, tags };
+  return { ok: true, commits, tags, blobs };
 }

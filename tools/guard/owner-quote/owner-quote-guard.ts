@@ -5,6 +5,7 @@ import {
   resolveDefaultOwnerQuoteCacheDir,
   resolveDefaultOwnerQuoteRoots,
   type OwnerQuoteCheckResult,
+  type PrePushAddedBlob,
   type PrePushAddedCommit,
   type PrePushUpdate,
 } from "@orca-board/leak-scan";
@@ -12,13 +13,20 @@ import {
   OWNER_QUOTE_PASS_ENV,
   buildGhOutboundPassScope,
   buildGitPushPassScope,
+  formatOwnerQuoteGuardFailure,
   formatSafeOwnerQuoteError,
   issueOwnerQuotePass,
   verifyOwnerQuotePass,
   type OutboundPassTextPart,
+  type OwnerQuoteGuardOutcome,
 } from "./owner-quote-pass.ts";
 
-export { OWNER_QUOTE_PASS_ENV, formatSafeOwnerQuoteError };
+export {
+  OWNER_QUOTE_PASS_ENV,
+  formatOwnerQuoteGuardFailure,
+  formatSafeOwnerQuoteError,
+  type OwnerQuoteGuardOutcome,
+};
 
 export interface NumberedLine {
   readonly lineNumber: number;
@@ -29,17 +37,6 @@ export interface LineRange {
   readonly startLine: number;
   readonly endLine: number;
 }
-
-export type OwnerQuoteGuardOutcome =
-  | { readonly kind: "clean" }
-  | { readonly kind: "bypassed" }
-  | {
-      readonly kind: "matched";
-      readonly findings: readonly string[];
-      readonly passCode: string;
-      readonly invalidPassProvided: boolean;
-    }
-  | { readonly kind: "error"; readonly message: string };
 
 /**
  * 当调用方在测试里通过 `homeDir` 指定了临时家目录、而 `env.HOME` 未设时补齐 `HOME`，
@@ -130,11 +127,29 @@ function collectCommitQuoteFindings(
   }
 }
 
+function collectBlobQuoteFindings(
+  blobs: readonly PrePushAddedBlob[],
+  checkText: (text: string) => OwnerQuoteCheckResult,
+  findings: string[],
+): void {
+  for (const blob of blobs) {
+    const ranges = findMatchedLineRanges(blob.lines, checkText);
+    for (const range of ranges) {
+      const target =
+        blob.path !== undefined
+          ? `对象 ${blob.shortSha}（${blob.refToken}），文件 ${blob.path}`
+          : `对象 ${blob.shortSha}（${blob.refToken}）`;
+      findings.push(`- ${target} ${formatLineRangeLabel(range)}`);
+    }
+  }
+}
+
 function scanGitAddedTextsInSession(params: {
   readonly roots: readonly string[];
   readonly cacheDir: string;
   readonly commits: readonly PrePushAddedCommit[];
   readonly tags: readonly { readonly shortSha: string; readonly refToken: string; readonly message: string }[];
+  readonly blobs: readonly PrePushAddedBlob[];
 }): readonly string[] {
   const findings: string[] = [];
   const session = openOwnerQuoteCacheSession({ roots: params.roots, cacheDir: params.cacheDir });
@@ -147,6 +162,7 @@ function scanGitAddedTextsInSession(params: {
         findings.push(`- 附注标签 ${tag.shortSha}（${tag.refToken}）的说明`);
       }
     }
+    collectBlobQuoteFindings(params.blobs, session.checkText, findings);
     return findings;
   } finally {
     session.close();
@@ -205,13 +221,16 @@ export async function checkGitPushOwnerQuotes(params: {
     if (!added.ok) {
       return { kind: "error", message: `提取新增内容失败（${added.message}），不能查就不推。` };
     }
-    if (added.commits.length === 0 && added.tags.length === 0) return { kind: "clean" };
+    if (added.commits.length === 0 && added.tags.length === 0 && added.blobs.length === 0) {
+      return { kind: "clean" };
+    }
 
     const findings = scanGitAddedTextsInSession({
       roots: resolveDefaultOwnerQuoteRoots(effectiveEnv),
       cacheDir,
       commits: added.commits,
       tags: added.tags,
+      blobs: added.blobs,
     });
     return finalizeFindingsOutcome({
       findings,
@@ -262,6 +281,8 @@ export function checkGhOutboundOwnerQuotes(params: {
   readonly args: readonly string[];
   readonly parts: readonly OutboundPassTextPart[];
   readonly boundRepo?: string;
+  readonly targetRepo?: string;
+  readonly localGitTarget?: string;
   readonly cwd: string;
   readonly env: Readonly<Record<string, string | undefined>>;
   readonly homeDir?: string;
@@ -275,6 +296,10 @@ export function checkGhOutboundOwnerQuotes(params: {
     args: params.args,
     parts: params.parts,
     ...(params.boundRepo !== undefined ? { boundRepo: params.boundRepo } : {}),
+    ...(params.targetRepo !== undefined ? { targetRepo: params.targetRepo } : {}),
+    ...(effectiveEnv["GH_REPO"] !== undefined ? { ghRepoEnv: effectiveEnv["GH_REPO"] } : {}),
+    ...(effectiveEnv["GH_HOST"] !== undefined ? { ghHostEnv: effectiveEnv["GH_HOST"] } : {}),
+    ...(params.localGitTarget !== undefined ? { localGitTarget: params.localGitTarget } : {}),
     cwd: params.cwd,
   });
 
@@ -296,31 +321,4 @@ export function checkGhOutboundOwnerQuotes(params: {
   } catch (err: unknown) {
     return { kind: "error", message: formatSafeOwnerQuoteError(err, "发") };
   }
-}
-
-/**
- * 将原话检查结果格式化为输出给用户的拦截信息（命中时附带唯一一个一次性放行码）。
- */
-export function formatOwnerQuoteGuardFailure(params: {
-  readonly summary: string;
-  readonly actionVerb: "推" | "发";
-  readonly outcome: OwnerQuoteGuardOutcome;
-}): string | null {
-  const { summary, actionVerb, outcome } = params;
-  if (outcome.kind === "clean" || outcome.kind === "bypassed") return null;
-  if (outcome.kind === "error") {
-    return `已拦下 ${summary}：${outcome.message}`;
-  }
-  const lines = [
-    `已拦下 ${summary}：检出 ${String(outcome.findings.length)} 处疑似交办人原话（不打印原话与对话文件路径），请改写后再${actionVerb}：`,
-    ...outcome.findings,
-  ];
-  if (outcome.invalidPassProvided) {
-    lines.push(`提示：环境变量 ${OWNER_QUOTE_PASS_ENV} 中的放行码与本次操作不匹配，已忽略。`);
-  }
-  lines.push(
-    `如确认属误拦、本次确不含交办人原话，请保持原命令与内容不变，带上此一次性放行码重试：`,
-    `  ${OWNER_QUOTE_PASS_ENV}=${outcome.passCode}`,
-  );
-  return lines.join("\n");
 }

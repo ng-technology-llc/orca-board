@@ -41,6 +41,7 @@ export { extractPrePushFiles } from "./git/git-pre-push-extract.ts";
 export {
   extractPrePushAddedTexts,
   type ExtractPrePushAddedOutcome,
+  type PrePushAddedBlob,
   type PrePushAddedCommit,
   type PrePushAddedFile,
   type PrePushAddedLine,

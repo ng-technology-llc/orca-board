@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { fstatSync, statSync } from "node:fs";
+import { accessSync, constants, fstatSync, statSync } from "node:fs";
 import type { OwnerQuoteConversationFormat } from "../leak-guard/owner-quote-conversation.ts";
 import {
   buildShingleKey,
@@ -7,11 +7,14 @@ import {
   tokenizeMixedUnits,
   type QuoteToken,
 } from "../leak-guard/owner-quote-matcher.ts";
-import { isIgnorableFsProbeError } from "../shared/types.ts";
 import {
   discoverConversationFiles,
   type DiscoveredConversationFile,
 } from "./conversation-discovery.ts";
+import {
+  isMissingTranscriptPathError,
+  toTranscriptUnreadableError,
+} from "./quote-cache-lock.ts";
 import {
   PASS_BOTH,
   PASS_PROSE_ONLY,
@@ -102,10 +105,13 @@ function toStatSnapshot(st: { isFile(): boolean; dev: bigint; ino: bigint; size:
 
 function statFileQuietly(filePath: string): StatSnapshot | null {
   try {
-    return toStatSnapshot(statSync(filePath, { bigint: true }));
+    const snap = toStatSnapshot(statSync(filePath, { bigint: true }));
+    if (snap === null) return null;
+    accessSync(filePath, constants.R_OK);
+    return snap;
   } catch (err: unknown) {
-    if (isIgnorableFsProbeError(err)) return null;
-    throw err;
+    if (isMissingTranscriptPathError(err)) return null;
+    throw toTranscriptUnreadableError(err);
   }
 }
 
@@ -255,8 +261,8 @@ function processSingleFileLocked(params: {
     });
     return { counted: true, bytesRead };
   } catch (err: unknown) {
-    if (isIgnorableFsProbeError(err)) return { counted: false, bytesRead: 0 };
-    throw err;
+    if (isMissingTranscriptPathError(err)) return { counted: false, bytesRead: 0 };
+    throw toTranscriptUnreadableError(err);
   }
 }
 

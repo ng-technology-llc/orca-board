@@ -24,6 +24,7 @@ const SLEEP_WAIT_ARRAY = new Int32Array(new SharedArrayBuffer(4));
 export type OwnerQuoteCacheErrorCode =
   | "cache_dir_unavailable"
   | "cache_io_error"
+  | "transcript_unreadable"
   | "invalid_options";
 
 /**
@@ -62,6 +63,16 @@ export function isCorruptSqliteError(err: unknown): boolean {
     return /database disk image is malformed|file is not a database/iu.test(err.message);
   }
   return false;
+}
+
+export function isMissingTranscriptPathError(err: unknown): boolean {
+  const code = getErrorCode(err);
+  return code === "ENOENT" || code === "ENOTDIR";
+}
+
+export function toTranscriptUnreadableError(err: unknown): OwnerQuoteCacheError {
+  if (err instanceof OwnerQuoteCacheError) return err;
+  return new OwnerQuoteCacheError("transcript_unreadable", getErrorCode(err) ?? null);
 }
 
 export function extractSafeCacheErrorCode(err: unknown): string | null {

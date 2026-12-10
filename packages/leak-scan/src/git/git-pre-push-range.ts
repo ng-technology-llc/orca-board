@@ -105,3 +105,30 @@ export async function buildPrePushUpdateRevArgs(params: {
   }
   return hasRemoteCommit ? [`${update.remoteSha}..${targetSha}`] : [targetSha];
 }
+
+export interface TreeBlobEntry {
+  readonly blobSha: string;
+  readonly relPath: string;
+}
+
+/**
+ * Lists all blob entries under a git tree object via `git ls-tree -r -z`.
+ */
+export async function listTreeBlobs(
+  ctx: GitExecContext,
+  treeSha: string,
+): Promise<{ readonly ok: true; readonly entries: readonly TreeBlobEntry[] } | { readonly ok: false; readonly message: string }> {
+  const lsRes = await runGitTextOrError(ctx, ["ls-tree", "-r", "-z", treeSha], "git ls-tree");
+  if (!lsRes.ok) return lsRes;
+  const entries: TreeBlobEntry[] = [];
+  for (const entry of lsRes.stdout.split("\0")) {
+    const tabIdx = entry.indexOf("\t");
+    if (entry.length === 0 || tabIdx === -1) continue;
+    const metaParts = entry.slice(0, tabIdx).split(/\s+/u);
+    const blobSha = metaParts[2];
+    const relPath = entry.slice(tabIdx + 1);
+    if (metaParts[1] !== "blob" || blobSha === undefined) continue;
+    entries.push({ blobSha, relPath });
+  }
+  return { ok: true, entries };
+}
