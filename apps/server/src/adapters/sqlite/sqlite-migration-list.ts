@@ -1,9 +1,9 @@
 import type { DatabaseSync } from "node:sqlite";
 import { MIGRATION_V15_DROP_HUB_TABLES_SQL } from "./sqlite-drop-hub-migration.ts";
 import { MIGRATION_V16_DROP_ISOLATION_AND_FRONT_GATE_SQL } from "./sqlite-drop-isolation-and-front-gate-migration.ts";
+import { MIGRATION_V12_FRONT_GATE_PUSHED_COMMITS_SQL } from "./sqlite-legacy-isolation-front-gate-migrations.ts";
 import {
   MIGRATION_V11_ROLE_SLOT_GENERATIONS_SQL,
-  MIGRATION_V12_FRONT_GATE_PUSHED_COMMITS_SQL,
   MIGRATION_V13_HUB_COUNTER_GROUPS_SQL,
   MIGRATION_V13_HUB_RULE_TRACKS_SQL,
   MIGRATION_V14_HUB_SCOPE_LOCKS_SQL,

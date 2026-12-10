@@ -1,9 +1,9 @@
 import { z } from "zod";
-import { RoleInstanceIdSchema, type RoleInstanceId } from "./identifiers.ts";
+import { RoleInstanceIdSchema, type RoleInstanceId } from "../shared/identifiers.ts";
 import {
   hasControlOrFormatChars,
   hasUnscrubbedHomePath,
-} from "./session-identifiers.ts";
+} from "../shared/session-identifiers.ts";
 
 export { RoleInstanceIdSchema, type RoleInstanceId };
 

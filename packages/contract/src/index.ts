@@ -267,5 +267,5 @@ export * from "./questions/question-types.ts";
 export * from "./questions/questions.ts";
 export * from "./questions/question-events.ts";
 export * from "./questions/questions-contract.ts";
-export * from "./shared/collaboration-identifiers.ts";
+export * from "./release/collaboration-identifiers.ts";
 export * from "./release/release.ts";
