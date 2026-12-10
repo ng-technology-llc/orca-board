@@ -7,7 +7,7 @@ import {
   type ProjectId,
   type TerminalId,
 } from "@orca-board/contract";
-import { parseKnownTeamRole } from "../shared/TerminalTreeParts.tsx";
+import { parseKnownTeamRole } from "./TerminalTreeParts.tsx";
 
 export type TerminalEntry =
   | {

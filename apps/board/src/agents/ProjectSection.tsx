@@ -14,7 +14,7 @@ import {
   type KeyboardEvent,
   type ReactElement,
 } from "react";
-import { TreeRowItem } from "./ProjectTreeRows.tsx";
+import { TreeRowItem } from "../terminals/ProjectTreeRows.tsx";
 import {
   projectDisplayName,
   ProjectHeader,
