@@ -69,18 +69,12 @@ export function refineSharedHerdrSection(
   }
 }
 
-function rejectRemovedHubSection(
-  cfg: Readonly<Record<string, unknown>>,
-  ctx: z.RefinementCtx,
-): void {
-  if ("hub" in cfg && cfg["hub"] !== undefined) {
-    ctx.addIssue({
-      code: "custom",
-      path: ["hub"],
-      message: "The [hub] section has been removed; remove the [hub] section from config.toml.",
-    });
-  }
-}
+const REMOVED_HUB_SECTION_MESSAGE =
+  "The [hub] section has been removed; remove the [hub] section from your configuration file.";
+
+export const RemovedHubSectionSchema = z
+  .undefined({ error: REMOVED_HUB_SECTION_MESSAGE })
+  .optional();
 
 export const SharedMergedConfigSchema = z
   .looseObject({
@@ -89,18 +83,17 @@ export const SharedMergedConfigSchema = z
     logging: LoggingSectionSchema,
     models: z.array(ModelAssignmentSchema).optional(),
     agents: AgentsSectionSchema.optional(),
+    hub: RemovedHubSectionSchema,
   })
-  .superRefine(refineSharedHerdrSection)
-  .superRefine(rejectRemovedHubSection);
+  .superRefine(refineSharedHerdrSection);
 
 export type SharedMergedConfig = z.infer<typeof SharedMergedConfigSchema>;
 
-export const SharedOverrideConfigSchema = z
-  .looseObject({
-    server: ServerSectionSchema.partial().optional(),
-    herdr: HerdrSectionSchema.partial().optional(),
-    logging: LoggingSectionSchema.partial().optional(),
-    models: z.array(ModelAssignmentSchema).optional(),
-    agents: AgentsSectionSchema.partial().optional(),
-  })
-  .superRefine(rejectRemovedHubSection);
+export const SharedOverrideConfigSchema = z.looseObject({
+  server: ServerSectionSchema.partial().optional(),
+  herdr: HerdrSectionSchema.partial().optional(),
+  logging: LoggingSectionSchema.partial().optional(),
+  models: z.array(ModelAssignmentSchema).optional(),
+  agents: AgentsSectionSchema.partial().optional(),
+  hub: RemovedHubSectionSchema,
+});

@@ -32,8 +32,8 @@ function localizedReasonAndHintForZodIssue(
 ): { readonly reason: string; readonly hint: string } {
   if (field === "hub") {
     return {
-      reason: translate(CLI_DETAIL_I18N_KEYS.CONFIG_REASON_REMOVED_HUB_SECTION),
-      hint: translate(CLI_DETAIL_I18N_KEYS.CONFIG_HINT_REMOVED_HUB_SECTION),
+      reason: issue.message,
+      hint: translate(CLI_DETAIL_I18N_KEYS.CONFIG_HINT_CHECK_DEFAULTS),
     };
   }
   if (field === "server.host") {

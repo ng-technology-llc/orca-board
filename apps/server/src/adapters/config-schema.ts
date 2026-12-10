@@ -3,6 +3,7 @@ import {
   HerdrSectionSchema,
   LoggingSectionSchema,
   ModelAssignmentSchema,
+  RemovedHubSectionSchema,
   ServerSectionSchema,
   refineSharedHerdrSection,
   type KnownCommandRule,
@@ -66,6 +67,7 @@ export const RawConfigSchema = z
     providers: ProvidersSectionSchema.optional(),
     isolation: IsolationSectionSchema.optional(),
     agents: AgentsSectionSchema.optional(),
+    hub: RemovedHubSectionSchema,
   })
   .superRefine(refineSharedHerdrSection);
 
@@ -80,4 +82,5 @@ export const PartialOverrideConfigSchema = z.strictObject({
   providers: ProvidersSectionSchema.partial().optional(),
   isolation: IsolationSectionSchema.partial().optional(),
   agents: AgentsSectionSchema.partial().optional(),
+  hub: RemovedHubSectionSchema,
 });

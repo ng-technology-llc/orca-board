@@ -1,6 +1,5 @@
 import { readFileSync } from "node:fs";
 import {
-  CONFIG_FILE_NAME,
   DEFAULTS_TOML_PATH,
   ORCA_PORT_ENV,
   resolveRuntimePort,
@@ -121,9 +120,6 @@ function hintForZodIssue(issue: z.core.$ZodIssue): string {
     return `Set server.port to an integer between 0 and 65535 (or use ${ORCA_PORT_ENV}).`;
   }
   if (issue.code === "unrecognized_keys") {
-    if (issue.path.length === 0 && issue.keys.includes("hub")) {
-      return `The [hub] section has been removed; remove the [hub] section from ${CONFIG_FILE_NAME}.`;
-    }
     return `Remove unknown keys (${issue.keys.join(", ")}) or check spelling against defaults.toml.`;
   }
   return "Check the expected type and allowed range in defaults.toml.";

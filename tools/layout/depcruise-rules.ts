@@ -20,7 +20,6 @@ export const HOST_RUNTIME_CAPABILITY_RULE: IForbiddenRuleType = {
     "packages/host-runtime 不准有起进程、连数据库和联网的能力（node:child_process、node:sqlite、node:http / https / http2 / net / tls / dns / dgram、undici、web-push）。这类能力请留在具体应用包（如 apps/server 或 apps/cli）（见 docs/adr/0012-code-standards-layout-docs.md）。",
   from: {
     path: "^packages/host-runtime/",
-    pathNot: "\\.test\\.tsx?$",
   },
   to: {
     path: [
