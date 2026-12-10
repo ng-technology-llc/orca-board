@@ -7,7 +7,7 @@ function makeReader(
   return (filePath) => Promise.resolve(files[filePath] ?? null);
 }
 
-it("拦下功能文件夹里只转手的 index.ts，放行包根入口、ADR 0022 点名入口与含实际实现的 index.ts", async () => {
+it("拦下功能文件夹里只转手的 index.ts，放行包根入口与含实际实现的 index.ts", async () => {
   const files: Readonly<Record<string, string>> = {
     "packages/contract/src/index.ts": 'export { PORT } from "./config/port.ts";\n',
     "packages/contract/src/config/port.ts": "export const PORT = 1;\n",
@@ -27,17 +27,6 @@ it("拦下功能文件夹里只转手的 index.ts，放行包根入口、ADR 002
   expect(paths).not.toContain("packages/contract/src/index.ts");
   expect(paths).not.toContain("packages/contract/src/env/index.ts");
   expect(violations[0]?.message).toContain("./port.ts");
-
-  const serverFiles: Readonly<Record<string, string>> = {
-    "apps/server/src/service/hub/index.ts": 'export { run } from "./hub-service.ts";\n',
-    "apps/server/src/service/hub/hub-service.ts": "export const run = 1;\n",
-  };
-  const serverViolations = await checkBlockSourceRules(
-    "apps/server",
-    Object.keys(serverFiles),
-    makeReader(serverFiles),
-  );
-  expect(serverViolations).toEqual([]);
 });
 
 it("shared/ 文件被两个以上功能直接或传递引用时放行，只被零个或一个功能引用时报错并点名移到哪", async () => {

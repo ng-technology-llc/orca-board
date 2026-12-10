@@ -13,7 +13,6 @@ const CHECK_SCRIPTS = ["check:layout", "check:deps"] as const;
 const REAL_CHECK_FILES = [
   "package.json", "tsconfig.json", "tsconfig.base.json", ".dependency-cruiser.mjs",
   "tools/run-with-ci-env.ts", "tools/ci-guards/ci-env/ci-env.ts", "tools/quality/check-shared.ts",
-  "tools/hub-boundary/manifest.ts", "tools/hub-boundary/depcruise-rules.ts", "tools/hub-boundary/depcruise-primitive-rules.ts",
   "tools/layout/block-layout-check.ts", "tools/layout/check-layout.ts", "tools/layout/depcruise-rules.ts",
   "tools/layout/layout-rules.ts", "tools/layout/naming-rules.ts", "tools/layout/opened-blocks.ts",
   "tools/layout/source-rules.ts", "tools/layout/structure-rules.ts", "tools/layout/test-placement-rules.ts", "tools/layout/vocabulary.ts",

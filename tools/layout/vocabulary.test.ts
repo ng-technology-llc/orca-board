@@ -1,6 +1,5 @@
 import { expect, it } from "vitest";
 import {
-  ADR0022_NAMED_INDEX_FILES,
   CHECK_TOPIC_VOCABULARY,
   DISALLOWED_TECH_DIRS,
   EXTERNAL_SYSTEM_VOCABULARY,
@@ -39,11 +38,10 @@ it("功能词表正确映射 GLOSSARY 中文正式词且保留主流叫法 front
   expect(byName.get("conversation")?.glossaryTerm).toBe("对话");
   expect(byName.get("questions")?.glossaryTerm).toBe("问题");
   expect(byName.get("terminals")?.glossaryTerm).toBe("终端");
-  expect(byName.get("work-groups")?.glossaryTerm).toBe("工作组");
   expect(byName.get("practice")?.glossaryTerm).toBe("练习项目");
 });
 
-it("单功能包登记与包根入口、ADR 0022 点名入口清单完整", () => {
+it("单功能包登记与包根入口清单完整", () => {
   expect(isSingleFeaturePackage("packages/charters")).toBe(true);
   expect(isSingleFeaturePackage("packages/i18n")).toBe(true);
   expect(isSingleFeaturePackage("packages/contract")).toBe(false);
@@ -59,5 +57,4 @@ it("单功能包登记与包根入口、ADR 0022 点名入口清单完整", () =
   expect([...getAllowedEntryFilesForDir("packages/contract", "packages/contract/src")]).toEqual([
     "index.ts",
   ]);
-  expect(ADR0022_NAMED_INDEX_FILES.has("apps/server/src/service/hub/index.ts")).toBe(true);
 });

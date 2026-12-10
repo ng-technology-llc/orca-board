@@ -19,7 +19,6 @@ it("合规的功能分目录、后台三层与单功能包均零报错", () => {
       "apps/server/src/api/questions/route.ts",
       "apps/server/src/service/questions/manager.ts",
       "apps/server/src/adapters/sqlite/store.ts",
-      "apps/server/src/service/hub/sim/sim-clock.ts",
     ]),
   ).toEqual([]);
 

@@ -2,13 +2,37 @@ import type { IForbiddenRuleType } from "dependency-cruiser";
 import { OPENED_LAYOUT_BLOCKS } from "./opened-blocks.ts";
 
 /**
- * 整个仓库通用的测试专用目录正则（testing/ 与 hub/sim/）：
+ * 整个仓库通用的测试专用目录正则（testing/）：
  * 无论所属块是否打开，正式代码一律禁止引用这些目录下的任何文件。
  */
-export const TEST_DIR_PATH_PATTERN = "(?:^|/)testing/|/hub/sim/";
+export const TEST_DIR_PATH_PATTERN = "(?:^|/)testing/";
 
 const TEST_FILE_EXEMPT_PATTERN =
-  "(?:(?:\\.test|\\.(?:integration|e2e)-helper|-test-fixture)\\.tsx?$|(?:^|/)testing/|/hub/sim/)";
+  "(?:(?:\\.test|\\.(?:integration|e2e)-helper|-test-fixture)\\.tsx?$|(?:^|/)testing/)";
+
+/**
+ * ADR 0012「程序内部」：packages/host-runtime 不准有起进程、连数据库和联网的能力。
+ */
+export const HOST_RUNTIME_CAPABILITY_RULE: IForbiddenRuleType = {
+  name: "host-runtime-no-subprocess-network-db",
+  severity: "error",
+  comment:
+    "packages/host-runtime 不准有起进程、连数据库和联网的能力（node:child_process、node:sqlite、node:http / https / http2 / net / tls / dns / dgram、undici、web-push）。这类能力请留在具体应用包（如 apps/server 或 apps/cli）（见 docs/adr/0012-code-standards-layout-docs.md）。",
+  from: {
+    path: "^packages/host-runtime/",
+    pathNot: "\\.test\\.tsx?$",
+  },
+  to: {
+    path: [
+      "^(?:node:)?child_process$",
+      "^(?:node:)?sqlite$",
+      "^(?:node:)?(?:http|https|http2|net|tls|dns|dgram)$",
+      "^(?:undici|web-push)(?:/|$)",
+      "^node_modules/(?:undici|web-push)(?:/|$)",
+      "^(?:apps|packages)/[^/]+/node_modules/(?:undici|web-push)(?:/|$)",
+    ],
+  },
+};
 
 function escapeRegExp(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");

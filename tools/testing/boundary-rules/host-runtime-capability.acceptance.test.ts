@@ -5,11 +5,10 @@ import { join, resolve } from "node:path";
 import { parseJson } from "@orca-board/contract";
 import { expect, it } from "vitest";
 import { z } from "zod";
-import { PRIMITIVE_AND_EXIT_RULES } from "../../hub-boundary/depcruise-primitive-rules.ts";
+import { HOST_RUNTIME_CAPABILITY_RULE } from "../../layout/depcruise-rules.ts";
 
 const REPO_ROOT = resolve(import.meta.dirname, "../../..");
 const HOST_RUNTIME_DIR = join(REPO_ROOT, "packages/host-runtime");
-const CAPABILITY_RULES = ["hub-boundary-child-process-allowlist", "hub-boundary-node-http-allowlist", "hub-boundary-sqlite-allowlist"];
 
 function hostRuntimeSourcePaths(): string[] {
   const srcDir = join(HOST_RUNTIME_DIR, "src");
@@ -25,13 +24,13 @@ const RuleFromSchema = z.object({ path: z.string(), pathNot: z.string() });
 it("criterion 4: host-runtime source is governed by the no-subprocess / no-network / no-database rules and is on none of their allowlists", () => {
   const files = hostRuntimeSourcePaths();
   expect(files.length).toBeGreaterThan(0);
-  const exempted = CAPABILITY_RULES.flatMap((ruleName) => {
-    const rule = PRIMITIVE_AND_EXIT_RULES.find((r) => r.name === ruleName);
-    const from = RuleFromSchema.parse(rule?.from);
-    const governed = new RegExp(from.path, "u");
-    const allowlist = new RegExp(from.pathNot, "u");
-    return files.filter((file) => !governed.test(file) || allowlist.test(file)).map((file) => `${ruleName}: ${file}`);
-  });
+  const from = RuleFromSchema.parse(HOST_RUNTIME_CAPABILITY_RULE.from);
+  const governed = new RegExp(from.path, "u");
+  const allowlist = new RegExp(from.pathNot, "u");
+  const ruleName = HOST_RUNTIME_CAPABILITY_RULE.name ?? "host-runtime-no-subprocess-network-db";
+  const exempted = files
+    .filter((file) => !governed.test(file) || allowlist.test(file))
+    .map((file) => `${ruleName}: ${file}`);
   expect(exempted).toEqual([]);
 });
 

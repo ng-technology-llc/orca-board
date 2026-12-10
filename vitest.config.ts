@@ -60,7 +60,6 @@ export default defineConfig({
       exclude: [
         "**/*.test.{ts,tsx}",
         "**/testing/**",
-        "**/hub/sim/**",
         "tools/testing/fixtures/rule-tester.ts",
       ],
       reporter: ["text", "json-summary"],

@@ -4,7 +4,6 @@ import { compareCodeUnitOrder } from "../quality/check-shared.ts";
 import { isTestFilePath, type LayoutRuleViolation } from "./naming-rules.ts";
 import { getBlockCodeRoot } from "./structure-rules.ts";
 import { isInsideTestOnlyDir } from "./test-placement-rules.ts";
-import { ADR0022_NAMED_INDEX_FILES } from "./vocabulary.ts";
 
 const CODE_EXT_RE = /\.tsx?$/u;
 const AUX_TEST_FILE_RE = /(?:\.(?:integration|e2e)-helper|-test-fixture)\.tsx?$/u;
@@ -82,7 +81,7 @@ async function checkFeatureBarrelIndexes(
     if (!filePath.startsWith(codePrefix)) continue;
     const fileName = filePath.slice(filePath.lastIndexOf("/") + 1);
     if (fileName !== "index.ts" && fileName !== "index.tsx") continue;
-    if (filePath === `${block}/src/index.ts` || ADR0022_NAMED_INDEX_FILES.has(filePath)) continue;
+    if (filePath === `${block}/src/index.ts`) continue;
     const text = await readTrackedFileText(filePath);
     if (text === null) continue;
     const sf = ts.createSourceFile(filePath, text, ts.ScriptTarget.Latest, false);
@@ -94,7 +93,7 @@ async function checkFeatureBarrelIndexes(
         : `让调用方直接从具体模块（或包根入口 ${block}/src/index.ts）导入`;
     violations.push({
       path: filePath,
-      message: `功能文件夹内禁止建只转手的 index.ts（包根入口与 ADR 0022 点名入口除外）；请删除 "${filePath}"，改为${targetHint}（见 docs/adr/0012-code-standards-layout-docs.md）。`,
+      message: `功能文件夹内禁止建只转手的 index.ts（包根入口除外）；请删除 "${filePath}"，改为${targetHint}（见 docs/adr/0012-code-standards-layout-docs.md）。`,
     });
   }
 }

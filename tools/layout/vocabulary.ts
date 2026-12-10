@@ -1,5 +1,3 @@
-import { HUB_BOUNDARY_FILES } from "../hub-boundary/manifest.ts";
-
 export interface FeatureTerm {
   readonly name: string;
   readonly glossaryTerm: string | null;
@@ -37,18 +35,15 @@ export const FEATURE_VOCABULARY: readonly FeatureTerm[] = [
   { name: "front-gate", glossaryTerm: "前台", description: "对外发请求的防泄露与放行入口" },
   { name: "gh", glossaryTerm: null, description: "GitHub CLI 命令参数解析与外发策略校验" },
   { name: "git", glossaryTerm: null, description: "Git 命令参数校验、只读命令执行与变更范围提取" },
-  { name: "hub", glossaryTerm: null, description: "多角色工作组协同中枢" },
   { name: "leak-guard", glossaryTerm: "防泄露", description: "防泄露扫描、载荷构造与受保护路径判定" },
   { name: "pairing", glossaryTerm: null, description: "设备配对与接入授权" },
   { name: "paths", glossaryTerm: null, description: "本机数据、状态、配置与日志路径约定" },
   { name: "practice", glossaryTerm: "练习项目", description: "验收专用练习项目与演练驱动" },
   { name: "questions", glossaryTerm: "问题", description: "AI 向交办人提出的问题与审批" },
   { name: "release", glossaryTerm: null, description: "发版打包、签名与升级校验" },
-  { name: "roles", glossaryTerm: "章程", description: "AI 角色分工、章程与额度管理" },
   { name: "system-service", glossaryTerm: null, description: "本机后台守护服务的安装与管理" },
   { name: "tar", glossaryTerm: null, description: "本机 tar 归档打包与安全解包读写" },
   { name: "terminals", glossaryTerm: "终端", description: "herdr-core 托管的终端与屏幕视图" },
-  { name: "work-groups", glossaryTerm: "工作组", description: "按任务组建与解散的协作工作组" },
 ];
 
 /**
@@ -76,7 +71,6 @@ export const CHECK_TOPIC_VOCABULARY: readonly VocabularyEntry[] = [
   { name: "docs", description: "文档、ADR 与词汇表检查" },
   { name: "eslint-rules", description: "自定义 ESLint 规则与测试工具" },
   { name: "guard", description: "独立安装的防泄露替身快照与校验" },
-  { name: "hub-boundary", description: "ADR 0022 能力边界清单与依赖图规则" },
   { name: "i18n", description: "中英双语词典一致性检查" },
   { name: "layout", description: "目录结构、词表与命名规范检查" },
   { name: "quality", description: "复杂度、复制粘贴与未用代码检查" },
@@ -184,15 +178,6 @@ const TOOLS_ROOT_ENTRY_DIRS: readonly LayerEntryRegistration[] = [
 export const TOOLS_ROOT_ENTRY_DIR_SET: ReadonlySet<string> = new Set(
   TOOLS_ROOT_ENTRY_DIRS.map((entry) => entry.file),
 );
-
-/**
- * ADR 0022 点名的受控入口 index.ts（从 hub-boundary 单一清单读取，不在此另写一份）。
- */
-export const ADR0022_NAMED_INDEX_FILES: ReadonlySet<string> = new Set([
-  HUB_BOUNDARY_FILES.hubIndex,
-  HUB_BOUNDARY_FILES.hubProcessorIndex,
-  HUB_BOUNDARY_FILES.hubRuntimeIndex,
-]);
 
 export const FEATURE_NAME_SET: ReadonlySet<string> = new Set(
   FEATURE_VOCABULARY.map((entry) => entry.name),

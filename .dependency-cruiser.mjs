@@ -1,5 +1,5 @@
-import { HUB_BOUNDARY_DEPCRUISE_RULES } from "./tools/hub-boundary/depcruise-rules.ts";
 import {
+  HOST_RUNTIME_CAPABILITY_RULE,
   LAYOUT_DEPCRUISE_RULES,
   TEST_DIR_PATH_PATTERN,
 } from "./tools/layout/depcruise-rules.ts";
@@ -217,7 +217,7 @@ export default {
       name: "no-prod-import-test",
       severity: "error",
       comment:
-        "生产代码不准引用测试文件（*.test.ts / *.test.tsx）、受控测试辅助文件（*.integration-helper.* / *.e2e-helper.* / *-test-fixture.*）或测试专用目录（testing/、hub/sim/）。如需复用辅助逻辑，请提取到正式模块。",
+        "生产代码不准引用测试文件（*.test.ts / *.test.tsx）、受控测试辅助文件（*.integration-helper.* / *.e2e-helper.* / *-test-fixture.*）或测试专用目录（testing/）。如需复用辅助逻辑，请提取到正式模块。",
       from: {
         pathNot: `(?:(?:\\.test|\\.(?:integration|e2e)-helper|-test-fixture)\\.tsx?$|${TEST_DIR_PATH_PATTERN})`,
       },
@@ -238,7 +238,7 @@ export default {
         path: "(?:^tools/testing/fixtures/(?:eslint-runner|check-deps-fixture|guard-runner)\\.ts$|^tools/guard/.+-test-fixture\\.ts$|\\.(?:integration|e2e)-helper\\.tsx?$)",
       },
     },
-    ...HUB_BOUNDARY_DEPCRUISE_RULES,
+    HOST_RUNTIME_CAPABILITY_RULE,
     ...LAYOUT_DEPCRUISE_RULES,
   ],
   options: {
