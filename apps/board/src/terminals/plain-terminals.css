@@ -1,7 +1,7 @@
 /* Plain terminals section under projects */
 .plain-terminals-section {
-  border-top: 1px solid var(--border-subtle);
-  background: #fafbfd;
+  border-top: 1px solid var(--color-border-subtle);
+  background: var(--color-bg-subtle);
 }
 
 .plain-terminals-toggle {
@@ -9,30 +9,30 @@
   width: 100%;
   border: 0;
   background: transparent;
-  color: var(--text-secondary);
+  color: var(--color-text-secondary);
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 9px 16px;
-  font-size: 13px;
+  gap: var(--space-md);
+  padding: var(--space-sm) var(--space-lg);
+  font-size: var(--font-size-body);
   font-weight: 550;
   cursor: pointer;
   text-align: left;
 }
 
 .plain-terminals-toggle:hover {
-  background: var(--bg-subtle);
+  background: var(--color-bg-hover);
 }
 
 .plain-terminal-list {
   list-style: none;
   margin: 0;
   padding: 0;
-  border-top: 1px solid var(--border-subtle);
+  border-top: 1px solid var(--color-border-subtle);
 }
 
 .plain-terminal-item + .plain-terminal-item {
-  border-top: 1px solid var(--border-subtle);
+  border-top: 1px solid var(--color-border-subtle);
 }
 
 .plain-terminal-row {
@@ -40,11 +40,11 @@
   width: 100%;
   border: 0;
   background: transparent;
-  padding: 9px 16px;
+  padding: var(--space-sm) var(--space-lg);
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  gap: var(--space-md);
   cursor: pointer;
   text-align: left;
   font: inherit;
@@ -52,18 +52,18 @@
 }
 
 .plain-terminal-row:hover {
-  background: var(--bg-hover);
+  background: var(--color-bg-hover);
 }
 
 .plain-terminal-row--selected {
-  background: var(--bg-selected);
+  background: var(--color-bg-selected);
 }
 
 .plain-terminal-main,
 .plain-terminal-meta {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--space-md);
   min-width: 0;
   flex-wrap: wrap;
 }
@@ -74,16 +74,16 @@
 
 .plain-terminal-command {
   font-family: var(--font-mono);
-  font-size: 12px;
-  padding: 1px 6px;
-  border-radius: 5px;
-  background: var(--bg-subtle);
-  color: var(--text-secondary);
+  font-size: var(--font-size-sm);
+  padding: var(--space-px) var(--space-sm);
+  border-radius: var(--radius-sm);
+  background: var(--color-bg-raised);
+  color: var(--color-text-secondary);
 }
 
 .plain-terminal-title {
-  color: var(--text-muted);
-  font-size: 12px;
+  color: var(--color-text-muted);
+  font-size: var(--font-size-sm);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -91,9 +91,70 @@
 }
 
 .plain-terminal-readonly {
-  font-size: 11px;
-  color: var(--text-muted);
-  padding: 1px 6px;
-  border: 1px solid var(--border-subtle);
-  border-radius: 999px;
+  font-size: var(--font-size-xs);
+  color: var(--color-text-muted);
+  padding: var(--space-px) var(--space-sm);
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-full);
+}
+
+/* Sidebar compact single-line rows for plain terminals */
+.board-sidebar .plain-terminals-toggle {
+  padding: var(--space-xs) var(--space-md);
+  gap: var(--space-sm);
+  font-size: var(--font-size-sm);
+}
+
+.board-sidebar .plain-terminal-row {
+  padding: var(--space-2xs) var(--space-md);
+  gap: var(--space-xs);
+  font-size: var(--font-size-sm);
+  line-height: var(--line-height-tight);
+  flex-wrap: nowrap;
+  overflow: hidden;
+}
+
+.board-sidebar .plain-terminal-main,
+.board-sidebar .plain-terminal-meta {
+  flex-wrap: nowrap;
+  gap: var(--space-xs);
+  overflow: hidden;
+}
+
+.board-sidebar .plain-terminal-main {
+  flex: 1 1 auto;
+}
+
+.board-sidebar .plain-terminal-meta {
+  flex: 0 1 auto;
+}
+
+.board-sidebar .plain-terminal-name {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  flex-shrink: 0;
+}
+
+.board-sidebar .plain-terminal-command {
+  padding: 0 var(--space-xs);
+  font-size: var(--font-size-xs);
+  line-height: var(--line-height-tight);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.board-sidebar .plain-terminal-title {
+  font-size: var(--font-size-xs);
+  line-height: var(--line-height-tight);
+  min-width: 0;
+}
+
+.board-sidebar .plain-terminal-readonly {
+  padding: 0 var(--space-xs);
+  font-size: var(--font-size-xs);
+  line-height: var(--line-height-tight);
+  white-space: nowrap;
+  flex-shrink: 0;
 }

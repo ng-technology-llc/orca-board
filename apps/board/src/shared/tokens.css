@@ -1,38 +1,95 @@
 :root {
-  color-scheme: light;
-  --bg-page: #f5f7fb;
-  --bg-surface: #ffffff;
-  --bg-subtle: #f1f4f9;
-  --bg-hover: #eef4ff;
-  --bg-selected: #e8f0fe;
-  --border-subtle: #dde3ee;
-  --border-waiting: #f59e0b;
-  --text-primary: #0f172a;
-  --text-secondary: #475569;
-  --text-muted: #64748b;
-  --accent-blue: #2563eb;
-  --accent-blue-dark: #1d4ed8;
-  --danger-fg: #b91c1c;
-  --danger-bg: #fee2e2;
-  --danger-border: #fca5a5;
-  --status-waiting-bg: #fef3c7;
-  --status-waiting-fg: #92400e;
-  --status-working-bg: #dbeafe;
-  --status-working-fg: #1d4ed8;
-  --status-reply-bg: #dcfce7;
-  --status-reply-fg: #166534;
-  --status-error-bg: #fee2e2;
-  --status-error-fg: #991b1b;
-  --status-idle-bg: #e2e8f0;
-  --status-idle-fg: #334155;
-  --status-unreported-bg: #f1f5f9;
-  --status-unreported-fg: #475569;
-  --diff-added-bg: #ecfdf5;
-  --diff-added-fg: #065f46;
-  --diff-removed-bg: #fef2f2;
-  --diff-removed-fg: #991b1b;
-  --terminal-bg: #0f172a;
-  --terminal-fg: #e2e8f0;
+  color-scheme: dark;
+
+  /* Surfaces & borders (adapted from herdr-app graphite preset & Herdr terminal) */
+  --color-bg-page: #101114;
+  --color-bg-surface: #17191d;
+  --color-bg-subtle: #1d2026;
+  --color-bg-raised: #25272b;
+  --color-bg-hover: #21242b;
+  --color-bg-selected: #1e2a3d;
+  --color-border-subtle: #2a2e37;
+  --color-border-strong: #3a404d;
+  --color-border-waiting: #d99b38;
+
+  /* Text tiers (WCAG 2.2 AA >= 4.5:1 against page and surface backgrounds) */
+  --color-text-primary: #eeeeef;
+  --color-text-secondary: #b4b8c2;
+  --color-text-muted: #9196a2;
+  --color-text-on-accent: #0e1014;
+
+  /* Accent, danger & warning */
+  --color-accent: #76a8ff;
+  --color-accent-strong: #5b93f7;
+  --color-accent-bg: #16253d;
+  --color-accent-bg-hover: #1d3150;
+  --color-accent-border: #2d4a7a;
+  --color-accent-ring: rgba(118, 168, 255, 0.24);
+  --color-danger-fg: #f6897e;
+  --color-danger-bg: #331919;
+  --color-danger-border: #6b2b2b;
+  --color-danger-solid: #f0705f;
+  --color-danger-badge-bg: rgba(246, 137, 126, 0.16);
+  --color-warning-border: #6e4f1d;
+  --color-warning-ring: rgba(217, 155, 56, 0.28);
+  --color-warning-badge-bg: rgba(243, 189, 99, 0.16);
+
+  /* Agent status pairs (WCAG 2.2 AA >= 4.5:1 fg on bg) */
+  --color-status-waiting-fg: #f3bd63;
+  --color-status-waiting-bg: #2f2310;
+  --color-status-working-fg: #82b4ff;
+  --color-status-working-bg: #15253d;
+  --color-status-reply-fg: #7cdbc5;
+  --color-status-reply-bg: #122a26;
+  --color-status-error-fg: #f6897e;
+  --color-status-error-bg: #331919;
+  --color-status-idle-fg: #b4b8c2;
+  --color-status-idle-bg: #22252d;
+  --color-status-unreported-fg: #9ca1ad;
+  --color-status-unreported-bg: #1d2026;
+
+  /* File diff & terminal screen */
+  --color-diff-added-fg: #8be0a4;
+  --color-diff-added-bg: #12291c;
+  --color-diff-removed-fg: #f6897e;
+  --color-diff-removed-bg: #311819;
+  --color-terminal-bg: #0d0f12;
+  --color-terminal-fg: #d2d4d9;
+
+  /* Elevation shadow */
+  --color-shadow: rgba(0, 0, 0, 0.45);
+
+  /* Typography scale */
   --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang SC", "Microsoft YaHei", sans-serif;
   --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  --font-size-2xs: 10px;
+  --font-size-xs: 11px;
+  --font-size-sm: 12px;
+  --font-size-body: 13px;
+  --font-size-md: 14px;
+  --font-size-lg: 15px;
+  --font-size-xl: 16px;
+  --line-height-tight: 1.2;
+  --line-height-body: 1.4;
+  --line-height-relaxed: 1.5;
+
+  /* Spacing scale (adapted from herdr-app gpui-base SpacingTokens) */
+  --space-px: 1px;
+  --space-2xs: 2px;
+  --space-xs: 4px;
+  --space-sm: 6px;
+  --space-md: 8px;
+  --space-lg: 12px;
+  --space-xl: 16px;
+  --space-2xl: 24px;
+  --space-3xl: 32px;
+  --space-safe-bottom: env(safe-area-inset-bottom, 0px);
+
+  /* Radius scale (from herdr-app gpui-base RadiusTokens) */
+  --radius-none: 0px;
+  --radius-sm: 3px;
+  --radius-md: 6px;
+  --radius-lg: 8px;
+  --radius-xl: 12px;
+  --radius-full: 9999px;
 }
