@@ -118,6 +118,7 @@ it("renders combined underline, strikethrough, and overline decorations without 
   expect(cssRuleDecl(".terminal-strikethrough.terminal-overline", "text-decoration-line")).toBe("line-through overline");
   expect(cssRuleDecl(".terminal-underline.terminal-strikethrough.terminal-overline", "text-decoration-line")).toBe("underline line-through overline");
   expect(cssRuleDecl(".terminal-wide-cell", "width")).toBe("2ch");
-  expect(cssRuleDecl(".terminal-single-cell", "width")).toBeNull();
+  expect(cssRuleDecl(".terminal-wide-cell", "overflow")).toBeNull();
+  expect(cssRuleDecl(".terminal-single-cell", "width")).toBe("1ch");
   expect(cssRuleDecl(".terminal-single-cell", "overflow")).toBeNull();
 });

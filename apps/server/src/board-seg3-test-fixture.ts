@@ -114,7 +114,7 @@ function writeFakeHcBin(
     "let framed = false, buf = Buffer.alloc(0), nextCh = 1;",
     "const sendFrame = (ch, kind, payload) => { const h = Buffer.alloc(9); h.writeUInt32LE(ch, 0); h.writeUInt8(kind, 4); h.writeUInt32LE(payload.length, 5); process.stdout.write(Buffer.concat([h, payload])); };",
     "const send = (obj) => { const s = JSON.stringify(obj); if (framed) sendFrame(0, 0, Buffer.from(s, 'utf8')); else process.stdout.write(s + '\\n'); };",
-    "const screenText = '\\u001b[32mPLAIN_TERMINAL_SCREEN_OK\\u001b[0m\\r\\n10%\\r100% done\\r\\nCLEAN_BIDI\\r\\n';",
+    "const screenText = '\\u001b[32mPLAIN_TERMINAL_SCREEN_OK\\u001b[0m\\r\\n10%\\r100% done\\r\\nCLEAN_BIDI\\r\\nSYM: ⏺⎿⠋⏺⎿⠋|\\r\\nASC: 123456|\\r\\n';",
     "const handleRpc = ({ id, method, params }) => {",
     "  if (method === 'hello') { const want = params?.framed === true; process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id, result: { framed: want, version: '0.1.23', generation: 1, features: ['framed', 'attach', 'resize_notifications'], methods: ['hello', 'terminal.attach', 'terminal.list', 'terminal.read', 'events.subscribe', 'machine.list', 'terminal.send', 'terminal.put', 'terminal.interrupt'] } }) + '\\n'); framed = want; return; }",
     "  if (method === 'events.subscribe') return send({ jsonrpc: '2.0', id, result: { seq: 1, terminals } });",
