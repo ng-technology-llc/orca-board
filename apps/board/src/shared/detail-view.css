@@ -5,26 +5,26 @@
   min-height: 0;
   display: flex;
   flex-direction: column;
-  background: var(--bg-surface);
-  border: 1px solid var(--border-subtle);
-  border-radius: 12px;
+  background: var(--color-bg-surface);
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-lg);
   overflow: hidden;
 }
 
 .terminal-screen-view--embedded {
   border: 0;
-  border-radius: 0;
+  border-radius: var(--radius-none);
 }
 
 .detail-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  gap: var(--space-md);
   flex-wrap: wrap;
-  padding: 11px 16px;
-  background: var(--bg-subtle);
-  border-bottom: 1px solid var(--border-subtle);
+  padding: var(--space-md) var(--space-lg);
+  background: var(--color-bg-subtle);
+  border-bottom: 1px solid var(--color-border-subtle);
   flex-shrink: 0;
 }
 
@@ -33,56 +33,56 @@
 .conversation-title-group {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--space-md);
   flex-wrap: wrap;
   min-width: 0;
 }
 
 .detail-title {
   margin: 0;
-  font-size: 15px;
+  font-size: var(--font-size-lg);
   font-weight: 650;
 }
 
 .conversation-provider-meta,
 .terminal-dimensions {
-  font-size: 12px;
-  color: var(--text-muted);
+  font-size: var(--font-size-sm);
+  color: var(--color-text-muted);
   font-family: var(--font-mono);
 }
 
 .detail-notice {
-  padding: 8px 16px;
-  font-size: 13px;
-  border-bottom: 1px solid var(--border-subtle);
+  padding: var(--space-md) var(--space-lg);
+  font-size: var(--font-size-body);
+  border-bottom: 1px solid var(--color-border-subtle);
   flex-shrink: 0;
 }
 
 .detail-notice--info {
-  background: #eff6ff;
-  color: #1e40af;
+  background: var(--color-accent-bg);
+  color: var(--color-accent);
 }
 
 .detail-notice--warning {
-  background: var(--status-waiting-bg);
-  color: var(--status-waiting-fg);
+  background: var(--color-status-waiting-bg);
+  color: var(--color-status-waiting-fg);
 }
 
 .detail-notice--error {
-  background: var(--danger-bg);
-  color: var(--danger-fg);
+  background: var(--color-danger-bg);
+  color: var(--color-danger-fg);
 }
 
 .previous-session-banner {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  gap: var(--space-md);
   flex-wrap: wrap;
 }
 
 .detail-loading-text {
-  margin: 24px 0;
+  margin: var(--space-2xl) 0;
   text-align: center;
-  color: var(--text-muted);
+  color: var(--color-text-muted);
 }
