@@ -27,6 +27,7 @@ export const zhCnBoard = {
   "board.empty_body":
     "在 herdr-core 里启动 Claude Code 或 agy 后，会自动按项目出现在这里。",
   "board.project_title": "{name}",
+  "board.project_other_name": "其他",
   "board.project_agent_count": { other: "{count} 个 AI" },
   "board.project_terminal_count": { other: "{count} 个普通终端" },
   "board.project_waiting_badge": { other: "{count} 个等你" },

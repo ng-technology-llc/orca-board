@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -107,7 +108,11 @@ function writeFakeHc(rootDir: string, terminals: readonly Record<string, unknown
 }
 
 async function startTreeServer(rootDir: string, terminals: readonly TreeTerminal[]): Promise<RunningServer> {
-  for (const project of ["alpha-repo", "beta-repo"]) mkdirSync(join(rootDir, project), { recursive: true });
+  for (const project of ["alpha-repo", "beta-repo"]) {
+    const dir = join(rootDir, project);
+    mkdirSync(dir, { recursive: true });
+    execFileSync("git", ["init", "-q", dir], { stdio: "ignore" });
+  }
   const fakeHcBin = writeFakeHc(rootDir, terminals.map((spec, index) => buildHcRecord(rootDir, spec, index)));
   const distDir = join(rootDir, "board-dist");
   await viteBuild({ root: BOARD_DIR, plugins: [react()], logLevel: "silent", build: { outDir: distDir, emptyOutDir: true } });

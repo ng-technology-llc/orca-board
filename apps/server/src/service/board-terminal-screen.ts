@@ -23,15 +23,23 @@ import {
 import type { BoardEventBus } from "./event-bus.ts";
 import {
   PlainTerminalRegistry,
+  ProjectLineageTracker,
+  applyPreparedTerminalToBoard,
   buildDecoratedOwnerProjects,
-  handlePlainTerminalReconcile,
+  reconcileOtherProjectTerminals,
+  type PrepareTerminalResult,
+  type PreparedTerminal,
 } from "./plain-terminal-registry.ts";
 import type { WatchTerminalScreenResult } from "./terminal-screen-stream.ts";
 
 export {
   PlainTerminalRegistry,
+  ProjectLineageTracker,
+  applyPreparedTerminalToBoard,
   buildDecoratedOwnerProjects,
-  handlePlainTerminalReconcile,
+  reconcileOtherProjectTerminals,
+  type PrepareTerminalResult,
+  type PreparedTerminal,
 };
 
 export interface BoardServiceOptions {
@@ -170,9 +178,9 @@ export function projectAgentTerminal(params: {
   readonly prevSummary: AgentSummary | undefined;
   readonly nowDate: Date;
   readonly crashedAgentRetentionHours: number;
-  readonly projectResolver: ProjectResolverPort;
+  readonly project: ProjectSummary;
   readonly store: StoragePort;
-}): Promise<ReconcileOutcome> {
+}): ReconcileOutcome {
   if (params.terminal.state === "finished") {
     return projectFinishedTerminal({
       terminal: params.terminal,
@@ -183,7 +191,7 @@ export function projectAgentTerminal(params: {
       provider: params.provider,
       nowDate: params.nowDate,
       crashedAgentRetentionHours: params.crashedAgentRetentionHours,
-      projectResolver: params.projectResolver,
+      project: params.project,
       store: params.store,
     });
   }
@@ -196,7 +204,7 @@ export function projectAgentTerminal(params: {
     provider: params.provider,
     prevSummary: params.prevSummary,
     nowIso: params.nowDate.toISOString(),
-    projectResolver: params.projectResolver,
+    project: params.project,
     store: params.store,
   });
 }

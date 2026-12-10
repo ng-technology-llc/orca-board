@@ -1,5 +1,7 @@
 import {
   LOCAL_MACHINE_CODE,
+  OTHER_PROJECT_ID,
+  OTHER_PROJECT_SUMMARY,
   type AgentId,
   type AgentProvider,
   type AgentSummary,
@@ -103,10 +105,42 @@ export function buildRestoredProject(
       name: record.lastProjectName,
     };
   }
+  if (
+    record.lastProjectKind === "other" &&
+    record.lastProjectId === OTHER_PROJECT_ID
+  ) {
+    return OTHER_PROJECT_SUMMARY;
+  }
   return null;
 }
 
-export async function projectFinishedTerminal(params: {
+export function isRetainedCrashTerminal(params: {
+  readonly terminal: HerdrTerminal;
+  readonly nowDate: Date;
+  readonly crashedAgentRetentionHours: number;
+}): boolean {
+  if (classifyTerminalExit(params.terminal) === "normal") return false;
+  const crashMs = params.terminal.finished_ms ?? params.nowDate.getTime();
+  const expiresAtIso = new Date(
+    crashMs + params.crashedAgentRetentionHours * 3600 * 1000,
+  ).toISOString();
+  return expiresAtIso > params.nowDate.toISOString();
+}
+
+export function resolveTerminalOwnProject(params: {
+  readonly terminal: HerdrTerminal;
+  readonly machineInfo: ResolvedMachineTarget;
+  readonly projectResolver: ProjectResolverPort;
+}): Promise<ProjectSummary> {
+  return params.projectResolver.resolveProject({
+    machineCode: params.machineInfo.machineCode,
+    hcMachineName: params.machineInfo.hcMachineName,
+    cwd: getEffectiveCwd(params.terminal),
+    machineConnected: params.machineInfo.machineConnected,
+  });
+}
+
+export function projectFinishedTerminal(params: {
   readonly terminal: HerdrTerminal;
   readonly machineInfo: ResolvedMachineTarget;
   readonly agentId: AgentId;
@@ -115,9 +149,9 @@ export async function projectFinishedTerminal(params: {
   readonly provider: AgentProvider;
   readonly nowDate: Date;
   readonly crashedAgentRetentionHours: number;
-  readonly projectResolver: ProjectResolverPort;
+  readonly project: ProjectSummary;
   readonly store: StoragePort;
-}): Promise<ReconcileOutcome> {
+}): ReconcileOutcome {
   if (classifyTerminalExit(params.terminal) === "normal") {
     return { action: "remove", deletePersisted: true };
   }
@@ -130,12 +164,7 @@ export async function projectFinishedTerminal(params: {
     return { action: "remove", deletePersisted: true };
   }
 
-  const project = await params.projectResolver.resolveProject({
-    machineCode: params.machineInfo.machineCode,
-    hcMachineName: params.machineInfo.hcMachineName,
-    cwd: getEffectiveCwd(params.terminal),
-    machineConnected: params.machineInfo.machineConnected,
-  });
+  const { project } = params;
   const crashedAtIso = new Date(crashMs).toISOString();
   const displayName = extractAgentDisplayName(params.terminal);
   const labelSeenTurn = parseHerdrSeenLabel(params.terminal.labels);
@@ -194,7 +223,7 @@ function buildLiveSummary(params: {
     : { ...base, status: params.computed.status, waitingKind: null };
 }
 
-export async function projectLiveTerminal(params: {
+export function projectLiveTerminal(params: {
   readonly terminal: HerdrTerminal;
   readonly machineInfo: ResolvedMachineTarget;
   readonly agentId: AgentId;
@@ -203,15 +232,10 @@ export async function projectLiveTerminal(params: {
   readonly provider: AgentProvider;
   readonly prevSummary: AgentSummary | undefined;
   readonly nowIso: string;
-  readonly projectResolver: ProjectResolverPort;
+  readonly project: ProjectSummary;
   readonly store: StoragePort;
-}): Promise<ReconcileOutcome> {
-  const project = await params.projectResolver.resolveProject({
-    machineCode: params.machineInfo.machineCode,
-    hcMachineName: params.machineInfo.hcMachineName,
-    cwd: getEffectiveCwd(params.terminal),
-    machineConnected: params.machineInfo.machineConnected,
-  });
+}): ReconcileOutcome {
+  const { project } = params;
   const displayName = extractAgentDisplayName(params.terminal);
   const labelSeenTurn = parseHerdrSeenLabel(params.terminal.labels);
   const saved = params.store.upsertAgentRecord({
@@ -238,23 +262,18 @@ export async function projectLiveTerminal(params: {
   return { action: "publish", summary, project, activity };
 }
 
-export async function projectLivePlainTerminal(params: {
+export function projectLivePlainTerminal(params: {
   readonly terminal: HerdrTerminal;
   readonly machineInfo: ResolvedMachineTarget;
   readonly terminalId: TerminalId;
   readonly parentLabels: TerminalParentLabels;
-  readonly projectResolver: ProjectResolverPort;
+  readonly project: ProjectSummary;
   readonly homeDir?: string;
-}): Promise<{
+}): {
   readonly summary: PlainTerminalSummary;
   readonly project: ProjectSummary;
-}> {
-  const project = await params.projectResolver.resolveProject({
-    machineCode: params.machineInfo.machineCode,
-    hcMachineName: params.machineInfo.hcMachineName,
-    cwd: getEffectiveCwd(params.terminal),
-    machineConnected: params.machineInfo.machineConnected,
-  });
+} {
+  const { project } = params;
   const rawCommand =
     params.terminal.foreground?.name ?? params.terminal.argv[0] ?? null;
   const reachability =

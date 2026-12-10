@@ -4,6 +4,7 @@ import { resolve } from "node:path";
 import { promisify } from "node:util";
 import {
   LOCAL_MACHINE_CODE,
+  OTHER_PROJECT_SUMMARY,
   type MachineCode,
   type ProjectSummary,
 } from "@orca-board/contract";
@@ -12,7 +13,6 @@ import type { HerdrClientPort } from "./herdr-types.ts";
 import type { ServerLogger } from "./logger.ts";
 import {
   COMMON_DIR_ARGS,
-  buildLocalProjectSummary,
   resolveGitRepositoryProject,
   type GitCommandOutcome,
   type GitRunner,
@@ -86,6 +86,7 @@ class ProjectResolverImpl implements ProjectResolverPort {
   private readonly runLocalGit: (cwd: string, args: readonly string[]) => Promise<GitCommandOutcome>;
   private readonly resolveLocalRealpath: (cwd: string) => Promise<string>;
   private readonly cache = new Map<string, CacheEntry>();
+  private readonly lastKnownProjects = new Map<string, ProjectSummary>();
   private readonly inflight = new Map<string, Promise<ProjectSummary>>();
 
   constructor(options: ProjectResolverOptions) {
@@ -129,42 +130,72 @@ class ProjectResolverImpl implements ProjectResolverPort {
     }
   }
 
+  private fallbackForUnavailable(key: string): UncachedProjectOutcome {
+    return {
+      project: this.lastKnownProjects.get(key) ?? OTHER_PROJECT_SUMMARY,
+      cacheable: false,
+    };
+  }
+
   private async resolveWithGitRunner(
     machineCode: MachineCode,
     canonicalCwd: string,
+    key: string,
     runGit: GitRunner,
   ): Promise<UncachedProjectOutcome> {
     const commonDirRes = await runGit(canonicalCwd, COMMON_DIR_ARGS);
-    if (!commonDirRes.ok || commonDirRes.stdout.length === 0) {
-      return {
-        project: buildLocalProjectSummary(machineCode, canonicalCwd),
-        cacheable: !commonDirRes.ok ? commonDirRes.kind === "git_exit" : true,
-      };
+    if (!commonDirRes.ok) {
+      if (commonDirRes.kind === "transient") {
+        return this.fallbackForUnavailable(key);
+      }
+      this.lastKnownProjects.delete(key);
+      return { project: OTHER_PROJECT_SUMMARY, cacheable: true };
     }
-    return resolveGitRepositoryProject({
+    if (commonDirRes.stdout.length === 0) {
+      this.lastKnownProjects.delete(key);
+      return { project: OTHER_PROJECT_SUMMARY, cacheable: true };
+    }
+    const outcome = await resolveGitRepositoryProject({
       machineCode,
       initialCommonDir: commonDirRes.stdout,
       initialProbeCwd: canonicalCwd,
       runGit,
     });
-  }
-
-  private async resolveLocal(input: ResolveProjectInput): Promise<UncachedProjectOutcome> {
-    const canonicalCwd = await this.resolveLocalRealpath(input.cwd);
-    return this.resolveWithGitRunner(input.machineCode, canonicalCwd, this.runLocalGit);
-  }
-
-  private async resolveRemote(
-    input: ResolveProjectInput,
-    hcMachineName: string,
-  ): Promise<UncachedProjectOutcome> {
-    if (!input.machineConnected) {
+    if (!outcome.cacheable) {
       return {
-        project: buildLocalProjectSummary(input.machineCode, input.cwd),
+        project: this.lastKnownProjects.get(key) ?? outcome.project,
         cacheable: false,
       };
     }
-    return this.resolveWithGitRunner(input.machineCode, input.cwd, (cwd, args) =>
+    return outcome;
+  }
+
+  private async resolveLocal(
+    input: ResolveProjectInput,
+    key: string,
+  ): Promise<UncachedProjectOutcome> {
+    let canonicalCwd: string;
+    try {
+      canonicalCwd = await this.resolveLocalRealpath(input.cwd);
+    } catch (err: unknown) {
+      this.options.logger.warn("local_realpath_failed", {
+        machineCode: input.machineCode,
+        error: err,
+      });
+      return this.fallbackForUnavailable(key);
+    }
+    return this.resolveWithGitRunner(input.machineCode, canonicalCwd, key, this.runLocalGit);
+  }
+
+  private resolveRemote(
+    input: ResolveProjectInput,
+    hcMachineName: string,
+    key: string,
+  ): Promise<UncachedProjectOutcome> {
+    if (!input.machineConnected) {
+      return Promise.resolve(this.fallbackForUnavailable(key));
+    }
+    return this.resolveWithGitRunner(input.machineCode, input.cwd, key, (cwd, args) =>
       this.runRemoteGit(input.machineCode, hcMachineName, cwd, args),
     );
   }
@@ -180,8 +211,8 @@ class ProjectResolverImpl implements ProjectResolverPort {
 
     const run =
       input.machineCode === LOCAL_MACHINE_CODE || input.hcMachineName === null
-        ? this.resolveLocal(input)
-        : this.resolveRemote(input, input.hcMachineName);
+        ? this.resolveLocal(input, key)
+        : this.resolveRemote(input, input.hcMachineName, key);
     const promise = run
       .then((outcome) => {
         if (outcome.cacheable) {
@@ -189,6 +220,11 @@ class ProjectResolverImpl implements ProjectResolverPort {
             project: outcome.project,
             expiresAtMs: this.now() + this.options.cacheTtlMs,
           });
+          if (outcome.project.kind === "other") {
+            this.lastKnownProjects.delete(key);
+          } else {
+            this.lastKnownProjects.set(key, outcome.project);
+          }
         }
         return outcome.project;
       })
@@ -201,6 +237,7 @@ class ProjectResolverImpl implements ProjectResolverPort {
 
   clearCache(): void {
     this.cache.clear();
+    this.lastKnownProjects.clear();
   }
 }
 

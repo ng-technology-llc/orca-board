@@ -3,6 +3,8 @@ import {
   AgentSummarySchema,
   BoardEventSchema,
   ListAgentsOutputSchema,
+  OTHER_PROJECT_ID,
+  OTHER_PROJECT_SUMMARY,
   deriveRemoteProjectId,
   isAgentMachineReachable,
 } from "../index.ts";
@@ -79,4 +81,32 @@ describe("remote machine reachability contract (ADR 0014)", () => {
       }).success,
     ).toBe(false);
   });
+});
+
+it("accepts a single cross-machine kind other group and rejects duplicate other groups", () => {
+  expect(
+    ListAgentsOutputSchema.safeParse({
+      serverTime: TS,
+      latestSeq: 2,
+      projects: [
+        {
+          ...OTHER_PROJECT_SUMMARY,
+          agents: [
+            makeAgent({ id: "m1:t8", terminalId: "m1:t8", machineCode: "m1", machineLabel: null, projectId: OTHER_PROJECT_ID }),
+            makeAgent({ id: "m2:t8", terminalId: "m2:t8", machineCode: "m2", projectId: OTHER_PROJECT_ID }),
+          ],
+        },
+      ],
+    }).success,
+  ).toBe(true);
+  expect(
+    ListAgentsOutputSchema.safeParse({
+      serverTime: TS,
+      latestSeq: 2,
+      projects: [
+        { ...OTHER_PROJECT_SUMMARY, agents: [makeAgent({ id: "m1:t8", terminalId: "m1:t8", machineCode: "m1", machineLabel: null, projectId: OTHER_PROJECT_ID })] },
+        { ...OTHER_PROJECT_SUMMARY, agents: [makeAgent({ id: "m2:t8", terminalId: "m2:t8", machineCode: "m2", projectId: OTHER_PROJECT_ID })] },
+      ],
+    }).success,
+  ).toBe(false);
 });

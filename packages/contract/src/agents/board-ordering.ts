@@ -68,6 +68,16 @@ function buildProjectGroup(
       ...terminalsField,
     };
   }
+  if (project.kind === "other") {
+    return {
+      kind: "other",
+      id: project.id,
+      machineCode: null,
+      name: project.name,
+      agents: sortedAgents,
+      ...terminalsField,
+    };
+  }
   return {
     kind: "local",
     id: project.id,

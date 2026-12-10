@@ -147,6 +147,12 @@ function TreeRowItem(props: {
   );
 }
 
+function projectDisplayName(locale: Locale, project: ProjectTreeSection["project"]): string {
+  return project.kind === "other"
+    ? t(locale, "board.project_other_name")
+    : project.name;
+}
+
 function ProjectHeader(props: {
   readonly locale: Locale;
   readonly section: ProjectTreeSection;
@@ -156,7 +162,9 @@ function ProjectHeader(props: {
     <header className="project-header">
       <div className="project-header-main">
         <h2 className="project-name">
-          {t(locale, "board.project_title", { name: section.project.name })}
+          {section.project.kind === "other"
+            ? t(locale, "board.project_other_name")
+            : t(locale, "board.project_title", { name: section.project.name })}
         </h2>
         {section.waitingCount > 0 ? (
           <span
@@ -251,11 +259,12 @@ function ProjectSectionView(props: ProjectSectionProps): ReactElement {
     });
   };
 
+  const displayName = projectDisplayName(locale, section.project);
   return (
     <section
       className={`project-section${section.waitingCount > 0 ? " project-section--waiting" : ""}`}
       data-testid={`project-section-${section.project.id}`}
-      data-project-name={section.project.name}
+      data-project-name={displayName}
     >
       <ProjectHeader locale={locale} section={section} />
       <div className="project-table-scroll">
@@ -264,7 +273,7 @@ function ProjectSectionView(props: ProjectSectionProps): ReactElement {
           ref={treeRef}
           className="agent-list terminal-tree-list"
           role="tree"
-          aria-label={t(locale, "board.terminal_tree_aria", { name: section.project.name })}
+          aria-label={t(locale, "board.terminal_tree_aria", { name: displayName })}
         >
           {rows.map((row, index) => (
             <TreeRowItem
