@@ -34,6 +34,7 @@ export interface QuestionsController {
     answer: SubmitQuestionAnswerPayload,
   ) => void;
   readonly dismissFeedback: () => void;
+  readonly dismissAgentFeedback: (agentId: AgentId) => void;
 }
 
 interface QuestionsRuntimeRefs {
@@ -276,5 +277,12 @@ export function useQuestionsController(
     questionStore.setFeedback(null);
   }, [questionStore]);
 
-  return { snapshot, refresh, submitAnswer, dismissFeedback };
+  const dismissAgentFeedback = useCallback(
+    (agentId: AgentId): void => {
+      questionStore.dismissAgentFeedback(agentId);
+    },
+    [questionStore],
+  );
+
+  return { snapshot, refresh, submitAnswer, dismissFeedback, dismissAgentFeedback };
 }

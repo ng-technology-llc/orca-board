@@ -29,6 +29,7 @@ export interface QuestionStoreSnapshot {
   readonly serverTime: string | null;
   readonly submittingIds: ReadonlySet<QuestionId>;
   readonly feedback: QuestionFeedbackNotice | null;
+  readonly feedbackByAgent: Readonly<Record<string, QuestionFeedbackNotice>>;
 }
 
 export interface QuestionStore {
@@ -41,10 +42,12 @@ export interface QuestionStore {
   finishSubmitting(questionId: QuestionId): void;
   removeQuestion(questionId: QuestionId): void;
   setFeedback(feedback: QuestionFeedbackNotice | null): void;
+  dismissAgentFeedback(agentId: AgentId): void;
   clearAll(): void;
 }
 
 const EMPTY_SUBMITTING_IDS: ReadonlySet<QuestionId> = new Set();
+const EMPTY_FEEDBACK_BY_AGENT: Readonly<Record<string, QuestionFeedbackNotice>> = {};
 
 const EMPTY_SNAPSHOT: QuestionStoreSnapshot = {
   groups: [],
@@ -56,7 +59,20 @@ const EMPTY_SNAPSHOT: QuestionStoreSnapshot = {
   serverTime: null,
   submittingIds: EMPTY_SUBMITTING_IDS,
   feedback: null,
+  feedbackByAgent: EMPTY_FEEDBACK_BY_AGENT,
 };
+
+function omitFeedbackForAgent(
+  byAgent: Readonly<Record<string, QuestionFeedbackNotice>>,
+  agentId: AgentId,
+): Readonly<Record<string, QuestionFeedbackNotice>> {
+  if (byAgent[agentId] === undefined) return byAgent;
+  const next: Record<string, QuestionFeedbackNotice> = {};
+  for (const [key, value] of Object.entries(byAgent)) {
+    if (key !== agentId) next[key] = value;
+  }
+  return next;
+}
 
 function pruneQuestionFromGroups(
   groups: readonly ProjectQuestionGroup[],
@@ -148,7 +164,29 @@ class QuestionStoreImpl
   }
 
   setFeedback(feedback: QuestionFeedbackNotice | null): void {
-    this.setSnapshot({ ...this.snapshot, feedback });
+    if (feedback === null) {
+      const previousAgentId = this.snapshot.feedback?.agentId ?? null;
+      const nextByAgent =
+        previousAgentId !== null
+          ? omitFeedbackForAgent(this.snapshot.feedbackByAgent, previousAgentId)
+          : this.snapshot.feedbackByAgent;
+      this.setSnapshot({ ...this.snapshot, feedback: null, feedbackByAgent: nextByAgent });
+      return;
+    }
+    const nextByAgent =
+      feedback.agentId !== null
+        ? { ...this.snapshot.feedbackByAgent, [feedback.agentId]: feedback }
+        : this.snapshot.feedbackByAgent;
+    this.setSnapshot({ ...this.snapshot, feedback, feedbackByAgent: nextByAgent });
+  }
+
+  dismissAgentFeedback(agentId: AgentId): void {
+    const nextByAgent = omitFeedbackForAgent(this.snapshot.feedbackByAgent, agentId);
+    const nextGlobal = this.snapshot.feedback?.agentId === agentId ? null : this.snapshot.feedback;
+    if (nextByAgent === this.snapshot.feedbackByAgent && nextGlobal === this.snapshot.feedback) {
+      return;
+    }
+    this.setSnapshot({ ...this.snapshot, feedback: nextGlobal, feedbackByAgent: nextByAgent });
   }
 
   clearAll(): void {

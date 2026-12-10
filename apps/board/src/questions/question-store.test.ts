@@ -68,13 +68,34 @@ it("tracks in-memory questions, enforces per-question submit mutex, prunes empty
   expect(store.getSnapshot().groups[0]?.projectName).toBe("beta");
 
   store.setFeedback({ kind: "already_answered", questionId: q1, agentId: "m1:t1" });
+  store.setFeedback({ kind: "answered", questionId: q2, agentId: "m1:t2" });
   expect(store.getSnapshot().feedback).toEqual({
+    kind: "answered",
+    questionId: q2,
+    agentId: "m1:t2",
+  });
+  expect(store.getSnapshot().feedbackByAgent["m1:t1"]).toEqual({
     kind: "already_answered",
     questionId: q1,
     agentId: "m1:t1",
   });
+  expect(store.getSnapshot().feedbackByAgent["m1:t2"]).toEqual({
+    kind: "answered",
+    questionId: q2,
+    agentId: "m1:t2",
+  });
+
+  store.dismissAgentFeedback("m1:t1");
+  expect(store.getSnapshot().feedbackByAgent["m1:t1"]).toBeUndefined();
+  expect(store.getSnapshot().feedbackByAgent["m1:t2"]).toEqual({
+    kind: "answered",
+    questionId: q2,
+    agentId: "m1:t2",
+  });
+
   store.setFeedback(null);
   expect(store.getSnapshot().feedback).toBeNull();
+  expect(store.getSnapshot().feedbackByAgent["m1:t2"]).toBeUndefined();
 
   store.clearAll();
   expect(store.getSnapshot().totalCount).toBe(0);
