@@ -1,7 +1,9 @@
+import type { AgentStatus } from "@orca-board/contract";
 import { t, type Locale, type LocalizedText } from "@orca-board/i18n";
-import type { ReactElement } from "react";
+import type { MouseEvent, ReactElement } from "react";
 
 export type TreeGuide = "pipe" | "tee" | "elbow" | "blank";
+export type SidebarStatusDotKind = "waiting" | "working" | "unseen" | "seen";
 
 export interface TreeGuidesProps {
   readonly guides: readonly TreeGuide[];
@@ -86,5 +88,105 @@ export function TerminalLabelTags(
         </span>
       ) : null}
     </>
+  );
+}
+
+export function resolveAgentDotKind(status: AgentStatus): SidebarStatusDotKind {
+  switch (status) {
+    case "waiting":
+    case "error":
+      return "waiting";
+    case "working":
+      return "working";
+    case "new_reply":
+      return "unseen";
+    case "idle":
+    case "unreported":
+      return "seen";
+  }
+}
+
+export function formatSidebarRowAriaLabel(
+  locale: Locale,
+  name: string,
+  statusText: LocalizedText,
+  roleLabel: string | null,
+  groupLabel: string | null,
+): LocalizedText {
+  const labels = formatTerminalLabelSummary(locale, roleLabel, groupLabel);
+  if (labels !== null) {
+    return t(locale, "board.sidebar_row_with_labels_aria", { name, status: statusText, labels });
+  }
+  return t(locale, "board.sidebar_row_aria", { name, status: statusText });
+}
+
+export function formatSidebarRowTitle(
+  locale: Locale,
+  statusText: LocalizedText,
+  roleLabel: string | null,
+  groupLabel: string | null,
+): LocalizedText {
+  const labels = formatTerminalLabelSummary(locale, roleLabel, groupLabel);
+  if (labels !== null) {
+    return t(locale, "board.sidebar_title_with_labels", { status: statusText, labels });
+  }
+  return statusText;
+}
+
+function SidebarStatusDotIcon(props: {
+  readonly kind: SidebarStatusDotKind;
+}): ReactElement {
+  return (
+    <svg className="status-dot-icon" viewBox="0 0 12 12" aria-hidden="true">
+      {props.kind === "waiting" ? (
+        <path
+          d="M6 1.2L11.2 10.4H0.8L6 1.2ZM5.25 4.2V7.3H6.75V4.2H5.25ZM5.25 8.1V9.5H6.75V8.1H5.25Z"
+          fill="currentColor"
+          fillRule="evenodd"
+        />
+      ) : props.kind === "working" ? (
+        <path
+          d="M6 1.75A4.25 4.25 0 1 1 1.75 6"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth={1.75}
+          strokeLinecap="round"
+        />
+      ) : props.kind === "unseen" ? (
+        <circle cx="6" cy="6" r="4.25" fill="currentColor" />
+      ) : (
+        <circle cx="6" cy="6" r="4" fill="none" stroke="currentColor" strokeWidth={1.5} />
+      )}
+    </svg>
+  );
+}
+
+export interface SidebarStatusDotProps {
+  readonly locale: Locale;
+  readonly kind: SidebarStatusDotKind;
+  readonly name: string;
+  readonly onMarkRead?: ((event: MouseEvent<HTMLButtonElement>) => void) | undefined;
+}
+
+export function SidebarStatusDot(props: SidebarStatusDotProps): ReactElement {
+  if (props.kind === "unseen" && props.onMarkRead !== undefined) {
+    return (
+      <button
+        type="button"
+        tabIndex={-1}
+        className="status-dot status-dot--unseen status-dot--button"
+        data-status-dot="unseen"
+        aria-label={t(props.locale, "board.mark_read_dot_aria", { name: props.name })}
+        title={t(props.locale, "board.mark_read_dot_title")}
+        onClick={props.onMarkRead}
+      >
+        <SidebarStatusDotIcon kind="unseen" />
+      </button>
+    );
+  }
+  return (
+    <span className={`status-dot status-dot--${props.kind}`} data-status-dot={props.kind} aria-hidden="true">
+      <SidebarStatusDotIcon kind={props.kind} />
+    </span>
   );
 }

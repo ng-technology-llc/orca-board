@@ -171,7 +171,7 @@ function useBoardRuntimeState(props: BoardRuntimeProps) {
   });
   return {
     token, pendingAttempt, bannerError, setBannerError, versionMismatch,
-    nowMs, snapshot, selection, setSelection,
+    nowMs, snapshot, selection, setSelection, markRead,
     questionsController, ...nav, handleUnauthorized, handleVersionMismatch,
   };
 }
@@ -210,6 +210,7 @@ function BoardRuntime(props: BoardRuntimeProps): ReactElement {
           snapshot={state.snapshot} referenceNowMs={state.nowMs + state.snapshot.serverTimeOffsetMs}
           selection={state.selection}
           onSelectAgent={state.selectAgent}
+          onMarkReadAgent={state.markRead}
           onSelectAgentById={state.selectAgentById} onSelectTerminal={state.selectTerminal}
           onOpenQuestions={state.openQuestions}
           onClearSelection={() => { state.setSelection(null); }}
