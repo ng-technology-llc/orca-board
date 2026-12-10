@@ -135,7 +135,8 @@
 }
 
 .board-sidebar .plain-terminal-main {
-  flex: 1 1 auto;
+  flex: 1 1 0;
+  min-width: 0;
   gap: var(--space-xs);
 }
 
@@ -147,12 +148,14 @@
 }
 
 .board-sidebar .plain-terminal-content {
-  flex: 1 1 auto;
+  flex: 1 1 0;
+  min-width: 0;
+  container-type: inline-size;
+  container-name: terminal-name-slot;
 }
 
 .board-sidebar .plain-terminal-meta {
-  flex: 0 1 auto;
-  overflow: hidden;
+  flex: 0 0 auto;
 }
 
 .board-sidebar .plain-terminal-name {
@@ -160,7 +163,7 @@
   overflow: hidden;
   text-overflow: ellipsis;
   flex: 0 1 auto;
-  max-width: var(--size-sidebar-name-max-width);
+  min-width: 0;
 }
 
 .board-sidebar .plain-terminal-command {
@@ -170,13 +173,18 @@
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  flex: 0 6 auto;
+  flex: 0 1000 auto;
+  min-width: 0;
 }
 
 .board-sidebar .plain-terminal-title {
-  font-size: var(--font-size-xs);
-  line-height: var(--line-height-tight);
-  min-width: 0;
+  display: none;
+}
+
+@container terminal-name-slot (max-width: 91px) {
+  .plain-terminal-command {
+    display: none;
+  }
 }
 
 .board-sidebar .plain-terminal-readonly {

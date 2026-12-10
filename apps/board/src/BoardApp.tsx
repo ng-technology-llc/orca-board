@@ -155,7 +155,7 @@ function useBoardRuntimeState(props: BoardRuntimeProps) {
     onUnauthorized: handleUnauthorized, onVersionMismatch: handleVersionMismatch, onError: setBannerError,
   };
   const triggerExchange = useExchangeCodeAction(actionParams);
-  const { markRead, markingIds } = useMarkReadAction(actionParams);
+  const markRead = useMarkReadAction(actionParams);
   const questionsController = useQuestionsController({
     token, questionsSyncTrigger: snapshot.questionsSyncTrigger,
     apiBundle: props.session.apiBundle, questionStore: props.session.questionStore,
@@ -171,7 +171,7 @@ function useBoardRuntimeState(props: BoardRuntimeProps) {
   });
   return {
     token, pendingAttempt, bannerError, setBannerError, versionMismatch,
-    nowMs, snapshot, selection, setSelection, markRead, markingIds,
+    nowMs, snapshot, selection, setSelection,
     questionsController, ...nav, handleUnauthorized, handleVersionMismatch,
   };
 }
@@ -208,8 +208,8 @@ function BoardRuntime(props: BoardRuntimeProps): ReactElement {
           isExchanging={state.token === null && state.pendingAttempt !== null}
           isAuthenticated={state.token !== null} versionMismatch={state.versionMismatch}
           snapshot={state.snapshot} referenceNowMs={state.nowMs + state.snapshot.serverTimeOffsetMs}
-          markingAgentIds={state.markingIds} selection={state.selection}
-          onMarkRead={state.markRead} onSelectAgent={state.selectAgent}
+          selection={state.selection}
+          onSelectAgent={state.selectAgent}
           onSelectAgentById={state.selectAgentById} onSelectTerminal={state.selectTerminal}
           onOpenQuestions={state.openQuestions}
           onClearSelection={() => { state.setSelection(null); }}

@@ -19,14 +19,11 @@ export interface AgentRowProps {
   readonly agent: AgentSummary;
   readonly depth?: number;
   readonly guides?: readonly TreeGuide[];
-  readonly compact?: boolean;
   readonly referenceNowMs: number;
-  readonly isMarkingRead: boolean;
   readonly isSelected: boolean;
   readonly tabIndex?: number;
   readonly onFocusRow?: () => void;
   readonly onKeyDownRow?: (event: KeyboardEvent<HTMLLIElement>) => void;
-  readonly onMarkRead: (agent: AgentSummary) => void;
   readonly onSelectAgent: (agent: AgentSummary) => void;
 }
 
@@ -127,14 +124,10 @@ function AgentRowCells(props: {
 
 function AgentRowView(props: AgentRowProps): ReactElement {
   const {
-    locale, agent, depth = 0, guides = [], compact = false, referenceNowMs, isMarkingRead,
-    isSelected, tabIndex = -1, onFocusRow, onKeyDownRow, onMarkRead, onSelectAgent,
+    locale, agent, depth = 0, guides = [], referenceNowMs,
+    isSelected, tabIndex = -1, onFocusRow, onKeyDownRow, onSelectAgent,
   } = props;
-  const canMarkRead = agent.status === "new_reply";
-  const markReadAria = t(locale, "board.mark_read_aria", { name: agent.name });
-  const markReadLabel = compact
-    ? t(locale, "board.mark_read_hint_compact")
-    : t(locale, "board.mark_read_hint");
+  const labelSummary = formatTerminalLabelSummary(locale, agent.roleLabel, agent.groupLabel);
 
   return (
     <li
@@ -155,6 +148,7 @@ function AgentRowView(props: AgentRowProps): ReactElement {
           tabIndex={-1}
           className="agent-row agent-row--actionable"
           data-testid={`agent-open-${agent.id}`}
+          title={labelSummary ?? undefined}
           aria-label={formatOpenAgentAriaLabel(locale, agent)}
           onClick={(event) => {
             onFocusRow?.();
@@ -169,19 +163,6 @@ function AgentRowView(props: AgentRowProps): ReactElement {
             referenceNowMs={referenceNowMs}
           />
         </button>
-        {canMarkRead ? (
-          <button
-            type="button"
-            tabIndex={-1}
-            className="agent-read-hint"
-            disabled={isMarkingRead}
-            title={markReadAria}
-            aria-label={markReadAria}
-            onClick={() => { onMarkRead(agent); }}
-          >
-            {isMarkingRead ? t(locale, "board.marking_read") : markReadLabel}
-          </button>
-        ) : null}
       </div>
     </li>
   );

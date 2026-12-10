@@ -193,10 +193,9 @@ export function useExchangeCodeAction(
   };
 }
 
-export function useMarkReadAction(params: UseBoardActionsParams): {
-  readonly markRead: (agent: AgentSummary) => void;
-  readonly markingIds: ReadonlySet<AgentId>;
-} {
+export function useMarkReadAction(
+  params: UseBoardActionsParams,
+): (agent: AgentSummary) => void {
   const [markingIds, setMarkingIds] = useState<ReadonlySet<AgentId>>(
     () => new Set(),
   );
@@ -241,5 +240,5 @@ export function useMarkReadAction(params: UseBoardActionsParams): {
     );
   };
 
-  return { markRead, markingIds };
+  return markRead;
 }

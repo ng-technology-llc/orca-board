@@ -11,13 +11,14 @@ import type { SessionLocatorPort } from "./adapters/conversation-types.ts";
 import { CHROMIUM_LAUNCH_ARGS, resolveBoardBrowserExecutable } from "./board-browser-test-fixture.ts";
 import { startServer, type RunningServer } from "./index.ts";
 
-// #352 review round 2: in both zh-CN and en, at 300px sidebar width, a depth-3
-// (aria-level="3") row with role + group tags and a mark-read button keeps at
-// least 48px visible width for long terminal names, shows short names without
-// truncation, keeps row height <= 24px, and preserves full accessible labels.
+// #352 acceptance criterion 3: in zh-CN and en, at 300px and 360px sidebar
+// widths, verify the single-line yield order (status unclipped -> name >= 48px
+// or full -> tags shrink with ellipsis then hide while keeping tooltip,
+// aria-label, and detail view labels -> no mark-read button), continuous guide
+// lines, and row height <= 24px.
 const REPO_ROOT = resolve(import.meta.dirname, "../../..");
 const BOARD_DIR = resolve(REPO_ROOT, "apps/board");
-const SIDEBAR_WIDTH_PX = 300;
+const SIDEBAR_WIDTHS_PX = [300, 360] as const;
 const MIN_LONG_NAME_WIDTH_PX = 48;
 const MAX_ROW_HEIGHT_PX = 24;
 const tempDirs: string[] = [];
@@ -26,14 +27,27 @@ const EMPTY_SESSION_LOCATOR: SessionLocatorPort = {
   locate: () => Promise.resolve({ kind: "empty" }),
 };
 
+const TagMeasureSchema = z.object({
+  width: z.number(),
+  scrollWidth: z.number(),
+  clientWidth: z.number(),
+  textOverflow: z.string(),
+  overflow: z.string(),
+});
+
 const RowMeasureSchema = z.object({
   rowHeight: z.number(),
+  statusScrollWidth: z.number(),
+  statusClientWidth: z.number(),
+  statusWidth: z.number(),
   nameWidth: z.number(),
   nameScrollWidth: z.number(),
   nameClientWidth: z.number(),
-  roleWidth: z.number(),
-  groupWidth: z.number(),
-  readHintAria: z.string().nullable(),
+  role: TagMeasureSchema,
+  group: TagMeasureSchema,
+  buttonTitle: z.string().nullable(),
+  buttonAriaLabel: z.string().nullable(),
+  hasMarkReadButton: z.boolean(),
 });
 type RowMeasure = z.infer<typeof RowMeasureSchema>;
 
@@ -43,27 +57,56 @@ function makeTempDir(prefix: string): string {
   return dir;
 }
 
+function makeAiRecord(
+  workDir: string,
+  spec: {
+    readonly address: string;
+    readonly name: string;
+    readonly parent: string | null;
+    readonly offset: number;
+    readonly labels: Readonly<Record<string, string>>;
+    readonly state: "idle" | "done" | "waiting";
+  },
+): Record<string, unknown> {
+  const createdMs = Date.parse("2026-12-09T09:00:00.000Z");
+  const status =
+    spec.state === "waiting"
+      ? { state: "blocked", kind: "permission", app: "claude-code", msg: "Approve edit" }
+      : spec.state === "done"
+        ? { state: "done", app: "claude-code", msg: "Ready for review" }
+        : { state: "idle", app: "claude-code" };
+  return {
+    address: spec.address, name: spec.name, parent: spec.parent, labels: spec.labels,
+    cwd: workDir, state: "live", created_ms: createdMs + spec.offset * 1_000,
+    status_ms: createdMs + spec.offset * 1_000 + 60_000, turn: 1, reported: true,
+    title: "", pid: 3_000 + spec.offset, argv: ["claude"], status,
+    foreground: { pid: 4_000 + spec.offset, name: "claude", argv: ["claude"], cwd: workDir },
+  };
+}
+
 function buildNarrowTreeTerminals(workDir: string): readonly Record<string, unknown>[] {
   const createdMs = Date.parse("2026-12-09T09:00:00.000Z");
-  const ai = (
-    address: string,
-    name: string,
-    parent: string | null,
-    offset: number,
-    labels: Readonly<Record<string, string>>,
-    state: "idle" | "done",
-  ): Record<string, unknown> => ({
-    address, name, parent, labels, cwd: workDir, state: "live",
-    created_ms: createdMs + offset * 1_000, status_ms: createdMs + offset * 1_000 + 60_000,
-    turn: 1, reported: true, title: "", pid: 3_000 + offset, argv: ["claude"],
-    status: { state, app: "claude-code", msg: state === "done" ? "Ready for review" : undefined },
-    foreground: { pid: 4_000 + offset, name: "claude", argv: ["claude"], cwd: workDir },
-  });
+  const deepChain = ["t6", "t7", "t8", "t9", "t10", "t11", "t12", "t16"].map((addr, idx, list) =>
+    makeAiRecord(workDir, {
+      address: addr, name: `node-${addr}`, parent: idx === 0 ? "t2" : (list[idx - 1] ?? "t2"),
+      offset: 6 + idx, labels: {}, state: "idle",
+    }),
+  );
   return [
-    ai("t1", "lead-claude", null, 1, {}, "idle"),
-    ai("t2", "mid-claude", "t1", 2, { role: "coder" }, "idle"),
-    ai("t3", "worker-leaf-claude", "t2", 3, { role: "reviewer", group: "squad-alpha" }, "done"),
-    ai("t4", "ai", "t2", 4, { role: "coder", group: "squad-b" }, "done"),
+    makeAiRecord(workDir, { address: "t1", name: "lead-claude", parent: null, offset: 1, labels: {}, state: "idle" }),
+    makeAiRecord(workDir, { address: "t2", name: "mid-claude", parent: "t1", offset: 2, labels: { role: "coder" }, state: "idle" }),
+    makeAiRecord(workDir, { address: "t3", name: "worker-leaf-claude", parent: "t2", offset: 3, labels: { role: "reviewer", group: "squad-alpha" }, state: "waiting" }),
+    makeAiRecord(workDir, { address: "t4", name: "reply-leaf-claude", parent: "t2", offset: 4, labels: { role: "tester", group: "squad-beta" }, state: "done" }),
+    makeAiRecord(workDir, { address: "t5", name: "ai", parent: "t2", offset: 5, labels: { role: "coder", group: "squad-b" }, state: "waiting" }),
+    ...deepChain,
+    makeAiRecord(workDir, { address: "t13", name: "deep-worker-claude", parent: "t16", offset: 16, labels: { role: "auditor", group: "squad-deep" }, state: "waiting" }),
+    {
+      address: "t14", name: "ops-shell", parent: "t1", labels: { role: "runner", group: "ops-team" },
+      cwd: workDir, state: "live", created_ms: createdMs + 14_000, status_ms: createdMs + 74_000,
+      turn: 0, reported: false, title: "ops", pid: 3_014, argv: ["bash"],
+      foreground: { pid: 4_014, name: "bash", argv: ["bash"], cwd: workDir },
+    },
+    makeAiRecord(workDir, { address: "t15", name: "hosted-claude", parent: "t14", offset: 15, labels: {}, state: "idle" }),
   ];
 }
 
@@ -77,10 +120,11 @@ function writeFakeHc(rootDir: string, workDir: string): string {
     "createInterface({ input: process.stdin }).on('line', (line) => {",
     "  if (!line.trim()) return;",
     "  const { id, method } = JSON.parse(line);",
+    "  if (method === 'hello') return send({ jsonrpc: '2.0', id, result: { core: { id: 'local-core', name: 'local-host' } } });",
     "  if (method === 'events.subscribe') return send({ jsonrpc: '2.0', id, result: { seq: 1, terminals } });",
     "  if (method === 'terminal.list') return send({ jsonrpc: '2.0', id, result: { terminals, hidden_finished: 0, machines: [] } });",
     "  if (method === 'machine.list') return send({ jsonrpc: '2.0', id, result: { machines: [] } });",
-    "  if (method === 'terminal.read') return send({ jsonrpc: '2.0', id, result: { text: 'NARROW_TREE', complete: true, how: 'screen', why: null } });",
+    "  if (method === 'terminal.read') return send({ jsonrpc: '2.0', id, result: { text: 'NARROW_TREE_SCREEN', complete: true, how: 'screen', why: null } });",
     "});",
   ].join("\n");
   writeFileSync(binPath, `${script}\n`, { encoding: "utf8", mode: 0o755 });
@@ -120,28 +164,113 @@ async function mintOneTimeCode(server: RunningServer): Promise<string> {
   return parseJson(await res.text(), z.object({ code: z.string() })).code;
 }
 
-async function measureRowAtWidth(page: Page, terminalId: string): Promise<RowMeasure> {
-  const script = `(() => {
+async function setSidebarWidth(page: Page, widthPx: number): Promise<void> {
+  await page.evaluate(`(() => {
     const workspace = document.querySelector(".board-workspace");
-    if (workspace !== null) workspace.style.gridTemplateColumns = "${String(SIDEBAR_WIDTH_PX)}px minmax(0, 1fr)";
+    if (workspace !== null) workspace.style.gridTemplateColumns = "${String(widthPx)}px minmax(0, 1fr)";
+  })()`);
+}
+
+async function measureRow(page: Page, terminalId: string): Promise<RowMeasure> {
+  const script = `(() => {
     const row = document.querySelector(${JSON.stringify(`aside.board-sidebar [data-terminal-id="${terminalId}"]`)});
     if (row === null) throw new Error("Row not found: " + ${JSON.stringify(terminalId)});
+    const button = row.querySelector("button.agent-row");
+    const status = row.querySelector(".status-badge");
     const name = row.querySelector(".agent-name-main");
     const role = row.querySelector('[data-label-key="role"]');
     const group = row.querySelector('[data-label-key="group"]');
-    const readHint = row.querySelector(".agent-read-hint");
-    if (name === null || role === null || group === null) throw new Error("Missing parts");
+    if (!button || !status || !name || !role || !group) throw new Error("Missing row parts for " + ${JSON.stringify(terminalId)});
+    const tagInfo = (el) => {
+      const style = getComputedStyle(el);
+      return {
+        width: el.getBoundingClientRect().width,
+        scrollWidth: el.scrollWidth, clientWidth: el.clientWidth,
+        textOverflow: style.textOverflow, overflow: style.overflow,
+      };
+    };
     return {
       rowHeight: row.getBoundingClientRect().height,
+      statusScrollWidth: status.scrollWidth, statusClientWidth: status.clientWidth,
+      statusWidth: status.getBoundingClientRect().width,
       nameWidth: name.getBoundingClientRect().width,
-      nameScrollWidth: name.scrollWidth,
-      nameClientWidth: name.clientWidth,
-      roleWidth: role.getBoundingClientRect().width,
-      groupWidth: group.getBoundingClientRect().width,
-      readHintAria: readHint === null ? null : readHint.getAttribute("aria-label"),
+      nameScrollWidth: name.scrollWidth, nameClientWidth: name.clientWidth,
+      role: tagInfo(role), group: tagInfo(group),
+      buttonTitle: button.getAttribute("title"),
+      buttonAriaLabel: button.getAttribute("aria-label"),
+      hasMarkReadButton: row.querySelector(".agent-read-hint") !== null,
     };
   })()`;
   return RowMeasureSchema.parse(await page.evaluate(script));
+}
+
+async function measureGuideGap(page: Page, upperId: string): Promise<number> {
+  const script = `(() => {
+    const upperRow = document.querySelector(${JSON.stringify(`aside.board-sidebar [data-terminal-id="${upperId}"]`)});
+    const lowerRow = upperRow?.nextElementSibling ?? null;
+    const upper = upperRow?.querySelector(".tree-guide") ?? null;
+    const lower = lowerRow?.querySelector(".tree-guide") ?? null;
+    if (!upper || !lower || !lowerRow) throw new Error("Missing adjacent tree guides");
+    const uRect = upper.getBoundingClientRect();
+    const lRect = lower.getBoundingClientRect();
+    const borderTop = Number.parseFloat(getComputedStyle(lowerRow).borderTopWidth) || 0;
+    return Math.max(0, lRect.top - borderTop - uRect.bottom);
+  })()`;
+  return z.number().parse(await page.evaluate(script));
+}
+
+function assertCommonRowRules(measure: RowMeasure, label: string, roleVal: string, groupVal: string): void {
+  expect(measure.statusWidth, `${label} 状态宽度 > 0`).toBeGreaterThan(0);
+  expect(measure.statusScrollWidth, `${label} 状态文字完整不切`).toBeLessThanOrEqual(measure.statusClientWidth);
+  expect(measure.hasMarkReadButton, `${label} 行里无标为已读按钮`).toBe(false);
+  expect(measure.rowHeight, `${label} 行高 <= 24px`).toBeLessThanOrEqual(MAX_ROW_HEIGHT_PX);
+  expect(measure.buttonTitle, `${label} 悬停提示含 role`).toContain(roleVal);
+  expect(measure.buttonTitle, `${label} 悬停提示含 group`).toContain(groupVal);
+  expect(measure.buttonAriaLabel, `${label} 读屏含 role`).toContain(roleVal);
+  expect(measure.buttonAriaLabel, `${label} 读屏含 group`).toContain(groupVal);
+  expect(measure.role.textOverflow, `${label} role 缩略用省略号`).toBe("ellipsis");
+  expect(measure.group.textOverflow, `${label} group 缩略用省略号`).toBe("ellipsis");
+}
+
+async function verifyLocaleLayout(page: Page, locale: "zh-CN" | "en"): Promise<void> {
+  for (const widthPx of SIDEBAR_WIDTHS_PX) {
+    await setSidebarWidth(page, widthPx);
+    const waitingRow = await measureRow(page, "m1:t3");
+    const replyRow = await measureRow(page, "m1:t4");
+    const shortRow = await measureRow(page, "m1:t5");
+
+    assertCommonRowRules(waitingRow, `${locale} ${String(widthPx)}px 等人长名`, "reviewer", "squad-alpha");
+    expect(waitingRow.nameWidth, `${locale} ${String(widthPx)}px 等人长名 >= 48px`).toBeGreaterThanOrEqual(MIN_LONG_NAME_WIDTH_PX);
+    expect(waitingRow.role.width).toBeGreaterThan(0);
+    expect(waitingRow.group.width).toBeGreaterThan(0);
+
+    assertCommonRowRules(replyRow, `${locale} ${String(widthPx)}px 新回复长名`, "tester", "squad-beta");
+    expect(replyRow.nameWidth, `${locale} ${String(widthPx)}px 新回复长名 >= 48px`).toBeGreaterThanOrEqual(MIN_LONG_NAME_WIDTH_PX);
+
+    assertCommonRowRules(shortRow, `${locale} ${String(widthPx)}px 等人短名`, "coder", "squad-b");
+    expect(shortRow.nameScrollWidth, `${locale} ${String(widthPx)}px 短名完整显示`).toBeLessThanOrEqual(shortRow.nameClientWidth);
+
+    expect(await measureGuideGap(page, "m1:t3"), `${locale} ${String(widthPx)}px 树线连续`).toBeLessThanOrEqual(0.5);
+  }
+
+  await setSidebarWidth(page, 300);
+  const deepRow = await measureRow(page, "m1:t13");
+  assertCommonRowRules(deepRow, `${locale} 300px 深层藏标签`, "auditor", "squad-deep");
+  expect(deepRow.nameWidth, `${locale} 300px 深层名字 >= 48px`).toBeGreaterThanOrEqual(MIN_LONG_NAME_WIDTH_PX);
+  expect(deepRow.group.width, `${locale} 300px 深层放不下时先藏 group`).toBe(0);
+  expect(deepRow.role.width, `${locale} 300px 深层 role 缩略或藏起`).toBeLessThanOrEqual(locale === "en" ? 0 : 18);
+
+  await page.locator('aside.board-sidebar [data-terminal-id="m1:t3"] button').click();
+  const convView = page.getByTestId("conversation-view");
+  await convView.waitFor({ state: "visible" });
+  await expect.poll(() => convView.locator('[data-label-key="role"]').textContent()).toContain("reviewer");
+  await expect.poll(() => convView.locator('[data-label-key="group"]').textContent()).toContain("squad-alpha");
+
+  await page.locator('aside.board-sidebar [data-terminal-id="m1:t14"] button').click();
+  const termView = page.getByTestId("terminal-screen-view");
+  await termView.waitFor({ state: "visible" });
+  await expect.poll(() => termView.locator('[data-label-key="role"]').textContent()).toContain("runner");
+  await expect.poll(() => termView.locator('[data-label-key="group"]').textContent()).toContain("ops-team");
 }
 
 afterEach(() => {
@@ -151,13 +280,14 @@ afterEach(() => {
   }
 });
 
-it("#352 300px 宽左栏在中英文下，第 3 层带双标签与标为已读的行终端名至少露出 48px，短名完整显示且行高不超 24px", async () => {
+it("#352 300px/360px 中英文左栏按让位顺序显示状态、名字、标签（缩略/隐藏仍保留悬停与读屏），无已读按钮，树线连续，详情可见 role/group", async () => {
   const server = await startNarrowBoard();
   let browser: Browser | null = null;
   try {
     const executablePath = resolveBoardBrowserExecutable({ bundledExecutablePath: chromium.executablePath() });
     browser = await chromium.launch({ executablePath, headless: true, args: [...CHROMIUM_LAUNCH_ARGS] });
 
+    const verifiedLocales: string[] = [];
     for (const locale of ["zh-CN", "en"] as const) {
       const code = await mintOneTimeCode(server);
       const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, locale });
@@ -166,22 +296,11 @@ it("#352 300px 宽左栏在中英文下，第 3 层带双标签与标为已读�
       await page.getByTestId("project-list").waitFor({ state: "visible" });
       await page.getByText("lead-claude", { exact: true }).first().click();
       await page.locator("aside.board-sidebar").waitFor({ state: "visible" });
-
-      const longRow = await measureRowAtWidth(page, "m1:t3");
-      const shortRow = await measureRowAtWidth(page, "m1:t4");
-
-      expect(longRow.nameWidth, `${locale} 第 3 层长名应至少露出 ${String(MIN_LONG_NAME_WIDTH_PX)}px`).toBeGreaterThanOrEqual(MIN_LONG_NAME_WIDTH_PX);
-      expect(longRow.roleWidth, `${locale} role 标签可见`).toBeGreaterThan(0);
-      expect(longRow.groupWidth, `${locale} group 标签可见`).toBeGreaterThan(0);
-      expect(longRow.rowHeight, `${locale} 长名行高 <= 24px`).toBeLessThanOrEqual(MAX_ROW_HEIGHT_PX);
-      expect(longRow.readHintAria).toBe(
-        locale === "zh-CN" ? "将 worker-leaf-claude 标为看过" : "Mark worker-leaf-claude as read",
-      );
-
-      expect(shortRow.nameScrollWidth, `${locale} 短名应完整显示`).toBeLessThanOrEqual(shortRow.nameClientWidth + 1);
-      expect(shortRow.rowHeight, `${locale} 短名行高 <= 24px`).toBeLessThanOrEqual(MAX_ROW_HEIGHT_PX);
+      await verifyLocaleLayout(page, locale);
+      verifiedLocales.push(locale);
       await context.close();
     }
+    expect(verifiedLocales).toEqual(["zh-CN", "en"]);
   } finally {
     if (browser !== null) await browser.close();
     await server.stop();

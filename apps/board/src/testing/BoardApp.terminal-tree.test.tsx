@@ -3,6 +3,7 @@ import {
   BoardEventSchema,
   type ConversationEvent,
   type Segment3BoardEvent,
+  type TerminalScreenStreamEvent,
 } from "@orca-board/contract";
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
@@ -13,10 +14,12 @@ import { createOwnerSendClient } from "../conversation/composer/owner-send-clien
 import type { ConversationStreamAdapter } from "../conversation/session/conversation-stream.ts";
 import { createBrowserCredentialStore } from "../pairing/auth.ts";
 import { createBoardApiClient } from "../shared/api-client.ts";
+import type { TerminalScreenStreamAdapter } from "../terminals/terminal-screen-stream.ts";
 import {
   QueueStream,
   createFakeSeg3Fetch,
   createMemoryStorage,
+  encodeUtf8Base64,
   type FakeSeg3State,
 } from "./board-conversation-test-fixture.ts";
 
@@ -69,26 +72,16 @@ function makeTreeSnapshot(): Segment3BoardEvent {
 function setupTreeBoard(
   fakeState: FakeSeg3State,
   initialSnapshot: Segment3BoardEvent = makeTreeSnapshot(),
-): { readonly boardStream: QueueStream<Segment3BoardEvent> } {
+): {
+  readonly boardStream: QueueStream<Segment3BoardEvent>;
+  readonly screenStream: QueueStream<TerminalScreenStreamEvent>;
+} {
   const credentialStore = createBrowserCredentialStore(createMemoryStorage());
   credentialStore.write("tok-owner");
   const boardStream = new QueueStream<Segment3BoardEvent>();
   const convStream = new QueueStream<ConversationEvent>();
-  const baseFetch = createFakeSeg3Fetch(fakeState, convStream);
-  const fakeFetch: typeof globalThis.fetch = async (input, init) => {
-    const req = input instanceof Request ? input : new Request(input, init);
-    const path = decodeURIComponent(new URL(req.url).pathname);
-    if (path === "/api/terminals/m1:t10/screen") {
-      return new Response(
-        JSON.stringify({
-          terminalId: "m1:t10", serverTime: "2026-12-09T10:10:00.000Z", cols: 120, rows: 40,
-          content: "idle-shell prompt", incomplete: true, incompleteReason: "working",
-        }),
-        { status: 200, headers: { "content-type": "application/json" } },
-      );
-    }
-    return baseFetch(input, init);
-  };
+  const screenStream = new QueueStream<TerminalScreenStreamEvent>();
+  const fakeFetch = createFakeSeg3Fetch(fakeState, convStream);
   const apiBundle = createBoardApiClient({
     baseUrl: "http://127.0.0.1:47130",
     getToken: () => credentialStore.read(),
@@ -105,12 +98,16 @@ function setupTreeBoard(
   const convAdapter: ConversationStreamAdapter = {
     subscribeConversation: (...args) => Promise.resolve(convStream.toIterable(args[1].signal)),
   };
+  const screenAdapter: TerminalScreenStreamAdapter = {
+    watchScreen: (...args) => Promise.resolve(screenStream.toIterable(args[1].signal)),
+  };
   render(
     <BoardApp
       apiBundle={apiBundle}
       ownerSendClient={ownerSendClient}
       eventStreamAdapter={eventAdapter}
       conversationStreamAdapter={convAdapter}
+      terminalScreenStreamAdapter={screenAdapter}
       credentialStore={credentialStore}
       initialLocale="zh-CN"
       now={() => Date.parse("2026-12-09T10:10:00.000Z")}
@@ -121,7 +118,7 @@ function setupTreeBoard(
     />,
   );
   boardStream.push(initialSnapshot);
-  return { boardStream };
+  return { boardStream, screenStream };
 }
 
 afterEach(() => {
@@ -130,7 +127,7 @@ afterEach(() => {
 
 it("clicks nested AI row and hosting plain terminal row, sets aria-selected, and exposes labels to screen readers", async () => {
   const user = userEvent.setup();
-  setupTreeBoard({ sendAttempts: 0, interruptCalls: 0, markReadCalls: 0, uploadedImages: 0 });
+  const { screenStream } = setupTreeBoard({ sendAttempts: 0, interruptCalls: 0, markReadCalls: 0, uploadedImages: 0 });
 
   await waitFor(() => {
     expect(screen.getByTestId("plain-terminal-row-m1:t9")).toBeTruthy();
@@ -149,8 +146,10 @@ it("clicks nested AI row and hosting plain terminal row, sets aria-selected, and
   await user.click(
     screen.getByRole("button", { name: "查看终端 dev-shell 的画面（角色：runner）" }),
   );
+  screenStream.push({ kind: "init", cols: 120, rows: 40 });
+  screenStream.push({ kind: "output", data: encodeUtf8Base64("101 dev htop\r\n") });
   await waitFor(() => {
-    expect(screen.getByTestId("terminal-screen-content").textContent).toContain("101 dev htop");
+    expect(screen.getByTestId("terminal-live-screen").textContent).toContain("101 dev htop");
   });
   expect(screen.getByTestId("plain-terminal-row-m1:t9").getAttribute("aria-selected")).toBe("true");
   expect(screen.getByTestId("agent-row-m1:t1").getAttribute("aria-selected")).toBe("false");
@@ -239,7 +238,7 @@ it("keeps arrow, home, and end keyboard navigation working immediately after mou
 
 it("keeps a collapsed plain group expanded and keyboard usable after clicking its terminal from overview", async () => {
   const user = userEvent.setup();
-  setupTreeBoard({ sendAttempts: 0, interruptCalls: 0, markReadCalls: 0, uploadedImages: 0 });
+  const { screenStream } = setupTreeBoard({ sendAttempts: 0, interruptCalls: 0, markReadCalls: 0, uploadedImages: 0 });
 
   await waitFor(() => {
     expect(screen.getByTestId(`plain-terminals-toggle-${PROJECT_ID}`)).toBeTruthy();
@@ -250,9 +249,11 @@ it("keeps a collapsed plain group expanded and keyboard usable after clicking it
   expect(screen.getByTestId("plain-terminal-row-m1:t10")).toBeTruthy();
 
   await user.click(screen.getByRole("button", { name: "查看终端 idle-shell 的画面" }));
+  screenStream.push({ kind: "init", cols: 120, rows: 40 });
+  screenStream.push({ kind: "output", data: encodeUtf8Base64("idle-shell prompt\r\n") });
   await waitFor(() => {
     expect(screen.getByTestId("board-workspace")).toBeTruthy();
-    expect(screen.getByTestId("terminal-screen-content").textContent).toContain("idle-shell prompt");
+    expect(screen.getByTestId("terminal-live-screen").textContent).toContain("idle-shell prompt");
   });
 
   const sidebarToggle = screen.getByTestId(`plain-terminals-toggle-${PROJECT_ID}`);

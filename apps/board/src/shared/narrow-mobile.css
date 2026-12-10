@@ -77,11 +77,6 @@
     flex: 1 0 100%;
   }
 
-  .agent-read-hint {
-    align-self: flex-start;
-    margin: 0 var(--space-lg) var(--space-md);
-  }
-
   .plain-terminal-row {
     flex-direction: column;
     align-items: flex-start;

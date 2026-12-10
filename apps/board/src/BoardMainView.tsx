@@ -99,9 +99,7 @@ export interface BoardMainViewProps {
   readonly versionMismatch: boolean;
   readonly snapshot: BoardStoreSnapshot;
   readonly referenceNowMs: number;
-  readonly markingAgentIds: ReadonlySet<AgentId>;
   readonly selection: BoardSelection | null;
-  readonly onMarkRead: (agent: AgentSummary) => void;
   readonly onSelectAgent: (agent: AgentSummary) => void;
   readonly onSelectAgentById: (agentId: AgentId) => void;
   readonly onSelectTerminal: (terminal: PlainTerminalSummary) => void;
@@ -162,12 +160,11 @@ function BoardProjectList(props: BoardProjectListProps): ReactElement {
         {sections.map((section) => (
           <ProjectSection
             key={section.project.id} locale={props.locale} section={section}
-            isSidebar={props.selection !== null}
             expandedToggleIds={props.expandedToggleIds}
-            referenceNowMs={props.referenceNowMs} markingAgentIds={props.markingAgentIds}
+            referenceNowMs={props.referenceNowMs}
             selectedAgentId={selectedAgentId} selectedTerminalId={selectedTerminalId}
             onTogglePlainGroup={props.onTogglePlainGroup}
-            onMarkRead={props.onMarkRead} onSelectAgent={props.onSelectAgent} onSelectTerminal={props.onSelectTerminal}
+            onSelectAgent={props.onSelectAgent} onSelectTerminal={props.onSelectTerminal}
           />
         ))}
       </div>
