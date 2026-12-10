@@ -167,12 +167,35 @@ function verifyAgainstBoundRepo(
   return { ok: true, ...(targetRepo !== undefined ? { targetRepo } : {}) };
 }
 
+function verifyAuxiliaryReposAgainstBound(
+  boundRepo: string,
+  auxiliaryRepos: readonly string[] | undefined,
+): GhRepoCheckResult {
+  if (auxiliaryRepos === undefined || auxiliaryRepos.length === 0) return { ok: true };
+  const bound = parseGhRepoRef(boundRepo);
+  if (bound === null) return { ok: false, code: "invalid_target_repo", detail: boundRepo };
+  for (const raw of auxiliaryRepos) {
+    const parsed = parseGhRepoRef(raw) ?? extractGhRepoFromResourceUrl(raw);
+    if (parsed === null) return { ok: false, code: "invalid_target_repo", detail: raw };
+    if (parsed.canonical !== bound.canonical) {
+      return {
+        ok: false, code: "repo_mismatch",
+        detail: `${parsed.canonical} !== ${bound.canonical}`,
+        expected: bound.canonical, actual: parsed.canonical,
+      };
+    }
+  }
+  return { ok: true };
+}
+
 /**
- * Validates all extracted `-R`/`--repo`/positional URL values (or `GH_REPO`)
- * and compares against an optional bound project repository.
+ * Validates all extracted `-R`/`--repo`/repo-bearing positional targets (or `GH_REPO`
+ * when no repo-overriding argument was supplied) and optional auxiliary positional URLs
+ * against an optional bound project repository.
  */
 export function verifyGhTargetRepo(params: {
   readonly rawRepos: readonly string[];
+  readonly auxiliaryRepos?: readonly string[];
   readonly hostnames?: readonly string[];
   readonly env?: EnvRecord;
   readonly boundRepo?: string;
@@ -182,23 +205,22 @@ export function verifyGhTargetRepo(params: {
 
   for (const raw of candidates) {
     const parsed = parseGhRepoRef(raw) ?? extractGhRepoFromResourceUrl(raw);
-    if (parsed === null) {
-      return { ok: false, code: "invalid_target_repo", detail: raw };
-    }
+    if (parsed === null) return { ok: false, code: "invalid_target_repo", detail: raw };
     if (targetRepo !== undefined && targetRepo.canonical !== parsed.canonical) {
       return {
-        ok: false,
-        code: "conflicting_target_repo",
+        ok: false, code: "conflicting_target_repo",
         detail: `${targetRepo.canonical} vs ${parsed.canonical}`,
-        expected: targetRepo.canonical,
-        actual: parsed.canonical,
+        expected: targetRepo.canonical, actual: parsed.canonical,
       };
     }
     targetRepo = parsed;
   }
 
   if (params.boundRepo !== undefined) {
-    return verifyAgainstBoundRepo(params.boundRepo, targetRepo, params.env, params.hostnames);
+    const primary = verifyAgainstBoundRepo(params.boundRepo, targetRepo, params.env, params.hostnames);
+    if (!primary.ok) return primary;
+    const aux = verifyAuxiliaryReposAgainstBound(params.boundRepo, params.auxiliaryRepos);
+    return aux.ok ? primary : aux;
   }
   return { ok: true, ...(targetRepo !== undefined ? { targetRepo } : {}) };
 }

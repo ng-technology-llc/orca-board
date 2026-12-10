@@ -1,8 +1,8 @@
 import {
-  collectPositionalUrlRepos,
   extractShortClusterTail,
   matchBooleanLongFlag,
   matchValueFlag,
+  partitionPositionalUrlRepos,
   scanArgsWithDoubleDash,
 } from "./flags.ts";
 import { GENERATED_GH_NO_TEXT_WRITE_RULES } from "./generated-no-text-write-rules.ts";
@@ -16,7 +16,7 @@ export interface DecodedGhReadRule {
   readonly valLong: ReadonlySet<string>;
   readonly boolShort: ReadonlySet<string>;
   readonly valShort: ReadonlySet<string>;
-  readonly repoPosMode: 0 | 1;
+  readonly repoPosMode: 0 | 1 | 2;
 }
 
 const DECODED_READ_CACHE = new Map<string, DecodedGhReadRule>();
@@ -67,6 +67,7 @@ export type GhReadRestScanResult =
   | {
       readonly ok: true;
       readonly rawRepos: readonly string[];
+      readonly auxiliaryRepos: readonly string[];
       readonly hostnames: readonly string[];
     }
   | {
@@ -151,11 +152,19 @@ function collectPositionalRepos(
   rule: DecodedGhReadRule,
   positionals: readonly string[],
   rawRepos: string[],
+  auxiliaryRepos: string[],
 ): { readonly ok: true } | { readonly ok: false; readonly code: "repo_mismatch"; readonly detail: string } {
-  collectPositionalUrlRepos(positionals, rawRepos);
   if (rule.repoPosMode === 1) {
-    return checkRepoSlugPositionals(key, positionals, rawRepos);
+    const slugCheck = checkRepoSlugPositionals(key, positionals, rawRepos);
+    if (!slugCheck.ok) return slugCheck;
+    const trailing = partitionPositionalUrlRepos(positionals.slice(1), "none");
+    auxiliaryRepos.push(...trailing.auxiliaryRepos);
+    return { ok: true };
   }
+  const urlMode = rule.repoPosMode === 2 ? "single" : "none";
+  const partitioned = partitionPositionalUrlRepos(positionals, urlMode);
+  rawRepos.push(...partitioned.overrideRepos);
+  auxiliaryRepos.push(...partitioned.auxiliaryRepos);
   return { ok: true };
 }
 
@@ -186,9 +195,10 @@ function scanGhRuleRest(
   if (state.unrecognizedFlag !== undefined) {
     return { ok: false, code: "unrecognized_flag", detail: state.unrecognizedFlag };
   }
-  const posCheck = collectPositionalRepos(key, rule, state.positionals, state.rawRepos);
+  const auxiliaryRepos: string[] = [];
+  const posCheck = collectPositionalRepos(key, rule, state.positionals, state.rawRepos, auxiliaryRepos);
   if (!posCheck.ok) return posCheck;
-  return { ok: true, rawRepos: state.rawRepos, hostnames: state.hostnames };
+  return { ok: true, rawRepos: state.rawRepos, auxiliaryRepos, hostnames: state.hostnames };
 }
 
 /**

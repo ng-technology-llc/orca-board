@@ -5,6 +5,7 @@ import {
   GH_NO_TEXT_WRITE_SUBCOMMANDS,
   GH_READ_SUBCOMMANDS,
   type ExtraSubcmdFlagOverride,
+  type GhRepoPosMode,
 } from "./outbound-tables-config.ts";
 
 export function runRealHelpText(
@@ -133,9 +134,25 @@ export function assertDisjointGhSubcommands(): void {
   }
 }
 
+function extractGhUsageLine(helpText: string): string {
+  const m = /^USAGE\n\s+([^\n]+)/mu.exec(helpText);
+  return m?.[1]?.trim() ?? "";
+}
+
+function assertRepoPosModeMatchesUsage(key: string, repoPosMode: GhRepoPosMode, helpText: string): void {
+  const usage = extractGhUsageLine(helpText);
+  const usageHasUrl = /<urls?>/u.test(usage);
+  if (repoPosMode === 2 && !usageHasUrl) {
+    throw new Error(`gh ${key} 标为 repoPosMode=2，但真 gh USAGE 不含 <url>：${usage}`);
+  }
+  if (repoPosMode === 0 && usageHasUrl && key !== "gist:view") {
+    throw new Error(`gh ${key} 标为 repoPosMode=0，但真 gh USAGE 含 <url>：${usage}`);
+  }
+}
+
 export function generateGhRulesTableSource(params: {
   readonly ghBin: string;
-  readonly subcommands: ReadonlyArray<readonly [string, string, 0 | 1]>;
+  readonly subcommands: ReadonlyArray<readonly [string, string, GhRepoPosMode]>;
   readonly extraFlagsMap: Readonly<Record<string, ExtraSubcmdFlagOverride>>;
   readonly headerLines: readonly string[];
   readonly exportName: string;
@@ -150,6 +167,7 @@ export function generateGhRulesTableSource(params: {
     const key = `${group}:${action}`;
     const helpText = runRealHelpText(params.ghBin, [group, action, "--help"], true);
     const parsed = parseGhHelpFlags(key, helpText, params.extraFlagsMap);
+    assertRepoPosModeMatchesUsage(key, repoPosMode, helpText);
     const tuple = [
       parsed.boolLong.join(" "), parsed.valLong.join(" "), parsed.boolShort, parsed.valShort, repoPosMode,
     ] as const;

@@ -40,3 +40,58 @@ it("防绕过：gh 读命令位置参数含 userinfo、双斜杠或 % 编码的�
     ).toMatchObject({ kind: "deny" });
   }
 });
+
+it("审查回归：不从位置链接取仓库的只读与标准写命令，位置含绑定仓库链接时仍必须核对 GH_REPO", () => {
+  const boundPrUrl = `https://github.com/${BOUND_REPO}/pull/167`;
+  const boundIssueUrl = `https://github.com/${BOUND_REPO}/issues/166`;
+  const otherEnv = { GH_REPO: "other/x" };
+
+  const mustRejectWithEnvRepo: ReadonlyArray<readonly string[]> = [
+    ["run", "view", boundPrUrl],
+    ["run", "list", boundPrUrl],
+    ["run", "watch", boundPrUrl],
+    ["run", "download", boundPrUrl],
+    ["workflow", "view", boundPrUrl],
+    ["workflow", "list", boundPrUrl],
+    ["label", "list", boundIssueUrl],
+    ["cache", "list", boundIssueUrl],
+    ["release", "view", boundIssueUrl],
+    ["release", "download", boundIssueUrl],
+    ["issue", "list", boundIssueUrl],
+    ["pr", "list", boundPrUrl],
+    ["search", "code", boundIssueUrl],
+    ["issue", "create", "-t", "hi", "-b", "body", boundIssueUrl],
+    ["release", "create", "v1.0.0", boundIssueUrl],
+    ["issue", "view", "166", boundIssueUrl],
+    ["pr", "view", "167", boundPrUrl],
+    ["issue", "edit", "166", boundIssueUrl, "-t", "x"],
+  ];
+
+  for (const args of mustRejectWithEnvRepo) {
+    expect(
+      analyzeGhCommand(args, { boundRepo: BOUND_REPO, env: otherEnv }),
+      `不从位置链接取仓时不得被位置链接跳过 GH_REPO：gh ${args.join(" ")}`,
+    ).toMatchObject({ kind: "deny", code: "repo_mismatch" });
+  }
+
+  for (const args of [
+    ["issue", "view", boundIssueUrl],
+    ["pr", "view", boundPrUrl],
+    ["pr", "diff", boundPrUrl],
+    ["pr", "checks", boundPrUrl],
+    ["pr", "checkout", boundPrUrl],
+    ["repo", "view", `https://github.com/${BOUND_REPO}`],
+  ]) {
+    expect(
+      analyzeGhCommand(args, { boundRepo: BOUND_REPO, env: otherEnv }),
+      `从位置链接取仓库的只读命令可代替 GH_REPO：gh ${args.join(" ")}`,
+    ).toMatchObject({ kind: "passthrough" });
+  }
+
+  expect(
+    analyzeGhCommand(["issue", "comment", boundIssueUrl, "-b", "ok"], {
+      boundRepo: BOUND_REPO,
+      env: otherEnv,
+    }),
+  ).toMatchObject({ kind: "outbound" });
+});
