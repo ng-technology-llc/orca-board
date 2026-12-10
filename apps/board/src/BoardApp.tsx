@@ -8,6 +8,7 @@ import { t, type Locale } from "@orca-board/i18n";
 import { QueryClientProvider } from "@tanstack/react-query";
 import {
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
   useSyncExternalStore,
@@ -196,8 +197,20 @@ function useBoardRuntimeState(props: BoardRuntimeProps) {
   };
 }
 
+function formatBoardDocumentTitle(locale: Locale, waitingCount: number): string {
+  const title = t(locale, "board.page_title");
+  return waitingCount > 0
+    ? t(locale, "board.page_title_waiting", { count: waitingCount, title })
+    : title;
+}
+
 function BoardRuntime(props: BoardRuntimeProps): ReactElement {
   const state = useBoardRuntimeState(props);
+  const waitingTitleCount = state.token !== null ? state.snapshot.waitingAgentCount : 0;
+  useLayoutEffect(() => {
+    if (typeof document === "undefined") return;
+    document.title = formatBoardDocumentTitle(props.locale, waitingTitleCount);
+  }, [props.locale, waitingTitleCount]);
   const isWideViewport = useSyncExternalStore(subscribeWideViewport, readIsWideViewport, () => false);
   const hasDetailOpen = state.token !== null && state.selection !== null;
   const hasSidebar = state.token !== null && state.snapshot.hasSnapshot && (state.snapshot.projects.length > 0 || state.selection !== null);
@@ -258,7 +271,6 @@ export function BoardApp(props: BoardAppProps): ReactElement {
   useEffect(() => {
     if (typeof document === "undefined") return;
     document.documentElement.lang = locale;
-    document.title = t(locale, "board.page_title");
   }, [locale]);
 
   const handleToggleLocale = (): void => {

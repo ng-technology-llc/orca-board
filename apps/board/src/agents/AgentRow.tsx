@@ -148,6 +148,15 @@ function AgentSidebarCells(props: {
   return (
     <>
       <AgentNameCell locale={props.locale} agent={props.agent} guides={props.guides} />
+      {props.agent.status === "waiting" ? (
+        <span
+          className="agent-waiting-mark agent-waiting-mark--badge"
+          data-testid={`agent-waiting-mark-${props.agent.id}`}
+          aria-hidden="true"
+        >
+          {t(props.locale, "board.agent_waiting_mark")}
+        </span>
+      ) : null}
       <span className="agent-cell agent-cell--status">
         {props.dotKind === "unseen" ? (
           <span className="agent-cell--status-spacer" aria-hidden="true" />
@@ -157,6 +166,11 @@ function AgentSidebarCells(props: {
       </span>
     </>
   );
+}
+
+function formatAgentRowClassName(isSelected: boolean, isWaiting: boolean): string {
+  const base = isSelected ? "agent-row-item agent-row-item--selected" : "agent-row-item";
+  return isWaiting ? `${base} agent-row-item--waiting` : base;
 }
 
 function AgentRowView(props: AgentRowProps): ReactElement {
@@ -170,6 +184,7 @@ function AgentRowView(props: AgentRowProps): ReactElement {
   const rowTitle = isSidebar
     ? formatSidebarRowTitle(locale, statusText, agent.roleLabel, agent.groupLabel)
     : (labelSummary ?? undefined);
+  const isWaiting = agent.status === "waiting";
 
   const focusAndRun = (element: HTMLElement, action: () => void): void => {
     onFocusRow?.();
@@ -179,7 +194,7 @@ function AgentRowView(props: AgentRowProps): ReactElement {
 
   return (
     <li
-      className={`agent-row-item${isSelected ? " agent-row-item--selected" : ""}`}
+      className={formatAgentRowClassName(isSelected, isWaiting)}
       role="treeitem" aria-level={depth + 1} aria-selected={isSelected}
       aria-label={isSidebar ? formatSidebarRowAriaLabel(locale, agent.name, statusText, agent.roleLabel, agent.groupLabel) : undefined}
       aria-keyshortcuts={isSidebar && dotKind === "unseen" ? "Space" : undefined}
@@ -188,6 +203,13 @@ function AgentRowView(props: AgentRowProps): ReactElement {
       onFocus={onFocusRow} onKeyDown={onKeyDownRow}
     >
       <div className="agent-row-container" title={isSidebar ? rowTitle : undefined}>
+        {!isSidebar && isWaiting ? (
+          <span
+            className="agent-waiting-mark agent-waiting-mark--stripe"
+            data-testid={`agent-waiting-mark-${agent.id}`}
+            aria-hidden="true"
+          />
+        ) : null}
         <button
           type="button" tabIndex={-1} className="agent-row agent-row--actionable"
           data-testid={`agent-open-${agent.id}`} title={rowTitle}
