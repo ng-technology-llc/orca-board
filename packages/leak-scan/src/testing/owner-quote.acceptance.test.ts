@@ -11,7 +11,6 @@
 // 期望值是用挪之前的代码（main c7deb65）对同样的输入跑出来的。夹具里的原话全是自造的。
 import { readdirSync, readFileSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
 import { parseJson } from "@orca-board/contract";
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
@@ -26,8 +25,8 @@ import {
   tokenizeMixedUnits,
 } from "../index.ts";
 
-const THIS_FILE = fileURLToPath(import.meta.url);
-const PACKAGE_ROOT = resolve(dirname(THIS_FILE), "../..");
+const THIS_FILE = resolve(import.meta.dirname, "owner-quote.acceptance.test.ts");
+const PACKAGE_ROOT = resolve(import.meta.dirname, "../..");
 const REPO_ROOT = resolve(PACKAGE_ROOT, "../..");
 
 const Q_ZH = "所有往外发的代码和留言都必须先过前台的五类检查，绝不许跳过任何一关直接发出去";
