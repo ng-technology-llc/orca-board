@@ -106,6 +106,7 @@ export const PRIMITIVE_AND_EXIT_RULES: readonly IForbiddenRuleType[] = [
           F.sqliteStoreTest,
           F.leakScanQuoteCacheDb,
           F.leakScanQuoteCacheStore,
+          F.leakScanQuoteCacheIntegrityTest,
         ],
         [SQLITE_ADAPTER_PATTERN],
       ),

@@ -1,37 +1,41 @@
-import { mkdirSync, rmSync, statSync } from "node:fs";
+import { createHash } from "node:crypto";
 import { DatabaseSync, type SQLOutputValue } from "node:sqlite";
 import {
+  DEFAULT_CACHE_BUSY_TIMEOUT_MS,
+  OwnerQuoteCacheError,
+  ensureCacheDirWritable,
+  ensureDbFileCreatedPrivate,
+  extractSafeCacheErrorCode,
+  isCorruptSqliteError,
+  removeDbFiles,
+  tightenDbFilePermissions,
+  withResetFileLock,
+  type OwnerQuoteCacheErrorCode,
+} from "./quote-cache-lock.ts";
+import {
   SHINGLE_HASH_KEY_BYTES,
+  bloomAddHash,
+  computeTargetBloomBytes,
   createShingleHashSeed,
   generateShingleHashKey,
   isValidBloomByteLength,
   type ShingleHashSeed,
 } from "./shingle-hash.ts";
-import { getErrorCode } from "../shared/types.ts";
+
+export {
+  OwnerQuoteCacheError,
+  ensureCacheDirWritable,
+  tightenDbFilePermissions,
+  type OwnerQuoteCacheErrorCode,
+};
 
 export const CACHE_DB_FILENAME = "owner-quote.sqlite";
 const CACHE_SCHEMA_VERSION = "1";
+const BLOOM_SHA256_BYTES = 32;
 const REQUIRED_TABLES = ["meta", "files", "docs", "postings"] as const;
 
-export type OwnerQuoteCacheErrorCode =
-  | "cache_dir_unavailable"
-  | "cache_io_error"
-  | "invalid_options";
-
-/**
- * Privacy-safe cache error that never embeds filesystem paths or owner text
- * in its message.
- */
-export class OwnerQuoteCacheError extends Error {
-  readonly code: OwnerQuoteCacheErrorCode;
-  readonly fsCode: string | null;
-
-  constructor(code: OwnerQuoteCacheErrorCode, fsCode: string | null = null) {
-    super(fsCode !== null ? `${code}:${fsCode}` : code);
-    this.name = "OwnerQuoteCacheError";
-    this.code = code;
-    this.fsCode = fsCode;
-  }
+export interface OpenQuoteCacheOptions {
+  readonly busyTimeoutMs?: number;
 }
 
 export interface StoredFileRow {
@@ -47,47 +51,28 @@ export interface StoredFileRow {
   readonly headHash: Buffer;
 }
 
+export interface LoadedCacheMetaState {
+  readonly seed: ShingleHashSeed;
+  readonly postingCount: number;
+  readonly bloom: Uint8Array | null;
+  readonly bloomCorrupt: boolean;
+}
+
 export interface OpenedQuoteCacheDb {
   readonly db: DatabaseSync;
+  readonly dbPath: string;
   readonly seed: ShingleHashSeed;
   readonly postingCount: number;
   readonly bloom: Uint8Array | null;
 }
 
-const SCHEMA_SQL = `
-CREATE TABLE meta (
-  key TEXT PRIMARY KEY,
-  value BLOB NOT NULL
-) WITHOUT ROWID;
-
-CREATE TABLE files (
-  file_id INTEGER PRIMARY KEY AUTOINCREMENT,
-  path_hash BLOB NOT NULL UNIQUE,
-  format INTEGER NOT NULL,
-  dev INTEGER NOT NULL,
-  ino INTEGER NOT NULL,
-  size INTEGER NOT NULL,
-  mtime_ns INTEGER NOT NULL,
-  offset INTEGER NOT NULL,
-  head_len INTEGER NOT NULL,
-  head_hash BLOB NOT NULL
-);
-
-CREATE TABLE docs (
-  doc_id INTEGER PRIMARY KEY AUTOINCREMENT,
-  file_id INTEGER NOT NULL
-);
-
-CREATE INDEX idx_docs_file_id ON docs (file_id);
-
-CREATE TABLE postings (
-  hash INTEGER NOT NULL,
-  pass INTEGER NOT NULL,
-  doc_id INTEGER NOT NULL,
-  pos INTEGER NOT NULL,
-  PRIMARY KEY (hash, pass, doc_id, pos)
-) WITHOUT ROWID;
-`;
+const SCHEMA_SQL = [
+  "CREATE TABLE meta (key TEXT PRIMARY KEY, value BLOB NOT NULL) WITHOUT ROWID;",
+  "CREATE TABLE files (file_id INTEGER PRIMARY KEY AUTOINCREMENT, path_hash BLOB NOT NULL UNIQUE, format INTEGER NOT NULL, dev INTEGER NOT NULL, ino INTEGER NOT NULL, size INTEGER NOT NULL, mtime_ns INTEGER NOT NULL, offset INTEGER NOT NULL, head_len INTEGER NOT NULL, head_hash BLOB NOT NULL);",
+  "CREATE TABLE docs (doc_id INTEGER PRIMARY KEY AUTOINCREMENT, file_id INTEGER NOT NULL);",
+  "CREATE INDEX idx_docs_file_id ON docs (file_id);",
+  "CREATE TABLE postings (hash INTEGER NOT NULL, pass INTEGER NOT NULL, doc_id INTEGER NOT NULL, pos INTEGER NOT NULL, PRIMARY KEY (hash, pass, doc_id, pos)) WITHOUT ROWID;",
+].join("\n");
 
 function toBuffer(val: SQLOutputValue | undefined): Buffer | null {
   if (val instanceof Uint8Array) {
@@ -119,48 +104,53 @@ function parseNonNegIntMeta(buf: Buffer | null): number | null {
   return Number.isSafeInteger(n) && n >= 0 ? n : null;
 }
 
-function removeDbFiles(dbPath: string): void {
-  for (const suffix of ["", "-journal", "-wal", "-shm"]) {
-    try {
-      rmSync(`${dbPath}${suffix}`, { force: true });
-    } catch (err: unknown) {
-      if (!(err instanceof Error)) throw err;
-    }
-  }
+export function computeBloomSha256(bloom: Uint8Array): Buffer {
+  return createHash("sha256").update(bloom).digest();
 }
 
-export function ensureCacheDirWritable(cacheDir: string): void {
-  try {
-    mkdirSync(cacheDir, { recursive: true });
-    if (!statSync(cacheDir).isDirectory()) {
-      throw new OwnerQuoteCacheError("cache_dir_unavailable", "ENOTDIR");
-    }
-  } catch (err: unknown) {
-    if (err instanceof OwnerQuoteCacheError) throw err;
-    throw new OwnerQuoteCacheError("cache_dir_unavailable", getErrorCode(err) ?? null);
-  }
-}
-
-function configureConnection(db: DatabaseSync): void {
-  db.exec("PRAGMA journal_mode = DELETE;");
+function configureConnection(db: DatabaseSync, busyTimeoutMs: number): void {
+  const timeout = Math.max(0, Math.trunc(busyTimeoutMs));
+  db.exec(`PRAGMA busy_timeout = ${String(timeout)};`);
   db.exec("PRAGMA synchronous = NORMAL;");
-  db.exec("PRAGMA busy_timeout = 5000;");
   db.exec("PRAGMA temp_store = MEMORY;");
+  const journalMode = db.prepare("PRAGMA journal_mode").get()?.["journal_mode"];
+  if (journalMode !== "delete") {
+    db.exec("PRAGMA journal_mode = DELETE;");
+  }
 }
 
-function hasRequiredTables(db: DatabaseSync): boolean {
-  const tables = db
+function listTableNames(db: DatabaseSync): readonly unknown[] {
+  return db
     .prepare("SELECT name FROM sqlite_master WHERE type = 'table'")
     .all()
     .map((r) => r["name"]);
-  return REQUIRED_TABLES.every((name) => tables.includes(name));
 }
 
-function validateExistingDb(db: DatabaseSync): Omit<OpenedQuoteCacheDb, "db"> | null {
-  const quick = db.prepare("PRAGMA quick_check").all();
-  if (quick.length !== 1 || quick[0]?.["quick_check"] !== "ok") return null;
-  if (!hasRequiredTables(db)) return null;
+function readBloomState(db: DatabaseSync): {
+  readonly bloom: Uint8Array | null;
+  readonly bloomCorrupt: boolean;
+} {
+  const getMeta = db.prepare("SELECT value FROM meta WHERE key = ?");
+  const bloomRow = getMeta.get("bloom");
+  const shaRow = getMeta.get("bloom_sha256");
+  if (bloomRow === undefined) {
+    return { bloom: null, bloomCorrupt: shaRow !== undefined };
+  }
+  const bloomBuf = toBuffer(bloomRow["value"]);
+  const shaBuf = toBuffer(shaRow?.["value"]);
+  if (
+    bloomBuf === null ||
+    shaBuf === null ||
+    shaBuf.byteLength !== BLOOM_SHA256_BYTES ||
+    !isValidBloomByteLength(bloomBuf.byteLength) ||
+    !computeBloomSha256(bloomBuf).equals(shaBuf)
+  ) {
+    return { bloom: null, bloomCorrupt: true };
+  }
+  return { bloom: new Uint8Array(bloomBuf), bloomCorrupt: false };
+}
 
+export function readCacheMetaState(db: DatabaseSync): LoadedCacheMetaState | null {
   const getMeta = db.prepare("SELECT value FROM meta WHERE key = ?");
   const versionBuf = toBuffer(getMeta.get("schema_version")?.["value"]);
   if (versionBuf === null || versionBuf.toString("utf8") !== CACHE_SCHEMA_VERSION) {
@@ -172,13 +162,71 @@ function validateExistingDb(db: DatabaseSync): Omit<OpenedQuoteCacheDb, "db"> | 
   const postingCount = parseNonNegIntMeta(toBuffer(getMeta.get("posting_count")?.["value"]));
   if (postingCount === null) return null;
 
-  const bloomRow = getMeta.get("bloom");
-  let bloom: Uint8Array | null = null;
-  if (bloomRow !== undefined) {
-    const bloomBuf = toBuffer(bloomRow["value"]);
-    if (bloomBuf === null || !isValidBloomByteLength(bloomBuf.byteLength)) return null;
-    bloom = new Uint8Array(bloomBuf);
+  const { bloom, bloomCorrupt } = readBloomState(db);
+  return { seed: createShingleHashSeed(keyBuf), postingCount, bloom, bloomCorrupt };
+}
+
+/**
+ * Rebuilds the Bloom filter via streaming row iteration (O(1) JS memory)
+ * and persists both the Bloom bytes and their SHA-256 checksum.
+ */
+export function rebuildAndPersistBloomInTx(
+  db: DatabaseSync,
+  targetBytes: number,
+): Uint8Array {
+  const rebuilt = new Uint8Array(targetBytes);
+  const stmt = db.prepare("SELECT DISTINCT hash FROM postings");
+  stmt.setReadBigInts(true);
+  for (const row of stmt.iterate()) {
+    const hash = row["hash"];
+    if (typeof hash === "bigint") {
+      bloomAddHash(rebuilt, hash);
+    }
   }
+  const putMeta = db.prepare(
+    "INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+  );
+  putMeta.run("bloom", rebuilt);
+  putMeta.run("bloom_sha256", computeBloomSha256(rebuilt));
+  return rebuilt;
+}
+
+function repairBloomInTxIfNeeded(
+  db: DatabaseSync,
+  meta: LoadedCacheMetaState,
+): Uint8Array | null {
+  if (!meta.bloomCorrupt) return meta.bloom;
+  const targetBytes = computeTargetBloomBytes(meta.postingCount);
+  if (targetBytes === 0) {
+    db.prepare("DELETE FROM meta WHERE key IN ('bloom', 'bloom_sha256')").run();
+    return null;
+  }
+  return rebuildAndPersistBloomInTx(db, targetBytes);
+}
+
+function initializeSchemaInTx(db: DatabaseSync): Omit<OpenedQuoteCacheDb, "db" | "dbPath"> {
+  const hashKey = generateShingleHashKey();
+  db.exec(SCHEMA_SQL);
+  const putMeta = db.prepare("INSERT INTO meta (key, value) VALUES (?, ?)");
+  putMeta.run("schema_version", Buffer.from(CACHE_SCHEMA_VERSION, "utf8"));
+  putMeta.run("hash_key", hashKey);
+  putMeta.run("posting_count", Buffer.from("0", "utf8"));
+  return { seed: createShingleHashSeed(hashKey), postingCount: 0, bloom: null };
+}
+
+function validateAndRepairInTx(
+  db: DatabaseSync,
+): Omit<OpenedQuoteCacheDb, "db" | "dbPath"> | null {
+  const tables = listTableNames(db);
+  if (tables.length === 0) {
+    return initializeSchemaInTx(db);
+  }
+  const quick = db.prepare("PRAGMA quick_check").all();
+  if (quick.length !== 1 || quick[0]?.["quick_check"] !== "ok") return null;
+  if (!REQUIRED_TABLES.every((name) => tables.includes(name))) return null;
+
+  const meta = readCacheMetaState(db);
+  if (meta === null) return null;
 
   const badFiles = db
     .prepare(
@@ -187,29 +235,16 @@ function validateExistingDb(db: DatabaseSync): Omit<OpenedQuoteCacheDb, "db"> | 
     .get();
   if (toSafeNumber(badFiles?.["cnt"]) !== 0) return null;
 
-  return { seed: createShingleHashSeed(keyBuf), postingCount, bloom };
+  const bloom = repairBloomInTxIfNeeded(db, meta);
+  return { seed: meta.seed, postingCount: meta.postingCount, bloom };
 }
 
-function tryOpenValidExisting(dbPath: string): OpenedQuoteCacheDb | null {
+function rollbackQuietly(db: DatabaseSync | undefined, inTx: boolean): void {
+  if (!inTx || db === undefined) return;
   try {
-    if (!statSync(dbPath).isFile()) return null;
+    db.exec("ROLLBACK;");
   } catch (err: unknown) {
     if (!(err instanceof Error)) throw err;
-    return null;
-  }
-
-  let db: DatabaseSync | undefined;
-  try {
-    db = new DatabaseSync(dbPath);
-    configureConnection(db);
-    const validated = validateExistingDb(db);
-    if (validated !== null) return { db, ...validated };
-    db.close();
-    return null;
-  } catch (err: unknown) {
-    if (!(err instanceof Error)) throw err;
-    closeDbQuietly(db);
-    return null;
   }
 }
 
@@ -217,43 +252,65 @@ function closeDbQuietly(db: DatabaseSync | undefined): void {
   if (db === undefined) return;
   try {
     db.close();
-  } catch (closeErr: unknown) {
-    if (!(closeErr instanceof Error)) throw closeErr;
+  } catch (err: unknown) {
+    if (!(err instanceof Error)) throw err;
   }
 }
 
-function initializeFreshDb(dbPath: string): OpenedQuoteCacheDb {
-  removeDbFiles(dbPath);
-  const db = new DatabaseSync(dbPath);
-  configureConnection(db);
-  const hashKey = generateShingleHashKey();
-  db.exec("BEGIN IMMEDIATE;");
+type OpenAttempt =
+  | { readonly kind: "ok"; readonly opened: OpenedQuoteCacheDb }
+  | { readonly kind: "corrupt" };
+
+function attemptOpenUnderWriteLock(dbPath: string, busyTimeoutMs: number): OpenAttempt {
+  let db: DatabaseSync | undefined;
+  let inTx = false;
   try {
-    db.exec(SCHEMA_SQL);
-    const putMeta = db.prepare("INSERT INTO meta (key, value) VALUES (?, ?)");
-    putMeta.run("schema_version", Buffer.from(CACHE_SCHEMA_VERSION, "utf8"));
-    putMeta.run("hash_key", hashKey);
-    putMeta.run("posting_count", Buffer.from("0", "utf8"));
+    ensureDbFileCreatedPrivate(dbPath);
+    db = new DatabaseSync(dbPath);
+    configureConnection(db, busyTimeoutMs);
+    db.exec("BEGIN IMMEDIATE;");
+    inTx = true;
+    const state = validateAndRepairInTx(db);
+    if (state === null) {
+      rollbackQuietly(db, inTx);
+      inTx = false;
+      closeDbQuietly(db);
+      return { kind: "corrupt" };
+    }
     db.exec("COMMIT;");
+    inTx = false;
+    tightenDbFilePermissions(dbPath);
+    return { kind: "ok", opened: { db, dbPath, ...state } };
   } catch (err: unknown) {
-    db.exec("ROLLBACK;");
-    db.close();
-    throw err;
+    rollbackQuietly(db, inTx);
+    closeDbQuietly(db);
+    if (isCorruptSqliteError(err)) return { kind: "corrupt" };
+    if (err instanceof OwnerQuoteCacheError) throw err;
+    throw new OwnerQuoteCacheError("cache_io_error", extractSafeCacheErrorCode(err));
   }
-  return { db, seed: createShingleHashSeed(hashKey), postingCount: 0, bloom: null };
 }
 
 /**
- * Opens an existing valid cache database or cleanly resets and initializes a
- * fresh one if the file is missing, truncated, or corrupted.
+ * Opens an existing valid cache database under a write lock, initializes a new
+ * empty database atomically, or resets genuinely corrupted files under an
+ * exclusive reset lock. Never treats `SQLITE_BUSY` as corruption.
  */
-export function openOrResetQuoteCacheDb(dbPath: string): OpenedQuoteCacheDb {
-  try {
-    return tryOpenValidExisting(dbPath) ?? initializeFreshDb(dbPath);
-  } catch (err: unknown) {
-    if (err instanceof OwnerQuoteCacheError) throw err;
-    throw new OwnerQuoteCacheError("cache_io_error", getErrorCode(err) ?? null);
-  }
+export function openOrResetQuoteCacheDb(
+  dbPath: string,
+  options?: OpenQuoteCacheOptions,
+): OpenedQuoteCacheDb {
+  const busyTimeoutMs = options?.busyTimeoutMs ?? DEFAULT_CACHE_BUSY_TIMEOUT_MS;
+  const first = attemptOpenUnderWriteLock(dbPath, busyTimeoutMs);
+  if (first.kind === "ok") return first.opened;
+
+  return withResetFileLock(dbPath, busyTimeoutMs, () => {
+    const recheck = attemptOpenUnderWriteLock(dbPath, busyTimeoutMs);
+    if (recheck.kind === "ok") return recheck.opened;
+    removeDbFiles(dbPath);
+    const fresh = attemptOpenUnderWriteLock(dbPath, busyTimeoutMs);
+    if (fresh.kind === "ok") return fresh.opened;
+    throw new OwnerQuoteCacheError("cache_io_error");
+  });
 }
 
 export function parseStoredFileRow(row: Record<string, SQLOutputValue>): StoredFileRow | null {
@@ -275,15 +332,7 @@ export function parseStoredFileRow(row: Record<string, SQLOutputValue>): StoredF
     return null;
   }
   return {
-    fileId,
-    pathHashHex: pathHash.toString("hex"),
-    format,
-    dev,
-    ino,
-    size,
-    mtimeNs,
-    offset,
-    headLen,
-    headHash,
+    fileId, pathHashHex: pathHash.toString("hex"), format,
+    dev, ino, size, mtimeNs, offset, headLen, headHash,
   };
 }

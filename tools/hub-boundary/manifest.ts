@@ -95,6 +95,8 @@ export const HUB_BOUNDARY_FILES = {
   sqliteStoreTest: "apps/server/src/adapters/sqlite-store.test.ts",
   sqliteStoreBundleTest: "apps/server/src/adapters/sqlite-store-bundle.test.ts",
   hubSimCrashStoreTest: "apps/server/src/service/hub/hub-sim-crash-store.test.ts",
+  leakScanQuoteCacheIntegrityTest:
+    "packages/leak-scan/src/conversation/owner-quote-cache.concurrency-and-integrity.test.ts",
 } as const;
 
 export const HUB_BOUNDARY_DIRECTORIES = [
