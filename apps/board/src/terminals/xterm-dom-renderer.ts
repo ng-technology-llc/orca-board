@@ -1,4 +1,4 @@
-import { Terminal, type IBufferCell, type IBufferLine } from "@xterm/xterm";
+import { Terminal, type IBufferCell, type IBufferLine } from "@xterm/headless";
 import { resolveCellStyle, type ResolvedCellStyle } from "./terminal-colors.ts";
 
 export interface XtermDomRenderer {
@@ -8,9 +8,30 @@ export interface XtermDomRenderer {
   dispose(): void;
 }
 
+type RunCellMode = "ascii" | "single" | "wide";
+
 interface StyledRun {
   text: string;
   readonly style: ResolvedCellStyle;
+  readonly cellMode: RunCellMode;
+}
+
+type RendererOp =
+  | { readonly kind: "write"; readonly bytes: Uint8Array }
+  | { readonly kind: "resize"; readonly cols: number; readonly rows: number }
+  | { readonly kind: "resetAndResize"; readonly cols: number; readonly rows: number };
+
+interface RendererState {
+  readonly container: HTMLElement;
+  readonly term: Terminal;
+  readonly nullCell: IBufferCell;
+  readonly rowEls: HTMLDivElement[];
+  readonly signatures: string[];
+  readonly pendingOps: RendererOp[];
+  inFlightWrite: boolean;
+  scrollOffset: number;
+  disposed: boolean;
+  rafHandle: number | null;
 }
 
 const DEFAULT_SCROLLBACK = 2000;
@@ -38,6 +59,12 @@ function findLastSignificantCol(line: IBufferLine, cols: number, cell: IBufferCe
   return -1;
 }
 
+function classifyCellMode(ch: string, width: number): RunCellMode {
+  if (width === 2) return "wide";
+  if (ch.length !== 1 || ch.charCodeAt(0) > 0x7f) return "single";
+  return "ascii";
+}
+
 function buildRowRuns(line: IBufferLine | undefined, cols: number, cell: IBufferCell): StyledRun[] {
   if (line === undefined) return [];
   const lastCol = findLastSignificantCol(line, cols, cell);
@@ -45,15 +72,18 @@ function buildRowRuns(line: IBufferLine | undefined, cols: number, cell: IBuffer
   const runs: StyledRun[] = [];
   for (let x = 0; x <= lastCol; x += 1) {
     const loaded = line.getCell(x, cell);
-    if (loaded === undefined || loaded.getWidth() === 0) continue;
+    if (loaded === undefined) continue;
+    const width = loaded.getWidth();
+    if (width === 0) continue;
     const raw = loaded.getChars();
     const ch = raw.length > 0 ? raw : " ";
     const style = resolveCellStyle(loaded);
+    const cellMode = classifyCellMode(ch, width);
     const prev = runs.at(-1);
-    if (prev !== undefined && prev.style.key === style.key) {
+    if (cellMode === "ascii" && prev !== undefined && prev.cellMode === "ascii" && prev.style.key === style.key) {
       prev.text += ch;
     } else {
-      runs.push({ text: ch, style });
+      runs.push({ text: ch, style, cellMode });
     }
   }
   return runs;
@@ -61,12 +91,20 @@ function buildRowRuns(line: IBufferLine | undefined, cols: number, cell: IBuffer
 
 function computeRowSignature(runs: readonly StyledRun[]): string {
   if (runs.length === 0) return "";
-  return runs.map((run) => `${run.style.key}\u0000${run.text}`).join("\u0001");
+  return runs.map((run) => `${run.style.key}\u0002${run.cellMode}\u0000${run.text}`).join("\u0001");
 }
 
 function createStyledSpan(doc: Document, run: StyledRun): HTMLSpanElement {
   const span = doc.createElement("span");
-  if (run.style.className.length > 0) span.className = run.style.className;
+  const baseClass = run.style.className;
+  const widthClass =
+    run.cellMode === "wide" ? "terminal-wide-cell"
+      : run.cellMode === "single" ? "terminal-single-cell"
+        : "";
+  const fullClass = widthClass.length > 0
+    ? (baseClass.length > 0 ? `${baseClass} ${widthClass}` : widthClass)
+    : baseClass;
+  if (fullClass.length > 0) span.className = fullClass;
   if (run.style.fgHex !== null) span.style.color = run.style.fgHex;
   if (run.style.bgHex !== null) span.style.backgroundColor = run.style.bgHex;
   span.textContent = run.text;
@@ -107,17 +145,6 @@ function syncRowPool(
   }
 }
 
-interface RendererState {
-  readonly container: HTMLElement;
-  readonly term: Terminal;
-  readonly nullCell: IBufferCell;
-  readonly rowEls: HTMLDivElement[];
-  readonly signatures: string[];
-  scrollOffset: number;
-  disposed: boolean;
-  rafHandle: number | null;
-}
-
 function paintViewport(state: RendererState): void {
   state.rafHandle = null;
   if (state.disposed) return;
@@ -147,10 +174,50 @@ function scheduleViewportPaint(state: RendererState): void {
   }
 }
 
+function drainPendingOps(state: RendererState): void {
+  while (!state.disposed && !state.inFlightWrite) {
+    const op = state.pendingOps.shift();
+    if (op === undefined) return;
+    if (op.kind === "resetAndResize") {
+      state.term.reset();
+      state.term.resize(op.cols, op.rows);
+      state.scrollOffset = 0;
+      paintViewport(state);
+      continue;
+    }
+    if (op.kind === "resize") {
+      state.term.resize(op.cols, op.rows);
+      scheduleViewportPaint(state);
+      continue;
+    }
+    state.inFlightWrite = true;
+    state.term.write(op.bytes, () => {
+      state.inFlightWrite = false;
+      if (state.disposed) return;
+      scheduleViewportPaint(state);
+      drainPendingOps(state);
+    });
+    return;
+  }
+}
+
+function findScrollableAncestor(container: HTMLElement): HTMLElement | null {
+  let current = container.parentElement;
+  while (current !== null) {
+    if (current.scrollHeight > current.clientHeight) return current;
+    current = current.parentElement;
+  }
+  return null;
+}
+
 function handleViewportWheel(state: RendererState, ev: WheelEvent): void {
   if (state.disposed || ev.deltaY === 0) return;
   const maxOffset = state.term.buffer.active.baseY;
   if (maxOffset <= 0) return;
+  if (ev.deltaY < 0) {
+    const scrollParent = findScrollableAncestor(state.container);
+    if (scrollParent !== null && scrollParent.scrollTop > 0) return;
+  }
   const step = ev.deltaY < 0 ? WHEEL_LINES_PER_STEP : -WHEEL_LINES_PER_STEP;
   const next = Math.max(0, Math.min(maxOffset, state.scrollOffset + step));
   if (next === state.scrollOffset) return;
@@ -160,14 +227,11 @@ function handleViewportWheel(state: RendererState, ev: WheelEvent): void {
 }
 
 export function createXtermDomRenderer(container: HTMLElement): XtermDomRenderer {
-  // Use @xterm/xterm strictly as the VT100/ANSI parser & buffer engine (never calling
-  // term.open()), and paint visible rows via static token CSS classes + CSSOM styles
-  // so Content-Security-Policy `style-src 'self'` is never violated.
   const term = new Terminal({
     cols: 80,
     rows: 24,
     scrollback: DEFAULT_SCROLLBACK,
-    disableStdin: true,
+    allowProposedApi: true,
     convertEol: false,
   });
   const state: RendererState = {
@@ -176,6 +240,8 @@ export function createXtermDomRenderer(container: HTMLElement): XtermDomRenderer
     nullCell: term.buffer.active.getNullCell(),
     rowEls: [],
     signatures: [],
+    pendingOps: [],
+    inFlightWrite: false,
     scrollOffset: 0,
     disposed: false,
     rafHandle: null,
@@ -186,23 +252,23 @@ export function createXtermDomRenderer(container: HTMLElement): XtermDomRenderer
   return {
     resetAndResize(cols: number, rows: number): void {
       if (state.disposed) return;
-      state.term.reset();
-      state.term.resize(cols, rows);
-      state.scrollOffset = 0;
-      paintViewport(state);
+      state.pendingOps.push({ kind: "resetAndResize", cols, rows });
+      drainPendingOps(state);
     },
     resize(cols: number, rows: number): void {
       if (state.disposed) return;
-      state.term.resize(cols, rows);
-      scheduleViewportPaint(state);
+      state.pendingOps.push({ kind: "resize", cols, rows });
+      drainPendingOps(state);
     },
     writeBase64(base64Data: string): void {
       if (state.disposed || base64Data.length === 0) return;
-      state.term.write(decodeBase64ToBytes(base64Data), () => { scheduleViewportPaint(state); });
+      state.pendingOps.push({ kind: "write", bytes: decodeBase64ToBytes(base64Data) });
+      drainPendingOps(state);
     },
     dispose(): void {
       if (state.disposed) return;
       state.disposed = true;
+      state.pendingOps.length = 0;
       if (state.rafHandle !== null && typeof globalThis.cancelAnimationFrame === "function") {
         globalThis.cancelAnimationFrame(state.rafHandle);
         state.rafHandle = null;

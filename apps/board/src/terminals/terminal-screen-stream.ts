@@ -12,7 +12,7 @@ import {
 import {
   startAbortableReconnectLoop,
   type ReconnectLoopOutcome,
-} from "../agents/event-stream.ts";
+} from "../shared/reconnect-stream.ts";
 
 export interface TerminalScreenStreamAdapter {
   watchScreen(

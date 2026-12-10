@@ -14,7 +14,7 @@ import type { ConversationStore } from "./conversation-store.ts";
 import {
   startAbortableReconnectLoop,
   type ReconnectLoopOutcome,
-} from "../../agents/event-stream.ts";
+} from "../../shared/reconnect-stream.ts";
 
 export type ConversationSyncReason =
   | "initial"
