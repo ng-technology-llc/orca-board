@@ -15,13 +15,10 @@ import type { OwnerSideTcpProbeFn } from "./adapters/process-tree.ts";
 import { createProjectResolver, type ProjectResolverPort } from "./adapters/project-resolver.ts";
 import { PerMachineSerialQueue } from "./adapters/remote-file-slice-reader.ts";
 import { createSessionLocator } from "./adapters/session-locator.ts";
-import { createSqliteStoreBundle } from "./adapters/sqlite-store-bundle.ts";
-import type { StoragePort } from "./adapters/sqlite-store.ts";
+import { createSqliteStore, type StoragePort } from "./adapters/sqlite-store.ts";
 import { API_PREFIX, createHttpApp } from "./api/http-app.ts";
-import { createFrontGateRouteHandler } from "./api/front-gate-route.ts";
 import { createOwnerLaunchRouteHandler } from "./api/owner-launch-route.ts";
 import { createOwnerSendRouteHandler } from "./api/owner-send-route.ts";
-import { assembleFrontGateService, reloadFrontGateOwnerQuotes, type FrontGateOutboundPorts, type FrontGateService, type FrontGateStoragePort } from "./front-gate-assembly.ts";
 import { assembleIsolationService, type IsolationService } from "./isolation-assembly.ts";
 import type { OwnerHostInspectorDeps } from "./service/isolation/owner-host-inspector.ts";
 import { attachPreStartupErrorHandlers, attachProcessLifecycleHandlers, closeHttpServerGracefully, isServiceModeEnv, listenHttpServer, recordStartupFailure, type EphemeralLoopbackProbeServer } from "./server-lifecycle.ts";
@@ -41,8 +38,7 @@ export {
   API_PREFIX, ConfigValidationError, ServerAlreadyRunningError, loadServerConfig,
   type AgentActionService, type AgentLaunchService, type AuthService, type BoardEventBus,
   type BoardService, type ConversationService, type EphemeralLoopbackProbeServer,
-  type FileSliceReaderPort, type FrontGateOutboundPorts,
-  type FrontGateService, type FrontGateStoragePort, type HerdrClientPort, type HerdrDispatchPort,
+  type FileSliceReaderPort, type HerdrClientPort, type HerdrDispatchPort,
   type IsolationService, type LoadConfigOptions,
   type OwnerSendService, type ProjectResolverPort, type QuestionService, type ServerConfig,
   type ServerLogger, type SessionLocatorPort, type StoragePort,
@@ -52,7 +48,7 @@ export interface StartServerOptions {
   readonly config?: ServerConfig; readonly configOptions?: LoadConfigOptions;
   readonly herdrClient?: HerdrClientPort; readonly herdrDispatch?: HerdrDispatchPort;
   readonly projectResolver?: ProjectResolverPort; readonly sessionLocator?: SessionLocatorPort;
-  readonly localFileReader?: FileSliceReaderPort; readonly frontGatePorts?: Partial<FrontGateOutboundPorts>;
+  readonly localFileReader?: FileSliceReaderPort;
   readonly openLoopbackProbeServer?: () => Promise<EphemeralLoopbackProbeServer>;
   readonly runOwnerSideTcpProbe?: OwnerSideTcpProbeFn; readonly hostInspectorDeps?: OwnerHostInspectorDeps;
   readonly claudeHomeDir?: string; readonly claudeBin?: string; readonly agyBin?: string;
@@ -65,20 +61,19 @@ export interface RunningServer {
   readonly authService: AuthService; readonly boardService: BoardService;
   readonly conversationService: ConversationService; readonly agentActionService: AgentActionService;
   readonly ownerSendService: OwnerSendService; readonly questionService: QuestionService;
-  readonly agentLaunchService: AgentLaunchService; readonly frontGateService: FrontGateService;
-  readonly frontGateStore: FrontGateStoragePort;
+  readonly agentLaunchService: AgentLaunchService;
   readonly isolationService: IsolationService; readonly store: StoragePort; readonly logger: ServerLogger;
   isShuttingDown(): boolean; stop(): Promise<void>;
 }
 
 interface AssembledRuntime {
   readonly store: StoragePort;
-  readonly frontGateStore: FrontGateStoragePort; readonly herdrClient: HerdrClientPort;
+  readonly herdrClient: HerdrClientPort;
   readonly remoteQueue: PerMachineSerialQueue; readonly authService: AuthService;
   readonly ownerToken: string; readonly boardService: BoardService;
   readonly conversationService: ConversationService; readonly agentActionService: AgentActionService;
   readonly ownerSendService: OwnerSendService; readonly questionService: QuestionService;
-  readonly agentLaunchService: AgentLaunchService; readonly frontGateService: FrontGateService;
+  readonly agentLaunchService: AgentLaunchService;
   readonly isolationService: IsolationService;
   readonly boundPortRef: { port: number };
 }
@@ -129,7 +124,7 @@ function assembleRuntime(config: ServerConfig, logger: ServerLogger, options?: S
   const nowOpt = options?.now !== undefined ? { now: options.now } : {};
   const homeDir = resolveEffectiveHomeDir(options);
   const homeOpt = { homeDir };
-  const { store, frontGateStore } = createSqliteStoreBundle({ dbFile: config.paths.dbFile, backupsDir: config.paths.backupsDir, ...nowOpt });
+  const store = createSqliteStore({ dbFile: config.paths.dbFile, backupsDir: config.paths.backupsDir, ...nowOpt });
   const authService = createAuthService({
     store, logger, credentialFileStore: createOwnerCredentialFileStore(config.paths.credentialsFile),
     ownerTokenOverride: config.ownerTokenOverride, oneTimeCodeTtlSeconds: config.server.one_time_code_ttl_seconds, ...nowOpt,
@@ -157,26 +152,19 @@ function assembleRuntime(config: ServerConfig, logger: ServerLogger, options?: S
   });
   const stagedImages = new StagedImageStore({ herdrClient, logger, ...nowOpt });
   const agentActionService = createAgentActionService({ boardService, herdrClient, logger, stagedImages, ...nowOpt });
-  const frontGateService = assembleFrontGateService({
-    config, frontGateStore, boardService, herdrClient, logger, homeDir,
-    ...(options?.configOptions?.env !== undefined ? { env: options.configOptions.env } : {}),
-    ...(options?.frontGatePorts !== undefined ? { portOverrides: options.frontGatePorts } : {}), ...nowOpt,
-  });
   const ownerSendService = createOwnerSendService({
     boardService, conversationService, stagedImages, herdrClient, herdrDispatch, logger, remoteQueue,
-    remoteExecTimeoutSeconds: config.herdr.remote_exec_timeout_seconds,
-    onOwnerMessageSent: (text) => { frontGateService.recordOwnerMessage(text); }, ...nowOpt,
+    remoteExecTimeoutSeconds: config.herdr.remote_exec_timeout_seconds, ...nowOpt,
   });
   const questionService = createQuestionService({
-    boardService, conversationService, store, logger,
-    onOwnerMessageSent: (text) => { frontGateService.recordOwnerMessage(text); }, ...homeOpt, ...nowOpt,
+    boardService, conversationService, store, logger, ...homeOpt, ...nowOpt,
   });
   const boundPortRef = { port: config.server.port };
   const { isolationService, agentLaunchService } = assembleIsolationAndLaunch({
     config, logger, homeDir, boundPortRef, herdrClient, herdrDispatch, boardService, authService, store,
     ...(options !== undefined ? { options } : {}),
   });
-  return { store, frontGateStore, herdrClient, remoteQueue, authService, ownerToken: authService.ensureOwnerToken(), boardService, conversationService, agentActionService, ownerSendService, questionService, agentLaunchService, frontGateService, isolationService, boundPortRef };
+  return { store, herdrClient, remoteQueue, authService, ownerToken: authService.ensureOwnerToken(), boardService, conversationService, agentActionService, ownerSendService, questionService, agentLaunchService, isolationService, boundPortRef };
 }
 
 function stopRuntimeServices(runtime: AssembledRuntime): Promise<void> {
@@ -207,8 +195,7 @@ function createRunningServerHandle(params: {
     authService: params.runtime.authService, boardService: params.runtime.boardService,
     conversationService: params.runtime.conversationService, agentActionService: params.runtime.agentActionService,
     ownerSendService: params.runtime.ownerSendService, questionService: params.runtime.questionService,
-    agentLaunchService: params.runtime.agentLaunchService, frontGateService: params.runtime.frontGateService,
-    frontGateStore: params.runtime.frontGateStore,
+    agentLaunchService: params.runtime.agentLaunchService,
     isolationService: params.runtime.isolationService, store: params.runtime.store, logger: params.logger,
     isShuttingDown(): boolean { return params.shutdownState.shuttingDown; },
     stop(): Promise<void> { stopPromise ??= performStop(); return stopPromise; },
@@ -226,11 +213,6 @@ export async function startServer(options?: StartServerOptions): Promise<Running
   let httpServer: ServerType | null = null;
   try {
     runtime = assembleRuntime(config, logger, options);
-    await reloadFrontGateOwnerQuotes({
-      frontGateService: runtime.frontGateService, store: runtime.store, herdrClient: runtime.herdrClient,
-      remoteQueue: runtime.remoteQueue, remoteExecTimeoutSeconds: config.herdr.remote_exec_timeout_seconds,
-      logger, ...(options?.localFileReader !== undefined ? { localFileReader: options.localFileReader } : {}),
-    });
     await runtime.boardService.start();
     const readBoardStaticAsset = resolveBoardStaticReader(options);
     const app = createHttpApp({
@@ -240,7 +222,6 @@ export async function startServer(options?: StartServerOptions): Promise<Running
       extraHandlers: [
         createOwnerSendRouteHandler({ authService: runtime.authService, ownerSendService: runtime.ownerSendService, logger }),
         createOwnerLaunchRouteHandler({ authService: runtime.authService, agentLaunchService: runtime.agentLaunchService, logger }),
-        createFrontGateRouteHandler({ authService: runtime.authService, frontGateService: runtime.frontGateService, isolationService: runtime.isolationService, logger }),
       ],
       logger, sseHeartbeatSeconds: config.server.sse_heartbeat_seconds,
       ...(readBoardStaticAsset !== undefined ? { readBoardStaticAsset } : {}),
