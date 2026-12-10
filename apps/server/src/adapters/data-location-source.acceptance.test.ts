@@ -46,7 +46,7 @@ const OWN_LOCATION_MARKERS: readonly RegExp[] = [
   /["'`]backups["'`]/u,
 ];
 
-const SERVER_ONLY_FIELDS: readonly string[] = ["gitleaks_bin", "ai_account_machine", "quota_command"];
+const SERVER_ONLY_FIELDS: readonly string[] = ["quota_command"];
 
 it("criterion 2: apps/server/src/adapters/paths.ts no longer computes directories, file names or ports itself", () => {
   const pathsFile = join(ADAPTERS_DIR, "paths.ts");

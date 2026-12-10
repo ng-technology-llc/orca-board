@@ -69,12 +69,19 @@ export function refineSharedHerdrSection(
   }
 }
 
-const REMOVED_HUB_SECTION_MESSAGE =
-  "The [hub] section has been removed; remove the [hub] section from your configuration file.";
+function removedSectionSchema(sectionName: string) {
+  return z
+    .undefined({
+      error: `The [${sectionName}] section has been removed; remove the [${sectionName}] section from your configuration file.`,
+    })
+    .optional();
+}
 
-export const RemovedHubSectionSchema = z
-  .undefined({ error: REMOVED_HUB_SECTION_MESSAGE })
-  .optional();
+export const REMOVED_CONFIG_SECTION_SCHEMAS = {
+  hub: removedSectionSchema("hub"),
+  isolation: removedSectionSchema("isolation"),
+  front_gate: removedSectionSchema("front_gate"),
+} as const;
 
 export const SharedMergedConfigSchema = z
   .looseObject({
@@ -83,7 +90,7 @@ export const SharedMergedConfigSchema = z
     logging: LoggingSectionSchema,
     models: z.array(ModelAssignmentSchema).optional(),
     agents: AgentsSectionSchema.optional(),
-    hub: RemovedHubSectionSchema,
+    ...REMOVED_CONFIG_SECTION_SCHEMAS,
   })
   .superRefine(refineSharedHerdrSection);
 
@@ -95,5 +102,5 @@ export const SharedOverrideConfigSchema = z.looseObject({
   logging: LoggingSectionSchema.partial().optional(),
   models: z.array(ModelAssignmentSchema).optional(),
   agents: AgentsSectionSchema.partial().optional(),
-  hub: RemovedHubSectionSchema,
+  ...REMOVED_CONFIG_SECTION_SCHEMAS,
 });

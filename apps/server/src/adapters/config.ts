@@ -52,13 +52,8 @@ export interface ServerConfig {
   readonly server: RawConfig["server"];
   readonly herdr: RawConfig["herdr"];
   readonly logging: RawConfig["logging"];
-  readonly frontGate: RawConfig["front_gate"] & {
-    readonly privateGitleaksConfigPath: string;
-    readonly memosToken: string | null;
-  };
   readonly models: NonNullable<RawConfig["models"]>;
   readonly providers: NonNullable<RawConfig["providers"]>;
-  readonly isolation: NonNullable<RawConfig["isolation"]>;
   readonly agents: {
     readonly known_commands: NonNullable<
       NonNullable<RawConfig["agents"]>["known_commands"]
@@ -146,21 +141,6 @@ function formatZodIssues(
   });
 }
 
-function extractFrontGateEnvOverrides(
-  env: Readonly<Record<string, string | undefined>>,
-): Record<string, unknown> {
-  const override: Record<string, unknown> = {};
-  const envPrivateGitleaks = env["ORCA_BOARD_PRIVATE_GITLEAKS"]?.trim();
-  if (envPrivateGitleaks !== undefined && envPrivateGitleaks.length > 0) {
-    override["private_gitleaks_config"] = envPrivateGitleaks;
-  }
-  const envMemosUrl = env["MEMOS_URL"]?.trim();
-  if (envMemosUrl !== undefined && envMemosUrl.length > 0) {
-    override["memos_url"] = envMemosUrl;
-  }
-  return override;
-}
-
 function readOptionalEnv(
   env: Readonly<Record<string, string | undefined>>,
   key: string,
@@ -177,7 +157,6 @@ function applyEnvironmentOverrides(
 ): {
   readonly nextConfig: Record<string, unknown>;
   readonly ownerTokenOverride: string | null;
-  readonly memosToken: string | null;
 } {
   const portRes = resolveRuntimePort({
     purpose: "listen",
@@ -200,15 +179,12 @@ function applyEnvironmentOverrides(
 
   const serverOverride: Record<string, unknown> = { port: portRes.port };
   const envHcBin = readOptionalEnv(env, "ORCA_HC_BIN");
-  const frontGateOverride = extractFrontGateEnvOverrides(env);
   const envLayer: Record<string, unknown> = { server: serverOverride };
   if (envHcBin !== null) envLayer["herdr"] = { bin: envHcBin };
-  if (Object.keys(frontGateOverride).length > 0) envLayer["front_gate"] = frontGateOverride;
 
   return {
     nextConfig: mergeRawConfigObjects(merged, envLayer),
     ownerTokenOverride: readOptionalEnv(env, "ORCA_OWNER_TOKEN"),
-    memosToken: readOptionalEnv(env, "MEMOS_TOKEN"),
   };
 }
 
@@ -238,7 +214,7 @@ export function loadServerConfig(options?: LoadConfigOptions): ServerConfig {
   }
 
   const mergedWithFile = mergeRawConfigObjects(defaultsObj, overrideObj);
-  const { nextConfig, ownerTokenOverride, memosToken } = applyEnvironmentOverrides(
+  const { nextConfig, ownerTokenOverride } = applyEnvironmentOverrides(
     mergedWithFile,
     filePort,
     paths,
@@ -258,16 +234,8 @@ export function loadServerConfig(options?: LoadConfigOptions): ServerConfig {
     server: validated.data.server,
     herdr: validated.data.herdr,
     logging: validated.data.logging,
-    frontGate: {
-      ...validated.data.front_gate,
-      privateGitleaksConfigPath:
-        validated.data.front_gate.private_gitleaks_config ??
-        paths.privateGitleaksConfigFile,
-      memosToken,
-    },
     models: validated.data.models ?? [],
     providers: validated.data.providers ?? {},
-    isolation: validated.data.isolation ?? {},
     agents: {
       known_commands: validated.data.agents?.known_commands ?? [],
     },

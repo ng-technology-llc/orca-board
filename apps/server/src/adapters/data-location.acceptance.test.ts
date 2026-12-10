@@ -108,9 +108,7 @@ interface ConfigCase {
 }
 
 const CONFIG_CASES: readonly ConfigCase[] = [
-  { name: "D7 [front_gate] is accepted", configToml: '[front_gate]\ngh_bin = "gh"\nprotected_branches = ["main"]\n', outcome: "ok", checkConnect: true },
   { name: "D7 [providers] is accepted", configToml: "[providers.agy]\nenabled = false\n", outcome: "ok", checkConnect: true },
-  { name: "D7 [isolation] is accepted", configToml: '[isolation]\nai_account_machine = "m1"\n', outcome: "ok", checkConnect: true },
   { name: "D7 server.port = 0 is accepted", configToml: "[server]\nport = 0\n", outcome: "ok", checkConnect: false },
   { name: "criterion 2 shared [herdr] format: wrong type rejected", configToml: '[herdr]\nreconnect_initial_ms = "fast"\n', outcome: "config-error", checkConnect: true },
   { name: "criterion 2 shared [herdr] format: reconnect_max_ms < reconnect_initial_ms rejected", configToml: "[herdr]\nreconnect_max_ms = 100\n", outcome: "config-error", checkConnect: true },

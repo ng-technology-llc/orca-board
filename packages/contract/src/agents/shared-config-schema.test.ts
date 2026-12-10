@@ -1,5 +1,6 @@
 import { expect, it } from "vitest";
 import {
+  REMOVED_CONFIG_SECTION_SCHEMAS,
   SharedMergedConfigSchema,
   SharedOverrideConfigSchema,
 } from "./shared-config-schema.ts";
@@ -36,28 +37,32 @@ const VALID_BASE = {
   },
 };
 
-it("allows unknown backend-only top-level sections while rejecting removed [hub] section", () => {
+it("allows unknown backend-only top-level sections while rejecting removed config sections", () => {
   const withExtras = {
     ...VALID_BASE,
-    isolation: { ai_account_machine: "m1" },
-    front_gate: { extra: true },
+    providers: { agy: { enabled: true } },
+    custom_backend: { extra: true },
   };
   expect(SharedMergedConfigSchema.safeParse(withExtras).success).toBe(true);
   expect(
-    SharedOverrideConfigSchema.safeParse({ front_gate: { a: 1 }, server: { port: 0 } }).success,
+    SharedOverrideConfigSchema.safeParse({ providers: { agy: { enabled: false } }, server: { port: 0 } }).success,
   ).toBe(true);
-  const mergedHub = SharedMergedConfigSchema.safeParse({ ...VALID_BASE, hub: {} });
-  const mergedHubIssue = mergedHub.success ? undefined : mergedHub.error.issues[0];
-  expect(mergedHub.success).toBe(false);
-  expect(mergedHubIssue?.path).toEqual(["hub"]);
-  expect(mergedHubIssue?.message).toContain("[hub]");
-  expect(mergedHubIssue?.message).toMatch(/\bremove\b/iu);
 
-  const overrideHub = SharedOverrideConfigSchema.safeParse({ hub: { stuck_alarm_minutes: 45 } });
-  const overrideHubIssue = overrideHub.success ? undefined : overrideHub.error.issues[0];
-  expect(overrideHub.success).toBe(false);
-  expect(overrideHubIssue?.path).toEqual(["hub"]);
-  expect(overrideHubIssue?.message).toContain("[hub]");
+  for (const section of Object.keys(REMOVED_CONFIG_SECTION_SCHEMAS)) {
+    const mergedRes = SharedMergedConfigSchema.safeParse({ ...VALID_BASE, [section]: {} });
+    const mergedIssue = mergedRes.success ? undefined : mergedRes.error.issues[0];
+    expect(mergedRes.success, section).toBe(false);
+    expect(mergedIssue?.path).toEqual([section]);
+    expect(mergedIssue?.message).toContain(`[${section}]`);
+    expect(mergedIssue?.message).toMatch(/\bremove\b/iu);
+
+    const overrideRes = SharedOverrideConfigSchema.safeParse({ [section]: { sample_key: 1 } });
+    const overrideIssue = overrideRes.success ? undefined : overrideRes.error.issues[0];
+    expect(overrideRes.success, section).toBe(false);
+    expect(overrideIssue?.path).toEqual([section]);
+    expect(overrideIssue?.message).toContain(`[${section}]`);
+    expect(overrideIssue?.message).toMatch(/\bremove\b/iu);
+  }
 });
 
 it("rejects invalid shared sections and reconnect_max_ms < reconnect_initial_ms", () => {

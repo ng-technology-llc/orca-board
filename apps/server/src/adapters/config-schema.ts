@@ -3,7 +3,7 @@ import {
   HerdrSectionSchema,
   LoggingSectionSchema,
   ModelAssignmentSchema,
-  RemovedHubSectionSchema,
+  REMOVED_CONFIG_SECTION_SCHEMAS,
   ServerSectionSchema,
   refineSharedHerdrSection,
   type KnownCommandRule,
@@ -32,42 +32,15 @@ const ProvidersSectionSchema = z.strictObject({
   codex: ProviderCommandConfigSchema.optional(),
 });
 
-const IsolationSectionSchema = z.strictObject({
-  ai_account_machine: z.string().min(1).max(120).optional(),
-});
-
-const FrontGateSectionSchema = z.strictObject({
-  gitleaks_bin: z.string().min(1).max(512),
-  git_bin: z.string().min(1).max(512),
-  gh_bin: z.string().min(1).max(512),
-  private_gitleaks_config: z.string().min(1).max(1024).optional(),
-  default_gitleaks_config: z.string().min(1).max(1024).optional(),
-  allowed_git_author_email: z.string().min(1).max(256).optional(),
-  owner_quote_prose_threshold_units: z.number().int().min(6).max(500),
-  owner_quote_unstripped_threshold_units: z.number().int().min(10).max(1000),
-  owner_quote_shingle_k: z.number().int().min(3).max(20),
-  owner_quote_max_gap_tokens: z.number().int().min(0).max(20),
-  max_binary_file_bytes: z.number().int().min(1024).max(50 * 1024 * 1024),
-  max_single_file_bytes: z.number().int().min(4096).max(50 * 1024 * 1024),
-  max_total_diff_bytes: z.number().int().min(4096).max(100 * 1024 * 1024),
-  max_push_commits: z.number().int().min(1).max(2000),
-  protected_branches: z.array(z.string().min(1).max(200)).max(50),
-  tailscale_hostnames: z.array(z.string().min(1).max(256)).max(100),
-  owner_emails: z.array(z.string().min(3).max(256)).max(50),
-  memos_url: z.string().min(1).max(512).optional(),
-});
-
 export const RawConfigSchema = z
   .strictObject({
     server: ServerSectionSchema,
     herdr: HerdrSectionSchema,
     logging: LoggingSectionSchema,
-    front_gate: FrontGateSectionSchema,
     models: z.array(ModelAssignmentSchema).optional(),
     providers: ProvidersSectionSchema.optional(),
-    isolation: IsolationSectionSchema.optional(),
     agents: AgentsSectionSchema.optional(),
-    hub: RemovedHubSectionSchema,
+    ...REMOVED_CONFIG_SECTION_SCHEMAS,
   })
   .superRefine(refineSharedHerdrSection);
 
@@ -77,10 +50,8 @@ export const PartialOverrideConfigSchema = z.strictObject({
   server: ServerSectionSchema.partial().optional(),
   herdr: HerdrSectionSchema.partial().optional(),
   logging: LoggingSectionSchema.partial().optional(),
-  front_gate: FrontGateSectionSchema.partial().optional(),
   models: z.array(ModelAssignmentSchema).optional(),
   providers: ProvidersSectionSchema.partial().optional(),
-  isolation: IsolationSectionSchema.partial().optional(),
   agents: AgentsSectionSchema.partial().optional(),
-  hub: RemovedHubSectionSchema,
+  ...REMOVED_CONFIG_SECTION_SCHEMAS,
 });
