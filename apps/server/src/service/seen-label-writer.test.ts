@@ -211,3 +211,91 @@ it("a hanging write on one terminal does not hold up another, and a missing term
   });
   expect(warns.map((w) => w.event)).toEqual(["herdr_seen_label_write_failed"]);
 });
+
+async function bootWithHeldWrites(logger: ServerLogger) {
+  const store = createSqliteStore({ dbFile: ":memory:", backupsDir: "" });
+  const herdr = new RecordingHerdrClient();
+  herdr.terminals = [makeTerminal({ address: "t1", turn: 6 })];
+  const sent: string[] = [];
+  const held: { resolve: () => void; reject: (err: Error) => void }[] = [];
+  herdr.setTerminalLabels = (params) => {
+    sent.push(params.labels[HERDR_SEEN_LABEL] ?? "");
+    return new Promise<HerdrTerminal>((resolve, reject) => {
+      held.push({ resolve: () => { resolve(makeTerminal({ labels: params.labels })); }, reject });
+    });
+  };
+  herdr.close = () => {
+    for (const write of held) write.reject(new Error("connection closed"));
+    return Promise.resolve();
+  };
+  const svc = createBoardService({
+    herdrClient: herdr,
+    projectResolver: makeRepoResolver(),
+    store,
+    eventBus: createBoardEventBus({ store, retentionMaxEvents: 100, retentionMaxHours: 24 }),
+    logger,
+    activityThrottleMs: 100,
+    crashedAgentRetentionHours: 24,
+    machinePollIntervalMs: 60_000,
+  });
+  await svc.start();
+  const markRead = (turn: number) => svc.markAgentRead(AgentIdSchema.parse("m1:t1"), turn);
+  const stop = async () => {
+    await svc.stop();
+    store.close();
+  };
+  return { herdr, sent, held, markRead, stop };
+}
+
+const flush = () => new Promise<void>((resolve) => setImmediate(resolve));
+
+it("does not send a queued write once a larger herdr.seen arrived from elsewhere", async () => {
+  const { herdr, sent, held, markRead, stop } = await bootWithHeldWrites(createNoopLogger());
+  markRead(3);
+  await flush();
+  markRead(4);
+  await flush();
+  await herdr.handlers?.onEvent({ seq: 2, type: "labels", terminal: "t1", data: { labels: { [HERDR_SEEN_LABEL]: "6" } } });
+  held[0]?.resolve();
+  await flush();
+  expect(sent).toEqual(["3"]);
+  await stop();
+});
+
+it("does not lower or repeat a written value before the labels event echoes back", async () => {
+  const { sent, held, markRead, stop } = await bootWithHeldWrites(createNoopLogger());
+  markRead(5);
+  await flush();
+  held[0]?.resolve();
+  await flush();
+  markRead(3);
+  markRead(5);
+  await flush();
+  expect(sent).toEqual(["5"]);
+  await stop();
+});
+
+it("writes again after someone elsewhere lowered the label", async () => {
+  const { herdr, sent, held, markRead, stop } = await bootWithHeldWrites(createNoopLogger());
+  markRead(5);
+  await flush();
+  held[0]?.resolve();
+  await flush();
+  for (const [seq, seen] of [[2, "5"], [3, "4"]] as const) {
+    await herdr.handlers?.onEvent({ seq, type: "labels", terminal: "t1", data: { labels: { [HERDR_SEEN_LABEL]: seen } } });
+  }
+  markRead(5);
+  await flush();
+  expect(sent).toEqual(["5", "5"]);
+  held[1]?.resolve();
+  await stop();
+});
+
+it("does not log a write rejected by shutdown", async () => {
+  const { logger, warns } = createRecordingLogger();
+  const { markRead, stop } = await bootWithHeldWrites(logger);
+  markRead(5);
+  await flush();
+  await stop();
+  expect(warns).toEqual([]);
+});

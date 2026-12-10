@@ -242,8 +242,8 @@ class BoardServiceImpl implements BoardService {
 
   async start(): Promise<void> {
     await this.options.herdrClient.start({
-      onSnapshot: (snapshot) => this.enqueueWork(() => this.applySnapshotInternal(snapshot)),
-      onEvent: (event) => this.enqueueWork(() => this.applyEventInternal(event)),
+      onSnapshot: (snapshot) => { for (const t of snapshot.terminals) this.seenLabelWriter.observe(t); return this.enqueueWork(() => this.applySnapshotInternal(snapshot)); },
+      onEvent: (event) => { this.seenLabelWriter.observeEvent(event, this.terminalsByAddress); return this.enqueueWork(() => this.applyEventInternal(event)); },
     });
     this.machinePollTimer = setInterval(() => { void this.pollMachinesOnce().catch((err: unknown) => { this.options.logger.debug("machine_poll_failed", { error: err }); }); }, this.options.machinePollIntervalMs);
     this.crashPruneTimer = setInterval(() => { this.pruneExpiredCrashesOnce(); }, 60_000);
@@ -294,6 +294,7 @@ class BoardServiceImpl implements BoardService {
       if (!(await this.syncMachinesFromHerdr())) return;
       const startedMs = Date.now();
       const listed = await this.options.herdrClient.listTerminals(true);
+      for (const t of listed.terminals) this.seenLabelWriter.observe(t);
       await this.applySnapshotInternal({ source: "reconnect", seq: this.options.eventBus.getLatestSeq(), terminals: listed.terminals, machines: listed.machines, listDurationMs: Date.now() - startedMs });
     });
   }
