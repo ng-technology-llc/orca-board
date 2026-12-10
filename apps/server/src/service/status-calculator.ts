@@ -1,7 +1,6 @@
 import { basename } from "node:path";
 import {
   MAX_AGENT_NAME_LENGTH,
-  type AgentProvider,
   type AgentStatus,
   type WaitingKind,
 } from "@orca-board/contract";
@@ -170,19 +169,6 @@ function isTerminalAddressLike(candidate: string, address: string): boolean {
   return TERMINAL_ADDRESS_NAME_RE.test(candidate);
 }
 
-function formatDefaultProviderName(provider: AgentProvider): string {
-  switch (provider) {
-    case "claude_code":
-      return "Claude Code";
-    case "agy":
-      return "agy";
-    case "codex":
-      return "Codex";
-    case "other":
-      return "AI";
-  }
-}
-
 function extractFolderDisplayName(terminal: HerdrTerminal, homeDir?: string): string {
   const fgCwd = terminal.foreground?.cwd;
   const rawCwd = fgCwd !== undefined && fgCwd.length > 0 ? fgCwd : terminal.cwd;
@@ -198,15 +184,17 @@ function extractFolderDisplayName(terminal: HerdrTerminal, homeDir?: string): st
 }
 
 /**
- * Resolves an AI conversation's display name in priority order:
- * 1. `orca.name` terminal label
+ * Resolves an AI conversation's display parts in four tiers:
+ * 1. `orca.name` terminal label (`customName`)
  * 2. Herdr `where` terminal label
- * 3. Non-address `terminal.name` (preserves explicitly named non-address terminals)
- * 4. `<provider> · <folderName>` (never exposing terminal addresses like `t2` or `t13p`)
+ * 3. herdr-core's terminal name, when it is not an address (someone named it on purpose,
+ *    e.g. `hc run --name`; kept so that information is not lost)
+ * 4. the terminal's folder name (`defaultFolderName`); the front end joins it with the
+ *    provider via the dictionary (`board.agent_default_name`), so no UI wording is built here.
+ * Terminal addresses like `t2` or `t13p` are never used.
  */
 export function resolveAgentDisplayParts(
   terminal: HerdrTerminal,
-  provider: AgentProvider,
   homeDir?: string,
 ): AgentDisplayParts {
   const customName = normalizeDisplayText(terminal.labels[ORCA_NAME_LABEL], MAX_AGENT_NAME_LENGTH);
@@ -222,8 +210,7 @@ export function resolveAgentDisplayParts(
     return { name: terminalName, customName: null, defaultFolderName: null };
   }
   const folderName = extractFolderDisplayName(terminal, homeDir);
-  const name = `${formatDefaultProviderName(provider)} · ${folderName}`.slice(0, MAX_AGENT_NAME_LENGTH);
-  return { name, customName: null, defaultFolderName: folderName };
+  return { name: folderName, customName: null, defaultFolderName: folderName };
 }
 
 export function extractPlainTerminalDisplayName(terminal: HerdrTerminal): string {

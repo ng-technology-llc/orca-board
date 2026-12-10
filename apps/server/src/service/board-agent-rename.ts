@@ -7,7 +7,8 @@ import {
 import { extractHerdrRpcErrorKind } from "../adapters/herdr-actions.ts";
 import type { HerdrTerminal } from "../adapters/herdr-types.ts";
 import type { BoardRuntimeState } from "./board-agent-publishing.ts";
-import { reconcileSingleTerminalOnBoard } from "./board-snapshot-apply.ts";
+import { ORCA_NAME_LABEL } from "./board-helpers.ts";
+import { applyFactEventToBoard } from "./board-snapshot-apply.ts";
 import type { AgentRuntimeTarget, RenameAgentResult } from "./board-terminal-screen.ts";
 import { HerdrLabelWriterUnavailableError } from "./name-label-writer.ts";
 
@@ -42,6 +43,30 @@ function mapRenameWriteError(
     : { ok: false, code: "BACKEND_UNAVAILABLE" };
 }
 
+/**
+ * Folds only the written `orca.name` into the entry the board holds now, through the same
+ * path as a `labels` event: a status, turn or finish that arrived while the write was in
+ * flight is kept, and a terminal that has since gone is not brought back.
+ */
+async function mergeWrittenNameIntoBoard(
+  state: BoardRuntimeState,
+  agentId: AgentId,
+  hcAddress: string,
+  written: HerdrTerminal,
+): Promise<AgentSummary | undefined> {
+  const current = state.terminalsByAddress.get(hcAddress);
+  if (current === undefined) return undefined;
+  const writtenName = written.labels[ORCA_NAME_LABEL];
+  const labels: Record<string, string> = Object.fromEntries(
+    Object.entries(current.labels).filter(([key]) => key !== ORCA_NAME_LABEL),
+  );
+  if (writtenName !== undefined && writtenName.length > 0) {
+    labels[ORCA_NAME_LABEL] = writtenName;
+  }
+  await applyFactEventToBoard(state, { seq: 0, type: "labels", terminal: hcAddress, data: { labels } });
+  return state.publishedByAgentId.get(agentId)?.summary;
+}
+
 export async function executeRenameAgent(
   params: ExecuteRenameAgentParams,
 ): Promise<RenameAgentResult> {
@@ -66,15 +91,9 @@ export async function executeRenameAgent(
   } catch (err: unknown) {
     return mapRenameWriteError(agentId, runtime.summary.machineCode, err);
   }
-  const reconciledSummary: AgentSummary | undefined = await enqueueWork(async () => {
-    const existing = state.terminalsByAddress.get(hcAddress);
-    const nextTerminal: HerdrTerminal = {
-      ...updatedTerminal,
-      parent: updatedTerminal.parent ?? existing?.parent ?? null,
-    };
-    await reconcileSingleTerminalOnBoard(state, nextTerminal);
-    return state.publishedByAgentId.get(agentId)?.summary;
-  });
+  const reconciledSummary: AgentSummary | undefined = await enqueueWork(() =>
+    mergeWrittenNameIntoBoard(state, agentId, hcAddress, updatedTerminal),
+  );
   if (reconciledSummary === undefined) {
     return { ok: false, code: "AGENT_NOT_FOUND", agentId };
   }

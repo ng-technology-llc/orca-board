@@ -11,20 +11,33 @@ import { t, type Locale, type LocalizedText } from "@orca-board/i18n";
 import { getErrorMessageKey, type BoardApiErrorCode } from "../shared/api-client.ts";
 import type { BoardConnectionState } from "./board-store.ts";
 
+/** The parts any place that shows a conversation's name needs; the dictionary joins them. */
+export interface AgentNameParts {
+  readonly name: string;
+  readonly customName?: string | null | undefined;
+  readonly defaultFolderName?: string | null | undefined;
+  readonly provider: AgentProvider | null;
+}
+
+/** The one way a conversation's name is shown: left column, page head, question card, read-aloud text. */
+export function formatAgentNameParts(locale: Locale, parts: AgentNameParts): string {
+  if (parts.customName !== undefined && parts.customName !== null) {
+    return parts.customName;
+  }
+  if (parts.defaultFolderName !== undefined && parts.defaultFolderName !== null) {
+    return t(locale, "board.agent_default_name", {
+      provider: formatProviderLabel(locale, parts.provider ?? "other"),
+      folder: parts.defaultFolderName,
+    });
+  }
+  return parts.name;
+}
+
 export function formatAgentDisplayName(
   locale: Locale,
   agent: AgentSummary,
 ): string {
-  if (agent.customName !== undefined && agent.customName !== null) {
-    return agent.customName;
-  }
-  if (agent.defaultFolderName !== undefined && agent.defaultFolderName !== null) {
-    return t(locale, "board.agent_default_name", {
-      provider: formatProviderLabel(locale, agent.provider),
-      folder: agent.defaultFolderName,
-    });
-  }
-  return agent.name;
+  return formatAgentNameParts(locale, agent);
 }
 
 export function formatProviderLabel(

@@ -30,7 +30,7 @@ import {
   AgentRenameEditor,
   useAgentRowRename,
   type AgentRowRenameState,
-} from "./AgentRowRename.tsx";
+} from "../conversation/rename/AgentRowRename.tsx";
 import {
   formatAgentDisplayName,
   formatAgentStatusLabel,

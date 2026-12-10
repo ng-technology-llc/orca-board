@@ -14,6 +14,7 @@ import type { HerdrTerminal } from "../adapters/herdr-types.ts";
 import { sanitizeExecutableName, sanitizeTerminalTitle } from "../adapters/path-scrubber.ts";
 import type { ProjectResolverPort } from "../adapters/project-resolver.ts";
 import type { StoragePort, StoredAgentRecord } from "../adapters/sqlite-store.ts";
+import { displayNameFields, persistedDisplayName } from "./agent-display-name.ts";
 import { parseHerdrSeenLabel, type TerminalParentLabels } from "./board-helpers.ts";
 import {
   classifyTerminalExit,
@@ -142,14 +143,6 @@ export function resolveTerminalOwnProject(params: {
   });
 }
 
-function displayNameFields(parts: AgentDisplayParts) {
-  return {
-    name: parts.name,
-    ...(parts.customName !== null ? { customName: parts.customName } : {}),
-    ...(parts.defaultFolderName !== null ? { defaultFolderName: parts.defaultFolderName } : {}),
-  };
-}
-
 export function projectFinishedTerminal(params: {
   readonly terminal: HerdrTerminal;
   readonly machineInfo: ResolvedMachineTarget;
@@ -177,7 +170,7 @@ export function projectFinishedTerminal(params: {
 
   const { project } = params;
   const crashedAtIso = new Date(crashMs).toISOString();
-  const displayParts = resolveAgentDisplayParts(params.terminal, params.provider, params.homeDir);
+  const displayParts = resolveAgentDisplayParts(params.terminal, params.homeDir);
   const labelSeenTurn = parseHerdrSeenLabel(params.terminal.labels);
   params.store.upsertAgentRecord({
     agentId: params.agentId,
@@ -189,7 +182,7 @@ export function projectFinishedTerminal(params: {
     lastProjectId: project.id,
     lastProjectKind: project.kind,
     lastProjectName: project.name,
-    lastName: displayParts.name,
+    lastName: persistedDisplayName(displayParts),
     updatedAt: nowIso,
     ...(labelSeenTurn !== null ? { readUpToTurn: labelSeenTurn } : {}),
   });
@@ -249,13 +242,13 @@ export function projectLiveTerminal(params: {
   readonly homeDir?: string;
 }): ReconcileOutcome {
   const { project } = params;
-  const displayParts = resolveAgentDisplayParts(params.terminal, params.provider, params.homeDir);
+  const displayParts = resolveAgentDisplayParts(params.terminal, params.homeDir);
   const labelSeenTurn = parseHerdrSeenLabel(params.terminal.labels);
   const saved = params.store.upsertAgentRecord({
     agentId: params.agentId, terminalId: params.terminalId, machineCode: params.machineInfo.machineCode,
     provider: params.provider, crashedAt: null, crashExpiresAt: null,
     lastProjectId: project.id, lastProjectKind: project.kind, lastProjectName: project.name,
-    lastName: displayParts.name, updatedAt: params.nowIso,
+    lastName: persistedDisplayName(displayParts), updatedAt: params.nowIso,
     ...(labelSeenTurn !== null ? { readUpToTurn: labelSeenTurn } : {}),
   });
   const computed = computeLiveAgentStatus({

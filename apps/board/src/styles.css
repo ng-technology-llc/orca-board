@@ -3,7 +3,7 @@
 @import "./terminals/terminal-tree-parts.css";
 @import "./agents/agents.css";
 @import "./shared/sidebar-rows.css";
-@import "./agents/agent-rename.css";
+@import "./conversation/rename/agent-rename.css";
 @import "./shared/disclosure-chevron.css";
 @import "./conversation/composer/remove-icon.css";
 @import "./terminals/plain-terminals.css";

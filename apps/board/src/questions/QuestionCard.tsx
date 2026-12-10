@@ -8,7 +8,7 @@ import type {
 import { t, type Locale, type LocalizedText } from "@orca-board/i18n";
 import type { ReactElement } from "react";
 import { formatStatusDuration } from "../shared/duration.ts";
-import { formatProviderLabel } from "../agents/labels.ts";
+import { formatAgentNameParts, formatProviderLabel } from "../agents/labels.ts";
 import { sanitizeTerminalScreenText } from "../terminals/terminal-sanitizer.ts";
 import { ApprovalQuestionBody } from "./ApprovalQuestionBody.tsx";
 import { AskUserQuestionBody } from "./AskUserQuestionBody.tsx";
@@ -94,7 +94,13 @@ function QuestionCardHeader(props: {
       </span>
       <span className="question-agent-label">
         {question.agentName !== null
-          ? t(locale, "questions.raw_text", { text: question.agentName })
+          ? t(locale, "questions.raw_text", {
+            text: formatAgentNameParts(locale, {
+              name: question.agentName,
+              defaultFolderName: question.agentDefaultFolderName,
+              provider: question.provider,
+            }),
+          })
           : t(locale, "questions.agent_unknown")}
       </span>
       <span className="machine-tag" title={machineText}>{machineText}</span>

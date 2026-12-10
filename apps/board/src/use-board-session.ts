@@ -239,10 +239,9 @@ export function useRenameAgentAction(
 
   return (agentId: AgentId, name: string): Promise<void> => {
     params.onError(null);
+    // The new name arrives through the board's own `agent_upserted` event, not this response.
     return mutateAsync({ agentId, name })
-      .then((res) => {
-        params.session.boardStore.patchAgent(res.agent);
-      })
+      .then(() => undefined)
       .catch((err: unknown) => {
         handleBoardActionError(params, err);
       });

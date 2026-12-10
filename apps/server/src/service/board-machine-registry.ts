@@ -10,6 +10,7 @@ import {
 import type { HerdrCoreInfo, HerdrMachineState, HerdrMachineView, HerdrTerminal } from "../adapters/herdr-types.ts";
 import type { RemoteMachineSanitizerEntry } from "../adapters/log-sanitizer.ts";
 import type { StoragePort } from "../adapters/sqlite-store.ts";
+import { displayNameFields, restoredDisplayParts } from "./agent-display-name.ts";
 import { parseHerdrAddress, type TerminalParentLabels } from "./board-helpers.ts";
 import {
   buildRestoredProject,
@@ -246,7 +247,7 @@ export function loadActiveCrashEntries(
       machineCode: record.machineCode,
       machineLabel: null,
       projectId: project.id,
-      name: record.lastName ?? record.terminalId,
+      ...displayNameFields(restoredDisplayParts(record)),
       parentTerminalId: null,
       roleLabel: null,
       groupLabel: null,

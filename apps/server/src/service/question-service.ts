@@ -20,6 +20,7 @@ import {
   type AnswerQuestionResult, type CancelQuestionResult, type QuestionCaller, type QuestionService,
   type QuestionServiceError, type QuestionServiceOptions, type RegisterQuestionResult, type WaitQuestionResult,
 } from "./question-caller-meta.ts";
+import { questionAgentNameProps } from "./question-agent-name.ts";
 import { compareQuestionsOldestFirst, groupQuestionsByProject, normalizeApprovalDetailForRole, validateAndBuildQuestionAnswer } from "./question-helpers.ts";
 import { collectObservedQuestions, type ObservedReadOnlyReason } from "./question-observed-builder.ts";
 
@@ -161,7 +162,7 @@ class QuestionServiceImpl implements QuestionService {
     const normalizedApproval = input.approval !== undefined ? normalizeApprovalDetailForRole(input.approval, meta.isWorkerRole) : undefined;
     const question: PendingQuestion = {
       id, questionNumber: this.nextQuestionNumber, source: input.source, answerableOnBoard: true,
-      kind: input.kind, agentId: meta.agentId, agentName: meta.agentName, provider: meta.provider,
+      kind: input.kind, agentId: meta.agentId, ...questionAgentNameProps(meta), provider: meta.provider,
       machineCode: meta.machineCode, machineLabel: meta.machineLabel, projectId: meta.projectId,
       projectName: meta.projectName, isWorkerRole: meta.isWorkerRole, askedAt: nowDate.toISOString(),
       ...(normalizedApproval !== undefined ? { approval: normalizedApproval } : {}),
