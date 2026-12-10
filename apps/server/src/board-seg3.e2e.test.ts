@@ -50,9 +50,11 @@ async function verifyPlainTerminalFlow(page: Page): Promise<void> {
   expect(await toggle.getAttribute("aria-expanded")).toBe("false");
   await toggle.click();
   await page.getByRole("button", { name: "查看终端 dev-shell 的画面" }).click();
-  await page.getByTestId("terminal-screen-content").waitFor({ state: "visible" });
-  const text = (await page.getByTestId("terminal-screen-content").textContent()) ?? "";
-  expect(text).toBe("PLAIN_TERMINAL_SCREEN_OK\n100% done\nCLEAN_BIDI");
+  await page.getByTestId("terminal-live-screen").filter({ hasText: "PLAIN_TERMINAL_SCREEN_OK" }).waitFor({ state: "visible" });
+  const text = (await page.getByTestId("terminal-live-screen").innerText()).replaceAll("\u00a0", " ");
+  expect(text).toContain("PLAIN_TERMINAL_SCREEN_OK");
+  expect(text).toContain("100% done");
+  expect(text).toContain("CLEAN_BIDI");
   await page.getByTestId("detail-back-button").click();
 }
 
@@ -212,7 +214,7 @@ async function verifyLocksAndMobileFlows(page: Page): Promise<void> {
     await mobileToggle.click();
   }
   await page.getByRole("button", { name: "查看终端 dev-shell 的画面" }).click();
-  await page.getByTestId("terminal-screen-content").waitFor({ state: "visible" });
+  await page.getByTestId("terminal-live-screen").filter({ hasText: "PLAIN_TERMINAL_SCREEN_OK" }).waitFor({ state: "visible" });
   expect(await readHtmlOverflow(page)).toBeLessThanOrEqual(1);
   await page.getByTestId("detail-back-button").click();
 

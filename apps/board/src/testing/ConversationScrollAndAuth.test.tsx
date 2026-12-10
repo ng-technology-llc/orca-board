@@ -5,7 +5,9 @@ import {
   GetConversationOutputSchema,
   type ConversationEvent,
   type Segment3BoardEvent,
+  type TerminalScreenStreamEvent,
 } from "@orca-board/contract";
+import { ORPCError } from "@orpc/client";
 import { QueryClient } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
@@ -16,12 +18,14 @@ import { createBrowserCredentialStore } from "../pairing/auth.ts";
 import { createConversationStore, type ConversationStore } from "../conversation/session/conversation-store.ts";
 import type { ConversationStreamAdapter } from "../conversation/session/conversation-stream.ts";
 import type { EventStreamAdapter } from "../agents/event-stream.ts";
+import type { TerminalScreenStreamAdapter } from "../terminals/terminal-screen-stream.ts";
 import { BoardApp } from "../BoardApp.tsx";
 import { ConversationMessageList } from "../conversation/messages/ConversationMessageList.tsx";
 import {
   QueueStream,
   createFakeSeg3Fetch,
   createMemoryStorage,
+  encodeUtf8Base64,
   makeSeg3BoardSnapshot,
 } from "./board-conversation-test-fixture.ts";
 
@@ -144,59 +148,55 @@ it("preserves scroll anchor during in-flight loadOlder even when live blocks app
   expect(metrics.scrollTop).toBe(360);
 });
 
-function createUnauthorizedOnSecondScreenFetch(
-  convStream: QueueStream<ConversationEvent>,
-): typeof globalThis.fetch {
-  let screenCalls = 0;
-  const baseFetch = createFakeSeg3Fetch(
-    { sendAttempts: 0, interruptCalls: 0, markReadCalls: 0, uploadedImages: 0 },
-    convStream,
-  );
-  return (input, init) => {
-    const url = typeof input === "string" ? input : input instanceof Request ? input.url : input.toString();
-    if (url.includes("/screen")) {
-      screenCalls += 1;
-      if (screenCalls >= 2) {
-        return Promise.resolve(new Response(JSON.stringify({
-          defined: true, status: 401, code: "UNAUTHORIZED", message: "UNAUTHORIZED",
-          data: { params: {}, retryable: false, aiHint: "check_credentials" },
-        }), { status: 401, headers: { "content-type": "application/json" } }));
-      }
-    }
-    return baseFetch(input, init);
-  };
-}
-
-it("clears QueryClient memory cache (including cached terminal screens) on 401 UNAUTHORIZED", async () => {
+it("clears QueryClient memory cache and credentials when live terminal stream gets 401 UNAUTHORIZED", async () => {
   const user = userEvent.setup();
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
   const credentialStore = createBrowserCredentialStore(createMemoryStorage());
   credentialStore.write("tok-owner");
   const boardStream = new QueueStream<Segment3BoardEvent>();
   const convStream = new QueueStream<ConversationEvent>();
+  const screenStream = new QueueStream<TerminalScreenStreamEvent>();
+  let watchCalls = 0;
   const apiBundle = createBoardApiClient({
     baseUrl: "http://127.0.0.1:47130",
     getToken: () => credentialStore.read(),
-    fetch: createUnauthorizedOnSecondScreenFetch(convStream),
+    fetch: createFakeSeg3Fetch(
+      { sendAttempts: 0, interruptCalls: 0, markReadCalls: 0, uploadedImages: 0 },
+      convStream,
+    ),
   });
   const eventAdapter: EventStreamAdapter = { subscribeEvents: (...args) => Promise.resolve(boardStream.toIterable(args[1].signal)) };
   const convAdapter: ConversationStreamAdapter = { subscribeConversation: (...args) => Promise.resolve(convStream.toIterable(args[1].signal)) };
+  const screenAdapter: TerminalScreenStreamAdapter = {
+    watchScreen: (...args) => {
+      watchCalls += 1;
+      if (watchCalls >= 2) {
+        return Promise.reject(new ORPCError("UNAUTHORIZED", { status: 401 }));
+      }
+      return Promise.resolve(screenStream.toIterable(args[1].signal));
+    },
+  };
   render(
     <BoardApp
       apiBundle={apiBundle} queryClient={queryClient} eventStreamAdapter={eventAdapter}
-      conversationStreamAdapter={convAdapter} credentialStore={credentialStore} initialLocale="zh-CN"
+      conversationStreamAdapter={convAdapter} terminalScreenStreamAdapter={screenAdapter}
+      credentialStore={credentialStore} initialLocale="zh-CN"
       now={() => Date.parse("2026-12-07T10:10:00.000Z")}
       locationHistory={{ location: { pathname: "/", search: "", hash: "" }, history: { replaceState: () => undefined } }}
     />,
   );
   boardStream.push(makeSeg3BoardSnapshot());
   await waitFor(() => { expect(screen.getByTestId("plain-terminals-toggle-repo:1111111111111111")).toBeTruthy(); });
-  await user.click(screen.getByTestId("plain-terminals-toggle-repo:1111111111111111"));
-  await user.click(screen.getByRole("button", { name: "查看终端 dev-shell 的画面" }));
-  await waitFor(() => { expect(screen.getByTestId("terminal-screen-content").textContent).toContain("101 dev htop"); });
+  queryClient.setQueryData(["cached-board-probe"], "cached-value");
   expect(queryClient.getQueryCache().getAll().length).toBeGreaterThan(0);
 
-  await user.click(screen.getByTestId("terminal-refresh-button"));
+  await user.click(screen.getByTestId("plain-terminals-toggle-repo:1111111111111111"));
+  await user.click(screen.getByRole("button", { name: "查看终端 dev-shell 的画面" }));
+  screenStream.push({ kind: "init", cols: 120, rows: 40 });
+  screenStream.push({ kind: "output", data: encodeUtf8Base64("101 dev htop\r\n") });
+  await waitFor(() => { expect(screen.getByTestId("terminal-live-screen").textContent).toContain("101 dev htop"); });
+
+  screenStream.push({ kind: "end", reason: "disconnected" });
   await waitFor(() => { expect(credentialStore.read()).toBeNull(); });
   expect(queryClient.getQueryCache().getAll()).toHaveLength(0);
 });

@@ -8,6 +8,13 @@ import {
 import { z } from "zod";
 import type { StorageLike } from "../pairing/auth.ts";
 
+export function encodeUtf8Base64(text: string): string {
+  const bytes = new TextEncoder().encode(text);
+  let binary = "";
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return globalThis.btoa(binary);
+}
+
 export function createMemoryStorage(): StorageLike {
   const map = new Map<string, string>();
   return {
@@ -125,7 +132,6 @@ export interface FakeSeg3State {
   uploadedImages: number;
   failNextUploads?: number;
   sendPayloads?: unknown[];
-  terminalScreenContent?: string;
 }
 
 function handleT1ConversationGet(url: URL): Promise<Response> {
@@ -242,7 +248,7 @@ export function createFakeSeg3Fetch(
     if (path === "/api/terminals/m1:t9/screen") {
       return jsonRes({
         terminalId: "m1:t9", serverTime: "2026-12-07T10:10:00.000Z", cols: 120, rows: 40,
-        content: state.terminalScreenContent ?? "PID USER COMMAND\n101 dev htop",
+        content: "PID USER COMMAND\n101 dev htop",
         incomplete: true, incompleteReason: "working",
       });
     }

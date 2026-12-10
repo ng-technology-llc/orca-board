@@ -12,9 +12,8 @@ import {
 } from "../../shared/api-client.ts";
 import type { ConversationStore } from "./conversation-store.ts";
 import {
-  computeReconnectBackoffMs,
-  createAbortableStreamHandle,
-  waitForReconnectDelay,
+  startAbortableReconnectLoop,
+  type ReconnectLoopOutcome,
 } from "../../agents/event-stream.ts";
 
 export type ConversationSyncReason =
@@ -54,9 +53,7 @@ type SyncAbortReason =
   | "error"
   | null;
 
-type AttemptOutcome =
-  | { readonly action: "stop" }
-  | { readonly action: "retry"; readonly resetBackoff: boolean };
+type AttemptOutcome = ReconnectLoopOutcome;
 
 interface StreamSyncCoordinator {
   readonly startSync: (reason: ConversationSyncReason) => void;
@@ -262,22 +259,10 @@ async function runConversationAttempt(
 export function startConversationEventStream(
   options: ConversationEventStreamOptions,
 ): { readonly stop: () => void; readonly done: Promise<void> } {
-  const controller = new AbortController();
-  const initialMs = options.initialBackoffMs ?? DEFAULT_INITIAL_BACKOFF_MS;
-  const maxMs = options.maxBackoffMs ?? DEFAULT_MAX_BACKOFF_MS;
-  const waitFn = options.waitForReconnect ?? waitForReconnectDelay;
-
-  const done = (async (): Promise<void> => {
-    let attempt = 0;
-    let hasEverConnected = false;
-    while (!isAborted(controller.signal)) {
-      const outcome = await runConversationAttempt(options, controller.signal, hasEverConnected);
-      if (outcome.action === "stop") return;
-      if (outcome.resetBackoff) hasEverConnected = true;
-      attempt = outcome.resetBackoff ? 1 : attempt + 1;
-      await waitFn(computeReconnectBackoffMs(Math.max(0, attempt - 1), initialMs, maxMs), controller.signal);
-    }
-  })();
-
-  return createAbortableStreamHandle(controller, done);
+  return startAbortableReconnectLoop({
+    runAttempt: (signal, isReconnect) => runConversationAttempt(options, signal, isReconnect),
+    initialBackoffMs: options.initialBackoffMs ?? DEFAULT_INITIAL_BACKOFF_MS,
+    maxBackoffMs: options.maxBackoffMs ?? DEFAULT_MAX_BACKOFF_MS,
+    ...(options.waitForReconnect !== undefined ? { waitForReconnect: options.waitForReconnect } : {}),
+  });
 }

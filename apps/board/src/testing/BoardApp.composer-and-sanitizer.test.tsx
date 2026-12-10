@@ -1,5 +1,9 @@
 // @vitest-environment happy-dom
-import type { ConversationEvent, Segment3BoardEvent } from "@orca-board/contract";
+import type {
+  ConversationEvent,
+  Segment3BoardEvent,
+  TerminalScreenStreamEvent,
+} from "@orca-board/contract";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { afterEach, expect, it } from "vitest";
@@ -7,12 +11,14 @@ import { createBoardApiClient } from "../shared/api-client.ts";
 import { createBrowserCredentialStore } from "../pairing/auth.ts";
 import type { ConversationStreamAdapter } from "../conversation/session/conversation-stream.ts";
 import type { EventStreamAdapter } from "../agents/event-stream.ts";
+import type { TerminalScreenStreamAdapter } from "../terminals/terminal-screen-stream.ts";
 import { createOwnerSendClient } from "../conversation/composer/owner-send-client.ts";
 import { BoardApp } from "../BoardApp.tsx";
 import {
   QueueStream,
   createFakeSeg3Fetch,
   createMemoryStorage,
+  encodeUtf8Base64,
   makeSeg3BoardSnapshot,
   type FakeSeg3State,
 } from "./board-conversation-test-fixture.ts";
@@ -22,6 +28,7 @@ function setupBoardForFixes(fakeState: FakeSeg3State) {
   credentialStore.write("tok-owner");
   const boardStream = new QueueStream<Segment3BoardEvent>();
   const convStream = new QueueStream<ConversationEvent>();
+  const screenStream = new QueueStream<TerminalScreenStreamEvent>();
   const fakeFetch = createFakeSeg3Fetch(fakeState, convStream);
   const apiBundle = createBoardApiClient({
     baseUrl: "http://127.0.0.1:47130",
@@ -39,12 +46,16 @@ function setupBoardForFixes(fakeState: FakeSeg3State) {
   const convAdapter: ConversationStreamAdapter = {
     subscribeConversation: (...args) => Promise.resolve(convStream.toIterable(args[1].signal)),
   };
+  const screenAdapter: TerminalScreenStreamAdapter = {
+    watchScreen: (...args) => Promise.resolve(screenStream.toIterable(args[1].signal)),
+  };
   render(
     <BoardApp
       apiBundle={apiBundle}
       ownerSendClient={ownerSendClient}
       eventStreamAdapter={eventAdapter}
       conversationStreamAdapter={convAdapter}
+      terminalScreenStreamAdapter={screenAdapter}
       credentialStore={credentialStore}
       initialLocale="zh-CN"
       now={() => Date.parse("2026-12-07T10:10:00.000Z")}
@@ -55,7 +66,7 @@ function setupBoardForFixes(fakeState: FakeSeg3State) {
     />,
   );
   boardStream.push(makeSeg3BoardSnapshot());
-  return { boardStream, convStream };
+  return { boardStream, convStream, screenStream };
 }
 
 afterEach(() => {
@@ -186,21 +197,15 @@ it("allows retrying image-only upload on 503 TERMINAL_NOT_READY via banner retry
   expect(screen.getByTestId("composer-send-button").hasAttribute("disabled")).toBe(false);
 });
 
-it("sanitizes ANSI escapes, C0/C1 controls, BiDi overrides, and bare CR progress frames in TerminalScreenView", async () => {
+it("renders live ANSI color and CR progress output in TerminalScreenView", async () => {
   const user = userEvent.setup();
-  const dirtyScreen = [
-    "\u001b]0;Window Title\u0007\u001b[31mERROR\u001b[0m: \u0000\u0007\u0008ok",
-    "Progress 10%\rProgress 50%\rProgress 100%",
-    "safe-\u202ereversed\u202c-end\r\nsecond\tline",
-  ].join("\n");
   const fakeState: FakeSeg3State = {
     sendAttempts: 0,
     interruptCalls: 0,
     markReadCalls: 0,
     uploadedImages: 0,
-    terminalScreenContent: dirtyScreen,
   };
-  setupBoardForFixes(fakeState);
+  const { screenStream } = setupBoardForFixes(fakeState);
 
   await waitFor(() => {
     expect(screen.getByTestId("plain-terminals-toggle-repo:1111111111111111")).toBeTruthy();
@@ -208,9 +213,14 @@ it("sanitizes ANSI escapes, C0/C1 controls, BiDi overrides, and bare CR progress
   await user.click(screen.getByTestId("plain-terminals-toggle-repo:1111111111111111"));
   await user.click(screen.getByRole("button", { name: "查看终端 dev-shell 的画面" }));
 
+  const output = "\u001b[31mERROR\u001b[0m: ok\r\nProgress 10%\rProgress 100%\r\n";
+  screenStream.push({ kind: "init", cols: 80, rows: 10 });
+  screenStream.push({ kind: "output", data: encodeUtf8Base64(output) });
+
   await waitFor(() => {
-    expect(screen.getByTestId("terminal-screen-content")).toBeTruthy();
+    const rendered = screen.getByTestId("terminal-live-screen").textContent;
+    expect(rendered).toContain("ERROR: ok");
+    expect(rendered).toContain("Progress 100%");
+    expect(rendered).not.toContain("Progress 10%");
   });
-  const rendered = screen.getByTestId("terminal-screen-content").textContent;
-  expect(rendered).toBe("ERROR: ok\nProgress 100%\nsafe-reversed-end\nsecond\tline");
 });

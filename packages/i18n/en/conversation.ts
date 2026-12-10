@@ -100,18 +100,9 @@ export const enConversation = defineTranslation<typeof zhCnConversation>()({
     "Stop key sent; timed out waiting for AI to settle.",
   "conversation.terminal_readonly_badge": "Read-only screen",
   "conversation.terminal_dimensions": "{cols} × {rows}",
-  "conversation.terminal_refresh": "Refresh",
   "conversation.terminal_loading": "Loading terminal screen...",
-  "conversation.terminal_empty": "(Screen is empty)",
+  "conversation.terminal_reconnecting": "Disconnected, reconnecting...",
   "conversation.terminal_exited": "This terminal has exited.",
-  "conversation.terminal_incomplete_working":
-    "Showing visible screen only (terminal is running).",
-  "conversation.terminal_incomplete_blocked":
-    "Showing visible screen only (terminal is waiting).",
-  "conversation.terminal_incomplete_error":
-    "Showing visible screen only (terminal errored).",
-  "conversation.terminal_incomplete_truncated":
-    "Screen output was truncated to the most recent lines.",
   "conversation.error_terminal_not_ready":
     "Terminal is still starting up; retry sending shortly.",
   "conversation.error_status_not_sendable":

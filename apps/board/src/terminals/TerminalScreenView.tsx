@@ -1,25 +1,18 @@
-import type {
-  PlainTerminalSummary,
-  ReadTerminalScreenOutput,
-  TerminalId,
-} from "@orca-board/contract";
+import type { PlainTerminalSummary, TerminalId } from "@orca-board/contract";
 import { t, type Locale, type LocalizedText } from "@orca-board/i18n";
-import { useQuery } from "@tanstack/react-query";
-import { useEffect, useState, type ReactElement } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactElement } from "react";
+import type { BoardApiClientBundle } from "../shared/api-client.ts";
 import {
-  classifyApiError,
-  type BoardApiClientBundle,
-  type BoardApiErrorCode,
-} from "../shared/api-client.ts";
-import {
-  formatBoardApiError,
-  formatTerminalIncompleteLabel,
-} from "../agents/labels.ts";
-import { sanitizeTerminalScreenText } from "./terminal-sanitizer.ts";
+  createOrpcTerminalScreenStreamAdapter,
+  startTerminalScreenStream,
+  type TerminalScreenStreamAdapter,
+} from "./terminal-screen-stream.ts";
+import { createXtermDomRenderer } from "./xterm-dom-renderer.ts";
 
 export interface TerminalScreenViewProps {
   readonly locale: Locale;
   readonly apiBundle: BoardApiClientBundle;
+  readonly terminalScreenStreamAdapter?: TerminalScreenStreamAdapter;
   readonly terminalId: TerminalId;
   readonly titleText: LocalizedText;
   readonly subtitleCommand?: string | null;
@@ -32,35 +25,37 @@ export interface TerminalScreenViewProps {
   readonly onVersionMismatch: () => void;
 }
 
-const DEFAULT_SCREEN_LINES = 200;
+interface ScreenDimensions {
+  readonly cols: number;
+  readonly rows: number;
+}
 
-function TerminalHeaderActions(props: {
+interface LiveTerminalState {
+  readonly initialized: boolean;
+  readonly dimensions: ScreenDimensions | null;
+  readonly reconnecting: boolean;
+  readonly ended: boolean;
+}
+
+const INITIAL_LIVE_STATE: LiveTerminalState = {
+  initialized: false,
+  dimensions: null,
+  reconnecting: false,
+  ended: false,
+};
+
+function TerminalDimensionsLabel(props: {
   readonly locale: Locale;
-  readonly data: ReadTerminalScreenOutput | undefined;
-  readonly loading: boolean;
-  readonly exited: boolean;
-  readonly onRefresh: () => void;
-}): ReactElement {
+  readonly dimensions: ScreenDimensions | null;
+}): ReactElement | null {
+  if (props.dimensions === null) return null;
   return (
-    <>
-      {props.data !== undefined ? (
-        <span className="terminal-dimensions">
-          {t(props.locale, "conversation.terminal_dimensions", {
-            cols: props.data.cols,
-            rows: props.data.rows,
-          })}
-        </span>
-      ) : null}
-      <button
-        type="button"
-        className="secondary-button"
-        data-testid="terminal-refresh-button"
-        disabled={props.loading || props.exited}
-        onClick={props.onRefresh}
-      >
-        {t(props.locale, "conversation.terminal_refresh")}
-      </button>
-    </>
+    <span className="terminal-dimensions">
+      {t(props.locale, "conversation.terminal_dimensions", {
+        cols: props.dimensions.cols,
+        rows: props.dimensions.rows,
+      })}
+    </span>
   );
 }
 
@@ -69,29 +64,17 @@ function TerminalHeaderBar(props: {
   readonly titleText: LocalizedText;
   readonly subtitleCommand: string | null;
   readonly embedded: boolean;
-  readonly data: ReadTerminalScreenOutput | undefined;
-  readonly loading: boolean;
-  readonly exited: boolean;
+  readonly dimensions: ScreenDimensions | null;
   readonly onBack: (() => void) | undefined;
   readonly backLabel: LocalizedText | undefined;
-  readonly onRefresh: () => void;
 }): ReactElement {
-  const actions = (
-    <TerminalHeaderActions
-      locale={props.locale}
-      data={props.data}
-      loading={props.loading}
-      exited={props.exited}
-      onRefresh={props.onRefresh}
-    />
-  );
   if (props.embedded) {
     return (
       <div className="terminal-embedded-bar">
         <span className="readonly-pill">
           {t(props.locale, "conversation.terminal_readonly_badge")}
         </span>
-        {actions}
+        <TerminalDimensionsLabel locale={props.locale} dimensions={props.dimensions} />
       </div>
     );
   }
@@ -120,45 +103,18 @@ function TerminalHeaderBar(props: {
           {t(props.locale, "conversation.terminal_readonly_badge")}
         </span>
       </div>
-      <div className="detail-header-right">{actions}</div>
+      <div className="detail-header-right">
+        <TerminalDimensionsLabel locale={props.locale} dimensions={props.dimensions} />
+      </div>
     </header>
-  );
-}
-
-function TerminalScreenBody(props: {
-  readonly locale: Locale;
-  readonly loading: boolean;
-  readonly data: ReadTerminalScreenOutput | undefined;
-}): ReactElement {
-  if (props.loading && props.data === undefined) {
-    return (
-      <p className="detail-loading-text">
-        {t(props.locale, "conversation.terminal_loading")}
-      </p>
-    );
-  }
-  if (props.data === undefined) return <div />;
-  const sanitizedContent = sanitizeTerminalScreenText(props.data.content);
-  if (sanitizedContent.length === 0) {
-    return (
-      <p className="detail-loading-text">
-        {t(props.locale, "conversation.terminal_empty")}
-      </p>
-    );
-  }
-  return (
-    <pre className="terminal-screen-pre" data-testid="terminal-screen-content">
-      {t(props.locale, "conversation.raw_text", { text: sanitizedContent })}
-    </pre>
   );
 }
 
 function TerminalNotices(props: {
   readonly locale: Locale;
   readonly noticeBanner: LocalizedText | null;
-  readonly exited: boolean;
-  readonly errorCode: BoardApiErrorCode | null;
-  readonly data: ReadTerminalScreenOutput | undefined;
+  readonly ended: boolean;
+  readonly reconnecting: boolean;
 }): ReactElement {
   return (
     <>
@@ -167,56 +123,99 @@ function TerminalNotices(props: {
           {props.noticeBanner}
         </div>
       ) : null}
-      {props.exited ? (
-        <div className="detail-notice detail-notice--warning" role="status">
+      {props.ended ? (
+        <div
+          className="detail-notice detail-notice--warning"
+          data-testid="terminal-ended-mark"
+          role="status"
+        >
           {t(props.locale, "conversation.terminal_exited")}
         </div>
       ) : null}
-      {props.errorCode !== null ? (
-        <div className="detail-notice detail-notice--error" role="alert">
-          {formatBoardApiError(props.locale, props.errorCode)}
-        </div>
-      ) : null}
-      {props.data !== undefined &&
-      props.data.incomplete &&
-      props.data.incompleteReason !== null ? (
-        <div
-          className="detail-notice detail-notice--warning"
-          data-testid="terminal-incomplete-banner"
-          role="status"
-        >
-          {formatTerminalIncompleteLabel(props.locale, props.data.incompleteReason)}
+      {!props.ended && props.reconnecting ? (
+        <div className="detail-notice detail-notice--info" role="status">
+          {t(props.locale, "conversation.terminal_reconnecting")}
         </div>
       ) : null}
     </>
   );
 }
 
+function useLiveTerminalStream(params: {
+  readonly containerRef: React.RefObject<HTMLDivElement | null>;
+  readonly terminalId: TerminalId;
+  readonly adapter: TerminalScreenStreamAdapter;
+  readonly onUnauthorized: () => void;
+  readonly onVersionMismatch: () => void;
+}): LiveTerminalState {
+  const [state, setState] = useState<LiveTerminalState>(INITIAL_LIVE_STATE);
+  const { containerRef, terminalId, adapter, onUnauthorized, onVersionMismatch } = params;
+  const callbacksRef = useRef({ onUnauthorized, onVersionMismatch });
+
+  useEffect(() => {
+    callbacksRef.current = { onUnauthorized, onVersionMismatch };
+  }, [onUnauthorized, onVersionMismatch]);
+
+  useEffect(() => {
+    const container = containerRef.current;
+    if (container === null) return undefined;
+    setState(INITIAL_LIVE_STATE);
+    const renderer = createXtermDomRenderer(container);
+    const handle = startTerminalScreenStream({
+      terminalId,
+      adapter,
+      onInit: (cols, rows) => {
+        renderer.resetAndResize(cols, rows);
+        setState({
+          initialized: true,
+          dimensions: { cols, rows },
+          reconnecting: false,
+          ended: false,
+        });
+      },
+      onOutput: (base64Data) => {
+        renderer.writeBase64(base64Data);
+      },
+      onResize: (cols, rows) => {
+        renderer.resize(cols, rows);
+        setState((prev) => ({ ...prev, dimensions: { cols, rows } }));
+      },
+      onEnded: () => {
+        setState((prev) => ({ ...prev, reconnecting: false, ended: true }));
+      },
+      onReconnecting: () => {
+        setState((prev) => ({ ...prev, reconnecting: true }));
+      },
+      onUnauthorized: () => { callbacksRef.current.onUnauthorized(); },
+      onVersionMismatch: () => { callbacksRef.current.onVersionMismatch(); },
+    });
+    return (): void => {
+      handle.stop();
+      renderer.dispose();
+    };
+  }, [containerRef, terminalId, adapter]);
+
+  return state;
+}
+
 export function TerminalScreenView(
   props: TerminalScreenViewProps,
 ): ReactElement {
-  const exited = props.exited === true;
   const embedded = props.embedded === true;
-  const [refreshNonce, setRefreshNonce] = useState<number>(0);
-  const baseQueryOptions = props.apiBundle.orpc.terminals.readScreen.queryOptions(
-    {
-      input: { terminalId: props.terminalId, lines: DEFAULT_SCREEN_LINES },
-    },
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const defaultAdapter = useMemo(
+    () => createOrpcTerminalScreenStreamAdapter(props.apiBundle.client),
+    [props.apiBundle.client],
   );
-  const query = useQuery({
-    ...baseQueryOptions,
-    queryKey: [...baseQueryOptions.queryKey, refreshNonce],
-    enabled: !exited,
+  const adapter = props.terminalScreenStreamAdapter ?? defaultAdapter;
+  const streamState = useLiveTerminalStream({
+    containerRef,
+    terminalId: props.terminalId,
+    adapter,
+    onUnauthorized: props.onUnauthorized,
+    onVersionMismatch: props.onVersionMismatch,
   });
-
-  const errorCode: BoardApiErrorCode | null =
-    query.error !== null ? classifyApiError(query.error) : null;
-
-  const { onUnauthorized, onVersionMismatch } = props;
-  useEffect(() => {
-    if (errorCode === "UNAUTHORIZED") onUnauthorized();
-    else if (errorCode === "CONTRACT_VERSION_MISMATCH") onVersionMismatch();
-  }, [errorCode, onUnauthorized, onVersionMismatch]);
+  const isEnded = streamState.ended || props.exited === true;
 
   return (
     <section
@@ -228,27 +227,27 @@ export function TerminalScreenView(
         titleText={props.titleText}
         subtitleCommand={props.subtitleCommand ?? null}
         embedded={embedded}
-        data={query.data}
-        loading={query.isFetching}
-        exited={exited}
+        dimensions={streamState.dimensions}
         onBack={props.onBack}
         backLabel={props.backLabel}
-        onRefresh={() => {
-          setRefreshNonce((n) => n + 1);
-        }}
       />
       <TerminalNotices
         locale={props.locale}
         noticeBanner={props.noticeBanner ?? null}
-        exited={exited}
-        errorCode={errorCode}
-        data={query.data}
+        ended={isEnded}
+        reconnecting={streamState.reconnecting}
       />
       <div className="terminal-screen-body">
-        <TerminalScreenBody
-          locale={props.locale}
-          loading={query.isFetching}
-          data={query.data}
+        {!streamState.initialized && !isEnded ? (
+          <p className="detail-loading-text">
+            {t(props.locale, "conversation.terminal_loading")}
+          </p>
+        ) : null}
+        <div
+          ref={containerRef}
+          className="terminal-live-screen"
+          data-testid="terminal-live-screen"
+          aria-readonly="true"
         />
       </div>
     </section>
@@ -258,6 +257,7 @@ export function TerminalScreenView(
 export function PlainTerminalDetailView(props: {
   readonly locale: Locale;
   readonly apiBundle: BoardApiClientBundle;
+  readonly terminalScreenStreamAdapter?: TerminalScreenStreamAdapter;
   readonly terminalId: TerminalId;
   readonly terminal: PlainTerminalSummary | null;
   readonly onBack: () => void;
@@ -268,6 +268,9 @@ export function PlainTerminalDetailView(props: {
     <TerminalScreenView
       locale={props.locale}
       apiBundle={props.apiBundle}
+      {...(props.terminalScreenStreamAdapter !== undefined
+        ? { terminalScreenStreamAdapter: props.terminalScreenStreamAdapter }
+        : {})}
       terminalId={props.terminalId}
       titleText={t(props.locale, "board.plain_terminal_name", {
         name: props.terminal?.name ?? props.terminalId,
