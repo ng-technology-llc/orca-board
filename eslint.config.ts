@@ -6,7 +6,6 @@ import reactHooks from "eslint-plugin-react-hooks";
 import sonarjs from "eslint-plugin-sonarjs";
 import tseslint from "typescript-eslint";
 import { orcaPlugin } from "./tools/eslint-rules/index.ts";
-import { HUB_BOUNDARY_FILES } from "./tools/hub-boundary/manifest.ts";
 
 const reactRecommended = eslintReact.configs["recommended-type-checked"];
 const RESTRICTED_NETWORK_GLOBALS = ["fetch", "WebSocket"] as const;
@@ -27,7 +26,6 @@ const SINGLE_SOURCE_TEST_AND_FIXTURE_IGNORES = [
   "**/*.e2e-helper.{ts,tsx}",
   "tools/testing/fixtures/rule-tester.ts",
   "**/testing/**",
-  "**/hub/sim/**",
 ] as const;
 
 export default defineConfig(
@@ -143,27 +141,9 @@ export default defineConfig(
     },
   },
   {
-    files: [HUB_BOUNDARY_FILES.contractParseJson],
+    files: ["packages/contract/src/api-definition/parse-json.ts"],
     rules: {
       "orca/no-direct-json-parse": "off",
-    },
-  },
-  {
-    files: ["apps/server/src/**/*.ts"],
-    ignores: ["**/*.test.ts"],
-    rules: {
-      "orca/no-hub-timer-dispatch": "error",
-    },
-  },
-  {
-    files: ["apps/server/src/**/*.ts"],
-    ignores: [
-      "apps/server/src/adapters/sqlite-hub-state-writer.ts",
-      "apps/server/src/adapters/sqlite-hub-schema.ts",
-      "**/*.test.ts",
-    ],
-    rules: {
-      "orca/no-hub-state-sql-bypass": "error",
     },
   },
   {
@@ -212,7 +192,6 @@ export default defineConfig(
     files: [
       "**/*.test.{ts,tsx}",
       "**/testing/**/*.{ts,tsx}",
-      "**/hub/sim/**/*.{ts,tsx}",
     ],
     plugins: {
       vitest,

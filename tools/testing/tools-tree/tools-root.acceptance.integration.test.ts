@@ -25,7 +25,6 @@ const THEME_DIRS = [
   "docs",
   "eslint-rules",
   "guard",
-  "hub-boundary",
   "i18n",
   "layout",
   "quality",

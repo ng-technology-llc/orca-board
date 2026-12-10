@@ -4,10 +4,9 @@ import { join, resolve } from "node:path";
 import { expect, it } from "vitest";
 import { scanLinesWithGitleaks } from "../../guard-shared.ts";
 import { createIsolatedToolBin, spawnCommand } from "../../testing/fixtures/guard-runner.ts";
-import { HUB_BOUNDARY_FILES } from "../../hub-boundary/manifest.ts";
 
 const REPO_ROOT = resolve(import.meta.dirname, "../../..");
-const SOLE_GITLEAKS_RUNNER = HUB_BOUNDARY_FILES.leakScanGitleaksRunner;
+const SOLE_GITLEAKS_RUNNER = "packages/leak-scan/src/leak-guard/gitleaks-runner.ts";
 const TS_DIRECT_SPAWN_RE =
   /\b(?:spawn|spawnSync|exec|execSync|execFile|execFileSync)\s*\(\s*[^,)]*gitleaks/i;
 const SHELL_SCAN_RE =

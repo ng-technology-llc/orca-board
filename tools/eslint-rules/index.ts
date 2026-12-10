@@ -5,8 +5,6 @@ import { noDuplicatedConventionsRule } from "./conventions-single-source/no-dupl
 import { noFixedSleepInTestRule } from "./test-rules/no-fixed-sleep-in-test.ts";
 import { noHardcodedJsxTextRule } from "./i18n/no-hardcoded-jsx-text.ts";
 import { noHeavyOpsInUnitTestRule } from "./test-rules/no-heavy-ops-in-unit-test.ts";
-import { noHubStateSqlBypassRule } from "./hub/no-hub-state-sql-bypass.ts";
-import { noHubTimerDispatchRule } from "./hub/no-hub-timer-dispatch.ts";
 import { noMockOwnModulesRule } from "./test-rules/no-mock-own-modules.ts";
 import { noSwallowedErrorRule } from "./errors/no-swallowed-error.ts";
 import { noTestRetryRule } from "./test-rules/no-test-retry.ts";
@@ -39,8 +37,6 @@ const localPlugin = {
     "no-fixed-sleep-in-test": noFixedSleepInTestRule,
     "no-hardcoded-jsx-text": noHardcodedJsxTextRule,
     "no-heavy-ops-in-unit-test": noHeavyOpsInUnitTestRule,
-    "no-hub-state-sql-bypass": noHubStateSqlBypassRule,
-    "no-hub-timer-dispatch": noHubTimerDispatchRule,
     "no-mock-own-modules": noMockOwnModulesRule,
     "no-swallowed-error": noSwallowedErrorRule,
     "no-test-retry": noTestRetryRule,

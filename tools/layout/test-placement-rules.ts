@@ -18,7 +18,7 @@ function getBlockTestingDir(block: string): string {
 }
 
 export function isInsideTestOnlyDir(filePath: string): boolean {
-  return /(?:^|\/)testing\//u.test(filePath) || filePath.includes("/hub/sim/");
+  return /(?:^|\/)testing\//u.test(filePath);
 }
 
 export function isTestForbiddenRootDir(block: string, dirPath: string): boolean {

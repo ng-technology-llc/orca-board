@@ -112,18 +112,6 @@ const TEST_DIR_CASES: readonly TestDirCase[] = [
       text: 'import { FAKE_ENV } from "../testing/fake-env.ts";\n\nexport const PROBE = FAKE_ENV;\n',
     },
   },
-  {
-    dir: "hub/sim/",
-    fixture: { path: "apps/server/src/service/hub/sim/sim-clock.ts", text: "export const SIM_CLOCK = { now: 0 };\n" },
-    testImporter: {
-      path: "apps/server/src/service/hub/hub-core.sim-clock.test.ts",
-      text: 'import { SIM_CLOCK } from "./sim/sim-clock.ts";\n\nexport const USED = SIM_CLOCK;\n',
-    },
-    prodImporter: {
-      path: "apps/server/src/service/hub/hub-sim-probe.ts",
-      text: 'import { SIM_CLOCK } from "./sim/sim-clock.ts";\n\nexport const PROBE = SIM_CLOCK;\n',
-    },
-  },
 ];
 
 it.each(TEST_DIR_CASES)("第 4 条：正式代码引 $dir 里的文件，依赖检查变红（测试文件引它照样绿）", async (c) => {
