@@ -182,10 +182,10 @@ export function formatOwnerQuoteGuardFailure(params: {
     ...outcome.findings,
   ];
   if (outcome.invalidPassProvided) {
-    lines.push(`提示：环境变量 ${OWNER_QUOTE_PASS_ENV} 中的放行码与本次操作的内容或目标不匹配，已忽略。`);
+    lines.push(`提示：环境变量 ${OWNER_QUOTE_PASS_ENV} 中的放行码与本次命令参数、内容或显式目标不匹配，已忽略。`);
   }
   lines.push(
-    `如确认属误拦、本次确不含交办人原话，请保持原命令、目标与内容不变，带上只认这一次内容和目标的放行码重试：`,
+    `如确认属误拦、本次确不含交办人原话，请保持原命令参数与待发内容不变，带上此放行码重试：`,
     `  ${OWNER_QUOTE_PASS_ENV}=${outcome.passCode}`,
   );
   return lines.join("\n");

@@ -39,6 +39,10 @@ export {
 } from "./git/git-extract.ts";
 export { extractPrePushFiles } from "./git/git-pre-push-extract.ts";
 export {
+  extractBinaryQuoteCandidateLines,
+  type ExtractedCandidateLine,
+} from "./git/binary-quote-extract.ts";
+export {
   extractPrePushAddedTexts,
   type ExtractPrePushAddedOutcome,
   type PrePushAddedBlob,

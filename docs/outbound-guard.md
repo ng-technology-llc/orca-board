@@ -39,7 +39,7 @@ node tools/install-shims.ts
 
 `gh` 替身与 `git` 替身共用同一份本机哈希原话库（默认位于 `${XDG_CACHE_HOME:-$HOME/.cache}/orca-board/owner-quote/`，只存哈希不存明文；装好替身后可运行 `node "${XDG_DATA_HOME:-$HOME/.local/share}/orca-board-shims/current/owner-quote.mjs" update` 提前预建）。
 
-被原话检查误拦时，替身会打印只认这一次命令、目标（含 `-R`/`GH_REPO`/`GH_HOST` 与本地分支上下文）和实际外发内容（含 `--body-file`、标准输入与 `--fill`）的 `ORCA_BOARD_OWNER_QUOTE_PASS=<放行码>`；保持原命令、目标和内容不变，带上该环境变量重试即可放行原话这一项，密钥与本机私人词仍照常检查。详细说明见 [push-guard.md](push-guard.md#交办人原话库首次预建与放行码)。
+被原话检查误拦时，替身会打印一个放行码（`ORCA_BOARD_OWNER_QUOTE_PASS=<放行码>`），只认这一次的命令参数、实际要发的文字（含 `--body-file`、标准输入与 `--fill`）、显式指定的目标（`-R`/`--repo`、`GH_REPO`、`GH_HOST`）以及本地分支/PR 上下文（改 git 远端或 `gh` 默认仓库不会让旧码失效）；保持原命令和内容不变，带上该环境变量重试即可放行原话这一项，密钥与本机私人词仍照常检查。详细说明见 [push-guard.md](push-guard.md#交办人原话库首次预建与放行码)。
 
 ## 安装后自检
 

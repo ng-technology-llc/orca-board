@@ -7,8 +7,10 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it } from "vitest";
 import {
+  OwnerQuoteCacheError,
   checkTextAgainstOwnerQuoteCache,
   createOwnerQuoteMatcher,
   discoverConversationFiles,
@@ -196,6 +198,45 @@ describe("owner-quote incremental cache edge cases", () => {
     const afterDelete = updateOwnerQuoteCache({ roots: [claudeRoot], cacheDir });
     expect(afterDelete.files).toBe(0);
     expect(checkTextAgainstOwnerQuoteCache({ roots: [claudeRoot], cacheDir, text: rewrittenQuote }).matched).toBe(false);
+  });
+});
+
+describe("owner-quote SQLite error classification", () => {
+  it("classifies SQLite write errors as cache_io_error rather than transcript_unreadable", () => {
+    const dir = makeTempDir("oq-readonly-db-");
+    const claudeRoot = join(dir, "claude");
+    const cacheDir = join(dir, "cache");
+    const sessionFile = join(claudeRoot, "projects", "-repo", "s1.jsonl");
+    mkdirSync(dirname(sessionFile), { recursive: true });
+    const quote1 = "所有对外发布的变更说明都必须先经过自动扫描工具逐行核对后再推送出去";
+    const quote2 = "审批通过之后的发布包必须附带完整校验清单并且由负责人确认版本号后再上传";
+    writeFileSync(sessionFile, `${JSON.stringify({ type: "user", message: { role: "user", content: quote1 } })}\n`);
+    updateOwnerQuoteCache({ roots: [claudeRoot], cacheDir });
+
+    const dbPath = join(cacheDir, "owner-quote.sqlite");
+    // Inject a SQLite write failure inside processSingleFileLocked while transcript stays readable
+    const rawDb = new DatabaseSync(dbPath);
+    try {
+      rawDb.exec(
+        "CREATE TRIGGER fail_postings_insert BEFORE INSERT ON postings BEGIN SELECT RAISE(ABORT, 'simulated sqlite full'); END;",
+      );
+    } finally {
+      rawDb.close();
+    }
+    appendFileSync(sessionFile, `${JSON.stringify({ type: "user", message: { role: "user", content: quote2 } })}\n`);
+    let caught: unknown;
+    try {
+      updateOwnerQuoteCache({ roots: [claudeRoot], cacheDir });
+    } catch (err: unknown) {
+      caught = err;
+    }
+
+    expect(caught).toBeInstanceOf(OwnerQuoteCacheError);
+    if (!(caught instanceof OwnerQuoteCacheError)) {
+      throw new Error("Expected OwnerQuoteCacheError");
+    }
+    expect(caught.code).toBe("cache_io_error");
+    expect(caught.message).not.toContain(dir);
   });
 });
 
