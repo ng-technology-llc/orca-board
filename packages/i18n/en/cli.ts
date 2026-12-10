@@ -86,7 +86,7 @@ export const enCli = defineTranslation<typeof zhCnCli>()({
   "cli.config.hint.server_port": "Set server.port or ORCA_PORT to an integer between 1 and 65535.",
   "cli.config.hint.invalid_url": "Set ORCA_URL or --url to an address such as http://127.0.0.1:{port}.",
   "cli.config.hint.unrecognized_keys": "Remove unknown keys ({keys}) or check spelling against defaults.toml.",
-  "cli.config.hint.removed_hub_section": "Remove the [hub] section from config.toml.",
+  "cli.config.hint.removed_hub_section": "Remove the [hub] section from your configuration file.",
   "cli.config.hint.check_defaults": "Check the expected field type and allowed range in defaults.toml.",
   "cli.pair.screen_title": "orca-board Device Pairing (alternate screen, cleared on exit)",
   "cli.pair.scan_hint": "Scan with Android or desktop directly. On iPhone/iPad, scan in Safari, add to Home Screen, then open from Home Screen and enter the 8-character short code below.",

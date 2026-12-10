@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import {
+  CONFIG_FILE_NAME,
   DEFAULTS_TOML_PATH,
   ORCA_PORT_ENV,
   resolveRuntimePort,
@@ -121,7 +122,7 @@ function hintForZodIssue(issue: z.core.$ZodIssue): string {
   }
   if (issue.code === "unrecognized_keys") {
     if (issue.path.length === 0 && issue.keys.includes("hub")) {
-      return "The [hub] section has been removed; remove the [hub] section from config.toml.";
+      return `The [hub] section has been removed; remove the [hub] section from ${CONFIG_FILE_NAME}.`;
     }
     return `Remove unknown keys (${issue.keys.join(", ")}) or check spelling against defaults.toml.`;
   }
