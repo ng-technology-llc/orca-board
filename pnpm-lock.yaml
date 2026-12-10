@@ -325,9 +325,6 @@ importers:
       '@orca-board/host-runtime':
         specifier: workspace:*
         version: link:packages/host-runtime
-      '@orca-board/leak-scan':
-        specifier: workspace:*
-        version: link:packages/leak-scan
       zod:
         specifier: 'catalog:'
         version: 4.6.7
@@ -338,6 +335,9 @@ importers:
       '@eslint/js':
         specifier: 'catalog:'
         version: 10.0.1(eslint@10.15.0(jiti@2.7.0)(supports-color@7.2.0))
+      '@orca-board/leak-scan':
+        specifier: workspace:*
+        version: link:packages/leak-scan
       '@orca-board/outbound-args':
         specifier: workspace:*
         version: link:packages/outbound-args
