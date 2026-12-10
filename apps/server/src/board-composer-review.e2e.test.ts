@@ -125,10 +125,26 @@ async function verifyStopConfirmEscAndHint(page: Page): Promise<void> {
   const dialog = page.getByTestId("stop-confirm-dialog");
   await dialog.waitFor({ state: "visible" });
 
+  expect(
+    await page.evaluate(`(() => {
+      const dialogEl = document.querySelector('[data-testid="stop-confirm-dialog"]');
+      return dialogEl !== null && dialogEl.contains(document.activeElement);
+    })()`),
+    "点叫停后焦点自动移进确认条内",
+  ).toBe(true);
+  expect(await page.evaluate("document.activeElement?.getAttribute('data-testid')")).toBe("stop-cancel-button");
+
   const afterHeight = await readDetailHeaderHeight(page);
   expect(Math.abs(afterHeight - beforeHeight)).toBeLessThanOrEqual(1);
   expect(await dialog.getAttribute("title")).toContain("这会向终端发送停止按键，不会杀掉进程。");
   expect(await dialog.textContent()).toContain("不杀进程");
+
+  await page.keyboard.press("Escape");
+  await expect.poll(() => dialog.isVisible(), { timeout: 2_000 }).toBe(false);
+  expect(await page.evaluate("document.activeElement?.getAttribute('data-testid')")).toBe("stop-agent-button");
+
+  await page.getByTestId("stop-agent-button").click();
+  await dialog.waitFor({ state: "visible" });
 
   const textarea = page.getByTestId("composer-textarea");
   await textarea.click();
