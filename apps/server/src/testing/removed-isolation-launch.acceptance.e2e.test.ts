@@ -65,6 +65,7 @@ function createRecordingDispatch(runs: HerdrRunParams[]): HerdrDispatchPort {
       const terminal: HerdrTerminal = {
         address: `t${String(40 + runs.length)}`,
         name: params.name ?? "launched",
+        parent: null,
         labels: {},
         argv: [...params.argv],
         cwd: params.cwd ?? "/srv/acceptance-343",
