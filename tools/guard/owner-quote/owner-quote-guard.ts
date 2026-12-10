@@ -1,8 +1,10 @@
 import {
+  DEFAULT_OWNER_QUOTE_DAYS,
   extractPrePushAddedTexts,
   isZeroSha,
   openOwnerQuoteCacheSession,
   resolveDefaultOwnerQuoteCacheDir,
+  resolveDefaultOwnerQuoteExcludeFile,
   resolveDefaultOwnerQuoteRoots,
   type OwnerQuoteCheckResult,
   type PrePushAddedBlob,
@@ -144,15 +146,24 @@ function collectBlobQuoteFindings(
   }
 }
 
+function openDefaultOwnerQuoteSession(
+  roots: readonly string[],
+  cacheDir: string,
+  excludeFile: string,
+) {
+  return openOwnerQuoteCacheSession({ roots, cacheDir, excludeFile, days: DEFAULT_OWNER_QUOTE_DAYS });
+}
+
 function scanGitAddedTextsInSession(params: {
   readonly roots: readonly string[];
   readonly cacheDir: string;
+  readonly excludeFile: string;
   readonly commits: readonly PrePushAddedCommit[];
   readonly tags: readonly { readonly shortSha: string; readonly refToken: string; readonly message: string }[];
   readonly blobs: readonly PrePushAddedBlob[];
 }): readonly string[] {
   const findings: string[] = [];
-  const session = openOwnerQuoteCacheSession({ roots: params.roots, cacheDir: params.cacheDir });
+  const session = openDefaultOwnerQuoteSession(params.roots, params.cacheDir, params.excludeFile);
   try {
     for (const commit of params.commits) {
       collectCommitQuoteFindings(commit, session.checkText, findings);
@@ -228,6 +239,7 @@ export async function checkGitPushOwnerQuotes(params: {
     const findings = scanGitAddedTextsInSession({
       roots: resolveDefaultOwnerQuoteRoots(effectiveEnv),
       cacheDir,
+      excludeFile: resolveDefaultOwnerQuoteExcludeFile(effectiveEnv),
       commits: added.commits,
       tags: added.tags,
       blobs: added.blobs,
@@ -251,10 +263,11 @@ function splitTextToNumberedLines(text: string): readonly NumberedLine[] {
 function scanGhPartsInSession(params: {
   readonly roots: readonly string[];
   readonly cacheDir: string;
+  readonly excludeFile: string;
   readonly parts: readonly OutboundPassTextPart[];
 }): readonly string[] {
   const findings: string[] = [];
-  const session = openOwnerQuoteCacheSession({ roots: params.roots, cacheDir: params.cacheDir });
+  const session = openDefaultOwnerQuoteSession(params.roots, params.cacheDir, params.excludeFile);
   try {
     for (const part of params.parts) {
       const ranges = findMatchedLineRanges(splitTextToNumberedLines(part.text), session.checkText);
@@ -310,6 +323,7 @@ export function checkGhOutboundOwnerQuotes(params: {
     const findings = scanGhPartsInSession({
       roots: resolveDefaultOwnerQuoteRoots(effectiveEnv),
       cacheDir,
+      excludeFile: resolveDefaultOwnerQuoteExcludeFile(effectiveEnv),
       parts: nonEmptyParts,
     });
     return finalizeFindingsOutcome({

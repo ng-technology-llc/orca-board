@@ -1,9 +1,11 @@
 import { resolve } from "node:path";
 import {
+  DEFAULT_OWNER_QUOTE_DAYS,
   OwnerQuoteCacheError,
   checkTextAgainstOwnerQuoteCache,
   getErrorCode,
   resolveDefaultOwnerQuoteCacheDir,
+  resolveDefaultOwnerQuoteExcludeFile,
   resolveDefaultOwnerQuoteRoots,
   updateOwnerQuoteCache,
 } from "@orca-board/leak-scan";
@@ -13,10 +15,18 @@ import { sanitizeOwnerQuoteCodeToken } from "./owner-quote-pass.ts";
 
 type Subcommand = "update" | "check";
 
+const ISO_8601_RE =
+  /^\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?)?$/iu;
+const POSITIVE_INT_RE = /^[1-9][0-9]*$/u;
+const DAY_MS = 86_400_000;
+
 interface ParsedCliArgs {
   readonly subcommand: Subcommand;
   readonly roots: readonly string[];
   readonly cacheDir: string | undefined;
+  readonly days: number;
+  readonly nowMs: number | undefined;
+  readonly excludeFile: string | undefined;
 }
 
 class CliUsageError extends Error {
@@ -60,6 +70,29 @@ function readOptionValue(
   return null;
 }
 
+function parsePositiveDays(raw: string): number {
+  if (!POSITIVE_INT_RE.test(raw)) {
+    throw new CliUsageError("invalid_days");
+  }
+  const days = Number.parseInt(raw, 10);
+  if (!Number.isSafeInteger(days) || days < 1 || !Number.isSafeInteger(days * DAY_MS)) {
+    throw new CliUsageError("invalid_days");
+  }
+  return days;
+}
+
+function parseIsoNowMs(raw: string): number {
+  const trimmed = raw.trim();
+  if (!ISO_8601_RE.test(trimmed)) {
+    throw new CliUsageError("invalid_now");
+  }
+  const parsed = Date.parse(trimmed);
+  if (!Number.isFinite(parsed)) {
+    throw new CliUsageError("invalid_now");
+  }
+  return parsed;
+}
+
 function parseCliArgs(argv: readonly string[]): ParsedCliArgs {
   const rawSub = argv[0];
   if (rawSub !== "update" && rawSub !== "check") {
@@ -67,6 +100,9 @@ function parseCliArgs(argv: readonly string[]): ParsedCliArgs {
   }
   const roots: string[] = [];
   let cacheDir: string | undefined;
+  let days = DEFAULT_OWNER_QUOTE_DAYS;
+  let nowMs: number | undefined;
+  let excludeFile: string | undefined;
   let i = 1;
   while (i < argv.length) {
     const rootOpt = readOptionValue(argv, i, "--roots", "missing_roots_value");
@@ -81,9 +117,27 @@ function parseCliArgs(argv: readonly string[]): ParsedCliArgs {
       i += cacheOpt.consumed;
       continue;
     }
+    const daysOpt = readOptionValue(argv, i, "--days", "missing_days_value");
+    if (daysOpt !== null) {
+      days = parsePositiveDays(daysOpt.value);
+      i += daysOpt.consumed;
+      continue;
+    }
+    const nowOpt = readOptionValue(argv, i, "--now", "missing_now_value");
+    if (nowOpt !== null) {
+      nowMs = parseIsoNowMs(nowOpt.value);
+      i += nowOpt.consumed;
+      continue;
+    }
+    const excludeOpt = readOptionValue(argv, i, "--exclude-file", "missing_exclude_file_value");
+    if (excludeOpt !== null) {
+      excludeFile = excludeOpt.value;
+      i += excludeOpt.consumed;
+      continue;
+    }
     throw new CliUsageError("unknown_option");
   }
-  return { subcommand: rawSub, roots, cacheDir };
+  return { subcommand: rawSub, roots, cacheDir, days, nowMs, excludeFile };
 }
 
 /**
@@ -107,6 +161,18 @@ function formatSafeErrorLine(err: unknown): string {
   return "owner-quote: internal_error\n";
 }
 
+function resolveCliLocations(
+  parsed: ParsedCliArgs,
+  cwd: string,
+  env: Readonly<Record<string, string | undefined>>,
+): { readonly roots: readonly string[]; readonly cacheDir: string; readonly excludeFile: string } {
+  return {
+    roots: parsed.roots.length > 0 ? parsed.roots.map((dir) => resolve(cwd, dir)) : resolveDefaultOwnerQuoteRoots(env),
+    cacheDir: parsed.cacheDir !== undefined ? resolve(cwd, parsed.cacheDir) : resolveDefaultOwnerQuoteCacheDir(env),
+    excludeFile: parsed.excludeFile !== undefined ? resolve(cwd, parsed.excludeFile) : resolveDefaultOwnerQuoteExcludeFile(env),
+  };
+}
+
 export async function runOwnerQuoteCli(params: {
   readonly argv: readonly string[];
   readonly cwd?: string;
@@ -123,29 +189,22 @@ export async function runOwnerQuoteCli(params: {
 
   try {
     const parsed = parseCliArgs(params.argv);
-    const roots =
-      parsed.roots.length > 0
-        ? parsed.roots.map((dir) => resolve(cwd, dir))
-        : resolveDefaultOwnerQuoteRoots(env);
-    const cacheDir =
-      parsed.cacheDir !== undefined
-        ? resolve(cwd, parsed.cacheDir)
-        : resolveDefaultOwnerQuoteCacheDir(env);
-
+    const { roots, cacheDir, excludeFile } = resolveCliLocations(parsed, cwd, env);
     if (parsed.subcommand === "update") {
-      const result = updateOwnerQuoteCache({ roots, cacheDir });
-      writeStdout(
-        `${JSON.stringify({
-          files: result.files,
-          bytesRead: result.bytesRead,
-          ms: result.ms,
-        })}\n`,
-      );
+      const result = updateOwnerQuoteCache({ roots, cacheDir, excludeFile });
+      writeStdout(`${JSON.stringify({ files: result.files, bytesRead: result.bytesRead, ms: result.ms })}\n`);
       return 0;
     }
 
     const text = (await readStdin()).toString("utf8");
-    const result = checkTextAgainstOwnerQuoteCache({ roots, cacheDir, text });
+    const result = checkTextAgainstOwnerQuoteCache({
+      roots,
+      cacheDir,
+      excludeFile,
+      days: parsed.days,
+      ...(parsed.nowMs !== undefined ? { nowMs: parsed.nowMs } : {}),
+      text,
+    });
     writeStdout(
       `${JSON.stringify({
         matched: result.matched,

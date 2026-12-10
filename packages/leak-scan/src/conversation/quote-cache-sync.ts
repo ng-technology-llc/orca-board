@@ -12,6 +12,10 @@ import {
   type DiscoveredConversationFile,
 } from "./conversation-discovery.ts";
 import {
+  emptyOwnerQuoteExcludeList,
+  type OwnerQuoteExcludeList,
+} from "./exclude-list.ts";
+import {
   isMissingTranscriptPathError,
   toCacheIoError,
   toTranscriptUnreadableError,
@@ -25,15 +29,23 @@ import {
 } from "./quote-cache-store.ts";
 import { areTokenStreamsEqual, hashShingleToInt64 } from "./shingle-hash.ts";
 import {
+  ROLE_STATE_MARKED,
+  isClaudeTranscriptExcludedByContent,
   isTranscriptUnchanged,
   readTranscriptDiskUpdate,
   toTranscriptStatSnapshot,
+  type DatedOwnerMessage,
   type FileHeadFingerprint,
   type TranscriptStatSnapshot,
 } from "./transcript-scanner.ts";
 
 const FORMAT_CLAUDE = 1;
 const FORMAT_AGY = 2;
+const EMPTY_HEAD_HASH = Buffer.alloc(0);
+
+export interface SyncStoreOptions {
+  readonly excludeList?: OwnerQuoteExcludeList;
+}
 
 interface DiscoveredFileWithStat {
   readonly file: DiscoveredConversationFile;
@@ -62,30 +74,29 @@ function indexTokensIntoStore(
   const lastStart = tokens.length - shingleK;
   for (let pos = 0; pos <= lastStart; pos += 1) {
     const key = buildShingleKey(tokens, pos, shingleK);
-    const hash = hashShingleToInt64(key, store.seed);
-    store.insertPosting(hash, pass, docId, pos);
+    store.insertPosting(hashShingleToInt64(key, store.seed), pass, docId, pos);
   }
 }
 
 function indexOwnerMessages(
   store: QuoteCacheStore,
   fileId: number,
-  messages: readonly string[],
+  messages: readonly DatedOwnerMessage[],
   shingleK: number,
 ): void {
   for (const rawMessage of messages) {
-    const trimmed = rawMessage.trim();
+    const trimmed = rawMessage.text.trim();
     if (trimmed.length === 0) continue;
     const proseTokens = tokenizeMixedUnits(stripCodeForProse(trimmed));
     const rawTokens = tokenizeMixedUnits(trimmed);
     if (proseTokens.length < shingleK && rawTokens.length < shingleK) continue;
-    const docId = store.createDoc(fileId);
+    const docId = store.createDoc(fileId, rawMessage.atMs);
     if (areTokenStreamsEqual(proseTokens, rawTokens)) {
       indexTokensIntoStore(store, docId, proseTokens, PASS_BOTH, shingleK);
-    } else {
-      indexTokensIntoStore(store, docId, proseTokens, PASS_PROSE_ONLY, shingleK);
-      indexTokensIntoStore(store, docId, rawTokens, PASS_RAW_ONLY, shingleK);
+      continue;
     }
+    indexTokensIntoStore(store, docId, proseTokens, PASS_PROSE_ONLY, shingleK);
+    indexTokensIntoStore(store, docId, rawTokens, PASS_RAW_ONLY, shingleK);
   }
 }
 
@@ -101,9 +112,7 @@ function statFileQuietly(filePath: string): TranscriptStatSnapshot | null {
   }
 }
 
-function collectDiscoveredStats(
-  roots: readonly string[],
-): readonly DiscoveredFileWithStat[] {
+function collectDiscoveredStats(roots: readonly string[]): readonly DiscoveredFileWithStat[] {
   const out: DiscoveredFileWithStat[] = [];
   for (const file of discoverConversationFiles(roots)) {
     const st = statFileQuietly(file.path);
@@ -134,22 +143,75 @@ function needsAnyWrite(
   return false;
 }
 
+function upsertExcludedFile(
+  store: QuoteCacheStore,
+  item: DiscoveredFileWithStat,
+  st: TranscriptStatSnapshot,
+  cached: StoredFileRow | undefined,
+): void {
+  if (cached !== undefined && cached.excluded === 0) store.deleteFilePostings(cached.fileId);
+  store.upsertFile({
+    pathHash: item.pathHash, format: item.formatCode,
+    dev: st.dev, ino: st.ino, size: st.size, mtimeNs: st.mtimeNs,
+    offset: 0, headLen: 0, headHash: EMPTY_HEAD_HASH, roleState: 0, excluded: 1,
+  });
+}
+
 function upsertAndIndexFile(params: {
   readonly store: QuoteCacheStore;
   readonly item: DiscoveredFileWithStat;
   readonly st: TranscriptStatSnapshot;
   readonly offset: number;
   readonly head: FileHeadFingerprint;
-  readonly messages: readonly string[];
+  readonly roleState: number;
+  readonly messages: readonly DatedOwnerMessage[];
   readonly shingleK: number;
 }): void {
-  const { store, item, st, offset, head, messages, shingleK } = params;
+  const { store, item, st, offset, head, roleState, messages, shingleK } = params;
   const fileId = store.upsertFile({
     pathHash: item.pathHash, format: item.formatCode,
     dev: st.dev, ino: st.ino, size: st.size, mtimeNs: st.mtimeNs,
-    offset, headLen: head.headLen, headHash: head.headHash,
+    offset, headLen: head.headLen, headHash: head.headHash, roleState, excluded: 0,
   });
-  indexOwnerMessages(store, fileId, messages, shingleK);
+  if (roleState !== ROLE_STATE_MARKED) indexOwnerMessages(store, fileId, messages, shingleK);
+}
+
+function checkExcludedOnUnchangedFile(
+  item: DiscoveredFileWithStat,
+  excludeList: OwnerQuoteExcludeList,
+): boolean | null {
+  if (excludeList.sessions.has(item.file.sessionId)) return true;
+  if (
+    item.file.format === "claude_code" &&
+    (excludeList.cwdPrefixes.length > 0 || excludeList.sessions.size > 0)
+  ) {
+    return isClaudeTranscriptExcludedByContent({
+      filePath: item.file.path,
+      pathSessionId: item.file.sessionId,
+      excludeList,
+    });
+  }
+  return false;
+}
+
+type UnchangedAction = "skip" | "missing" | "reindex";
+
+function resolveUnchangedCachedFile(params: {
+  readonly store: QuoteCacheStore;
+  readonly item: DiscoveredFileWithStat;
+  readonly cached: StoredFileRow;
+  readonly excludeList: OwnerQuoteExcludeList;
+  readonly excludeChanged: boolean;
+}): UnchangedAction {
+  const { store, item, cached, excludeList, excludeChanged } = params;
+  if (!excludeChanged) return "skip";
+  const nowExcluded = checkExcludedOnUnchangedFile(item, excludeList);
+  if (nowExcluded === null) return "missing";
+  if (nowExcluded) {
+    if (cached.excluded === 0) store.markFileExcluded(cached.fileId);
+    return "skip";
+  }
+  return cached.excluded === 0 ? "skip" : "reindex";
 }
 
 function processSingleFileLocked(params: {
@@ -158,80 +220,99 @@ function processSingleFileLocked(params: {
   readonly cachedFiles: ReadonlyMap<string, StoredFileRow>;
   readonly seenHashes: Set<string>;
   readonly shingleK: number;
+  readonly excludeList: OwnerQuoteExcludeList;
+  readonly excludeChanged: boolean;
 }): { readonly counted: boolean; readonly bytesRead: number } {
-  const { store, item, cachedFiles, seenHashes, shingleK } = params;
+  const { store, item, cachedFiles, seenHashes, shingleK, excludeList, excludeChanged } = params;
   seenHashes.add(item.pathHashHex);
   const cached = cachedFiles.get(item.pathHashHex);
-  if (cached !== undefined && isTranscriptUnchanged(cached, item.formatCode, item.st)) {
+
+  if (excludeList.sessions.has(item.file.sessionId)) {
+    const sameExcluded = cached !== undefined && cached.excluded === 1 && isTranscriptUnchanged(cached, item.formatCode, item.st);
+    if (!sameExcluded) upsertExcludedFile(store, item, item.st, cached);
     return { counted: true, bytesRead: 0 };
   }
+
+  let forceReindex = false;
+  if (cached !== undefined && isTranscriptUnchanged(cached, item.formatCode, item.st)) {
+    const action = resolveUnchangedCachedFile({ store, item, cached, excludeList, excludeChanged });
+    if (action !== "reindex") return { counted: action === "skip", bytesRead: 0 };
+    forceReindex = true;
+  }
+
   const update = readTranscriptDiskUpdate({
     filePath: item.file.path,
     format: item.file.format,
     formatCode: item.formatCode,
+    pathSessionId: item.file.sessionId,
     cached,
+    excludeList,
+    forceReindex,
   });
-  if (update.kind === "missing") return { counted: false, bytesRead: 0 };
-  if (update.kind === "unchanged") return { counted: true, bytesRead: 0 };
-  if (update.reindex && cached !== undefined) {
-    store.deleteFilePostings(cached.fileId);
+  if (update.kind !== "write") {
+    if (update.kind === "excluded") upsertExcludedFile(store, item, update.st, cached);
+    return { counted: update.kind !== "missing", bytesRead: 0 };
   }
+  if (update.reindex && cached !== undefined) store.deleteFilePostings(cached.fileId);
   upsertAndIndexFile({
-    store,
-    item,
-    st: update.st,
-    offset: update.offset,
-    head: update.head,
-    messages: update.messages,
-    shingleK,
+    store, item, st: update.st, offset: update.offset, head: update.head,
+    roleState: update.roleState, messages: update.messages, shingleK,
   });
   return { counted: true, bytesRead: update.bytesRead };
+}
+
+function runSyncWriteTx(
+  store: QuoteCacheStore,
+  roots: readonly string[],
+  shingleK: number,
+  excludeList: OwnerQuoteExcludeList,
+): { readonly files: number; readonly bytesRead: number } {
+  const items = collectDiscoveredStats(roots);
+  const cachedFiles = store.listFiles();
+  const excludeChanged = store.excludeHashHex !== excludeList.digestHex;
+  if (!excludeChanged && !needsAnyWrite(items, cachedFiles)) {
+    store.rollback();
+    return { files: items.length, bytesRead: 0 };
+  }
+  const seenHashes = new Set<string>();
+  let files = 0;
+  let bytesRead = 0;
+  for (const item of items) {
+    const outcome = processSingleFileLocked({
+      store, item, cachedFiles, seenHashes, shingleK, excludeList, excludeChanged,
+    });
+    if (outcome.counted) {
+      files += 1;
+      bytesRead += outcome.bytesRead;
+    }
+  }
+  for (const [hashHex, row] of cachedFiles.entries()) {
+    if (!seenHashes.has(hashHex)) store.deleteFileRecord(row.fileId);
+  }
+  store.setExcludeHashHex(excludeList.digestHex);
+  store.commitWrite();
+  return { files, bytesRead };
 }
 
 export function syncStoreWithRoots(
   store: QuoteCacheStore,
   roots: readonly string[],
   shingleK: number,
+  options?: SyncStoreOptions,
 ): { readonly files: number; readonly bytesRead: number } {
+  const excludeList = options?.excludeList ?? emptyOwnerQuoteExcludeList();
   const probeItems = collectDiscoveredStats(roots);
-  if (!needsAnyWrite(probeItems, store.listFiles())) {
+  const probeExcludeChanged = store.excludeHashHex !== excludeList.digestHex;
+  if (!probeExcludeChanged && !needsAnyWrite(probeItems, store.listFiles())) {
     return { files: probeItems.length, bytesRead: 0 };
   }
-
-  // Acquire the write lock FIRST, then re-discover/re-stat disk files and re-read
-  // SQLite file offsets, Bloom, and posting count inside the transaction so
-  // concurrent writers never roll back newer appends or prune newly added files.
   try {
     store.beginWrite();
   } catch (err: unknown) {
     throw toCacheIoError(err);
   }
   try {
-    const items = collectDiscoveredStats(roots);
-    const cachedFiles = store.listFiles();
-    if (!needsAnyWrite(items, cachedFiles)) {
-      store.rollback();
-      return { files: items.length, bytesRead: 0 };
-    }
-    const seenHashes = new Set<string>();
-    let files = 0;
-    let bytesRead = 0;
-    for (const item of items) {
-      const outcome = processSingleFileLocked({
-        store, item, cachedFiles, seenHashes, shingleK,
-      });
-      if (outcome.counted) {
-        files += 1;
-        bytesRead += outcome.bytesRead;
-      }
-    }
-    for (const [hashHex, row] of cachedFiles.entries()) {
-      if (!seenHashes.has(hashHex)) {
-        store.deleteFileRecord(row.fileId);
-      }
-    }
-    store.commitWrite();
-    return { files, bytesRead };
+    return runSyncWriteTx(store, roots, shingleK, excludeList);
   } catch (err: unknown) {
     store.rollback();
     throw toCacheIoError(err);

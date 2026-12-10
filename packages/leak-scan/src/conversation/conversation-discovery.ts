@@ -2,6 +2,7 @@ import { readdirSync, realpathSync, statSync, type Dirent } from "node:fs";
 import { join, resolve } from "node:path";
 import {
   readNonEmptyEnv,
+  resolveAccountConfigDir,
   resolveEffectiveHomeDir,
   resolveXdgCacheHome,
   resolveXdgDataHome,
@@ -15,9 +16,11 @@ import {
 export interface DiscoveredConversationFile {
   readonly format: OwnerQuoteConversationFormat;
   readonly path: string;
+  readonly sessionId: string;
 }
 
 const CLAUDE_CONFIG_DIR_ENV = "CLAUDE_CONFIG_DIR";
+const EXCLUDE_LIST_FILENAME = "owner-quote-exclude.txt";
 
 function readDirEntriesQuietly(dirPath: string): readonly Dirent[] {
   try {
@@ -60,11 +63,12 @@ function recordIfUnique(
   out: DiscoveredConversationFile[],
   format: OwnerQuoteConversationFormat,
   filePath: string,
+  sessionId: string,
 ): void {
   const canonical = canonicalizeQuietly(filePath);
   if (seen.has(canonical)) return;
   seen.add(canonical);
-  out.push({ format, path: canonical });
+  out.push({ format, path: canonical, sessionId });
 }
 
 function collectProjectJsonlFiles(
@@ -77,7 +81,8 @@ function collectProjectJsonlFiles(
     if (!fileEntry.isFile() && !fileEntry.isSymbolicLink()) continue;
     const candidate = join(projectDir, fileEntry.name);
     if (fileEntry.isSymbolicLink() && !isRegularFileQuietly(candidate)) continue;
-    recordIfUnique(seen, out, "claude_code", candidate);
+    const sessionId = fileEntry.name.slice(0, -".jsonl".length);
+    recordIfUnique(seen, out, "claude_code", candidate, sessionId);
   }
 }
 
@@ -117,7 +122,7 @@ function discoverAgyFilesInRoot(
       "transcript.jsonl",
     );
     if (!isRegularFileQuietly(candidate)) continue;
-    recordIfUnique(seen, out, "agy", candidate);
+    recordIfUnique(seen, out, "agy", candidate, sessionEntry.name);
   }
 }
 
@@ -172,4 +177,15 @@ export function resolveDefaultOwnerQuoteCacheDir(
   env: Readonly<Record<string, string | undefined>> = process.env,
 ): string {
   return join(resolveXdgCacheHome({ env }), "orca-board", "owner-quote");
+}
+
+/**
+ * Resolves the default local exclude-list path under the account config
+ * directory (`$XDG_CONFIG_HOME/orca-board/owner-quote-exclude.txt`, or
+ * `~/.config/orca-board/owner-quote-exclude.txt` when unset or relative).
+ */
+export function resolveDefaultOwnerQuoteExcludeFile(
+  env: Readonly<Record<string, string | undefined>> = process.env,
+): string {
+  return join(resolveAccountConfigDir({ env }), EXCLUDE_LIST_FILENAME);
 }

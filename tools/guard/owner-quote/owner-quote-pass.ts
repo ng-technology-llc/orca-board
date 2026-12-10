@@ -197,21 +197,34 @@ export function sanitizeOwnerQuoteCodeToken(raw: string | undefined): string | n
   return cleaned.length > 0 ? cleaned.slice(0, 40) : null;
 }
 
+function formatCacheErrorDetail(
+  code: OwnerQuoteCacheError["code"],
+  detail: string | null,
+  actionVerb: "推" | "发",
+): string {
+  const suffix = detail !== null ? `${code}:${detail}` : code;
+  if (code === "transcript_unreadable") {
+    return `对话文件或目录无法读取（${suffix}），不能查就不${actionVerb}；请检查对话目录权限。`;
+  }
+  if (code === "exclude_list_invalid") {
+    return `本机原话排除清单格式有误（${code}），不能查就不${actionVerb}；请检查排除清单每行写法（session <会话号> 或 cwd <工作目录前缀>）。`;
+  }
+  if (code === "exclude_list_unreadable") {
+    return `本机原话排除清单无法读取（${suffix}），不能查就不${actionVerb}；请检查排除清单文件权限。`;
+  }
+  if (detail === "SQLITE_BUSY" || detail === "SQLITE_LOCKED") {
+    return `原话库正被其他进程占用、等待锁超时（${detail}），不能查就不${actionVerb}，请稍后重试或检查占用原话库的进程。`;
+  }
+  return `原话库不可用（${suffix}），不能查就不${actionVerb}；请检查缓存目录权限或运行预建命令修复。`;
+}
+
 /**
  * 将原话库异常格式化为不含对话文件路径、会话号和原话内容的中文错误说明。
  */
 export function formatSafeOwnerQuoteError(err: unknown, actionVerb: "推" | "发"): string {
   if (err instanceof OwnerQuoteCacheError) {
     const detail = sanitizeOwnerQuoteCodeToken(err.fsCode ?? undefined);
-    if (err.code === "transcript_unreadable") {
-      const suffix = detail !== null ? `${err.code}:${detail}` : err.code;
-      return `对话文件或目录无法读取（${suffix}），不能查就不${actionVerb}；请检查对话目录权限。`;
-    }
-    if (detail === "SQLITE_BUSY" || detail === "SQLITE_LOCKED") {
-      return `原话库正被其他进程占用、等待锁超时（${detail}），不能查就不${actionVerb}，请稍后重试或检查占用原话库的进程。`;
-    }
-    const suffix = detail !== null ? `${err.code}:${detail}` : err.code;
-    return `原话库不可用（${suffix}），不能查就不${actionVerb}；请检查缓存目录权限或运行预建命令修复。`;
+    return formatCacheErrorDetail(err.code, detail, actionVerb);
   }
   const fsCode = sanitizeOwnerQuoteCodeToken(getErrorCode(err));
   const detail = fsCode !== null ? `io_error:${fsCode}` : "internal_error";
