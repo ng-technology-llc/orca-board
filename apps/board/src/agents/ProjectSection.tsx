@@ -7,7 +7,6 @@ import type {
 import { t, type Locale } from "@orca-board/i18n";
 import {
   memo,
-  useEffect,
   useMemo,
   useRef,
   useState,
@@ -35,10 +34,12 @@ export interface ProjectSectionProps {
   readonly locale: Locale;
   readonly section: ProjectTreeSection;
   readonly isSidebar?: boolean;
+  readonly expandedToggleIds: ReadonlySet<string>;
   readonly referenceNowMs: number;
   readonly markingAgentIds: ReadonlySet<AgentId>;
   readonly selectedAgentId: AgentId | null;
   readonly selectedTerminalId: TerminalId | null;
+  readonly onTogglePlainGroup: (toggleId: string) => void;
   readonly onMarkRead: (agent: AgentSummary) => void;
   readonly onSelectAgent: (agent: AgentSummary) => void;
   readonly onSelectTerminal: (terminal: PlainTerminalSummary) => void;
@@ -189,13 +190,6 @@ function ProjectTableHeader(props: {
   );
 }
 
-function toggleIdInSet(prev: ReadonlySet<string>, toggleId: string): ReadonlySet<string> {
-  const next = new Set(prev);
-  if (next.has(toggleId)) next.delete(toggleId);
-  else next.add(toggleId);
-  return next;
-}
-
 function focusTreeChild(list: HTMLUListElement | null, index: number): void {
   const target = list?.children.item(index);
   if (target instanceof HTMLElement) target.focus();
@@ -223,33 +217,17 @@ function dispatchTreeAction(
   }
 }
 
-function useRestoreSidebarFocus(
-  isSidebar: boolean,
-  selectedIndex: number,
-  treeRef: { readonly current: HTMLUListElement | null },
-): void {
-  useEffect(() => {
-    if (!isSidebar || selectedIndex < 0) return;
-    if (document.activeElement === null || document.activeElement === document.body) {
-      focusTreeChild(treeRef.current, selectedIndex);
-    }
-  }, [isSidebar, selectedIndex, treeRef]);
-}
-
 function ProjectSectionView(props: ProjectSectionProps): ReactElement {
-  const { locale, section, isSidebar = false, onSelectAgent, onSelectTerminal } = props;
-  const [expandedToggleIds, setExpandedToggleIds] = useState<ReadonlySet<string>>(() => new Set());
+  const {
+    locale, section, isSidebar = false, expandedToggleIds,
+    onTogglePlainGroup, onSelectAgent, onSelectTerminal,
+  } = props;
   const [focusedRowKey, setFocusedRowKey] = useState<string | null>(null);
   const treeRef = useRef<HTMLUListElement>(null);
 
   const rows = useMemo(() => flattenProjectTreeRows(section, expandedToggleIds), [section, expandedToggleIds]);
   const selectedIndex = findSelectedRowIndex(rows, props.selectedAgentId, props.selectedTerminalId);
   const activeRowKey = resolveActiveRowKey(rows, focusedRowKey, selectedIndex);
-  useRestoreSidebarFocus(isSidebar, selectedIndex, treeRef);
-
-  const togglePlainGroup = (toggleId: string): void => {
-    setExpandedToggleIds((prev) => toggleIdInSet(prev, toggleId));
-  };
 
   const handleKeyDown = (index: number, event: KeyboardEvent<HTMLLIElement>): void => {
     const action = resolveTreeKeyAction(rows, index, event.key);
@@ -260,7 +238,7 @@ function ProjectSectionView(props: ProjectSectionProps): ReactElement {
         setFocusedRowKey(rowKey);
         focusTreeChild(treeRef.current, targetIndex);
       },
-      togglePlainGroup, onSelectAgent, onSelectTerminal,
+      togglePlainGroup: onTogglePlainGroup, onSelectAgent, onSelectTerminal,
     });
   };
 
@@ -288,7 +266,7 @@ function ProjectSectionView(props: ProjectSectionProps): ReactElement {
               onFocusRow={() => { setFocusedRowKey(row.key); }}
               onKeyDownRow={(event) => { handleKeyDown(index, event); }}
               onMarkRead={props.onMarkRead} onSelectAgent={onSelectAgent}
-              onSelectTerminal={onSelectTerminal} onTogglePlainGroup={togglePlainGroup}
+              onSelectTerminal={onSelectTerminal} onTogglePlainGroup={onTogglePlainGroup}
             />
           ))}
         </ul>

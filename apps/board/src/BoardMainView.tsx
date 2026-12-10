@@ -6,7 +6,14 @@ import type {
   TerminalId,
 } from "@orca-board/contract";
 import { t, type Locale, type LocalizedText } from "@orca-board/i18n";
-import { useMemo, type ReactElement } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactElement,
+} from "react";
 import type { BoardApiClientBundle, BoardApiErrorCode } from "./shared/api-client.ts";
 import type { BoardStoreSnapshot } from "./agents/board-store.ts";
 import type { ConversationStreamAdapter } from "./conversation/session/conversation-stream.ts";
@@ -122,7 +129,19 @@ function PendingQuestionsBar(props: {
   );
 }
 
-function BoardProjectList(props: BoardMainViewProps): ReactElement {
+function toggleIdInSet(prev: ReadonlySet<string>, toggleId: string): ReadonlySet<string> {
+  const next = new Set(prev);
+  if (next.has(toggleId)) next.delete(toggleId);
+  else next.add(toggleId);
+  return next;
+}
+
+interface BoardProjectListProps extends BoardMainViewProps {
+  readonly expandedToggleIds: ReadonlySet<string>;
+  readonly onTogglePlainGroup: (toggleId: string) => void;
+}
+
+function BoardProjectList(props: BoardProjectListProps): ReactElement {
   const selectedAgentId = props.selection?.kind === "agent" ? props.selection.agentId : null;
   const selectedTerminalId = props.selection?.kind === "terminal" ? props.selection.terminalId : null;
   const sections = useMemo(
@@ -144,8 +163,10 @@ function BoardProjectList(props: BoardMainViewProps): ReactElement {
           <ProjectSection
             key={section.project.id} locale={props.locale} section={section}
             isSidebar={props.selection !== null}
+            expandedToggleIds={props.expandedToggleIds}
             referenceNowMs={props.referenceNowMs} markingAgentIds={props.markingAgentIds}
             selectedAgentId={selectedAgentId} selectedTerminalId={selectedTerminalId}
+            onTogglePlainGroup={props.onTogglePlainGroup}
             onMarkRead={props.onMarkRead} onSelectAgent={props.onSelectAgent} onSelectTerminal={props.onSelectTerminal}
           />
         ))}
@@ -191,6 +212,35 @@ function BoardDetailStage(props: {
 }
 
 export function BoardMainView(props: BoardMainViewProps): ReactElement {
+  const [expandedToggleIds, setExpandedToggleIds] = useState<ReadonlySet<string>>(() => new Set());
+  const sidebarRef = useRef<HTMLElement>(null);
+  const pendingSidebarFocusRef = useRef(false);
+
+  const togglePlainGroup = useCallback((toggleId: string): void => {
+    setExpandedToggleIds((prev) => toggleIdInSet(prev, toggleId));
+  }, []);
+
+  useEffect(() => {
+    if (props.selection === null) {
+      pendingSidebarFocusRef.current = false;
+      return;
+    }
+    if (!pendingSidebarFocusRef.current) return;
+    pendingSidebarFocusRef.current = false;
+    if (document.activeElement !== null && document.activeElement !== document.body) return;
+    const selectedRow = sidebarRef.current?.querySelector('[role="treeitem"][aria-selected="true"]');
+    if (selectedRow instanceof HTMLElement) selectedRow.focus();
+  }, [props.selection]);
+
+  const handleSelectAgent = (agent: AgentSummary): void => {
+    if (props.selection === null) pendingSidebarFocusRef.current = true;
+    props.onSelectAgent(agent);
+  };
+  const handleSelectTerminal = (terminal: PlainTerminalSummary): void => {
+    if (props.selection === null) pendingSidebarFocusRef.current = true;
+    props.onSelectTerminal(terminal);
+  };
+
   if (props.isExchanging) {
     return <StateCard testId="auth-exchanging" title={t(props.locale, "board.auth_exchanging_title")} body={t(props.locale, "board.auth_exchanging_body")} />;
   }
@@ -212,10 +262,14 @@ export function BoardMainView(props: BoardMainViewProps): ReactElement {
       </div>
     );
   }
-  if (props.selection === null) return <BoardProjectList {...props} />;
+  const listProps: BoardProjectListProps = {
+    ...props, expandedToggleIds, onTogglePlainGroup: togglePlainGroup,
+    onSelectAgent: handleSelectAgent, onSelectTerminal: handleSelectTerminal,
+  };
+  if (props.selection === null) return <BoardProjectList {...listProps} />;
   return (
     <div className="board-workspace" data-testid="board-workspace">
-      <aside className="board-sidebar"><BoardProjectList {...props} /></aside>
+      <aside ref={sidebarRef} className="board-sidebar"><BoardProjectList {...listProps} /></aside>
       <div className="board-detail-stage"><BoardDetailStage main={props} selection={props.selection} /></div>
     </div>
   );

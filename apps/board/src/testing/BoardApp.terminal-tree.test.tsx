@@ -66,12 +66,29 @@ function makeTreeSnapshot(): Segment3BoardEvent {
   });
 }
 
-function setupTreeBoard(fakeState: FakeSeg3State): void {
+function setupTreeBoard(
+  fakeState: FakeSeg3State,
+  initialSnapshot: Segment3BoardEvent = makeTreeSnapshot(),
+): { readonly boardStream: QueueStream<Segment3BoardEvent> } {
   const credentialStore = createBrowserCredentialStore(createMemoryStorage());
   credentialStore.write("tok-owner");
   const boardStream = new QueueStream<Segment3BoardEvent>();
   const convStream = new QueueStream<ConversationEvent>();
-  const fakeFetch = createFakeSeg3Fetch(fakeState, convStream);
+  const baseFetch = createFakeSeg3Fetch(fakeState, convStream);
+  const fakeFetch: typeof globalThis.fetch = async (input, init) => {
+    const req = input instanceof Request ? input : new Request(input, init);
+    const path = decodeURIComponent(new URL(req.url).pathname);
+    if (path === "/api/terminals/m1:t10/screen") {
+      return new Response(
+        JSON.stringify({
+          terminalId: "m1:t10", serverTime: "2026-12-09T10:10:00.000Z", cols: 120, rows: 40,
+          content: "idle-shell prompt", incomplete: true, incompleteReason: "working",
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    }
+    return baseFetch(input, init);
+  };
   const apiBundle = createBoardApiClient({
     baseUrl: "http://127.0.0.1:47130",
     getToken: () => credentialStore.read(),
@@ -103,7 +120,8 @@ function setupTreeBoard(fakeState: FakeSeg3State): void {
       }}
     />,
   );
-  boardStream.push(makeTreeSnapshot());
+  boardStream.push(initialSnapshot);
+  return { boardStream };
 }
 
 afterEach(() => {
@@ -217,4 +235,85 @@ it("keeps arrow, home, and end keyboard navigation working immediately after mou
   expect(document.activeElement).toBe(screen.getByTestId("plain-terminal-row-m1:t10"));
   await user.keyboard("{Home}");
   expect(document.activeElement).toBe(screen.getByTestId("plain-terminal-row-m1:t9"));
+});
+
+it("keeps a collapsed plain group expanded and keyboard usable after clicking its terminal from overview", async () => {
+  const user = userEvent.setup();
+  setupTreeBoard({ sendAttempts: 0, interruptCalls: 0, markReadCalls: 0, uploadedImages: 0 });
+
+  await waitFor(() => {
+    expect(screen.getByTestId(`plain-terminals-toggle-${PROJECT_ID}`)).toBeTruthy();
+  });
+  expect(screen.queryByTestId("board-workspace")).toBeNull();
+
+  await user.click(screen.getByTestId(`plain-terminals-toggle-${PROJECT_ID}`));
+  expect(screen.getByTestId("plain-terminal-row-m1:t10")).toBeTruthy();
+
+  await user.click(screen.getByRole("button", { name: "查看终端 idle-shell 的画面" }));
+  await waitFor(() => {
+    expect(screen.getByTestId("board-workspace")).toBeTruthy();
+    expect(screen.getByTestId("terminal-screen-content").textContent).toContain("idle-shell prompt");
+  });
+
+  const sidebarToggle = screen.getByTestId(`plain-terminals-toggle-${PROJECT_ID}`);
+  expect(sidebarToggle.getAttribute("aria-expanded")).toBe("true");
+  const selectedRow = screen.getByTestId("plain-terminal-row-m1:t10");
+  expect(selectedRow.getAttribute("aria-selected")).toBe("true");
+  expect(document.activeElement).toBe(selectedRow);
+
+  await user.keyboard("{Home}");
+  expect(document.activeElement).toBe(screen.getByTestId("plain-terminal-row-m1:t9"));
+  await user.keyboard("{End}");
+  expect(document.activeElement).toBe(selectedRow);
+});
+
+it("does not steal focus back to sidebar when a snapshot reorders rows while focus is outside sidebar", async () => {
+  const user = userEvent.setup();
+  const makeAgent = (id: string, name: string, status: "working" | "waiting", since: string) => ({
+    id, terminalId: id, machineCode: "m1", machineLabel: null,
+    projectId: PROJECT_ID, name, provider: "claude_code",
+    status, waitingKind: status === "waiting" ? "approval" : null,
+    statusSince: since, activity: "Ready", turnSeq: 2, conversationSeq: 2,
+    parentTerminalId: null, roleLabel: null, groupLabel: null,
+  });
+  const makeOrderSnapshot = (seq: number, secondStatus: "working" | "waiting") =>
+    BoardEventSchema.parse({
+      kind: "snapshot", reason: seq === 1 ? "initial" : "resync", seq,
+      serverTime: "2026-12-09T10:10:00.000Z",
+      projects: [{
+        kind: "local", id: PROJECT_ID, machineCode: "m1", name: "demo-tree",
+        agents: [
+          makeAgent("m1:t1", "agent-a", "working", "2026-12-09T10:00:00.000Z"),
+          makeAgent("m1:t2", "agent-b", secondStatus, "2026-12-09T10:01:00.000Z"),
+        ],
+        terminals: [],
+      }],
+    });
+
+  const { boardStream } = setupTreeBoard(
+    { sendAttempts: 0, interruptCalls: 0, markReadCalls: 0, uploadedImages: 0 },
+    makeOrderSnapshot(1, "working"),
+  );
+  await waitFor(() => {
+    expect(screen.getByTestId("agent-open-m1:t1")).toBeTruthy();
+  });
+
+  await user.click(screen.getByTestId("agent-open-m1:t1"));
+  await waitFor(() => {
+    expect(screen.getByTestId("board-workspace")).toBeTruthy();
+    expect(screen.getByText("All done!")).toBeTruthy();
+  });
+  expect(document.activeElement).toBe(screen.getByTestId("agent-row-m1:t1"));
+
+  if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+  expect(document.activeElement).toBe(document.body);
+
+  boardStream.push(makeOrderSnapshot(2, "waiting"));
+  await waitFor(() => {
+    const items = screen.getAllByRole("treeitem");
+    expect(items[0]?.getAttribute("data-terminal-id")).toBe("m1:t2");
+    expect(items[1]?.getAttribute("data-terminal-id")).toBe("m1:t1");
+  });
+
+  expect(document.activeElement).toBe(document.body);
 });
