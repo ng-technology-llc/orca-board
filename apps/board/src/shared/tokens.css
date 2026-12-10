@@ -119,6 +119,10 @@
   --size-label-tag-min-width: 18px;
   --size-label-tag-max-width: 84px;
 
+  /* Question card header truncation targets (keep AI label readable and machine tag visible on 360px screens) */
+  --size-question-agent-min-width: 48px;
+  --size-question-machine-min-width: 36px;
+
   /* Sidebar status dots (self-defined: 12px icon inside 16px hit slot so single-line row stays <= 24px) */
   --size-status-dot-slot: 16px;
   --size-status-dot: 12px;

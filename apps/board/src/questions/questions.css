@@ -195,7 +195,7 @@
   font-weight: 600;
   color: var(--color-text-primary);
   flex: 0 1 auto;
-  min-width: 48px;
+  min-width: var(--size-question-agent-min-width);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -203,7 +203,7 @@
 
 .question-card-header .machine-tag {
   flex: 0 2 auto;
-  min-width: 36px;
+  min-width: var(--size-question-machine-min-width);
   overflow: hidden;
   text-overflow: ellipsis;
 }
