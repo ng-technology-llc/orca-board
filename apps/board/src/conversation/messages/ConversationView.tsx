@@ -15,7 +15,7 @@ import { ConversationMessageList } from "./ConversationMessageList.tsx";
 import { InterruptControl } from "../session/InterruptControl.tsx";
 import { MessageComposer } from "../composer/MessageComposer.tsx";
 import { SessionSelector } from "../session/SessionSelector.tsx";
-import { TerminalLabelTags } from "../../shared/TerminalTreeParts.tsx";
+import { AgentStatusBadge, TerminalLabelTags } from "../../shared/TerminalTreeParts.tsx";
 import { TerminalScreenView } from "../../terminals/TerminalScreenView.tsx";
 import type { TerminalScreenStreamAdapter } from "../../terminals/terminal-screen-stream.ts";
 
@@ -51,7 +51,11 @@ function ConversationTitleMeta(props: {
             full
           />
           <span className="conversation-provider-meta">{formatProviderLabel(locale, agent.provider)}</span>
-          <span className={`status-badge status-badge--${agent.status}`}>{formatAgentStatusLabel(locale, agent)}</span>
+          <AgentStatusBadge
+            status={agent.status}
+            waitingKind={agent.waitingKind}
+            label={formatAgentStatusLabel(locale, agent)}
+          />
         </>
       ) : null}
     </div>

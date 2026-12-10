@@ -107,10 +107,16 @@
 }
 
 /* Sidebar compact single-line rows for plain terminals */
+.board-sidebar .tree-plain-toggle-item--root,
+.board-sidebar .plain-terminal-item--root-collapsed:not(.plain-terminal-item--selected) {
+  background: transparent;
+}
+
 .board-sidebar .plain-terminals-toggle {
   padding: 0 var(--space-md);
   gap: var(--space-xs);
   font-size: var(--font-size-sm);
+  border-radius: var(--radius-sm);
 }
 
 .board-sidebar .tree-plain-toggle-content {
@@ -137,6 +143,17 @@
   font-size: var(--font-size-sm);
   line-height: var(--line-height-tight);
   flex-wrap: nowrap;
+  border-radius: var(--radius-sm);
+}
+
+.board-sidebar .plain-terminal-item--selected {
+  background: var(--color-bg-selected);
+  border-radius: var(--radius-sm);
+  box-shadow: none;
+}
+
+.board-sidebar .plain-terminal-item--selected .plain-terminal-row:hover {
+  background: transparent;
 }
 
 .board-sidebar .plain-terminal-main {

@@ -6,6 +6,7 @@ import { t, type Locale, type LocalizedText } from "@orca-board/i18n";
 import { memo, type KeyboardEvent, type ReactElement } from "react";
 import { formatStatusDuration } from "../shared/duration.ts";
 import {
+  AgentStatusBadge,
   focusEnclosingTreeItem,
   formatSidebarRowAriaLabel,
   formatSidebarRowTitle,
@@ -38,13 +39,6 @@ function getRowActivityText(locale: Locale, agent: AgentSummary): LocalizedText 
     return t(locale, "board.agent_activity", { activity: agent.activity });
   }
   return null;
-}
-
-function getStatusClassName(agent: AgentSummary): string {
-  if (agent.status === "waiting") {
-    return `status-badge status-badge--waiting status-badge--waiting-${agent.waitingKind}`;
-  }
-  return `status-badge status-badge--${agent.status}`;
 }
 
 function formatOpenAgentAriaLabel(locale: Locale, agent: AgentSummary): LocalizedText {
@@ -99,7 +93,10 @@ function AgentNameCell(props: {
           groupLabel={agent.groupLabel}
         />
         {agent.machineLabel !== null ? (
-          <span className="machine-tag">
+          <span
+            className={`machine-tag${!machineReachable ? " machine-tag--offline" : ""}`}
+            title={!machineReachable ? t(locale, "board.machine_unreachable") : undefined}
+          >
             {t(locale, "board.machine_label", { label: agent.machineLabel })}
           </span>
         ) : null}
@@ -128,9 +125,11 @@ function AgentOverviewCells(props: {
         {formatProviderLabel(locale, agent.provider)}
       </span>
       <span className="agent-cell agent-cell--status">
-        <span className={getStatusClassName(agent)}>
-          {formatAgentStatusLabel(locale, agent)}
-        </span>
+        <AgentStatusBadge
+          status={agent.status}
+          waitingKind={agent.waitingKind}
+          label={formatAgentStatusLabel(locale, agent)}
+        />
       </span>
       <span className="agent-cell agent-cell--duration">
         {formatStatusDuration(locale, agent.statusSince, referenceNowMs)}
