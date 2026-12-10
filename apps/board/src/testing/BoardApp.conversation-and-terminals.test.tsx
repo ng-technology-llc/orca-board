@@ -3,6 +3,7 @@ import {
   ConversationEventSchema,
   type ConversationEvent,
   type Segment3BoardEvent,
+  type TerminalScreenStreamEvent,
 } from "@orca-board/contract";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
@@ -11,12 +12,14 @@ import { createBoardApiClient } from "../shared/api-client.ts";
 import { createBrowserCredentialStore } from "../pairing/auth.ts";
 import type { ConversationStreamAdapter } from "../conversation/session/conversation-stream.ts";
 import type { EventStreamAdapter } from "../agents/event-stream.ts";
+import type { TerminalScreenStreamAdapter } from "../terminals/terminal-screen-stream.ts";
 import { createOwnerSendClient } from "../conversation/composer/owner-send-client.ts";
 import { BoardApp } from "../BoardApp.tsx";
 import {
   QueueStream,
   createFakeSeg3Fetch,
   createMemoryStorage,
+  encodeUtf8Base64,
   makeSeg3BoardSnapshot,
   type FakeSeg3State,
 } from "./board-conversation-test-fixture.ts";
@@ -26,6 +29,7 @@ function setupBoard(fakeState: FakeSeg3State) {
   credentialStore.write("tok-owner");
   const boardStream = new QueueStream<Segment3BoardEvent>();
   const convStream = new QueueStream<ConversationEvent>();
+  const screenStream = new QueueStream<TerminalScreenStreamEvent>();
   const fakeFetch = createFakeSeg3Fetch(fakeState, convStream);
   const apiBundle = createBoardApiClient({
     baseUrl: "http://127.0.0.1:47130",
@@ -43,12 +47,16 @@ function setupBoard(fakeState: FakeSeg3State) {
   const convAdapter: ConversationStreamAdapter = {
     subscribeConversation: (...args) => Promise.resolve(convStream.toIterable(args[1].signal)),
   };
+  const screenAdapter: TerminalScreenStreamAdapter = {
+    watchScreen: (...args) => Promise.resolve(screenStream.toIterable(args[1].signal)),
+  };
   render(
     <BoardApp
       apiBundle={apiBundle}
       ownerSendClient={ownerSendClient}
       eventStreamAdapter={eventAdapter}
       conversationStreamAdapter={convAdapter}
+      terminalScreenStreamAdapter={screenAdapter}
       credentialStore={credentialStore}
       initialLocale="zh-CN"
       now={() => Date.parse("2026-12-07T10:10:00.000Z")}
@@ -59,17 +67,17 @@ function setupBoard(fakeState: FakeSeg3State) {
     />,
   );
   boardStream.push(makeSeg3BoardSnapshot());
-  return { boardStream, convStream };
+  return { boardStream, convStream, screenStream };
 }
 
 afterEach(() => {
   cleanup();
 });
 
-it("keeps plain terminals collapsed by default and opens read-only terminal screen with incomplete banner", async () => {
+it("keeps plain terminals collapsed by default and opens live read-only terminal screen", async () => {
   const user = userEvent.setup();
   const fakeState: FakeSeg3State = { sendAttempts: 0, interruptCalls: 0, markReadCalls: 0, uploadedImages: 0 };
-  setupBoard(fakeState);
+  const { screenStream } = setupBoard(fakeState);
 
   await waitFor(() => {
     expect(screen.getByTestId("project-list")).toBeTruthy();
@@ -83,10 +91,16 @@ it("keeps plain terminals collapsed by default and opens read-only terminal scre
   expect(toggle.getAttribute("aria-expanded")).toBe("true");
   await user.click(screen.getByRole("button", { name: "查看终端 dev-shell 的画面" }));
 
-  await waitFor(() => {
-    expect(screen.getByTestId("terminal-screen-content").textContent).toContain("101 dev htop");
+  screenStream.push({ kind: "init", cols: 120, rows: 40 });
+  screenStream.push({
+    kind: "output",
+    data: encodeUtf8Base64("PID USER COMMAND\r\n101 dev htop\r\n"),
   });
-  expect(screen.getByTestId("terminal-incomplete-banner").textContent).toContain("终端正在运行");
+
+  await waitFor(() => {
+    expect(screen.getByTestId("terminal-live-screen").textContent).toContain("101 dev htop");
+  });
+  expect(screen.queryByTestId("terminal-refresh-button")).toBeNull();
 });
 
 it("renders collapsed thinking/tools, shows line diff, loads truncated output, paginates older, and switches sessions", async () => {

@@ -16,12 +16,14 @@ import { InterruptControl } from "../session/InterruptControl.tsx";
 import { MessageComposer } from "../composer/MessageComposer.tsx";
 import { SessionSelector } from "../session/SessionSelector.tsx";
 import { TerminalScreenView } from "../../terminals/TerminalScreenView.tsx";
+import type { TerminalScreenStreamAdapter } from "../../terminals/terminal-screen-stream.ts";
 
 export interface ConversationViewProps {
   readonly locale: Locale;
   readonly apiBundle: BoardApiClientBundle;
   readonly ownerSendClient: OwnerSendClient;
   readonly conversationStreamAdapter: ConversationStreamAdapter;
+  readonly terminalScreenStreamAdapter?: TerminalScreenStreamAdapter;
   readonly agentId: AgentId;
   readonly agent: AgentSummary | null;
   readonly onBack: () => void;
@@ -129,6 +131,7 @@ function ConversationStatusBanners(props: {
 function ConversationStageBody(props: {
   readonly locale: Locale;
   readonly apiBundle: BoardApiClientBundle;
+  readonly terminalScreenStreamAdapter: TerminalScreenStreamAdapter | undefined;
   readonly agentId: AgentId;
   readonly agent: AgentSummary | null;
   readonly conv: ReturnType<typeof useConversation>;
@@ -151,6 +154,9 @@ function ConversationStageBody(props: {
       <TerminalScreenView
         locale={locale}
         apiBundle={apiBundle}
+        {...(props.terminalScreenStreamAdapter !== undefined
+          ? { terminalScreenStreamAdapter: props.terminalScreenStreamAdapter }
+          : {})}
         terminalId={fallbackTerminalId}
         titleText={t(locale, "board.agent_name", { name: agent?.name ?? agentId })}
         noticeBanner={fallbackNotice}
@@ -219,7 +225,8 @@ export function ConversationView(props: ConversationViewProps): ReactElement {
         errorCode={conv.snapshot.errorCode} onBackToCurrent={backToCurrent}
       />
       <ConversationStageBody
-        locale={locale} apiBundle={apiBundle} agentId={agentId} agent={agent}
+        locale={locale} apiBundle={apiBundle} terminalScreenStreamAdapter={props.terminalScreenStreamAdapter}
+        agentId={agentId} agent={agent}
         conv={conv} manualTerminalMode={manualTerminalMode} scrollNonce={scrollNonce}
         onOpenTerminal={openTerminal}
         onUnauthorized={onUnauthorized} onVersionMismatch={onVersionMismatch}

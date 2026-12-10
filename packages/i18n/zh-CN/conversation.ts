@@ -89,18 +89,9 @@ export const zhCnConversation = {
   "conversation.stop_outcome_timed_out": "已发送叫停按键，等待响应超时。",
   "conversation.terminal_readonly_badge": "只读画面",
   "conversation.terminal_dimensions": "{cols} × {rows}",
-  "conversation.terminal_refresh": "刷新画面",
   "conversation.terminal_loading": "正在读取终端画面...",
-  "conversation.terminal_empty": "（画面为空）",
+  "conversation.terminal_reconnecting": "连接已断开，正在重连...",
   "conversation.terminal_exited": "这个终端已退出。",
-  "conversation.terminal_incomplete_working":
-    "当前仅显示可见画面（终端正在运行）。",
-  "conversation.terminal_incomplete_blocked":
-    "当前仅显示可见画面（终端正在等你）。",
-  "conversation.terminal_incomplete_error":
-    "当前仅显示可见画面（终端出错）。",
-  "conversation.terminal_incomplete_truncated":
-    "画面内容过长，仅显示最近部分。",
   "conversation.error_terminal_not_ready":
     "终端刚启动还没稳住，请稍后重试发送。",
   "conversation.error_status_not_sendable":

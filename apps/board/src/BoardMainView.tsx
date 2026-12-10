@@ -10,6 +10,7 @@ import type { ReactElement } from "react";
 import type { BoardApiClientBundle, BoardApiErrorCode } from "./shared/api-client.ts";
 import type { BoardStoreSnapshot } from "./agents/board-store.ts";
 import type { ConversationStreamAdapter } from "./conversation/session/conversation-stream.ts";
+import type { TerminalScreenStreamAdapter } from "./terminals/terminal-screen-stream.ts";
 import { formatBoardApiError } from "./agents/labels.ts";
 import type { OwnerSendClient } from "./conversation/composer/owner-send-client.ts";
 import type { QuestionsController } from "./questions/use-questions.ts";
@@ -83,6 +84,7 @@ export interface BoardMainViewProps {
   readonly apiBundle: BoardApiClientBundle;
   readonly ownerSendClient: OwnerSendClient;
   readonly conversationStreamAdapter: ConversationStreamAdapter;
+  readonly terminalScreenStreamAdapter: TerminalScreenStreamAdapter;
   readonly questionsController: QuestionsController;
   readonly isExchanging: boolean;
   readonly isAuthenticated: boolean;
@@ -165,6 +167,7 @@ function BoardDetailStage(props: {
       <ConversationView
         key={selection.agentId} locale={main.locale} apiBundle={main.apiBundle}
         ownerSendClient={main.ownerSendClient} conversationStreamAdapter={main.conversationStreamAdapter}
+        terminalScreenStreamAdapter={main.terminalScreenStreamAdapter}
         agentId={selection.agentId} agent={findAgentInProjects(main.snapshot.projects, selection.agentId)}
         onBack={main.onClearSelection} onOpenQuestions={(agentId) => { main.onOpenQuestions(agentId); }}
         onUnauthorized={main.onUnauthorized} onVersionMismatch={main.onVersionMismatch}
@@ -174,6 +177,7 @@ function BoardDetailStage(props: {
   return (
     <PlainTerminalDetailView
       key={selection.terminalId} locale={main.locale} apiBundle={main.apiBundle}
+      terminalScreenStreamAdapter={main.terminalScreenStreamAdapter}
       terminalId={selection.terminalId} terminal={findTerminalInProjects(main.snapshot.projects, selection.terminalId)}
       onBack={main.onClearSelection} onUnauthorized={main.onUnauthorized} onVersionMismatch={main.onVersionMismatch}
     />

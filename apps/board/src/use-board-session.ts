@@ -24,6 +24,10 @@ import {
   type EventStreamAdapter,
 } from "./agents/event-stream.ts";
 import {
+  createOrpcTerminalScreenStreamAdapter,
+  type TerminalScreenStreamAdapter,
+} from "./terminals/terminal-screen-stream.ts";
+import {
   createOwnerSendClient,
   type OwnerSendClient,
 } from "./conversation/composer/owner-send-client.ts";
@@ -34,6 +38,7 @@ export interface BoardSessionOptions {
   readonly ownerSendClient?: OwnerSendClient;
   readonly eventStreamAdapter?: EventStreamAdapter;
   readonly conversationStreamAdapter?: ConversationStreamAdapter;
+  readonly terminalScreenStreamAdapter?: TerminalScreenStreamAdapter;
   readonly credentialStore?: CredentialStore;
   readonly boardStore?: BoardStore;
   readonly questionStore?: QuestionStore;
@@ -60,6 +65,7 @@ export interface BoardSessionSetup {
   readonly ownerSendClient: OwnerSendClient;
   readonly eventStreamAdapter: EventStreamAdapter;
   readonly conversationStreamAdapter: ConversationStreamAdapter;
+  readonly terminalScreenStreamAdapter: TerminalScreenStreamAdapter;
   readonly tokenHolder: TokenHolder;
   readonly locationTarget: LocationHistoryLike | undefined;
   readonly initialAttempt: PendingCodeAttempt | null;
@@ -103,11 +109,15 @@ function createSessionClients(
   const conversationStreamAdapter =
     options.conversationStreamAdapter ??
     createOrpcConversationStreamAdapter(apiBundle.client);
+  const terminalScreenStreamAdapter =
+    options.terminalScreenStreamAdapter ??
+    createOrpcTerminalScreenStreamAdapter(apiBundle.client);
   return {
     apiBundle,
     ownerSendClient,
     eventStreamAdapter,
     conversationStreamAdapter,
+    terminalScreenStreamAdapter,
   };
 }
 

@@ -4,7 +4,6 @@ import type {
   ConversationFallbackReason,
   InterruptOutcome,
   MessageDeliveryState,
-  TerminalScreenIncompleteReason,
   ToolCallStatus,
   WaitingKind,
 } from "@orca-board/contract";
@@ -118,22 +117,6 @@ export function formatFallbackReasonLabel(
       return t(locale, "conversation.fallback_unsupported");
     case "file_unavailable":
       return t(locale, "conversation.fallback_unavailable");
-  }
-}
-
-export function formatTerminalIncompleteLabel(
-  locale: Locale,
-  reason: TerminalScreenIncompleteReason,
-): LocalizedText {
-  switch (reason) {
-    case "working":
-      return t(locale, "conversation.terminal_incomplete_working");
-    case "blocked":
-      return t(locale, "conversation.terminal_incomplete_blocked");
-    case "error":
-      return t(locale, "conversation.terminal_incomplete_error");
-    case "truncated":
-      return t(locale, "conversation.terminal_incomplete_truncated");
   }
 }
 

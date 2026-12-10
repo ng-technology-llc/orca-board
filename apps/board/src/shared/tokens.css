@@ -55,6 +55,23 @@
   --color-diff-removed-bg: #311819;
   --color-terminal-bg: #0d0f12;
   --color-terminal-fg: #d2d4d9;
+  --color-terminal-selection-bg: #264f78;
+  --color-terminal-ansi-0: #1e222a;
+  --color-terminal-ansi-1: #e06c75;
+  --color-terminal-ansi-2: #73c991;
+  --color-terminal-ansi-3: #e5c07b;
+  --color-terminal-ansi-4: #61afef;
+  --color-terminal-ansi-5: #c678dd;
+  --color-terminal-ansi-6: #56b6c2;
+  --color-terminal-ansi-7: #d2d4d9;
+  --color-terminal-ansi-8: #5c6370;
+  --color-terminal-ansi-9: #f4878f;
+  --color-terminal-ansi-10: #8fe0aa;
+  --color-terminal-ansi-11: #f2d394;
+  --color-terminal-ansi-12: #85c7ff;
+  --color-terminal-ansi-13: #da99ed;
+  --color-terminal-ansi-14: #7ad3de;
+  --color-terminal-ansi-15: #f4f5f7;
 
   /* Elevation shadow */
   --color-shadow: rgba(0, 0, 0, 0.45);

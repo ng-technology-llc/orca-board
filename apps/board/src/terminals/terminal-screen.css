@@ -11,6 +11,7 @@
 
 .terminal-screen-body {
   flex: 1;
+  min-width: 0;
   min-height: 0;
   overflow: auto;
   padding: var(--space-lg) var(--space-xl);
@@ -18,11 +19,76 @@
   color: var(--color-terminal-fg);
 }
 
-.terminal-screen-pre {
-  margin: 0;
+.terminal-live-screen {
+  display: inline-block;
+  min-width: 100%;
+  background: var(--color-terminal-bg);
+  color: var(--color-terminal-fg);
   font-family: var(--font-mono);
   font-size: var(--font-size-sm);
   line-height: var(--line-height-body);
-  white-space: pre;
-  overflow-x: auto;
+  font-kerning: none;
+  font-variant-ligatures: none;
+  user-select: text;
 }
+
+.terminal-live-screen ::selection {
+  background: var(--color-terminal-selection-bg);
+}
+
+.terminal-live-row {
+  white-space: pre;
+  height: calc(var(--font-size-sm) * var(--line-height-body));
+  line-height: calc(var(--font-size-sm) * var(--line-height-body));
+}
+
+.terminal-live-row > span {
+  display: inline-block;
+  height: 100%;
+  vertical-align: top;
+}
+
+.terminal-bold { font-weight: 700; }
+.terminal-italic { font-style: italic; }
+.terminal-dim { opacity: 0.65; }
+.terminal-underline { text-decoration: underline; }
+.terminal-strikethrough { text-decoration: line-through; }
+.terminal-overline { text-decoration: overline; }
+.terminal-invisible { opacity: 0; }
+
+.terminal-fg-inv-default { color: var(--color-terminal-bg); }
+.terminal-bg-inv-default { background-color: var(--color-terminal-fg); }
+
+.terminal-fg-0 { color: var(--color-terminal-ansi-0); }
+.terminal-fg-1 { color: var(--color-terminal-ansi-1); }
+.terminal-fg-2 { color: var(--color-terminal-ansi-2); }
+.terminal-fg-3 { color: var(--color-terminal-ansi-3); }
+.terminal-fg-4 { color: var(--color-terminal-ansi-4); }
+.terminal-fg-5 { color: var(--color-terminal-ansi-5); }
+.terminal-fg-6 { color: var(--color-terminal-ansi-6); }
+.terminal-fg-7 { color: var(--color-terminal-ansi-7); }
+.terminal-fg-8 { color: var(--color-terminal-ansi-8); }
+.terminal-fg-9 { color: var(--color-terminal-ansi-9); }
+.terminal-fg-10 { color: var(--color-terminal-ansi-10); }
+.terminal-fg-11 { color: var(--color-terminal-ansi-11); }
+.terminal-fg-12 { color: var(--color-terminal-ansi-12); }
+.terminal-fg-13 { color: var(--color-terminal-ansi-13); }
+.terminal-fg-14 { color: var(--color-terminal-ansi-14); }
+.terminal-fg-15 { color: var(--color-terminal-ansi-15); }
+
+.terminal-bg-0 { background-color: var(--color-terminal-ansi-0); }
+.terminal-bg-1 { background-color: var(--color-terminal-ansi-1); }
+.terminal-bg-2 { background-color: var(--color-terminal-ansi-2); }
+.terminal-bg-3 { background-color: var(--color-terminal-ansi-3); }
+.terminal-bg-4 { background-color: var(--color-terminal-ansi-4); }
+.terminal-bg-5 { background-color: var(--color-terminal-ansi-5); }
+.terminal-bg-6 { background-color: var(--color-terminal-ansi-6); }
+.terminal-bg-7 { background-color: var(--color-terminal-ansi-7); }
+.terminal-bg-8 { background-color: var(--color-terminal-ansi-8); }
+.terminal-bg-9 { background-color: var(--color-terminal-ansi-9); }
+.terminal-bg-10 { background-color: var(--color-terminal-ansi-10); }
+.terminal-bg-11 { background-color: var(--color-terminal-ansi-11); }
+.terminal-bg-12 { background-color: var(--color-terminal-ansi-12); }
+.terminal-bg-13 { background-color: var(--color-terminal-ansi-13); }
+.terminal-bg-14 { background-color: var(--color-terminal-ansi-14); }
+.terminal-bg-15 { background-color: var(--color-terminal-ansi-15); }

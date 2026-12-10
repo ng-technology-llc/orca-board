@@ -61,18 +61,22 @@ function writeFakeHc(rootDir: string, workDir: string): string {
   const binPath = join(rootDir, "fake-hc-dense-rows");
   const script = [
     "#!/usr/bin/env node",
-    'import { createInterface } from "node:readline";',
     `const terminals = ${JSON.stringify(buildTerminals(workDir))};`,
-    "const send = (obj) => process.stdout.write(JSON.stringify(obj) + '\\n');",
-    "let subscribed = false;",
-    "createInterface({ input: process.stdin }).on('line', (line) => {",
-    "  if (!line.trim() || subscribed) return;",
-    "  const { id, method } = JSON.parse(line);",
-    "  if (method === 'events.subscribe') { subscribed = true; return send({ jsonrpc: '2.0', id, result: { seq: 1, terminals } }); }",
-    "  if (method === 'hello') return send({ jsonrpc: '2.0', id, result: { core: { id: 'local-core', name: 'local-host' } } });",
+    "let framed = false, buf = Buffer.alloc(0), chSeq = 1;",
+    "const sendFrame = (ch, k, p) => { const h = Buffer.alloc(9); h.writeUInt32LE(ch, 0); h.writeUInt8(k, 4); h.writeUInt32LE(p.length, 5); process.stdout.write(Buffer.concat([h, p])); };",
+    "const send = (obj) => { const raw = JSON.stringify(obj); if (framed) sendFrame(0, 0, Buffer.from(raw, 'utf8')); else process.stdout.write(raw + '\\n'); };",
+    "const onReq = ({ id, method, params }) => {",
+    "  if (method === 'hello') { const f = params?.framed === true; process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id, result: { core: { id: 'local-core', name: 'local-host' }, framed: f, version: '0.1.23', generation: 1, features: ['framed', 'attach'], methods: ['hello', 'terminal.attach', 'terminal.list', 'terminal.read', 'events.subscribe', 'machine.list'] } }) + '\\n'); framed = f; return; }",
+    "  if (method === 'events.subscribe') return send({ jsonrpc: '2.0', id, result: { seq: 1, terminals } });",
     "  if (method === 'terminal.list') return send({ jsonrpc: '2.0', id, result: { terminals, hidden_finished: 0, machines: [] } });",
     "  if (method === 'machine.list') return send({ jsonrpc: '2.0', id, result: { machines: [] } });",
     "  if (method === 'terminal.read') return send({ jsonrpc: '2.0', id, result: { text: 'DENSE_ROWS_SCREEN', complete: true, how: 'screen', why: null } });",
+    "  if (method === 'terminal.attach') { const ch = chSeq++; send({ jsonrpc: '2.0', id, result: { channel: ch, resize_notifications: true, automatic_input: true, terminal: { ...terminals[6], cols: 80, rows: 24 } } }); sendFrame(ch, 0, Buffer.from('DENSE_ROWS_SCREEN\\r\\n', 'utf8')); }",
+    "};",
+    "process.stdin.on('data', (chunk) => {",
+    "  buf = Buffer.concat([buf, chunk]);",
+    "  while (!framed) { const nl = buf.indexOf(10); if (nl < 0) return; const s = buf.subarray(0, nl).toString('utf8').trim(); buf = buf.subarray(nl + 1); if (s) onReq(JSON.parse(s)); }",
+    "  while (buf.length >= 9) { const n = buf.readUInt32LE(5); if (buf.length < 9 + n) return; const ch = buf.readUInt32LE(0), k = buf.readUInt8(4), p = buf.subarray(9, 9 + n); buf = buf.subarray(9 + n); if (ch === 0 && k === 0) onReq(JSON.parse(p.toString('utf8'))); else if (k === 2) sendFrame(ch, 2, Buffer.alloc(0)); }",
     "});",
   ].join("\n");
   writeFileSync(binPath, `${script}\n`, { encoding: "utf8", mode: 0o755 });
@@ -182,7 +186,7 @@ it("#323 3 1280×800 打开看板：左栏里 AI 的行和普通终端的行高�
     await page.getByRole("button", { name: "打开 claude-working 的对话" }).click();
     const withConversationOpen = await measureSidebar(page);
     await page.locator('aside.board-sidebar [data-testid^="plain-terminal-row-"] button').first().click();
-    await page.getByTestId("terminal-screen-content").waitFor({ state: "visible" });
+    await page.getByTestId("terminal-live-screen").filter({ hasText: "DENSE_ROWS_SCREEN" }).waitFor({ state: "visible" });
     const withTerminalOpen = await measureSidebar(page);
     const font = await readBodyFont(page);
 
