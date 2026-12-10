@@ -11,7 +11,11 @@ import { sha256Hex } from "../shared/sha256.ts";
 /**
  * When a git repository defines multiple remotes, only `origin` is used to
  * identify a shared remote project across machines (ADR 0014). Repositories
- * without an `origin` remote fall back to `local` project identification.
+ * whose `origin` is a local path or `file://` URL follow `origin` upstream in
+ * the backend resolver (with hop limits and cycle detection), remote-less
+ * nested repositories inherit their enclosing repository, and repositories
+ * still without a usable remote fall back to `local` project identification
+ * (display name: raw `origin` last segment without `.git`, or main folder name).
  */
 export const ORIGIN_REMOTE_NAME = "origin";
 
