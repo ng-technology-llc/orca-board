@@ -4,6 +4,17 @@ import { defineProcedure } from "../api-definition/procedure.ts";
 import { MACHINE_UNREACHABLE_ERROR } from "../conversation/conversation-errors.ts";
 import { CapabilityNameSchema } from "../shared/collaboration-identifiers.ts";
 
+export const ROLE_ISOLATION_MODES = [
+  "ai_account",
+  "owner_account_degraded",
+] as const;
+export const RoleIsolationModeSchema = z.enum(ROLE_ISOLATION_MODES);
+export type RoleIsolationMode = z.infer<typeof RoleIsolationModeSchema>;
+
+export const MACHINE_ACCOUNT_KINDS = ["ai_account", "owner_account"] as const;
+export const MachineAccountKindSchema = z.enum(MACHINE_ACCOUNT_KINDS);
+export type MachineAccountKind = z.infer<typeof MachineAccountKindSchema>;
+
 export const ISOLATION_CHECK_NAMES = [
   "owner_home_inaccessible",
   "owner_github_credentials_inaccessible",

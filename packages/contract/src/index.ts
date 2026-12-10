@@ -206,6 +206,7 @@ export {
   ProcedureRateLimitSchema,
   ProcedureScopeSchema,
   baseProcedure,
+  canIdentityCallProcedureAccess,
   defineProcedure,
   listContractProcedures,
   type ContractProcedureEntry,
@@ -276,22 +277,4 @@ export * from "./front-gate/front-gate-events.ts";
 export * from "./front-gate/isolation.ts";
 export * from "./front-gate/front-gate-contract.ts";
 export * from "./shared/collaboration-identifiers.ts";
-export * from "./hub/hub-error-catalog.ts";
-export * from "./hub/hub-errors.ts";
-export * from "./roles/roles.ts";
-export * from "./roles/quota.ts";
-export * from "./hub/hub-alerts.ts";
-export * from "./work-groups/panel-reviews.ts";
-export * from "./work-groups/work-groups.ts";
-export * from "./work-groups/work-group-io.ts";
-export * from "./hub/hub-rules.ts";
-export * from "./hub/fast-lane-event-payloads.ts";
-export * from "./work-groups/role-communications.ts";
-export * from "./work-groups/role-report-records.ts";
-export * from "./work-groups/liaison-dossier.ts";
-export * from "./hub/hub-access.ts";
-export * from "./hub/hub-events.ts";
-export * from "./hub/hub-core-procedures.ts";
-export * from "./hub/hub-collab-procedures.ts";
-export * from "./hub/hub-contract.ts";
 export * from "./release/release.ts";

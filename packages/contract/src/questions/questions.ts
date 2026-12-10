@@ -28,7 +28,7 @@ import {
   ResolvedQuestionAnswerSchema,
   SubmitQuestionAnswerPayloadSchema,
 } from "./question-types.ts";
-import { RoleIsolationModeSchema } from "../roles/roles.ts";
+import { RoleIsolationModeSchema } from "../front-gate/isolation.ts";
 import { AgentProviderSchema } from "../shared/vocabulary.ts";
 
 export const PendingQuestionSchema = z
