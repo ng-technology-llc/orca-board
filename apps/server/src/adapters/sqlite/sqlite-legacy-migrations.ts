@@ -1,3 +1,8 @@
+/**
+ * Frozen historical DDL constants for removed hub and role-runtime migrations
+ * (v4, v5, v9, v11, v13, v14). Append-only migration history: do not edit.
+ */
+
 export const MIGRATION_V4_HUB_SQL = `
   CREATE TABLE hub_events (
     event_seq INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -202,4 +207,90 @@ export const MIGRATION_V5_HUB_INBOX_DROP_AUDIT_SQL = `
   ALTER TABLE hub_work_groups ADD COLUMN state_epoch INTEGER NOT NULL DEFAULT 1;
   ALTER TABLE hub_sub_tasks ADD COLUMN state_epoch INTEGER NOT NULL DEFAULT 1;
   ALTER TABLE hub_liaisons ADD COLUMN state_epoch INTEGER NOT NULL DEFAULT 1;
+`;
+
+export const MIGRATION_V9_TASK_ACCOUNTING_SQL = `
+  CREATE TABLE hub_task_accounting (
+    work_group_id TEXT PRIMARY KEY,
+    owner_interventions INTEGER NOT NULL DEFAULT 0,
+    elapsed_ms INTEGER NOT NULL DEFAULT 0,
+    rework_rounds INTEGER NOT NULL DEFAULT 0,
+    post_merge_issues INTEGER NOT NULL DEFAULT 0,
+    transcript_unreadable_count INTEGER NOT NULL DEFAULT 0,
+    usage_incomplete INTEGER NOT NULL DEFAULT 0,
+    updated_at TEXT NOT NULL
+  ) STRICT;
+
+  CREATE TABLE hub_task_token_cursors (
+    work_group_id TEXT NOT NULL,
+    role_instance_id TEXT NOT NULL,
+    byte_offset INTEGER NOT NULL DEFAULT 0,
+    sync_needed INTEGER NOT NULL DEFAULT 0,
+    input_tokens INTEGER NOT NULL DEFAULT 0,
+    output_tokens INTEGER NOT NULL DEFAULT 0,
+    cache_creation_input_tokens INTEGER NOT NULL DEFAULT 0,
+    cache_read_input_tokens INTEGER NOT NULL DEFAULT 0,
+    total_tokens INTEGER NOT NULL DEFAULT 0,
+    seen_message_ids_json TEXT NOT NULL DEFAULT '[]',
+    parse_error_count INTEGER NOT NULL DEFAULT 0,
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (work_group_id, role_instance_id)
+  ) STRICT;
+`;
+
+export const MIGRATION_V11_ROLE_SLOT_GENERATIONS_SQL = `
+  ALTER TABLE hub_roles ADD COLUMN instance_generation INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE hub_roles ADD COLUMN spawn_reason TEXT NOT NULL DEFAULT 'initial';
+  ALTER TABLE hub_roles ADD COLUMN allow_unisolated_fallback INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE hub_roles ADD COLUMN waiting_since TEXT;
+  ALTER TABLE hub_roles ADD COLUMN wait_warned_at TEXT;
+
+  CREATE TABLE hub_retiring_role_instances (
+    role_instance_id TEXT PRIMARY KEY,
+    agent_id TEXT,
+    terminal_id TEXT,
+    role_slot_key TEXT NOT NULL,
+    work_group_id TEXT,
+    stop_reason TEXT NOT NULL,
+    stop_completed INTEGER NOT NULL DEFAULT 0,
+    token_sync_done INTEGER NOT NULL DEFAULT 0,
+    retry_count INTEGER NOT NULL DEFAULT 0,
+    next_retry_at TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  ) STRICT;
+
+  CREATE INDEX idx_hub_retiring_slot_pending
+    ON hub_retiring_role_instances(role_slot_key, stop_completed);
+  CREATE INDEX idx_hub_retiring_retry
+    ON hub_retiring_role_instances(stop_completed, next_retry_at);
+`;
+
+export const MIGRATION_V13_HUB_RULE_TRACKS_SQL = `
+  ALTER TABLE hub_sub_tasks ADD COLUMN desired_action TEXT;
+`;
+
+export const MIGRATION_V13_HUB_COUNTER_GROUPS_SQL = `
+  CREATE TABLE hub_counter_groups (
+    scope_key TEXT NOT NULL,
+    group_key TEXT NOT NULL,
+    trigger_count INTEGER NOT NULL DEFAULT 0,
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (scope_key, group_key)
+  ) STRICT;
+`;
+
+export const MIGRATION_V14_HUB_SCOPE_LOCKS_SQL = `
+  CREATE TABLE hub_scope_locks (
+    work_group_id TEXT PRIMARY KEY,
+    project_id TEXT NOT NULL,
+    allowed_paths_json TEXT NOT NULL,
+    status TEXT NOT NULL CHECK (status IN ('held', 'queued')),
+    queue_seq INTEGER NOT NULL,
+    requested_at TEXT NOT NULL,
+    acquired_at TEXT
+  ) STRICT;
+
+  CREATE INDEX idx_hub_scope_locks_project_status_seq
+    ON hub_scope_locks(project_id, status, queue_seq);
 `;

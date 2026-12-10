@@ -6,7 +6,7 @@ import { MIGRATION_V5_FRONT_GATE_SQL } from "./front-gate/sqlite-front-gate-stor
 import {
   MIGRATION_V4_HUB_SQL,
   MIGRATION_V5_HUB_INBOX_DROP_AUDIT_SQL,
-} from "./sqlite-hub-schema.ts";
+} from "./sqlite/sqlite-legacy-migrations.ts";
 import { MIGRATION_V8_ISOLATION_STATUS_SQL } from "./sqlite-isolation.ts";
 import {
   SQLITE_FOLDER_MIGRATIONS,

@@ -12,10 +12,8 @@ import {
 import { z } from "zod";
 import { SqliteAuthAndEventRepo } from "./sqlite-auth-events.ts";
 import { SqliteConversationSessionRepo } from "./sqlite-conversation-sessions.ts";
-import type { HubStoragePort } from "./sqlite-hub-types.ts";
 import { SqliteIsolationRepo, type IsolationStoragePort } from "./sqlite-isolation.ts";
 import { runSqliteMigrations, type MigrationRunResult, type SqliteMigration } from "./sqlite-migrations.ts";
-import { SqliteRoleRuntimeRepo, type RoleRuntimeStoragePort } from "./sqlite-role-runtime.ts";
 import {
   AgentRecordRowSchema,
   MachineRowSchema,
@@ -99,8 +97,6 @@ export function openMigratedSqliteDb(options: CreateSqliteStoreOptions): OpenedS
 }
 
 export class SqliteStorage implements StoragePort {
-  readonly hub: HubStoragePort;
-  readonly roleRuntime: RoleRuntimeStoragePort;
   readonly isolation: IsolationStoragePort;
   private readonly db: DatabaseSync;
   private readonly isMemory: boolean;
@@ -108,14 +104,12 @@ export class SqliteStorage implements StoragePort {
   private readonly sessions: SqliteConversationSessionRepo;
   private readonly migrationResult: MigrationRunResult;
 
-  constructor(params: OpenedSqliteDb & { readonly hub: HubStoragePort }) {
+  constructor(params: OpenedSqliteDb) {
     this.db = params.db;
     this.isMemory = params.isMemory;
     this.migrationResult = params.migrationResult;
     this.authEvents = new SqliteAuthAndEventRepo(params.db);
     this.sessions = new SqliteConversationSessionRepo(params.db);
-    this.hub = params.hub;
-    this.roleRuntime = new SqliteRoleRuntimeRepo(params.db);
     this.isolation = new SqliteIsolationRepo(params.db);
   }
 

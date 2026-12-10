@@ -1,4 +1,3 @@
-import { SqliteHubRepo } from "./sqlite-hub-store.ts";
 import {
   SqliteStorage,
   openMigratedSqliteDb,
@@ -27,5 +26,5 @@ export type {
 
 export function createSqliteStore(options: CreateSqliteStoreOptions): StoragePort {
   const opened = openMigratedSqliteDb(options);
-  return new SqliteStorage({ ...opened, hub: new SqliteHubRepo(opened.db) });
+  return new SqliteStorage(opened);
 }
