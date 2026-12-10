@@ -12,7 +12,7 @@ orca-board 只做 herdr-core 上面薄薄一层网页：herdr-core 能显示的�
 
 ## 做法
 
-1. **两个 Herdr 分清**：体感（快捷键、深色密排、左栏怎么排）照交办人在用的 Herdr 终端版（0.9.5，不接 herdr-core）；接 herdr-core 的技术做法照桌面版 Herdr（herdr-app，Apache-2.0，它才是 herdr-core 的客户端）。
+1. **两个 Herdr 分清与左栏排法**：体感（快捷键、深色密排）照交办人在用的 Herdr 终端版（0.9.5，不接 herdr-core）；接 herdr-core 的技术做法照桌面版 Herdr（herdr-app，Apache-2.0，它才是 herdr-core 的客户端）。左栏排法照决定第 74 条改为按项目（按代码仓库算）一行一行（参考 OrcBoard，不照抄，见 ADR 0002）：每行显示项目名、AI 数（无 AI 时显示终端数）和等你数，默认收起、点开才看到里面的 AI 树，当前打开对话所在的项目自动点开，顶部加「对话」标签排。为什么改（2026-12-10 补，决定第 74 条）：原本左栏把每个项目下的整棵树直接摊开，项目多时无法先一眼看清有哪些项目以及各自有几个 AI、几个在等你；改为一项目一行的可点开收起排法后，既保留总览感与等你提醒，又在点开时保留内部树形结构。
 2. **看板**：在现有看板和后台上改，不重做。后台经 `hc connect` 收快照和变化（第 41 条），左栏用终端的 `parent` 画「谁开了谁」的树（后台的 herdr 类型要补上 `parent`）。
    - 「看过」照 ADR 0013 记在后台，同时写终端标签 `herdr.seen=<turn>`，让 herdr-app 也看得到；只往大里写，读到别人写的取较大的，没有标签的终端用后台自己的记录。
    - 实时终端画面（第 71 条）：只看、不改终端尺寸，跟着 herdr-core 的尺寸画。`terminal.attach` 要分帧连接和流控，浏览器那头照第 31 条只用 SSE；结论已定（2026-12-09 补，原为「具体走 `terminal.attach` 还是按事件重读 `terminal.read`、浏览器用哪个终端模拟组件，先在看板那块做原型比完再定」，见「考虑过的做法」）：
@@ -41,6 +41,10 @@ orca-board 只做 herdr-core 上面薄薄一层网页：herdr-core 能显示的�
 - **实时画面两条路（2026-12-09 补定，原为「看板那块做原型比完再定」；选 `terminal.attach` 经 SSE + `@xterm/headless` 解析、看板自己画）**：
   - **传输路线（选 `terminal.attach`，不选 `events.subscribe` + `terminal.read`；见 #313 下比较结果、#314 判单、PR #338）**：`terminal.attach` 收原始字节流，实时、省重复传输，但要分帧连接、回流控、处理浏览器跟不上；原型实测（#313 下比较结果）表明，固定传 `observe: true` 与 `resize_notifications: true` 后终端尺寸全程不变（`113×37`），颜色与样式全保，帧提交延迟中位约 8.89 ms（最大 30.81 ms，远低于 1 秒目标），后台只看 SSE 接口 `terminals.watchScreen` 经下游拉取回发 `CREDIT` 反压（PR #338），也与 `herdr-app`（v0.1.21 全走 `terminal.attach`）一致。不选按 herdr-core 事件重读 `terminal.read`：虽然简单、不用流控，但 `terminal.read` 只回纯文本、丢失所有 ANSI 颜色和样式，且 `events.subscribe` 只推事实变化不推普通标准输出（无事件时不更新，补 250 ms 轮询后延迟跳至中位 149.67 ms / 最大 228.21 ms 且整屏重传）。
   - **浏览器端组件与画法（最终选 `@xterm/headless` 解析 + CSSOM 自绘，不选 `ghostty-web` 与 `@xterm/xterm` 自带渲染；见 #313 下比较结果、#314 判单、#328 评论、PR #356）**：原型阶段（#313 下比较结果、#314 调研与判单）对比了同为 MIT、零运行时依赖且颜色都对的 `@xterm/xterm@6.0.0` 与 `ghostty-web@0.4.0`（当时曾推荐 `@xterm/xterm`）；不选 `ghostty-web` 是因为其打包 gzip 体积约为 `@xterm/xterm` 的 2.2 倍（`185.13 kB` 对 `83.98 kB`，内联约 `423 kB` WASM）、帧提交更慢（中位 27.30 ms 对 8.89 ms），且源码核实 `0.4.0` 存在 `onRender` 未触发及空闲时常驻 60 fps `requestAnimationFrame` 循环的问题。正式落到看板时因 ADR 0014 要求保持严格 CSP（`style-src 'self'`，不放宽），实测对比了 4 种画法（#328 评论）：`@xterm/xterm` 默认 `DomRenderer` 会插 `<style>` 并对真彩调 `setAttribute("style", ...)` 触发 CSP 拦截；`@xterm/addon-webgl` 仍插 `Viewport` 样式且无 GPU 无头 Chromium 下 WebGL 上下文为 `null`；`@xterm/addon-canvas` 已在 xterm.js 6.0 移除且 `0.7.0` 仅兼容 `^5.0.0`；改为不调 `term.open()`、只用 VT100/ANSI 解析与 `buffer.active` 再用静态 CSS（`tokens.css`）加 CSSOM 自己画则 0 条 CSP 违规。第 1 轮审查后进一步从 `@xterm/xterm` 切换为更轻量的 `@xterm/headless@6.0.0`（MIT，解压 1.96 MB 对 5.92 MB，无 DOM/Canvas 渲染代码，配 `@xterm/addon-unicode11`，见 #328 评论与 PR #356）。
+- **左栏项目排法三条路（2026-12-10 补，照决定第 74 条选按项目一行一行可点开收起）**：
+  - **照 Herdr 终端版直接摊开全部项目和 AI 树（原做法）**：不用点开就能看到每个项目下的所有行，但项目多时左栏过长，无法先快速扫出有哪些项目和各自等你数。决定第 74 条改为不选。
+  - **按状态扁平混排所有 AI、不按项目折叠（如 herdr-app 默认按状态分组视图）**：等你的 AI 会全部顶在最上，但同一代码仓库下的 AI 被拆到不同组，失去项目维度的汇总。不选。
+  - **按代码仓库一个项目一行、默认收起并支持点开收起，顶部放标签排（选这个，参考 OrcBoard）**：先在一行内呈现项目名、AI 数（无 AI 时显示终端数）和等你数，有等你的项目排前；默认收起、仅自动点开当前选中对话所在项目并保留后续手动状态，兼具项目总览与树形细节，顶部标签排为后续功能留好入口。
 
 ## 参考
 

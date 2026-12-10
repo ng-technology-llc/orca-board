@@ -29,6 +29,9 @@ export const enBoard = defineTranslation<typeof zhCnBoard>()({
     "Start Claude Code or agy inside herdr-core and they will appear here grouped by project.",
   "board.project_title": "{name}",
   "board.project_other_name": "Other",
+  "board.project_toggle_aria": "Toggle project {name}",
+  "board.sidebar_tabs_aria": "Sidebar views",
+  "board.sidebar_tab_conversations": "Conversations",
   "board.project_agent_count": { one: "{count} AI", other: "{count} AIs" },
   "board.project_terminal_count": {
     one: "{count} plain terminal",

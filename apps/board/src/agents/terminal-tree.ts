@@ -1,6 +1,7 @@
 import {
   compareAgentSummaries,
   comparePlainTerminalSummaries,
+  type AgentId,
   type AgentSummary,
   type PlainTerminalSummary,
   type ProjectGroup,
@@ -251,4 +252,38 @@ export function buildTerminalTree(
   }
   sections.sort(compareProjectTreeSections);
   return sections;
+}
+
+export type TreeSelectionTarget =
+  | { readonly kind: "agent"; readonly agentId: AgentId }
+  | { readonly kind: "terminal"; readonly terminalId: TerminalId };
+
+function nodeContainsSelection(
+  node: TerminalTreeNode,
+  target: TreeSelectionTarget,
+): boolean {
+  if (target.kind === "agent" && node.item.kind === "agent") {
+    if (node.item.agent.id === target.agentId) return true;
+  } else if (target.kind === "terminal" && node.item.kind === "plain") {
+    if (node.item.terminal.id === target.terminalId) return true;
+  }
+  return (
+    node.visibleChildren.some((child) => nodeContainsSelection(child, target)) ||
+    node.collapsedPlainChildren.some((child) => nodeContainsSelection(child, target))
+  );
+}
+
+export function findProjectIdForSelection(
+  sections: readonly ProjectTreeSection[],
+  target: TreeSelectionTarget,
+): ProjectId | null {
+  for (const section of sections) {
+    if (
+      section.visibleRoots.some((node) => nodeContainsSelection(node, target)) ||
+      section.collapsedPlainRoots.some((node) => nodeContainsSelection(node, target))
+    ) {
+      return section.project.id;
+    }
+  }
+  return null;
 }

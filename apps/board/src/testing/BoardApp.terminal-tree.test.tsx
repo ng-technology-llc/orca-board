@@ -160,11 +160,15 @@ it("supports WAI-ARIA Tree View roving tabindex and arrow/enter keyboard navigat
   const user = userEvent.setup();
   setupTreeBoard({ sendAttempts: 0, interruptCalls: 0, markReadCalls: 0, uploadedImages: 0 });
 
+  const sidebar = await screen.findByTestId("sidebar-project-list");
+  const projectToggle = within(sidebar)
+    .getByTestId(`project-row-${PROJECT_ID}`)
+    .querySelector('[aria-expanded="false"]');
+  if (projectToggle instanceof HTMLElement) await user.click(projectToggle);
   await waitFor(() => {
-    expect(within(screen.getByTestId("sidebar-project-list")).getByRole("tree")).toBeTruthy();
+    expect(within(sidebar).getByRole("tree")).toBeTruthy();
   });
 
-  const sidebar = screen.getByTestId("sidebar-project-list");
   const tree = within(sidebar).getByRole("tree");
   const initialItems = within(sidebar).getAllByRole("treeitem");
   expect(tree.children.length).toBe(initialItems.length);

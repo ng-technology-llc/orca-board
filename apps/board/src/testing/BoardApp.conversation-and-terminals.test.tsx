@@ -85,6 +85,12 @@ it("keeps plain terminals collapsed by default and opens live read-only terminal
 
   const overview = screen.getByTestId("project-list");
   const sidebar = screen.getByTestId("sidebar-project-list");
+  const sidebarProjectToggle = within(sidebar)
+    .getByTestId("project-row-repo:1111111111111111")
+    .querySelector("[aria-expanded]");
+  if (sidebarProjectToggle instanceof HTMLElement && sidebarProjectToggle.getAttribute("aria-expanded") === "false") {
+    await user.click(sidebarProjectToggle);
+  }
   const toggle = within(overview).getByTestId("plain-terminals-toggle-repo:1111111111111111");
   const sidebarToggle = within(sidebar).getByTestId("plain-terminals-toggle-repo:1111111111111111");
   expect(toggle.getAttribute("aria-expanded")).toBe("false");

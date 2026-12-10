@@ -50,6 +50,17 @@ function setupSeg5Board(state: FakeSeg5ServerState) {
   return { reconnectStream, storage };
 }
 
+async function openSidebarAgent(
+  user: ReturnType<typeof userEvent.setup>,
+  projectId: string,
+  agentId: string,
+): Promise<void> {
+  const sidebar = screen.getByTestId("sidebar-project-list");
+  const toggle = within(sidebar).getByTestId(`project-row-${projectId}`).querySelector('[aria-expanded="false"]');
+  if (toggle instanceof HTMLElement) await user.click(toggle);
+  await user.click(within(sidebar).getByTestId(`agent-open-${agentId}`));
+}
+
 afterEach(() => {
   cleanup();
 });
@@ -104,13 +115,13 @@ it("renders inline conversation questions, prevents approve-all, renders XSS pay
   });
   expect(storage.getItem("orca-board.questions")).toBeNull();
 
-  await user.click(within(screen.getByTestId("sidebar-project-list")).getByTestId("agent-open-m1:t2"));
+  await openSidebarAgent(user, "repo:2222222222222222", "m1:t2");
   expect((await screen.findByTestId("question-observed-notice-q:obs_m1_t2")).textContent).toContain("回到对应终端");
   expect(screen.getByTestId("question-fallback-screen").textContent).toBe("Prompt: Allow?");
   expect(screen.queryByTestId("question-allow-once-q:obs_m1_t2")).toBeNull();
   expect(screen.queryByTestId("question-login-notice-q:login_machine_m2")).toBeNull();
 
-  await user.click(within(screen.getByTestId("sidebar-project-list")).getByTestId("agent-open-m2:t3"));
+  await openSidebarAgent(user, "local:m2:3333333333333333", "m2:t3");
   expect((await screen.findByTestId("question-login-notice-q:login_machine_m2")).textContent).toContain("gpu-box");
   expect(within(screen.getByTestId("question-card-q:login_machine_m2")).queryAllByRole("button")).toEqual([]);
 
