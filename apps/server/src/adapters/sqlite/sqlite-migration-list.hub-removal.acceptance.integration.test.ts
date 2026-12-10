@@ -47,8 +47,8 @@ function expectedSchemaAt(version: number): SchemaObject[] {
   });
 }
 
-// 留下的表（主干 v14 上不是 hub_ 开头的用户表）。
-const KEPT_TABLES = [
+// v14 旧库里不是 hub_ 开头的用户表（其中五张隔离/前台表已由 #343 的 v16 迁移删掉）。
+const V14_NON_HUB_TABLES = [
   "agent_records",
   "board_events",
   "conversation_sessions",
@@ -58,6 +58,16 @@ const KEPT_TABLES = [
   "front_gate_project_repos",
   "front_gate_pushed_commits",
   "isolation_status",
+  "machines",
+  "one_time_codes",
+  "staged_hook_assets",
+];
+// 升到最新后仍留下的表（不含 #342 删掉的中枢表和 #343 删掉的五张隔离/前台表）。
+const KEPT_TABLES = [
+  "agent_records",
+  "board_events",
+  "conversation_sessions",
+  "credentials",
   "machines",
   "one_time_codes",
   "staged_hook_assets",
@@ -134,7 +144,7 @@ describe("criterion 4: old migrations and migration numbers", () => {
     expect(hubTables).toHaveLength(20);
     expect(hubTables).toEqual(expect.arrayContaining(TASK_ACCOUNTING_TABLES));
     expect(hubTables.filter((table) => countRows(db, table) === 0)).toEqual([]);
-    expect(listUserTables(db).filter((table) => !isHubTable(table))).toEqual(KEPT_TABLES);
+    expect(listUserTables(db).filter((table) => !isHubTable(table))).toEqual(V14_NON_HUB_TABLES);
     expect(readSchema(db)).toEqual(expectedSchemaAt(MAIN_LAST_VERSION));
     db.close();
   });
