@@ -67,6 +67,13 @@ export const zhCnConversation = {
   "conversation.composer_image_uploading": "上传中...",
   "conversation.composer_image_failed": "上传失败",
   "conversation.composer_image_alt": "待发送图片：{name}",
+  "conversation.slash_command_name": "/{name}",
+  "conversation.slash_picker_listbox_aria": "斜杠命令列表",
+  "conversation.slash_picker_loading": "读取中...",
+  "conversation.slash_picker_empty": "没有匹配的命令",
+  "conversation.slash_picker_retry": "重试",
+  "conversation.slash_picker_refresh": "刷新",
+  "conversation.slash_picker_builtin_badge": "内置",
   "conversation.lock_waiting_approval":
     "AI 正在等你批准，发话框已锁住以免误按。请在上方作答或回到终端操作。",
   "conversation.lock_waiting_answer":
