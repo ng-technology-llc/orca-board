@@ -2,10 +2,9 @@ import type { SlashCommand } from "@orca-board/contract";
 import { t, type Locale, type LocalizedText } from "@orca-board/i18n";
 import { memo, useLayoutEffect, useRef, type ReactElement } from "react";
 import { formatBoardApiError } from "../../agents/labels.ts";
-import {
-  buildSlashOptionId,
-  type SlashCommandPickerState,
-  type SlashCommandsError,
+import type {
+  SlashCommandPickerState,
+  SlashCommandsError,
 } from "./use-slash-command-picker.ts";
 
 export interface SlashCommandPickerProps {
@@ -123,16 +122,19 @@ function SlashPickerBody(props: {
   }
   return (
     <>
-      {picker.commands.map((command, index) => (
-        <SlashCommandOption
-          key={`${command.name}-${String(index)}`}
-          id={buildSlashOptionId(picker.listboxId, index)}
-          locale={locale}
-          command={command}
-          active={index === picker.activeIndex}
-          onSelect={picker.selectCommand}
-        />
-      ))}
+      {picker.commands.map((command, index) => {
+        const optionId = picker.optionIds[index] ?? `${picker.listboxId}-cmd-${String(index)}`;
+        return (
+          <SlashCommandOption
+            key={optionId}
+            id={optionId}
+            locale={locale}
+            command={command}
+            active={index === picker.activeIndex}
+            onSelect={picker.selectCommand}
+          />
+        );
+      })}
     </>
   );
 }
@@ -142,6 +144,12 @@ export function SlashCommandPicker(
 ): ReactElement | null {
   const { locale, picker } = props;
   const listboxRef = useRef<HTMLDivElement | null>(null);
+
+  useLayoutEffect(() => {
+    const listbox = listboxRef.current;
+    if (!picker.isOpen || listbox === null) return;
+    listbox.scrollTop = 0;
+  }, [picker.isOpen, picker.commands]);
 
   useLayoutEffect(() => {
     if (!picker.isOpen || picker.activeOptionId === null) return;

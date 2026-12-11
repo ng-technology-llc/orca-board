@@ -4,7 +4,7 @@ import type {
   ListAgentSlashCommandsOutput,
   SlashCommand,
 } from "@orca-board/contract";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { skipToken, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   useCallback,
   useEffect,
@@ -21,6 +21,7 @@ import {
   type BoardApiErrorCode,
 } from "../../shared/api-client.ts";
 import {
+  buildSlashOptionIds,
   extractSlashQuery,
   filterSlashCommands,
   formatSelectedSlashCommand,
@@ -37,6 +38,7 @@ export interface SlashCommandPickerState {
   readonly status: "idle" | "loading" | "ready" | "error";
   readonly refreshing: boolean;
   readonly commands: readonly SlashCommand[];
+  readonly optionIds: readonly string[];
   readonly activeIndex: number;
   readonly listboxId: string;
   readonly activeOptionId: string | null;
@@ -74,10 +76,6 @@ interface AuthCallbacks {
 
 const EMPTY_COMMANDS: readonly SlashCommand[] = [];
 const SLASH_COMMANDS_GC_MS = 10 * 60 * 1000;
-
-export function buildSlashOptionId(listboxId: string, index: number): string {
-  return `${listboxId}-opt-${String(index)}`;
-}
 
 function classifySlashError(err: unknown): SlashCommandsError {
   const code = classifyApiError(err);
@@ -160,17 +158,16 @@ function useSlashCommandsStore(params: {
 
   const query = useQuery({
     queryKey: ["slash-commands", claudeAgentId],
-    enabled: claudeAgentId !== null,
     staleTime: Number.POSITIVE_INFINITY,
     gcTime: SLASH_COMMANDS_GC_MS,
     retry: false,
     refetchOnWindowFocus: false,
     refetchOnReconnect: false,
     refetchOnMount: false,
-    queryFn: () =>
+    queryFn:
       claudeAgentId === null
-        ? Promise.resolve({ supported: false, commands: [...EMPTY_COMMANDS], fetchedAt: null })
-        : fetchSlashCommandsOrThrow(apiBundle, claudeAgentId, false, callbacksRef.current),
+        ? skipToken
+        : () => fetchSlashCommandsOrThrow(apiBundle, claudeAgentId, false, callbacksRef.current),
   });
 
   const refreshMutation = useMutation({
@@ -271,19 +268,26 @@ export function useSlashCommandPicker(
 
   const isSupported = claudeAgentId !== null && state.supported;
   const query = isSupported && !isLocked && !sending ? extractSlashQuery(text) : null;
-  const [dismissed, setDismissed] = useState<boolean>(false);
-  if (query === null && dismissed) setDismissed(false);
-  const isOpen = query !== null && !dismissed;
+  const [dismissedForAgentId, setDismissedForAgentId] = useState<AgentId | null>(null);
+  if (dismissedForAgentId !== null && (query === null || dismissedForAgentId !== claudeAgentId)) {
+    setDismissedForAgentId(null);
+  }
+  const isDismissed = dismissedForAgentId !== null && dismissedForAgentId === claudeAgentId;
+  const isOpen = query !== null && !isDismissed;
 
   const indexedCommands = useMemo(() => indexSlashCommands(state.commands), [state.commands]);
   const filteredCommands = useMemo(
     () => (query === null ? EMPTY_COMMANDS : filterSlashCommands(indexedCommands, query)),
     [indexedCommands, query],
   );
+  const optionIds = useMemo(
+    () => buildSlashOptionIds(listboxId, filteredCommands),
+    [listboxId, filteredCommands],
+  );
   const { activeIndex, setHighlightedIndex } = useSlashPickerHighlight(
     query, filteredCommands, isOpen, state.status === "ready",
   );
-  const activeOptionId = activeIndex >= 0 ? buildSlashOptionId(listboxId, activeIndex) : null;
+  const activeOptionId = activeIndex >= 0 ? (optionIds[activeIndex] ?? null) : null;
 
   const selectCommand = useCallback((command: SlashCommand): void => {
     onSelectText(formatSelectedSlashCommand(command.name));
@@ -293,14 +297,14 @@ export function useSlashCommandPicker(
     if (event.nativeEvent.isComposing || isComposingRef.current) return false;
     return handlePickerKeyNavigation({
       event, isOpen, activeIndex, commands: filteredCommands,
-      onDismiss: () => { setDismissed(true); },
+      onDismiss: () => { setDismissedForAgentId(claudeAgentId); },
       onMoveHighlight: setHighlightedIndex, onSelect: selectCommand,
     });
-  }, [isComposingRef, isOpen, activeIndex, filteredCommands, setHighlightedIndex, selectCommand]);
+  }, [isComposingRef, isOpen, activeIndex, filteredCommands, claudeAgentId, setHighlightedIndex, selectCommand]);
 
   return {
     isSupported, isOpen, status: state.status, refreshing: state.refreshing,
-    commands: filteredCommands, activeIndex, listboxId, activeOptionId,
+    commands: filteredCommands, optionIds, activeIndex, listboxId, activeOptionId,
     error: state.error, handleKeyDown, selectCommand, refresh, retry,
   };
 }

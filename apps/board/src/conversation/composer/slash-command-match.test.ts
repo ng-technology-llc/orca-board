@@ -1,6 +1,7 @@
 import type { SlashCommand } from "@orca-board/contract";
 import { expect, it } from "vitest";
 import {
+  buildSlashOptionIds,
   extractSlashQuery,
   filterSlashCommands,
   formatSelectedSlashCommand,
@@ -94,4 +95,21 @@ it("filters 500 commands quickly without lag", () => {
   const elapsedMs = performance.now() - started;
   expect(lastCount).toBe(500);
   expect(elapsedMs).toBeLessThan(100);
+});
+
+it("builds stable, unique, valid HTML option ids from command names", () => {
+  const ids = buildSlashOptionIds("lb", [
+    cmd("grilling", "Grill"),
+    cmd("superpowers:brainstorming", "Explore"),
+    cmd("grilling", "Duplicate"),
+  ]);
+  expect(ids).toEqual([
+    "lb-cmd-grilling",
+    "lb-cmd-superpowers_x3a_brainstorming",
+    "lb-cmd-grilling-1",
+  ]);
+  expect(new Set(ids).size).toBe(ids.length);
+  for (const id of ids) {
+    expect(id).toMatch(/^[A-Za-z0-9_-]+$/u);
+  }
 });

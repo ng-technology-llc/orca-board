@@ -3,6 +3,7 @@ import type { SlashCommand } from "@orca-board/contract";
 const WHITESPACE_RE = /\s/u;
 const NAME_TOKEN_SPLIT_RE = /[:_-]+/u;
 const DESCRIPTION_WORD_RE = /[\p{L}\p{N}]+/gu;
+const NON_ID_CHAR_RE = /[^A-Za-z0-9_-]/gu;
 
 export interface IndexedSlashCommand {
   readonly command: SlashCommand;
@@ -112,4 +113,29 @@ export function filterSlashCommands(
  */
 export function formatSelectedSlashCommand(name: string): string {
   return `/${name} `;
+}
+
+function encodeCommandIdPart(name: string): string {
+  return name.replace(
+    NON_ID_CHAR_RE,
+    (ch) => `_x${(ch.codePointAt(0) ?? 0).toString(16)}_`,
+  );
+}
+
+/**
+ * Generates stable, unique, valid HTML option IDs keyed by command name.
+ */
+export function buildSlashOptionIds(
+  listboxId: string,
+  commands: readonly SlashCommand[],
+): readonly string[] {
+  const counts = new Map<string, number>();
+  return commands.map((command) => {
+    const encoded = encodeCommandIdPart(command.name);
+    const seen = counts.get(encoded) ?? 0;
+    counts.set(encoded, seen + 1);
+    return seen === 0
+      ? `${listboxId}-cmd-${encoded}`
+      : `${listboxId}-cmd-${encoded}-${String(seen)}`;
+  });
 }
