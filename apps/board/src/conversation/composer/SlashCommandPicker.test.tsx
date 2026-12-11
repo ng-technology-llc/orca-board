@@ -16,39 +16,26 @@ afterEach(() => {
   cleanup();
 });
 
-function makeAgent(provider: "claude_code" | "agy"): AgentSummary {
+function makeAgent(
+  provider: "claude_code" | "agy",
+  overrides?: { readonly id?: "m1:t1" | "m1:t2" | "m1:t3"; readonly status?: "idle" | "waiting" },
+): AgentSummary {
+  const id = overrides?.id ?? (provider === "claude_code" ? "m1:t1" : "m1:t2");
+  const status = overrides?.status ?? "idle";
   return AgentSummarySchema.parse({
-    id: provider === "claude_code" ? "m1:t1" : "m1:t2",
-    terminalId: provider === "claude_code" ? "m1:t1" : "m1:t2",
-    machineCode: "m1",
-    machineLabel: null,
-    projectId: "repo:1111111111111111",
-    name: provider === "claude_code" ? "claude-dev" : "agy-dev",
-    parentTerminalId: null,
-    roleLabel: null,
-    groupLabel: null,
-    provider,
-    status: "idle",
-    waitingKind: null,
-    statusSince: "2026-12-10T09:00:00.000Z",
-    activity: null,
-    turnSeq: 1,
+    id, terminalId: id, machineCode: "m1", machineLabel: null, projectId: "repo:1111111111111111",
+    name: provider === "claude_code" ? `claude-${id}` : "agy-dev",
+    parentTerminalId: null, roleLabel: null, groupLabel: null, provider, status,
+    waitingKind: status === "waiting" ? "approval" : null,
+    statusSince: "2026-12-10T09:00:00.000Z", activity: null, turnSeq: 1,
   });
 }
 
 function makeCommands(count: number): readonly SlashCommand[] {
-  const out: SlashCommand[] = [];
-  for (let i = 0; i < count; i += 1) {
+  return [...Array(count).keys()].map((i) => {
     const n = String(i + 1).padStart(3, "0");
-    out.push({
-      name: `skill-${n}`,
-      description: `Skill description ${n}`,
-      argumentHint: "[arg]",
-      aliases: [],
-      builtin: i === 0,
-    });
-  }
-  return out;
+    return { name: `skill-${n}`, description: `Skill description ${n}`, argumentHint: "[arg]", aliases: [], builtin: i === 0 };
+  });
 }
 
 interface RenderComposerOptions {
@@ -65,36 +52,14 @@ function createFakeSlashFetch(
 ): typeof globalThis.fetch {
   return (input, init) => {
     const req = input instanceof Request ? input : new Request(input, init);
-    const url = new URL(req.url);
-    calls.push({ refresh: url.searchParams.get("refresh") === "true" });
-    if (options.unavailable === true) {
-      return Promise.resolve(
-        new Response(
-          JSON.stringify({
-            defined: true,
-            status: 502,
-            code: "SLASH_COMMANDS_UNAVAILABLE",
-            message: "SLASH_COMMANDS_UNAVAILABLE",
-            data: {
-              params: { reason: "probe_failed" },
-              retryable: true,
-              aiHint: "retry_with_backoff",
-            },
-          }),
-          { status: 502, headers: { "content-type": "application/json" } },
-        ),
-      );
-    }
-    return Promise.resolve(
-      new Response(
-        JSON.stringify({
-          supported: options.supported ?? true,
-          commands: [...(options.commands ?? makeCommands(3))],
-          fetchedAt: "2026-12-10T09:00:00.000Z",
-        }),
-        { status: 200, headers: { "content-type": "application/json" } },
-      ),
-    );
+    calls.push({ refresh: new URL(req.url).searchParams.get("refresh") === "true" });
+    const body = options.unavailable === true
+      ? { defined: true, status: 502, code: "SLASH_COMMANDS_UNAVAILABLE", message: "SLASH_COMMANDS_UNAVAILABLE", data: { params: { reason: "probe_failed" }, retryable: true, aiHint: "retry_with_backoff" } }
+      : { supported: options.supported ?? true, commands: [...(options.commands ?? makeCommands(3))], fetchedAt: "2026-12-10T09:00:00.000Z" };
+    return Promise.resolve(new Response(JSON.stringify(body), {
+      status: options.unavailable === true ? 502 : 200,
+      headers: { "content-type": "application/json" },
+    }));
   };
 }
 
@@ -121,13 +86,13 @@ function renderComposer(options: RenderComposerOptions) {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
-  render(
+  const buildTree = (agent: AgentSummary) => (
     <QueryClientProvider client={queryClient}>
       <MessageComposer
         locale={options.locale ?? "zh-CN"}
         apiBundle={apiBundle}
         ownerSendClient={ownerSendClient}
-        agent={options.agent}
+        agent={agent}
         viewingPreviousSession={false}
         onBackToCurrentSession={() => undefined}
         onOpenTerminalFallback={() => undefined}
@@ -135,9 +100,16 @@ function renderComposer(options: RenderComposerOptions) {
         onUnauthorized={() => undefined}
         onVersionMismatch={() => undefined}
       />
-    </QueryClientProvider>,
+    </QueryClientProvider>
   );
-  return { calls, sent };
+  const rendered = render(buildTree(options.agent));
+  return {
+    calls,
+    sent,
+    rerenderAgent: (nextAgent: AgentSummary) => {
+      rendered.rerender(buildTree(nextAgent));
+    },
+  };
 }
 
 it("does not intercept picker or send keys while IME composition is active", async () => {
@@ -252,4 +224,90 @@ it("shows localized unavailable error and still allows sending with Enter", asyn
   await waitFor(() => {
     expect(sent).toEqual(["/custom"]);
   });
+});
+
+it("resets stuck IME composition flag when composer is disabled or blurred without compositionend", async () => {
+  const user = userEvent.setup();
+  const { sent, rerenderAgent } = renderComposer({
+    agent: makeAgent("claude_code", { id: "m1:t1", status: "idle" }),
+  });
+  const textarea = screen.getByTestId("composer-textarea");
+
+  await user.type(textarea, "hello");
+  fireEvent.compositionStart(textarea);
+  // Agent switches to waiting approval -> composer becomes locked/disabled before compositionend.
+  rerenderAgent(makeAgent("claude_code", { id: "m1:t1", status: "waiting" }));
+  rerenderAgent(makeAgent("claude_code", { id: "m1:t1", status: "idle" }));
+
+  fireEvent.keyDown(textarea, { key: "Enter" });
+  await waitFor(() => {
+    expect(sent).toEqual(["hello"]);
+  });
+
+  // Also reset when textarea blurs mid-composition without compositionend.
+  await user.type(textarea, "world");
+  fireEvent.compositionStart(textarea);
+  fireEvent.blur(textarea);
+  fireEvent.focus(textarea);
+  fireEvent.keyDown(textarea, { key: "Enter" });
+  await waitFor(() => {
+    expect(sent).toEqual(["hello", "world"]);
+  });
+});
+
+it("resets Escape-dismissed state when switching to another Claude agent", async () => {
+  const user = userEvent.setup();
+  const { rerenderAgent } = renderComposer({
+    agent: makeAgent("claude_code", { id: "m1:t1" }),
+  });
+  const textarea = screen.getByTestId("composer-textarea");
+
+  await user.type(textarea, "/");
+  await waitFor(() => {
+    expect(screen.getAllByRole("option")).toHaveLength(3);
+  });
+
+  fireEvent.keyDown(textarea, { key: "Escape" });
+  expect(screen.queryByRole("listbox")).toBeNull();
+
+  // Switch to another Claude agent while textarea still starts with "/".
+  rerenderAgent(makeAgent("claude_code", { id: "m1:t3" }));
+  await waitFor(() => {
+    expect(screen.getByRole("listbox")).toBeTruthy();
+    expect(screen.getAllByRole("option")).toHaveLength(3);
+  });
+});
+
+it("uses stable command-name option ids and resets listbox scrollTop when filtered list changes", async () => {
+  const user = userEvent.setup();
+  renderComposer({
+    agent: makeAgent("claude_code"),
+    commands: makeCommands(20),
+  });
+  const textarea = screen.getByTestId("composer-textarea");
+
+  await user.type(textarea, "/");
+  await waitFor(() => {
+    expect(screen.getAllByRole("option")).toHaveLength(20);
+  });
+
+  const listbox = screen.getByRole("listbox");
+  const optTenBefore = screen
+    .getAllByRole("option")
+    .find((el) => el.textContent.includes("/skill-010"));
+  expect(optTenBefore?.id).toBeTruthy();
+  expect(optTenBefore?.id).toMatch(/^[^\s]+$/u);
+
+  // Simulate user scrolled down, then filter narrows list while highlight stays at index 0.
+  listbox.scrollTop = 200;
+  await user.type(textarea, "skill-01");
+  await waitFor(() => {
+    expect(screen.getAllByRole("option")).toHaveLength(10);
+  });
+
+  const optTenAfter = screen
+    .getAllByRole("option")
+    .find((el) => el.textContent.includes("/skill-010"));
+  expect(optTenAfter?.id).toBe(optTenBefore?.id);
+  expect(listbox.scrollTop).toBe(0);
 });
