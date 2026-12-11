@@ -13,7 +13,8 @@ const INSTALLER_FILES = [
   "tools/testing/headless-browser/install-chromium-headless-shell.sh",
 ] as const;
 
-const BLOCKED_HASH_CMDS = /^(?:sha\d*|sha\d*sum|shasum.*)$/u;
+const BLOCKED_SANDBOX_CMDS = /^(?:uname|curl|gitleaks|sha\d*|sha\d*sum|shasum.*)$/u;
+const DARWIN_ARM64_OFFICIAL_SHA256 = "b40ab0ae55c505963e365f271a8d3846efbc170aa17f2607f13df610a9aeb6a5";
 
 let sandboxRoot = "";
 let baseBinDir = "";
@@ -46,7 +47,7 @@ function buildSanitizedBaseBin(dir: string): void {
   for (const pathDir of (process.env["PATH"] ?? "").split(delimiter)) {
     if (pathDir.length === 0) continue;
     for (const name of listDirEntries(pathDir)) {
-      if (seen.has(name) || BLOCKED_HASH_CMDS.test(name)) continue;
+      if (seen.has(name) || BLOCKED_SANDBOX_CMDS.test(name)) continue;
       const full = join(pathDir, name);
       if (!isExecutableFile(full)) continue;
       seen.add(name);
@@ -89,14 +90,50 @@ process.exit(bad > 0 ? 1 : 0);
   chmodSync(scriptPath, 0o755);
 }
 
-function spawnBash(
-  command: string,
+function writeFakeInstallerCmds(binDir: string, archivePath: string, expectedSha256: string, archiveSha256: string): void {
+  const unameJs = join(binDir, "uname.mjs");
+  writeFileSync(unameJs, `const a = process.argv[2]; process.stdout.write((a === "-m" ? "arm64" : "Darwin") + "\\n");\n`, "utf8");
+  writeFileSync(join(binDir, "uname"), `#!/bin/sh\nexec ${shQuote(process.execPath)} ${shQuote(unameJs)} "$@"\n`, "utf8");
+  chmodSync(join(binDir, "uname"), 0o755);
+
+  const curlJs = join(binDir, "curl.mjs");
+  writeFileSync(
+    curlJs,
+    `import { copyFileSync } from "node:fs";
+const args = process.argv.slice(2);
+const idx = args.indexOf("-o");
+if (idx === -1 || args[idx + 1] === undefined) process.exit(2);
+copyFileSync(${JSON.stringify(archivePath)}, args[idx + 1]);
+`,
+    "utf8",
+  );
+  writeFileSync(join(binDir, "curl"), `#!/bin/sh\nexec ${shQuote(process.execPath)} ${shQuote(curlJs)} "$@"\n`, "utf8");
+  chmodSync(join(binDir, "curl"), 0o755);
+
+  const shasumJs = join(binDir, "shasum.mjs");
+  writeFileSync(
+    shasumJs,
+    `import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
+const m = /^([0-9a-fA-F]{64}) [ *](.+)$/.exec(readFileSync(0, "utf8").trim());
+if (m === null || m[1].toLowerCase() !== ${JSON.stringify(expectedSha256)}) process.exit(1);
+const actual = createHash("sha256").update(readFileSync(m[2])).digest("hex");
+process.exit(actual === ${JSON.stringify(archiveSha256)} ? 0 : 1);
+`,
+    "utf8",
+  );
+  writeFileSync(join(binDir, "shasum"), `#!/bin/sh\nexec ${shQuote(process.execPath)} ${shQuote(shasumJs)} "$@"\n`, "utf8");
+  chmodSync(join(binDir, "shasum"), 0o755);
+}
+
+function runCommand(
+  bin: string,
   args: readonly string[],
   pathValue: string,
   cwd: string,
 ): Promise<{ readonly code: number | null; readonly stdout: string; readonly stderr: string }> {
   return new Promise((resolveRun, rejectRun) => {
-    const child = spawn("bash", ["-c", command, "_", ...args], {
+    const child = spawn(bin, [...args], {
       cwd,
       env: { ...process.env, PATH: pathValue },
       stdio: ["ignore", "pipe", "pipe"],
@@ -114,6 +151,15 @@ function spawnBash(
       });
     });
   });
+}
+
+function spawnBash(
+  command: string,
+  args: readonly string[],
+  pathValue: string,
+  cwd: string,
+): Promise<{ readonly code: number | null; readonly stdout: string; readonly stderr: string }> {
+  return runCommand("bash", ["-c", command, "_", ...args], pathValue, cwd);
 }
 
 async function runVerify(params: {
@@ -217,16 +263,31 @@ it("校验和不匹配、文件不存在或无任何校验工具时均返回非 
   expect(noTools.stderr).toContain("sha256sum");
 });
 
-it("经由符号链接目录调用 install-gitleaks.sh 所在路径树时仍可找到共用校验脚本", async () => {
-  const linkDir = join(sandboxRoot, "repo-link");
+it("经由符号链接目录真跑 tools/install-gitleaks.sh 时可定位 script_dir 并加载共用校验脚本", async () => {
+  runSeq += 1;
+  const dir = join(sandboxRoot, `symlink-install-${String(runSeq)}`);
+  const bin = join(dir, "bin");
+  const src = join(dir, "src");
+  const dest = join(dir, "dest");
+  for (const sub of [bin, src, dest]) mkdirSync(sub, { recursive: true });
+  writeFileSync(join(src, "gitleaks"), "#!/bin/sh\necho 8.30.1\n", "utf8");
+  chmodSync(join(src, "gitleaks"), 0o755);
+  const archivePath = join(dir, "gitleaks.tar.gz");
+  const tarRes = await runCommand("tar", ["-czf", archivePath, "-C", src, "gitleaks"], baseBinDir, dir);
+  expect(tarRes.code, tarRes.stderr).toBe(0);
+  const archiveSha256 = createHash("sha256").update(readFileSync(archivePath)).digest("hex");
+  writeFakeInstallerCmds(bin, archivePath, DARWIN_ARM64_OFFICIAL_SHA256, archiveSha256);
+
+  const linkDir = join(dir, "repo-link");
   symlinkSync(REPO_ROOT, linkDir);
-  const linkedVerify = join(linkDir, "tools/ci-guards/checksum/verify-sha256.sh");
-  const res = await runVerify({
-    expected: sampleSha256,
-    target: sampleFile,
-    sourcePath: linkedVerify,
-  });
+  const res = await runCommand(
+    join(linkDir, "tools/install-gitleaks.sh"),
+    [dest],
+    [bin, baseBinDir].join(delimiter),
+    dir,
+  );
   expect(res.code, res.stderr).toBe(0);
+  expect(res.stdout).toContain("装好了：");
 });
 
 it("三个安装脚本统一复用 verify-sha256.sh，不再各自复制 verify_sha256()", () => {
