@@ -74,6 +74,13 @@ export const enConversation = defineTranslation<typeof zhCnConversation>()({
   "conversation.composer_image_uploading": "Uploading...",
   "conversation.composer_image_failed": "Upload failed",
   "conversation.composer_image_alt": "Image attachment: {name}",
+  "conversation.slash_command_name": "/{name}",
+  "conversation.slash_picker_listbox_aria": "Slash commands",
+  "conversation.slash_picker_loading": "Loading...",
+  "conversation.slash_picker_empty": "No matching commands",
+  "conversation.slash_picker_retry": "Retry",
+  "conversation.slash_picker_refresh": "Refresh",
+  "conversation.slash_picker_builtin_badge": "Built-in",
   "conversation.lock_waiting_approval":
     "AI is waiting for your approval, so input is locked to avoid accidental confirmation. Handle it above or directly in the terminal.",
   "conversation.lock_waiting_answer":

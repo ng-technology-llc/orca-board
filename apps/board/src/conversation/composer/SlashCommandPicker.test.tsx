@@ -1,0 +1,255 @@
+// @vitest-environment happy-dom
+import {
+  AgentSummarySchema,
+  type AgentSummary,
+  type SlashCommand,
+} from "@orca-board/contract";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { userEvent } from "@testing-library/user-event";
+import { afterEach, expect, it } from "vitest";
+import { createBoardApiClient } from "../../shared/api-client.ts";
+import { MessageComposer } from "./MessageComposer.tsx";
+import type { OwnerSendClient } from "./owner-send-client.ts";
+
+afterEach(() => {
+  cleanup();
+});
+
+function makeAgent(provider: "claude_code" | "agy"): AgentSummary {
+  return AgentSummarySchema.parse({
+    id: provider === "claude_code" ? "m1:t1" : "m1:t2",
+    terminalId: provider === "claude_code" ? "m1:t1" : "m1:t2",
+    machineCode: "m1",
+    machineLabel: null,
+    projectId: "repo:1111111111111111",
+    name: provider === "claude_code" ? "claude-dev" : "agy-dev",
+    parentTerminalId: null,
+    roleLabel: null,
+    groupLabel: null,
+    provider,
+    status: "idle",
+    waitingKind: null,
+    statusSince: "2026-12-10T09:00:00.000Z",
+    activity: null,
+    turnSeq: 1,
+  });
+}
+
+function makeCommands(count: number): readonly SlashCommand[] {
+  const out: SlashCommand[] = [];
+  for (let i = 0; i < count; i += 1) {
+    const n = String(i + 1).padStart(3, "0");
+    out.push({
+      name: `skill-${n}`,
+      description: `Skill description ${n}`,
+      argumentHint: "[arg]",
+      aliases: [],
+      builtin: i === 0,
+    });
+  }
+  return out;
+}
+
+interface RenderComposerOptions {
+  readonly agent: AgentSummary;
+  readonly commands?: readonly SlashCommand[];
+  readonly supported?: boolean;
+  readonly unavailable?: boolean;
+  readonly locale?: "zh-CN" | "en";
+}
+
+function createFakeSlashFetch(
+  options: RenderComposerOptions,
+  calls: { readonly refresh: boolean }[],
+): typeof globalThis.fetch {
+  return (input, init) => {
+    const req = input instanceof Request ? input : new Request(input, init);
+    const url = new URL(req.url);
+    calls.push({ refresh: url.searchParams.get("refresh") === "true" });
+    if (options.unavailable === true) {
+      return Promise.resolve(
+        new Response(
+          JSON.stringify({
+            defined: true,
+            status: 502,
+            code: "SLASH_COMMANDS_UNAVAILABLE",
+            message: "SLASH_COMMANDS_UNAVAILABLE",
+            data: {
+              params: { reason: "probe_failed" },
+              retryable: true,
+              aiHint: "retry_with_backoff",
+            },
+          }),
+          { status: 502, headers: { "content-type": "application/json" } },
+        ),
+      );
+    }
+    return Promise.resolve(
+      new Response(
+        JSON.stringify({
+          supported: options.supported ?? true,
+          commands: [...(options.commands ?? makeCommands(3))],
+          fetchedAt: "2026-12-10T09:00:00.000Z",
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      ),
+    );
+  };
+}
+
+function renderComposer(options: RenderComposerOptions) {
+  const calls: { readonly refresh: boolean }[] = [];
+  const sent: string[] = [];
+  const apiBundle = createBoardApiClient({
+    baseUrl: "http://127.0.0.1:47130",
+    getToken: () => "tok-owner",
+    fetch: createFakeSlashFetch(options, calls),
+  });
+  const ownerSendClient: OwnerSendClient = {
+    sendMessage: (input) => {
+      sent.push(input.text);
+      return Promise.resolve({
+        messageId: "msg:001122334455",
+        agentId: input.agentId,
+        deliveryState: "delivered",
+        sentAt: "2026-12-10T09:00:01.000Z",
+        imageCount: 0,
+      });
+    },
+  };
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+  });
+  render(
+    <QueryClientProvider client={queryClient}>
+      <MessageComposer
+        locale={options.locale ?? "zh-CN"}
+        apiBundle={apiBundle}
+        ownerSendClient={ownerSendClient}
+        agent={options.agent}
+        viewingPreviousSession={false}
+        onBackToCurrentSession={() => undefined}
+        onOpenTerminalFallback={() => undefined}
+        onMessageSent={() => undefined}
+        onUnauthorized={() => undefined}
+        onVersionMismatch={() => undefined}
+      />
+    </QueryClientProvider>,
+  );
+  return { calls, sent };
+}
+
+it("does not intercept picker or send keys while IME composition is active", async () => {
+  const user = userEvent.setup();
+  const { sent } = renderComposer({ agent: makeAgent("claude_code") });
+  const textarea = screen.getByTestId("composer-textarea");
+
+  await user.type(textarea, "/");
+  await waitFor(() => {
+    expect(screen.getAllByRole("option")).toHaveLength(3);
+  });
+  const initialActive = textarea.getAttribute("aria-activedescendant");
+  expect(initialActive).not.toBeNull();
+
+  // During IME composition (compositionStart), navigation/selection/escape keys are ignored.
+  fireEvent.compositionStart(textarea);
+  for (const key of ["ArrowDown", "ArrowUp", "Enter", "Tab", "Escape"]) {
+    const notCanceled = fireEvent.keyDown(textarea, { key });
+    expect(notCanceled).toBe(true);
+  }
+  expect(textarea.getAttribute("aria-activedescendant")).toBe(initialActive);
+  expect(screen.getByRole("listbox")).toBeTruthy();
+  expect(sent).toEqual([]);
+
+  // Also guard native KeyboardEvent.isComposing without compositionStart.
+  fireEvent.compositionEnd(textarea);
+  const composingEvent = new KeyboardEvent("keydown", {
+    key: "Enter",
+    bubbles: true,
+    cancelable: true,
+    isComposing: true,
+  });
+  textarea.dispatchEvent(composingEvent);
+  expect(composingEvent.defaultPrevented).toBe(false);
+  expect(screen.getByRole("listbox")).toBeTruthy();
+
+  // After composition ends, ArrowDown and Enter work normally.
+  fireEvent.keyDown(textarea, { key: "ArrowDown" });
+  expect(textarea.getAttribute("aria-activedescendant")).not.toBe(initialActive);
+  fireEvent.keyDown(textarea, { key: "Enter" });
+  await waitFor(() => {
+    expect(screen.queryByRole("listbox")).toBeNull();
+  });
+  expect(sent).toEqual([]);
+  expect((textarea instanceof HTMLTextAreaElement ? textarea.value : "")).toBe("/skill-002 ");
+});
+
+it("handles 150 commands smoothly when filtering and navigating", async () => {
+  const user = userEvent.setup();
+  renderComposer({
+    agent: makeAgent("claude_code"),
+    commands: makeCommands(150),
+  });
+  const textarea = screen.getByTestId("composer-textarea");
+
+  await user.type(textarea, "/");
+  await waitFor(() => {
+    expect(screen.getAllByRole("option")).toHaveLength(150);
+  });
+
+  await user.type(textarea, "skill-14");
+  await waitFor(() => {
+    expect(screen.getAllByRole("option")).toHaveLength(10);
+  });
+
+  fireEvent.keyDown(textarea, { key: "ArrowDown" });
+  fireEvent.keyDown(textarea, { key: "Tab" });
+  await waitFor(() => {
+    expect(screen.queryByRole("listbox")).toBeNull();
+  });
+  expect(textarea instanceof HTMLTextAreaElement ? textarea.value : "").toBe("/skill-141 ");
+  expect(textarea instanceof HTMLTextAreaElement ? textarea.selectionStart : -1).toBe(11);
+});
+
+it("does not open picker when backend reports supported=false or agent is agy", async () => {
+  const user = userEvent.setup();
+  const agyRun = renderComposer({ agent: makeAgent("agy") });
+  await user.type(screen.getByTestId("composer-textarea"), "/");
+  expect(screen.queryByRole("listbox")).toBeNull();
+  expect(agyRun.calls).toEqual([]);
+  cleanup();
+
+  const unsupportedRun = renderComposer({
+    agent: makeAgent("claude_code"),
+    supported: false,
+    commands: [],
+  });
+  await waitFor(() => {
+    expect(unsupportedRun.calls).toHaveLength(1);
+  });
+  await user.type(screen.getByTestId("composer-textarea"), "/");
+  expect(screen.queryByRole("listbox")).toBeNull();
+});
+
+it("shows localized unavailable error and still allows sending with Enter", async () => {
+  const user = userEvent.setup();
+  const { sent } = renderComposer({
+    agent: makeAgent("claude_code"),
+    unavailable: true,
+    locale: "en",
+  });
+  const textarea = screen.getByTestId("composer-textarea");
+  await user.type(textarea, "/custom");
+  await waitFor(() => {
+    expect(
+      screen.getByText(
+        "Slash commands are currently unavailable for this agent (probe_failed).",
+      ),
+    ).toBeTruthy();
+  });
+  await user.keyboard("{Enter}");
+  await waitFor(() => {
+    expect(sent).toEqual(["/custom"]);
+  });
+});

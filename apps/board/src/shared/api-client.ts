@@ -7,6 +7,8 @@ import {
   ErrorCodeSchema,
   SEGMENT3_ERROR_CODES,
   SEGMENT5_ERROR_CODES,
+  SLASH_COMMANDS_ERROR_CODES,
+  SlashCommandsUnavailableErrorDataSchema,
   Segment5BoardEventSchema,
   SubscribeEventsInputSchema,
   contract,
@@ -14,10 +16,12 @@ import {
   renameAgentProcedure,
   segment3Contract,
   segment5Contract,
+  slashCommandsContract,
   type ErrorCode,
   type ErrorMessageI18nKey,
   type Segment3ErrorCode,
   type Segment5ErrorCode,
+  type SlashCommandsErrorCode,
 } from "@orca-board/contract";
 import { ORPCError, createORPCClient } from "@orpc/client";
 import { eventIterator, type ContractRouterClient } from "@orpc/contract";
@@ -46,6 +50,7 @@ export const boardClientContract = {
     rename: renameAgentProcedure,
     uploadImage: segment3Contract.agents.uploadImage,
     interrupt: segment3Contract.agents.interrupt,
+    listSlashCommands: slashCommandsContract.agents.listSlashCommands,
   },
   conversations: segment3Contract.conversations,
   terminals: segment3Contract.terminals,
@@ -74,6 +79,7 @@ export type BoardOrpcQueryUtils = RouterUtils<BoardContractClient>;
 
 const Segment3ErrorCodeSchema = z.enum(SEGMENT3_ERROR_CODES);
 const Segment5ErrorCodeSchema = z.enum(SEGMENT5_ERROR_CODES);
+const SlashCommandsErrorCodeSchema = z.enum(SLASH_COMMANDS_ERROR_CODES);
 
 const AlreadyResolvedParamsSchema = z.object({
   params: z.object({
@@ -85,6 +91,7 @@ export type BoardApiErrorCode =
   | ErrorCode
   | Segment3ErrorCode
   | Segment5ErrorCode
+  | SlashCommandsErrorCode
   | "NETWORK_ERROR"
   | "UNKNOWN_ERROR";
 
@@ -146,6 +153,8 @@ function classifyOrpcCodeAndStatus(
   if (parsedSeg3.success) return parsedSeg3.data;
   const parsedSeg5 = Segment5ErrorCodeSchema.safeParse(code);
   if (parsedSeg5.success) return parsedSeg5.data;
+  const parsedSlash = SlashCommandsErrorCodeSchema.safeParse(code);
+  if (parsedSlash.success) return parsedSlash.data;
   if (status === 401) return "UNAUTHORIZED";
   if (status === 413) return "IMAGE_TOO_LARGE";
   if (status === 415) return "UNSUPPORTED_IMAGE_TYPE";
@@ -174,6 +183,16 @@ export function extractAlreadyResolvedStatus(
   return parsed.success ? parsed.data.params.status : null;
 }
 
+export function extractSlashCommandsUnavailableReason(
+  error: unknown,
+): string | null {
+  if (!(error instanceof ORPCError) || error.code !== "SLASH_COMMANDS_UNAVAILABLE") {
+    return null;
+  }
+  const parsed = SlashCommandsUnavailableErrorDataSchema.safeParse(error.data);
+  return parsed.success ? parsed.data.params.reason : null;
+}
+
 export function getErrorMessageKey(
   code: BoardApiErrorCode,
 ): ErrorMessageI18nKey {
@@ -182,6 +201,7 @@ export function getErrorMessageKey(
     case "TERMINAL_NOT_READY":
     case "MACHINE_UNREACHABLE":
     case "AGENT_LAUNCH_FAILED":
+    case "SLASH_COMMANDS_UNAVAILABLE":
       return ERROR_MESSAGE_I18N_KEYS.BACKEND_UNAVAILABLE;
     case "UNKNOWN_ERROR":
       return ERROR_MESSAGE_I18N_KEYS.INTERNAL_ERROR;

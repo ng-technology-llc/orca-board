@@ -6,7 +6,11 @@ import {
 } from "@orca-board/contract";
 import { ORPCError } from "@orpc/client";
 import { expect, it } from "vitest";
-import { classifyApiError, createBoardApiClient } from "./api-client.ts";
+import {
+  classifyApiError,
+  createBoardApiClient,
+  extractSlashCommandsUnavailableReason,
+} from "./api-client.ts";
 import { createOwnerSendClient } from "../conversation/composer/owner-send-client.ts";
 
 function makeRecordingFetch(
@@ -117,4 +121,64 @@ it("sends owner messages via dedicated createOwnerSendClient while omitting send
   });
   expect(out.deliveryState).toBe("delivered");
   expect(seen).toEqual([{ method: "POST", path: "/api/agents/m1:t1/messages" }]);
+});
+
+it("serializes listSlashCommands with optional refresh query and classifies SLASH_COMMANDS_UNAVAILABLE", async () => {
+  const urls: string[] = [];
+  const bundle = createBoardApiClient({
+    baseUrl: "http://127.0.0.1:47130",
+    getToken: () => "tok-owner",
+    fetch: (input, init) => {
+      const req = input instanceof Request ? input : new Request(input, init);
+      urls.push(req.url);
+      return Promise.resolve(
+        new Response(
+          JSON.stringify({
+            supported: true,
+            commands: [
+              {
+                name: "grilling",
+                description: "Grill the user",
+                argumentHint: "[topic]",
+                aliases: [],
+                builtin: false,
+              },
+            ],
+            fetchedAt: "2026-12-10T09:00:00.000Z",
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        ),
+      );
+    },
+  });
+
+  const first = await bundle.client.agents.listSlashCommands({
+    agentId: AgentIdSchema.parse("m1:t1"),
+  });
+  expect(first.supported).toBe(true);
+  expect(first.commands[0]?.name).toBe("grilling");
+
+  await bundle.client.agents.listSlashCommands({
+    agentId: AgentIdSchema.parse("m1:t1"),
+    refresh: true,
+  });
+
+  const firstUrl = new URL(urls[0] ?? "http://invalid");
+  const secondUrl = new URL(urls[1] ?? "http://invalid");
+  expect(decodeURIComponent(firstUrl.pathname)).toBe("/api/agents/m1:t1/slash-commands");
+  expect(firstUrl.searchParams.get("refresh")).toBeNull();
+  expect(decodeURIComponent(secondUrl.pathname)).toBe("/api/agents/m1:t1/slash-commands");
+  expect(secondUrl.searchParams.get("refresh")).toBe("true");
+
+  const err = new ORPCError("SLASH_COMMANDS_UNAVAILABLE", {
+    status: 502,
+    data: {
+      params: { reason: "probe_exited_nonzero" },
+      retryable: true,
+      aiHint: "retry_with_backoff",
+    },
+  });
+  expect(classifyApiError(err)).toBe("SLASH_COMMANDS_UNAVAILABLE");
+  expect(extractSlashCommandsUnavailableReason(err)).toBe("probe_exited_nonzero");
+  expect(extractSlashCommandsUnavailableReason(new ORPCError("INTERNAL_ERROR", { status: 500 }))).toBeNull();
 });

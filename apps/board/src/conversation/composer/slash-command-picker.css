@@ -1,0 +1,162 @@
+/* Slash Command Picker Popover */
+.composer-capsule-anchor {
+  position: relative;
+  width: 100%;
+  min-width: 0;
+  z-index: 20;
+}
+
+.slash-picker-panel {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: calc(100% + var(--space-sm));
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+  border-radius: var(--radius-xl);
+  border: var(--size-border-width) solid var(--color-border-strong);
+  background: var(--color-bg-raised);
+  box-shadow: 0 8px 24px var(--color-shadow);
+  overflow: hidden;
+}
+
+.slash-picker-header {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  padding: var(--space-xs) var(--space-md);
+  border-bottom: var(--size-border-width) solid var(--color-border-subtle);
+  flex-shrink: 0;
+}
+
+.slash-picker-action-button {
+  appearance: none;
+  border: var(--size-border-width) solid var(--color-border-strong);
+  background: transparent;
+  color: var(--color-text-secondary);
+  border-radius: var(--radius-md);
+  padding: var(--space-2xs) var(--space-sm);
+  font-size: var(--font-size-xs);
+  font-weight: 600;
+  line-height: var(--line-height-tight);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.slash-picker-action-button:hover:not(:disabled) {
+  background: var(--color-bg-raised-hover);
+  color: var(--color-text-primary);
+}
+
+.slash-picker-action-button:disabled {
+  opacity: 0.5;
+  cursor: progress;
+}
+
+.slash-picker-list {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  padding: var(--space-xs);
+  gap: var(--space-2xs);
+  max-height: min(320px, 45vh);
+  overflow-y: auto;
+  overflow-x: hidden;
+  min-width: 0;
+}
+
+.slash-picker-option {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2xs);
+  padding: var(--space-xs) var(--space-md);
+  border-radius: var(--radius-md);
+  cursor: pointer;
+  min-width: 0;
+  contain: layout style;
+}
+
+.slash-picker-option:hover:not(.slash-picker-option--active) {
+  background: var(--color-bg-raised-hover);
+}
+
+.slash-picker-option--active {
+  background: var(--color-bg-selected);
+}
+
+.slash-picker-option-head {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-sm);
+  min-width: 0;
+}
+
+.slash-picker-option-name {
+  font-family: var(--font-mono);
+  font-size: var(--font-size-body);
+  font-weight: 600;
+  color: var(--color-text-primary);
+  white-space: nowrap;
+  flex-shrink: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.slash-picker-option-args {
+  font-family: var(--font-mono);
+  font-size: var(--font-size-xs);
+  color: var(--color-text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+  flex: 0 1 auto;
+}
+
+.slash-picker-builtin-badge {
+  margin-left: auto;
+  padding: var(--space-px) var(--space-sm);
+  border-radius: var(--radius-full);
+  background: var(--color-accent-bg);
+  color: var(--color-accent);
+  font-size: var(--font-size-xs);
+  font-weight: 600;
+  line-height: var(--line-height-tight);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.slash-picker-option-desc {
+  font-size: var(--font-size-sm);
+  line-height: var(--line-height-tight);
+  color: var(--color-text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+
+.slash-picker-status {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-md);
+  padding: var(--space-md) var(--space-md);
+  font-size: var(--font-size-sm);
+  color: var(--color-text-muted);
+  min-width: 0;
+}
+
+.slash-picker-status--error {
+  color: var(--color-danger-fg);
+}
+
+.slash-picker-error-text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}

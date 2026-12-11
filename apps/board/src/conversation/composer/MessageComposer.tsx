@@ -5,6 +5,8 @@ import {
 } from "@orca-board/contract";
 import { t, type Locale } from "@orca-board/i18n";
 import {
+  useCallback,
+  useLayoutEffect,
   useRef,
   type ClipboardEvent,
   type DragEvent,
@@ -25,6 +27,11 @@ import {
   ComposerLockBanner,
   getComposerLockInfo,
 } from "./ComposerLockBanner.tsx";
+import { SlashCommandPicker } from "./SlashCommandPicker.tsx";
+import {
+  useSlashCommandPicker,
+  type SlashCommandPickerState,
+} from "./use-slash-command-picker.ts";
 
 export interface MessageComposerProps {
   readonly locale: Locale;
@@ -88,17 +95,33 @@ function ComposerSendButton(props: {
   );
 }
 
-function ComposerInputBar(props: {
+function ComposerTextareaField(props: {
   readonly locale: Locale;
   readonly agentName: string;
   readonly isLocked: boolean;
   readonly ctrl: ComposerController;
+  readonly picker: SlashCommandPickerState;
+  readonly isComposingRef: React.RefObject<boolean>;
+  readonly pendingCursorRef: React.RefObject<number | null>;
 }): ReactElement {
-  const { locale, agentName, isLocked, ctrl } = props;
-  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const { locale, agentName, isLocked, ctrl, picker, isComposingRef, pendingCursorRef } = props;
   const { textareaRef, measureRef, widthProbeRef } = useAutoGrowTextarea(ctrl.text);
+  const comboboxEnabled = picker.isSupported && !isLocked;
+
+  useLayoutEffect(() => {
+    const pos = pendingCursorRef.current;
+    if (pos === null) return;
+    pendingCursorRef.current = null;
+    const textarea = textareaRef.current;
+    if (textarea === null) return;
+    textarea.focus();
+    textarea.setSelectionRange(pos, pos);
+  }, [ctrl.text, pendingCursorRef, textareaRef]);
+
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>): void => {
-    if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
+    if (event.nativeEvent.isComposing || isComposingRef.current) return;
+    if (picker.handleKeyDown(event)) return;
+    if (event.key === "Enter" && !event.shiftKey) {
       event.preventDefault();
       ctrl.send();
     }
@@ -109,41 +132,69 @@ function ComposerInputBar(props: {
   };
 
   return (
-    <div className={`composer-capsule${isLocked ? " composer-capsule--locked" : ""}`}>
-      <input
-        ref={fileInputRef} type="file" className="sr-only-input"
-        data-testid="composer-image-input" accept={ALLOWED_IMAGE_MIME_TYPES.join(",")}
-        multiple disabled={isLocked || ctrl.sending}
-        onChange={(e) => {
-          if (e.currentTarget.files !== null && e.currentTarget.files.length > 0) {
-            ctrl.addFiles(Array.from(e.currentTarget.files));
-          }
-          e.currentTarget.value = "";
-        }}
+    <div className="composer-textarea-wrap">
+      <div ref={widthProbeRef} className="composer-width-probe" aria-hidden="true" />
+      <textarea ref={measureRef} className="composer-textarea composer-textarea--measure" rows={1} readOnly tabIndex={-1} aria-hidden="true" />
+      <textarea
+        ref={textareaRef}
+        className="composer-textarea" data-testid="composer-textarea" rows={1}
+        value={ctrl.text} disabled={isLocked || ctrl.sending}
+        placeholder={t(locale, "conversation.composer_placeholder", { name: agentName })}
+        aria-label={t(locale, "conversation.composer_aria", { name: agentName })}
+        role={comboboxEnabled ? "combobox" : undefined}
+        aria-expanded={comboboxEnabled ? picker.isOpen : undefined}
+        aria-haspopup={comboboxEnabled ? "listbox" : undefined}
+        aria-autocomplete={comboboxEnabled ? "list" : undefined}
+        aria-controls={comboboxEnabled && picker.isOpen ? picker.listboxId : undefined}
+        aria-activedescendant={comboboxEnabled && picker.activeOptionId !== null ? picker.activeOptionId : undefined}
+        onCompositionStart={() => { isComposingRef.current = true; }}
+        onCompositionEnd={() => { isComposingRef.current = false; }}
+        onChange={(e) => { ctrl.setText(e.currentTarget.value); }}
+        onKeyDown={onKeyDown} onPaste={onPaste}
       />
-      <button
-        type="button" className="composer-attach-button"
-        data-testid="composer-add-image-button" disabled={isLocked || ctrl.sending}
-        aria-label={t(locale, "conversation.composer_add_image_aria")}
-        title={t(locale, "conversation.composer_add_image")}
-        onClick={() => { fileInputRef.current?.click(); }}
-      >
-        <AddImageIcon />
-      </button>
-      <div className="composer-textarea-wrap">
-        <div ref={widthProbeRef} className="composer-width-probe" aria-hidden="true" />
-        <textarea ref={measureRef} className="composer-textarea composer-textarea--measure" rows={1} readOnly tabIndex={-1} aria-hidden="true" />
-        <textarea
-          ref={textareaRef}
-          className="composer-textarea" data-testid="composer-textarea" rows={1}
-          value={ctrl.text} disabled={isLocked || ctrl.sending}
-          placeholder={t(locale, "conversation.composer_placeholder", { name: agentName })}
-          aria-label={t(locale, "conversation.composer_aria", { name: agentName })}
-          onChange={(e) => { ctrl.setText(e.currentTarget.value); }}
-          onKeyDown={onKeyDown} onPaste={onPaste}
+    </div>
+  );
+}
+
+function ComposerInputBar(props: {
+  readonly locale: Locale;
+  readonly agentName: string;
+  readonly isLocked: boolean;
+  readonly ctrl: ComposerController;
+  readonly picker: SlashCommandPickerState;
+  readonly isComposingRef: React.RefObject<boolean>;
+  readonly pendingCursorRef: React.RefObject<number | null>;
+}): ReactElement {
+  const { locale, isLocked, ctrl, picker } = props;
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  return (
+    <div className="composer-capsule-anchor">
+      <SlashCommandPicker locale={locale} picker={picker} />
+      <div className={`composer-capsule${isLocked ? " composer-capsule--locked" : ""}`}>
+        <input
+          ref={fileInputRef} type="file" className="sr-only-input"
+          data-testid="composer-image-input" accept={ALLOWED_IMAGE_MIME_TYPES.join(",")}
+          multiple disabled={isLocked || ctrl.sending}
+          onChange={(e) => {
+            if (e.currentTarget.files !== null && e.currentTarget.files.length > 0) {
+              ctrl.addFiles(Array.from(e.currentTarget.files));
+            }
+            e.currentTarget.value = "";
+          }}
         />
+        <button
+          type="button" className="composer-attach-button"
+          data-testid="composer-add-image-button" disabled={isLocked || ctrl.sending}
+          aria-label={t(locale, "conversation.composer_add_image_aria")}
+          title={t(locale, "conversation.composer_add_image")}
+          onClick={() => { fileInputRef.current?.click(); }}
+        >
+          <AddImageIcon />
+        </button>
+        <ComposerTextareaField {...props} />
+        <ComposerSendButton locale={locale} sending={ctrl.sending} canSubmit={ctrl.canSubmit} />
       </div>
-      <ComposerSendButton locale={locale} sending={ctrl.sending} canSubmit={ctrl.canSubmit} />
     </div>
   );
 }
@@ -163,21 +214,15 @@ function ComposerBelowNotices(props: {
           {props.ctrl.errorCode === "TERMINAL_NOT_READY" ? (
             props.ctrl.hasFailedImage ? (
               <button
-                type="button"
-                className="composer-error-retry"
-                data-testid="composer-retry-upload-button"
-                disabled={props.lockInfo !== null || props.ctrl.sending}
-                onClick={props.ctrl.retryFailedImages}
+                type="button" className="composer-error-retry" data-testid="composer-retry-upload-button"
+                disabled={props.lockInfo !== null || props.ctrl.sending} onClick={props.ctrl.retryFailedImages}
               >
                 {t(props.locale, "conversation.composer_retry_upload")}
               </button>
             ) : (
               <button
-                type="button"
-                className="composer-error-retry"
-                data-testid="composer-retry-button"
-                disabled={!props.ctrl.canSubmit}
-                onClick={props.ctrl.send}
+                type="button" className="composer-error-retry" data-testid="composer-retry-button"
+                disabled={!props.ctrl.canSubmit} onClick={props.ctrl.send}
               >
                 {t(props.locale, "conversation.composer_retry_send")}
               </button>
@@ -206,54 +251,50 @@ function handleComposerDrop(
 }
 
 export function MessageComposer(props: MessageComposerProps): ReactElement {
-  const { locale, agent } = props;
+  const { locale, agent, apiBundle, onUnauthorized, onVersionMismatch } = props;
   const lockInfo = getComposerLockInfo(locale, agent, props.viewingPreviousSession);
   const isLocked = lockInfo !== null;
+  const isComposingRef = useRef<boolean>(false);
+  const pendingCursorRef = useRef<number | null>(null);
   const ctrl = useComposerController({
-    apiBundle: props.apiBundle,
-    ownerSendClient: props.ownerSendClient,
-    agent,
-    isLocked,
-    onMessageSent: props.onMessageSent,
-    onUnauthorized: props.onUnauthorized,
-    onVersionMismatch: props.onVersionMismatch,
+    apiBundle, ownerSendClient: props.ownerSendClient, agent, isLocked,
+    onMessageSent: props.onMessageSent, onUnauthorized, onVersionMismatch,
+  });
+  const { setText } = ctrl;
+  const handleSelectSlashText = useCallback((nextText: string): void => {
+    pendingCursorRef.current = nextText.length;
+    setText(nextText);
+  }, [setText]);
+  const picker = useSlashCommandPicker({
+    apiBundle, agent, isLocked, sending: ctrl.sending, text: ctrl.text,
+    isComposingRef, onSelectText: handleSelectSlashText, onUnauthorized, onVersionMismatch,
   });
 
   return (
     <form
       className={`message-composer${isLocked ? " message-composer--locked" : ""}`}
       data-testid="message-composer"
-      onDragOver={(e) => {
-        if (!isLocked) e.preventDefault();
-      }}
+      onDragOver={(e) => { if (!isLocked) e.preventDefault(); }}
       onDrop={(e) => { handleComposerDrop(e, ctrl); }}
-      onSubmit={(e) => {
-        e.preventDefault();
-        ctrl.send();
-      }}
+      onSubmit={(e) => { e.preventDefault(); ctrl.send(); }}
     >
       <div className="composer-inner">
         {lockInfo !== null ? (
           <ComposerLockBanner
-            locale={locale}
-            lockInfo={lockInfo}
+            locale={locale} lockInfo={lockInfo}
             onBackToCurrentSession={props.onBackToCurrentSession}
             onOpenTerminalFallback={props.onOpenTerminalFallback}
           />
         ) : null}
         <ComposerImageStrip
-          locale={locale}
-          images={ctrl.images}
-          disabled={ctrl.sending}
+          locale={locale} images={ctrl.images} disabled={ctrl.sending}
           canRetry={!isLocked && !ctrl.sending}
-          onRetry={ctrl.retryImage}
-          onRemove={ctrl.removeImage}
+          onRetry={ctrl.retryImage} onRemove={ctrl.removeImage}
         />
         <ComposerInputBar
-          locale={locale}
-          agentName={agent !== null ? formatAgentDisplayName(locale, agent) : ""}
-          isLocked={isLocked}
-          ctrl={ctrl}
+          locale={locale} agentName={agent !== null ? formatAgentDisplayName(locale, agent) : ""}
+          isLocked={isLocked} ctrl={ctrl} picker={picker}
+          isComposingRef={isComposingRef} pendingCursorRef={pendingCursorRef}
         />
         <ComposerBelowNotices locale={locale} agent={agent} lockInfo={lockInfo} ctrl={ctrl} />
       </div>
