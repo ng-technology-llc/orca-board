@@ -211,6 +211,7 @@ function useSendMessageMutation(params: {
   readonly onUnauthorized: () => void;
   readonly onVersionMismatch: () => void;
   readonly onError: (code: BoardApiErrorCode) => void;
+  readonly onSettled: () => void;
 }) {
   return useMutation({
     mutationFn: async (input: {
@@ -226,15 +227,14 @@ function useSendMessageMutation(params: {
       });
       return { output, sentText: input.text, sentQuotes: input.sentQuotes };
     },
-    onSuccess: ({ output, sentText, sentQuotes }) => {
-      params.onSuccess(output, sentText, sentQuotes);
-    },
+    onSuccess: ({ output, sentText, sentQuotes }) => { params.onSuccess(output, sentText, sentQuotes); },
     onError: (err: unknown) => {
       const code = classifyApiError(err);
       if (code === "UNAUTHORIZED") params.onUnauthorized();
       else if (code === "CONTRACT_VERSION_MISMATCH") params.onVersionMismatch();
       else params.onError(code);
     },
+    onSettled: params.onSettled,
   });
 }
 
@@ -266,6 +266,7 @@ export function useComposerController(
   const { apiBundle, ownerSendClient, agent, isLocked, quotes, onQuotesSent, onUnauthorized, onVersionMismatch } = params;
   const [text, setText] = useState<string>("");
   const [errorCode, setErrorCode] = useState<BoardApiErrorCode | null>(null);
+  const [submitting, setSubmitting] = useState<boolean>(false);
   const uploadQueue = useImageUploadQueue({ apiBundle, onUnauthorized, onVersionMismatch, onError: setErrorCode });
   const sendMutation = useSendMessageMutation({
     ownerSendClient,
@@ -277,27 +278,30 @@ export function useComposerController(
       params.onMessageSent(output, sentText);
     },
     onUnauthorized, onVersionMismatch, onError: setErrorCode,
+    onSettled: () => { setSubmitting(false); },
   });
+  const sending = submitting || sendMutation.isPending;
   const { sendableStatus, hasFailedImage, readyImageIds, canSubmit } = deriveSubmitState({
-    agent, isLocked, images: uploadQueue.images, text, quotes, isSending: sendMutation.isPending,
+    agent, isLocked, images: uploadQueue.images, text, quotes, isSending: sending,
   });
 
   return {
-    text, setText, images: uploadQueue.images, hasFailedImage, sending: sendMutation.isPending,
+    text, setText, images: uploadQueue.images, hasFailedImage, sending,
     errorCode, canSubmit, removeImage: uploadQueue.removeImage,
     addFiles: (files) => {
       if (agent !== null && sendableStatus !== null) uploadQueue.enqueueFiles(files, agent.id, sendableStatus);
     },
     retryImage: (localId) => {
-      if (agent !== null && sendableStatus !== null && !sendMutation.isPending) uploadQueue.retryImage(localId, agent.id, sendableStatus);
+      if (agent !== null && sendableStatus !== null && !sending) uploadQueue.retryImage(localId, agent.id, sendableStatus);
     },
     retryFailedImages: () => {
-      if (agent !== null && sendableStatus !== null && !sendMutation.isPending) uploadQueue.retryAllFailed(agent.id, sendableStatus);
+      if (agent !== null && sendableStatus !== null && !sending) uploadQueue.retryAllFailed(agent.id, sendableStatus);
     },
     send: () => {
       if (!canSubmit || agent === null || sendableStatus === null) return;
       const sentQuotes = [...quotes];
       setErrorCode(null);
+      setSubmitting(true);
       sendMutation.mutate({
         agentId: agent.id, expectedStatus: sendableStatus,
         text: formatQuotedMessage(sentQuotes, text), imageIds: readyImageIds, sentQuotes,

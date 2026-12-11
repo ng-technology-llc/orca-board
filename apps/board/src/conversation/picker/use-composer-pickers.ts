@@ -39,6 +39,13 @@ interface TrackedSelection {
   readonly end: number;
 }
 
+const EMPTY_SELECTION: TrackedSelection = {
+  agentId: null,
+  text: "",
+  start: 0,
+  end: 0,
+};
+
 function resolveActiveCombobox(
   slashPicker: SlashCommandPickerState,
   filePicker: FileMentionPickerState,
@@ -60,49 +67,52 @@ function useTrackedComposerSelection(
   setText: (nextText: string) => void,
   pendingCursorRef: React.RefObject<number | null>,
 ) {
-  const [tracked, setTracked] = useState<TrackedSelection>({
-    agentId,
-    text,
-    start: 0,
-    end: 0,
-  });
+  const [tracked, setTracked] = useState<TrackedSelection>(EMPTY_SELECTION);
+  const hasAt = text.includes("@");
+  const isTrackedEmpty =
+    tracked.agentId === null && tracked.text === "" && tracked.start === 0 && tracked.end === 0;
 
-  if (tracked.agentId !== agentId || tracked.text !== text) {
+  if (!hasAt) {
+    if (!isTrackedEmpty) setTracked(EMPTY_SELECTION);
+  } else if (tracked.agentId !== agentId || tracked.text !== text) {
     setTracked({ agentId, text, start: 0, end: 0 });
   }
-  const matches = tracked.agentId === agentId && tracked.text === text;
+
+  const matches = hasAt && tracked.agentId === agentId && tracked.text === text;
+  const activeStart = matches ? tracked.start : 0;
+  const activeEnd = matches ? tracked.end : 0;
 
   const handleSelectionChange = useCallback(
     (start: number, end: number): void => {
-      setTracked((prev) =>
-        prev.agentId === agentId && prev.text === text && prev.start === start && prev.end === end
-          ? prev
-          : { agentId, text, start, end },
-      );
+      if (!hasAt) return;
+      if (matches && activeStart === start && activeEnd === end) return;
+      setTracked({ agentId, text, start, end });
     },
-    [agentId, text],
+    [hasAt, matches, activeStart, activeEnd, agentId, text],
   );
 
   const handleTextChange = useCallback(
     (nextText: string, start: number, end: number): void => {
-      setTracked({ agentId, text: nextText, start, end });
+      if (nextText.includes("@")) setTracked({ agentId, text: nextText, start, end });
+      else if (!isTrackedEmpty) setTracked(EMPTY_SELECTION);
       setText(nextText);
     },
-    [agentId, setText],
+    [agentId, isTrackedEmpty, setText],
   );
 
   const handleApplySelection = useCallback(
     (nextText: string, nextCursor: number): void => {
       pendingCursorRef.current = nextCursor;
-      setTracked({ agentId, text: nextText, start: nextCursor, end: nextCursor });
+      if (nextText.includes("@")) setTracked({ agentId, text: nextText, start: nextCursor, end: nextCursor });
+      else if (!isTrackedEmpty) setTracked(EMPTY_SELECTION);
       setText(nextText);
     },
-    [agentId, pendingCursorRef, setText],
+    [agentId, isTrackedEmpty, pendingCursorRef, setText],
   );
 
   return {
-    selectionStart: matches ? tracked.start : 0,
-    selectionEnd: matches ? tracked.end : 0,
+    selectionStart: activeStart,
+    selectionEnd: activeEnd,
     handleSelectionChange,
     handleTextChange,
     handleApplySelection,
@@ -111,9 +121,8 @@ function useTrackedComposerSelection(
 
 /**
  * Coordinates the `/` slash command picker and `@` file mention picker for the composer.
- * Resets tracked caret position whenever the active agent changes or composer text is
- * updated programmatically (such as clearing on send or restoring a draft), preventing
- * unintended `@` popups on externally replaced text.
+ * Only tracks caret state while composer text contains `@`, skips no-op selection updates,
+ * and resets tracked caret whenever the active agent changes or text is replaced programmatically.
  */
 export function useComposerPickers(
   params: UseComposerPickersParams,
