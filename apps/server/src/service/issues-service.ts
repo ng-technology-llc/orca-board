@@ -1,10 +1,11 @@
-import type {
-  GetIssueInput,
-  GetIssueOutput,
-  GithubUnavailableReason,
-  ListIssuesInput,
-  ListIssuesOutput,
-  ProjectId,
+import {
+  ISSUES_LIST_MAX_ITEMS,
+  type GetIssueInput,
+  type GetIssueOutput,
+  type GithubUnavailableReason,
+  type ListIssuesInput,
+  type ListIssuesOutput,
+  type ProjectId,
 } from "@orca-board/contract";
 import type { GithubCliAdapter } from "../adapters/github-cli.ts";
 import { parseGithubRemote, type GithubReadResult, type GithubRepoTarget } from "../adapters/github-cli-rules.ts";
@@ -21,8 +22,8 @@ import {
   parseGhOpenPrsByIssue,
 } from "./issues-github-parser.ts";
 
-const ISSUE_LIST_LIMIT = "100";
-const PR_LIST_LIMIT = "100";
+const ISSUE_LIST_LIMIT = String(ISSUES_LIST_MAX_ITEMS);
+const PR_LIST_LIMIT = String(ISSUES_LIST_MAX_ITEMS);
 const ISSUE_LIST_JSON_FIELDS = "number,title,url,state,labels,updatedAt,closedAt";
 const ISSUE_VIEW_JSON_FIELDS = "number,title,url,state,labels,updatedAt,closedAt,body,comments";
 const PR_LIST_JSON_FIELDS = "number,url,isDraft,closingIssuesReferences";
@@ -133,69 +134,87 @@ function collectProjectWorkGroups(
   return collectProjectWorkGroupsByIssue(project);
 }
 
+async function executeListIssues(
+  deps: IssuesServiceDeps,
+  now: () => Date,
+  input: ListIssuesInput,
+): Promise<IssuesServiceResult<ListIssuesOutput>> {
+  const resolved = await resolveProjectGithubTarget(deps.projectResolver, input.projectId);
+  if (resolved === null) return githubUnavailable("not_on_github");
+
+  const nowMs = now().getTime();
+  const [openRes, closedRes, prsRes] = await Promise.all([
+    deps.githubCli.readJson(resolved.remote, OPEN_ISSUES_ARGS),
+    deps.githubCli.readJson(resolved.remote, buildRecentClosedIssuesArgs(nowMs)),
+    deps.githubCli.readJson(resolved.remote, OPEN_PRS_ARGS),
+  ]);
+  const failure = firstFailure([openRes, closedRes, prsRes]);
+  if (failure !== null) return githubUnavailable(failure);
+  if (!openRes.ok || !closedRes.ok || !prsRes.ok) return githubUnavailable("failed");
+
+  const openIssues = parseGhIssueList(openRes.data);
+  const closedIssues = parseGhIssueList(closedRes.data);
+  const parsedPrs = parseGhOpenPrsByIssue(prsRes.data, resolved.target);
+  if (openIssues === null || closedIssues === null || parsedPrs === null) {
+    return githubUnavailable("failed");
+  }
+
+  const workGroupsByIssue = collectProjectWorkGroups(deps.boardService, input.projectId);
+  const issues = mergeUniqueIssues(openIssues, closedIssues);
+  const groups = buildIssueGroups({
+    issues,
+    prsByIssue: parsedPrs.prsByIssue,
+    workGroupsByIssue,
+    nowMs,
+  });
+  const truncated =
+    openIssues.length >= ISSUES_LIST_MAX_ITEMS ||
+    closedIssues.length >= ISSUES_LIST_MAX_ITEMS ||
+    parsedPrs.totalCount >= ISSUES_LIST_MAX_ITEMS;
+  return { ok: true, output: { projectId: input.projectId, groups, truncated } };
+}
+
+async function executeGetIssue(
+  deps: IssuesServiceDeps,
+  input: GetIssueInput,
+): Promise<IssuesServiceResult<GetIssueOutput>> {
+  const resolved = await resolveProjectGithubTarget(deps.projectResolver, input.projectId);
+  if (resolved === null) return githubUnavailable("not_on_github");
+
+  const [issueRes, prsRes] = await Promise.all([
+    deps.githubCli.readJson(resolved.remote, buildIssueViewArgs(input.number)),
+    deps.githubCli.readJson(resolved.remote, OPEN_PRS_ARGS),
+  ]);
+  if (!issueRes.ok) {
+    if (issueRes.notFound === true) {
+      return {
+        ok: false,
+        code: "ISSUE_NOT_FOUND",
+        projectId: input.projectId,
+        number: input.number,
+      };
+    }
+    return githubUnavailable(issueRes.reason);
+  }
+  if (!prsRes.ok) return githubUnavailable(prsRes.reason);
+
+  const parsedIssue = parseGhIssueDetail(issueRes.data);
+  const parsedPrs = parseGhOpenPrsByIssue(prsRes.data, resolved.target);
+  if (parsedIssue === null || parsedPrs === null) return githubUnavailable("failed");
+
+  const workGroupsByIssue = collectProjectWorkGroups(deps.boardService, input.projectId);
+  const output = buildIssueDetail(
+    parsedIssue,
+    parsedPrs.prsByIssue.get(parsedIssue.number) ?? [],
+    workGroupsByIssue.get(parsedIssue.number) ?? [],
+  );
+  return { ok: true, output };
+}
+
 export function createIssuesService(deps: IssuesServiceDeps): IssuesService {
   const now = deps.now ?? (() => new Date());
-
   return {
-    async listIssues(input: ListIssuesInput): Promise<IssuesServiceResult<ListIssuesOutput>> {
-      const resolved = await resolveProjectGithubTarget(deps.projectResolver, input.projectId);
-      if (resolved === null) return githubUnavailable("not_on_github");
-
-      const nowMs = now().getTime();
-      const [openRes, closedRes, prsRes] = await Promise.all([
-        deps.githubCli.readJson(resolved.remote, OPEN_ISSUES_ARGS),
-        deps.githubCli.readJson(resolved.remote, buildRecentClosedIssuesArgs(nowMs)),
-        deps.githubCli.readJson(resolved.remote, OPEN_PRS_ARGS),
-      ]);
-      const failure = firstFailure([openRes, closedRes, prsRes]);
-      if (failure !== null) return githubUnavailable(failure);
-      if (!openRes.ok || !closedRes.ok || !prsRes.ok) return githubUnavailable("failed");
-
-      const openIssues = parseGhIssueList(openRes.data);
-      const closedIssues = parseGhIssueList(closedRes.data);
-      const prsByIssue = parseGhOpenPrsByIssue(prsRes.data, resolved.target);
-      if (openIssues === null || closedIssues === null || prsByIssue === null) {
-        return githubUnavailable("failed");
-      }
-
-      const workGroupsByIssue = collectProjectWorkGroups(deps.boardService, input.projectId);
-      const issues = mergeUniqueIssues(openIssues, closedIssues);
-      const groups = buildIssueGroups({ issues, prsByIssue, workGroupsByIssue, nowMs });
-      return { ok: true, output: { projectId: input.projectId, groups } };
-    },
-
-    async getIssue(input: GetIssueInput): Promise<IssuesServiceResult<GetIssueOutput>> {
-      const resolved = await resolveProjectGithubTarget(deps.projectResolver, input.projectId);
-      if (resolved === null) return githubUnavailable("not_on_github");
-
-      const [issueRes, prsRes] = await Promise.all([
-        deps.githubCli.readJson(resolved.remote, buildIssueViewArgs(input.number)),
-        deps.githubCli.readJson(resolved.remote, OPEN_PRS_ARGS),
-      ]);
-      if (!issueRes.ok) {
-        if (issueRes.notFound === true) {
-          return {
-            ok: false,
-            code: "ISSUE_NOT_FOUND",
-            projectId: input.projectId,
-            number: input.number,
-          };
-        }
-        return githubUnavailable(issueRes.reason);
-      }
-      if (!prsRes.ok) return githubUnavailable(prsRes.reason);
-
-      const parsedIssue = parseGhIssueDetail(issueRes.data);
-      const prsByIssue = parseGhOpenPrsByIssue(prsRes.data, resolved.target);
-      if (parsedIssue === null || prsByIssue === null) return githubUnavailable("failed");
-
-      const workGroupsByIssue = collectProjectWorkGroups(deps.boardService, input.projectId);
-      const output = buildIssueDetail(
-        parsedIssue,
-        prsByIssue.get(parsedIssue.number) ?? [],
-        workGroupsByIssue.get(parsedIssue.number) ?? [],
-      );
-      return { ok: true, output };
-    },
+    listIssues: (input) => executeListIssues(deps, now, input),
+    getIssue: (input) => executeGetIssue(deps, input),
   };
 }

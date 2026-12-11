@@ -17,6 +17,8 @@ import {
   GithubUnavailableReasonSchema,
 } from "../shared/vocabulary.ts";
 
+export const ISSUES_LIST_MAX_ITEMS = 1000;
+
 export const ISSUE_GROUP_KEYS = [
   "waiting_on_owner",
   "in_progress",
@@ -124,6 +126,7 @@ export const ListIssuesOutputSchema = z
   .strictObject({
     projectId: ProjectIdSchema,
     groups: z.array(IssueGroupSchema).length(ISSUE_GROUP_KEYS.length),
+    truncated: z.boolean(),
   })
   .superRefine(checkIssueGroupsOrderAndUniqueness);
 export type ListIssuesOutput = z.infer<typeof ListIssuesOutputSchema>;
@@ -172,7 +175,7 @@ export const listIssuesProcedure = defineProcedure({
   path: "/projects/{projectId}/issues",
   summary: "List GitHub issues for a project grouped by progress",
   description:
-    "Owner-only endpoint returning GitHub issues for a remote_repo project grouped into five fixed progress buckets in order: waiting_on_owner, in_progress, pr_open, not_started, and recently_closed (closed within the last 7 days). Each issue appears in at most one group and carries linked open PRs and matching board work groups (same project, groupLabel ending with -<number>). Non-GitHub projects fail with GITHUB_UNAVAILABLE (reason=not_on_github).",
+    "Owner-only endpoint returning GitHub issues for a remote_repo project grouped into five fixed progress buckets in order: waiting_on_owner, in_progress, pr_open, not_started, and recently_closed (closed within the last 7 days). Each query requests up to 1000 items from gh (which paginates internally) and sets truncated=true when open issues, recently closed issues, or open pull requests reach that cap. Each issue appears in at most one group and carries linked open PRs and matching board work groups (same project, groupLabel ending with -<number>). Non-GitHub projects and gh failures return 502 GITHUB_UNAVAILABLE with data.params.reason.",
   tags: ["issues"],
   access: {
     auth: "bearer",
@@ -189,7 +192,7 @@ export const getIssueProcedure = defineProcedure({
   path: "/projects/{projectId}/issues/{number}",
   summary: "Get details for a single GitHub issue in a project",
   description:
-    "Owner-only endpoint returning a single GitHub issue including its raw Markdown body, comments, linked open pull requests, and matching board work groups in the same project. Returns 404 ISSUE_NOT_FOUND when the issue number does not exist in the repository, and GITHUB_UNAVAILABLE when the project is not on github.com or gh fails.",
+    "Owner-only endpoint returning a single GitHub issue including its raw Markdown body, comments, linked open pull requests, and matching board work groups in the same project. Returns 404 ISSUE_NOT_FOUND when the issue number does not exist in the repository, and 502 GITHUB_UNAVAILABLE (with data.params.reason) when the project is not on github.com or gh fails.",
   tags: ["issues"],
   access: {
     auth: "bearer",

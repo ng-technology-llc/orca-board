@@ -98,12 +98,13 @@ it("indexes open PRs by same-repo closingIssuesReferences and ignores foreign re
       closingIssuesReferences: [{ number: 5 }],
     },
   ];
-  const map = parseGhOpenPrsByIssue(raw, TARGET);
-  expect(map?.get(5)).toEqual([
+  const parsed = parseGhOpenPrsByIssue(raw, TARGET);
+  expect(parsed?.totalCount).toBe(2);
+  expect(parsed?.prsByIssue.get(5)).toEqual([
     { number: 104, url: "https://github.com/acme/widgets/pull/104", isDraft: false },
     { number: 105, url: "https://github.com/acme/widgets/pull/105", isDraft: true },
   ]);
-  expect(map?.get(9)).toBeUndefined();
+  expect(parsed?.prsByIssue.get(9)).toBeUndefined();
   expect(parseGhOpenPrsByIssue("not-an-array", TARGET)).toBeNull();
 });
 

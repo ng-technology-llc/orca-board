@@ -1,4 +1,4 @@
-import type { ListAgentsOutput, ProjectId } from "@orca-board/contract";
+import { ISSUES_LIST_MAX_ITEMS, type ListAgentsOutput, type ProjectId } from "@orca-board/contract";
 import { expect, it, vi } from "vitest";
 import type { GithubReadResult } from "../adapters/github-cli-rules.ts";
 import { createIssuesService } from "./issues-service.ts";
@@ -30,6 +30,27 @@ function makeSnapshot(): ListAgentsOutput {
   };
 }
 
+function makeRawOpenIssues(count: number) {
+  return [...Array(count).keys()].map((idx) => ({
+    number: idx + 1,
+    title: `Open issue ${String(idx + 1)}`,
+    url: `https://github.com/acme/widgets/issues/${String(idx + 1)}`,
+    state: "OPEN",
+    labels: [],
+    updatedAt: "2026-12-11T10:00:00Z",
+    closedAt: null,
+  }));
+}
+
+function makeRawOpenPrs(count: number) {
+  return [...Array(count).keys()].map((idx) => ({
+    number: 5_000 + idx,
+    url: `https://github.com/acme/widgets/pull/${String(5_000 + idx)}`,
+    isDraft: false,
+    closingIssuesReferences: [],
+  }));
+}
+
 it("returns not_on_github without calling gh for local, other, or non-github remotes", async () => {
   const readJson = vi.fn<(remote: string, args: readonly string[]) => Promise<GithubReadResult>>();
   const service = createIssuesService({
@@ -54,7 +75,7 @@ it("returns not_on_github without calling gh for local, other, or non-github rem
   expect(readJson).not.toHaveBeenCalled();
 });
 
-it("makes exactly 3 fixed gh readJson calls for listIssues and groups results", async () => {
+it("makes 3 fixed gh calls with limit 1000 and returns all 130 open issues with truncated=false", async () => {
   const calls: { readonly remote: string; readonly args: readonly string[] }[] = [];
   const service = createIssuesService({
     boardService: { listAgents: () => makeSnapshot() },
@@ -63,24 +84,9 @@ it("makes exactly 3 fixed gh readJson calls for listIssues and groups results", 
       readJson: (remote, args) => {
         calls.push({ remote, args });
         if (args[0] === "issue" && args.includes("open")) {
-          return Promise.resolve({
-            ok: true,
-            data: [{
-              number: 4, title: "Waiting issue", url: "https://github.com/acme/widgets/issues/4",
-              state: "OPEN", labels: [], updatedAt: "2026-12-11T10:00:00Z", closedAt: null,
-            }],
-          });
+          return Promise.resolve({ ok: true, data: makeRawOpenIssues(130) });
         }
-        if (args[0] === "issue" && args.includes("closed")) {
-          return Promise.resolve({ ok: true, data: [] });
-        }
-        return Promise.resolve({
-          ok: true,
-          data: [{
-            number: 104, url: "https://github.com/acme/widgets/pull/104", isDraft: false,
-            closingIssuesReferences: [{ number: 4, repository: { name: "widgets", owner: { login: "acme" } } }],
-          }],
-        });
+        return Promise.resolve({ ok: true, data: [] });
       },
     },
     now: () => NOW,
@@ -88,10 +94,51 @@ it("makes exactly 3 fixed gh readJson calls for listIssues and groups results", 
 
   const res = await service.listIssues({ projectId: REPO_PROJECT_ID });
   expect(calls).toHaveLength(3);
-  expect(calls.every((c) => c.remote === "github.com/acme/widgets")).toBe(true);
+  expect(calls.every((c) => c.args.includes(String(ISSUES_LIST_MAX_ITEMS)))).toBe(true);
   expect(res.ok).toBe(true);
-  const waitingIssues = res.ok ? (res.output.groups[0]?.issues ?? []) : [];
-  expect(waitingIssues.map((i) => i.number)).toEqual([4]);
+  const allIssues = res.ok ? res.output.groups.flatMap((g) => g.issues) : [];
+  expect(allIssues).toHaveLength(130);
+  expect(res.ok ? res.output.truncated : null).toBe(false);
+});
+
+it("sets truncated=true when open issues or open PRs reach the 1000-item cap", async () => {
+  const openFullCalls: { readonly remote: string; readonly args: readonly string[] }[] = [];
+  const openFullService = createIssuesService({
+    boardService: { listAgents: () => makeSnapshot() },
+    projectResolver: { lookupRemoteRepo: () => Promise.resolve("github.com/acme/widgets") },
+    githubCli: {
+      readJson: (remote, args) => {
+        openFullCalls.push({ remote, args });
+        if (args[0] === "issue" && args.includes("open")) {
+          return Promise.resolve({ ok: true, data: makeRawOpenIssues(ISSUES_LIST_MAX_ITEMS) });
+        }
+        return Promise.resolve({ ok: true, data: [] });
+      },
+    },
+    now: () => NOW,
+  });
+  const openFullRes = await openFullService.listIssues({ projectId: REPO_PROJECT_ID });
+  expect(openFullCalls).toHaveLength(3);
+  expect(openFullRes.ok ? openFullRes.output.truncated : false).toBe(true);
+
+  const prFullService = createIssuesService({
+    boardService: { listAgents: () => makeSnapshot() },
+    projectResolver: { lookupRemoteRepo: () => Promise.resolve("github.com/acme/widgets") },
+    githubCli: {
+      readJson: (remote, args) => {
+        if (remote !== "github.com/acme/widgets") {
+          return Promise.resolve({ ok: false, reason: "not_on_github" });
+        }
+        if (args[0] === "pr") {
+          return Promise.resolve({ ok: true, data: makeRawOpenPrs(ISSUES_LIST_MAX_ITEMS) });
+        }
+        return Promise.resolve({ ok: true, data: [] });
+      },
+    },
+    now: () => NOW,
+  });
+  const prFullRes = await prFullService.listIssues({ projectId: REPO_PROJECT_ID });
+  expect(prFullRes.ok ? prFullRes.output.truncated : false).toBe(true);
 });
 
 it("maps gh notFound to ISSUE_NOT_FOUND and propagates gh failure reasons", async () => {
