@@ -39,7 +39,7 @@ export const PendingQuestionSchema = z
     kind: QuestionKindSchema,
     agentId: AgentIdSchema.nullable(),
     agentName: z.string().min(1).max(120).nullable(),
-    /** Set when the agent has no typed or tab name: the front end joins it with `provider` via the dictionary. */
+    /** Set when the agent has no typed name, tab name or non-address terminal name: the front end joins it with `provider` via the dictionary. */
     agentDefaultFolderName: z.string().min(1).max(120).nullable().optional(),
     provider: AgentProviderSchema.nullable(),
     machineCode: MachineCodeSchema,

@@ -21,7 +21,7 @@ export function questionAgentNameOf(
 
 /** Name fields of a question whose agent is gone: from the stored record. */
 export function questionAgentNameOfRecord(
-  record: { readonly lastName: string | null; readonly lastProjectName: string | null } | null,
+  record: Parameters<typeof restoredDisplayParts>[0] | null,
 ): QuestionAgentNameFields | null {
   if (record === null) return null;
   const parts = restoredDisplayParts(record);

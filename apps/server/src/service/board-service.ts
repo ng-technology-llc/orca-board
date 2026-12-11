@@ -135,8 +135,9 @@ class BoardServiceImpl implements BoardService {
     this.state.seenLabelWriter.markStopping();
     this.state.statusClearTracker.close();
     await this.state.options.herdrClient.close();
-    await this.workQueue;
+    // A finished label write queues its merge, so wait for writes before the queue.
     await this.state.nameLabelWriter.waitIdle();
+    await this.workQueue;
     await this.state.seenLabelWriter.waitIdle();
     this.state.statusClearTracker.close();
     this.state.throttler.close();

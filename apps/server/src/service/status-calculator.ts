@@ -169,6 +169,15 @@ function isTerminalAddressLike(candidate: string, address: string): boolean {
   return TERMINAL_ADDRESS_NAME_RE.test(candidate);
 }
 
+/** A name tier fit to show: cleaned, and not a terminal address standing in for a name. */
+export function normalizeNonAddressName(
+  raw: string | null | undefined,
+  address: string,
+): string | null {
+  const cleaned = normalizeDisplayText(raw, MAX_AGENT_NAME_LENGTH);
+  return cleaned === null || isTerminalAddressLike(cleaned, address) ? null : cleaned;
+}
+
 function extractFolderDisplayName(terminal: HerdrTerminal, homeDir?: string): string {
   const fgCwd = terminal.foreground?.cwd;
   const rawCwd = fgCwd !== undefined && fgCwd.length > 0 ? fgCwd : terminal.cwd;
@@ -205,8 +214,8 @@ export function resolveAgentDisplayParts(
   if (whereLabel !== null) {
     return { name: whereLabel, customName: null, defaultFolderName: null };
   }
-  const terminalName = normalizeDisplayText(terminal.name, MAX_AGENT_NAME_LENGTH);
-  if (terminalName !== null && !isTerminalAddressLike(terminalName, terminal.address)) {
+  const terminalName = normalizeNonAddressName(terminal.name, terminal.address);
+  if (terminalName !== null) {
     return { name: terminalName, customName: null, defaultFolderName: null };
   }
   const folderName = extractFolderDisplayName(terminal, homeDir);
