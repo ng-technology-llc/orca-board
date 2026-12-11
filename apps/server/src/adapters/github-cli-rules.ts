@@ -46,6 +46,10 @@ const NO_ACCESS_PATTERNS: readonly RegExp[] = [
   /\bneeds the "[^"]+" scope\b/iu,
 ];
 
+const RESOURCE_NOT_FOUND_PATTERNS: readonly RegExp[] = [
+  /Could not resolve to an? (?:issue or pull request|Issue|PullRequest)\b/iu,
+];
+
 export interface GithubRepoTarget {
   readonly owner: string;
   readonly repo: string;
@@ -54,7 +58,11 @@ export interface GithubRepoTarget {
 
 export type GithubReadResult =
   | { readonly ok: true; readonly data: unknown }
-  | { readonly ok: false; readonly reason: GithubUnavailableReason };
+  | {
+      readonly ok: false;
+      readonly reason: GithubUnavailableReason;
+      readonly notFound?: true;
+    };
 
 function isValidRepoSegment(segment: string): boolean {
   return (
@@ -155,6 +163,10 @@ export function buildReadApiArgv(
     return null;
   }
   return ["api", "--method", "GET", resolved];
+}
+
+export function isGhResourceNotFound(stderrText: string): boolean {
+  return RESOURCE_NOT_FOUND_PATTERNS.some((pattern) => pattern.test(stderrText));
 }
 
 export function classifyGhFailure(
