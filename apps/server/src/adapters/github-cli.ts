@@ -243,7 +243,9 @@ class GithubCliAdapterImpl implements GithubCliAdapter {
     if (target === null) return Promise.resolve({ ok: false, reason: "not_on_github" });
     const argv = buildReadApiArgv(path, target);
     if (argv === null) return Promise.resolve({ ok: false, reason: "failed" });
-    const cacheKey = JSON.stringify(["api", target.slug, argv[3]]);
+    const resolvedPath = argv[3] ?? "";
+    const scopeKey = resolvedPath.startsWith("orgs/") ? `org:${target.owner}` : target.slug;
+    const cacheKey = JSON.stringify(["api", scopeKey, resolvedPath]);
     return this.readCached(cacheKey, argv);
   }
 

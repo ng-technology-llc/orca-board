@@ -1,12 +1,12 @@
 import {
-  GhApiErrorKindSchema,
+  GithubUnavailableReasonSchema,
   type CiActiveRun,
   type CiCompletedRun,
   type CiJob,
   type CiRunConclusion,
   type CiRunner,
   type CiRunnerKind,
-  type GhApiErrorKind,
+  type GithubUnavailableReason,
 } from "@orca-board/contract";
 import { z } from "zod";
 
@@ -90,13 +90,13 @@ function nonEmptyString(value: string | null | undefined): string | null {
   return trimmed.length > 0 ? value : null;
 }
 
-export function extractGhApiErrorKind(err: unknown): GhApiErrorKind {
+export function extractGhApiErrorKind(err: unknown): GithubUnavailableReason {
   if (typeof err !== "object" || err === null) {
     return "failed";
   }
   for (const field of ["kind", "reason", "code"]) {
     const candidate: unknown = Reflect.get(err, field);
-    const parsed = GhApiErrorKindSchema.safeParse(candidate);
+    const parsed = GithubUnavailableReasonSchema.safeParse(candidate);
     if (parsed.success) {
       return parsed.data;
     }
@@ -196,7 +196,7 @@ export function classifyJobRunner(
   if (runnerName.startsWith(GITHUB_HOSTED_RUNNER_GROUP)) {
     return { runnerKind: "github_hosted", runnerName };
   }
-  return { runnerKind: "self_hosted", runnerName };
+  return { runnerKind: "unknown", runnerName };
 }
 
 export function mapGhJob(
@@ -230,7 +230,7 @@ function mapRunBase(run: ParsedGhRun) {
   return {
     id: run.id,
     workflowName:
-      nonEmptyString(run.name) ?? nonEmptyString(run.display_title) ?? "workflow",
+      nonEmptyString(run.name) ?? nonEmptyString(run.display_title) ?? null,
     branch: run.head_branch ?? "",
     event: run.event,
     startedAt: getRunStartedAt(run),
@@ -241,7 +241,7 @@ function mapRunBase(run: ParsedGhRun) {
 export function mapActiveRun(
   run: ParsedGhRun,
   jobs: readonly CiJob[],
-  jobsError: GhApiErrorKind | null,
+  jobsError: GithubUnavailableReason | null,
 ): CiActiveRun {
   return {
     ...mapRunBase(run),

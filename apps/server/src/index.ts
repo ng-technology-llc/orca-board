@@ -5,6 +5,7 @@ import type { ServerType } from "@hono/node-server";
 import { ConfigValidationError, loadServerConfig, type LoadConfigOptions, type ServerConfig } from "./adapters/config.ts";
 import type { SessionLocatorPort } from "./adapters/conversation-types.ts";
 import { createOwnerCredentialFileStore } from "./adapters/credential-file.ts";
+import type { GithubCliAdapter } from "./adapters/github-cli.ts";
 import { createHerdrClient } from "./adapters/herdr-client.ts";
 import { createDeniedHerdrDispatch, createHerdrDispatch, type HerdrDispatchPort } from "./adapters/herdr-dispatch.ts";
 import { createHerdrProcessScope, type HerdrProcessScope } from "./adapters/herdr-process-scope.ts";
@@ -23,13 +24,14 @@ import { createOwnerSendRouteHandler } from "./api/owner-send-route.ts";
 import { createOwnerSlashCommandsRouteHandler } from "./api/owner-slash-commands-route.ts";
 import { attachPreStartupErrorHandlers, attachProcessLifecycleHandlers, closeHttpServerGracefully, isServiceModeEnv, listenHttpServer, recordStartupFailure } from "./server-lifecycle.ts";
 import { assertServerRuntimeNotOwnerCopy, assertServerStartupEnvNotOwnerCopy } from "./server-owner-copy-guard.ts";
-import { createDefaultLoggerAndLock, resolveBoardStaticReader, resolveEffectiveHomeDir, resolveHerdrEnv } from "./server-bootstrap.ts";
+import { createDefaultLoggerAndLock, createGithubCiRuntime, resolveBoardStaticReader, resolveEffectiveHomeDir, resolveHerdrEnv, type GithubCliAdapterFactory } from "./server-bootstrap.ts";
 import { createAgentActionService, type AgentActionService } from "./service/agent-action-service.ts";
 import { createAgentFilesService, type AgentFilesService } from "./service/agent-files-service.ts";
 import { createAgentLaunchService, type AgentLaunchService } from "./service/agent-launch-service.ts";
 import { createAgentSlashCommandsService, type AgentSlashCommandsService } from "./service/agent-slash-commands-service.ts";
 import { createAuthService, type AuthService } from "./service/auth-service.ts";
 import { createBoardService, type BoardService } from "./service/board-service.ts";
+import type { CiService } from "./service/ci-service.ts";
 import { createConversationService, type ConversationService } from "./service/conversation-service.ts";
 import { createBoardEventBus, type BoardEventBus } from "./service/event-bus.ts";
 import { createOwnerSendService, type OwnerSendService } from "./service/owner-send-service.ts";
@@ -56,6 +58,7 @@ export interface StartServerOptions {
   readonly herdrClient?: HerdrClientPort; readonly herdrDispatch?: HerdrDispatchPort;
   readonly projectResolver?: StartServerProjectResolverOption; readonly sessionLocator?: SessionLocatorPort;
   readonly localFileReader?: FileSliceReaderPort;
+  readonly createGithubCliAdapter?: GithubCliAdapterFactory;
   readonly claudeHomeDir?: string; readonly claudeBin?: string; readonly agyBin?: string;
   readonly logger?: ServerLogger; readonly boardDistDir?: string; readonly now?: () => Date;
 }
@@ -74,16 +77,13 @@ export interface RunningServer {
 }
 
 interface AssembledRuntime {
-  readonly herdrScope: HerdrProcessScope;
-  readonly store: StoragePort;
-  readonly authService: AuthService;
-  readonly ownerToken: string; readonly boardService: BoardService;
+  readonly herdrScope: HerdrProcessScope; readonly githubCliAdapter: GithubCliAdapter;
+  readonly store: StoragePort; readonly authService: AuthService;
+  readonly ownerToken: string; readonly boardService: BoardService; readonly ciService: CiService;
   readonly conversationService: ConversationService; readonly agentActionService: AgentActionService;
-  readonly agentSlashCommandsService: AgentSlashCommandsService;
-  readonly agentFilesService: AgentFilesService;
+  readonly agentSlashCommandsService: AgentSlashCommandsService; readonly agentFilesService: AgentFilesService;
   readonly ownerSendService: OwnerSendService; readonly questionService: QuestionService;
-  readonly agentLaunchService: AgentLaunchService;
-  readonly boundPortRef: { port: number };
+  readonly agentLaunchService: AgentLaunchService; readonly boundPortRef: { port: number };
 }
 
 function resolveHerdrAdapters(
@@ -157,14 +157,10 @@ function assembleRuntime(config: ServerConfig, logger: ServerLogger, options?: S
   const stagedImages = new StagedImageStore({ herdrClient, logger, ...nowOpt });
   const agentActionService = createAgentActionService({ boardService, herdrClient, logger, stagedImages, ...nowOpt });
   const agentSlashCommandsService = createAgentSlashCommandsService({
-    boardService, herdrClient, logger,
-    probeTimeoutSeconds: config.agents.slash_commands_probe_timeout_seconds,
-    ...homeOpt, ...nowOpt,
+    boardService, herdrClient, logger, probeTimeoutSeconds: config.agents.slash_commands_probe_timeout_seconds, ...homeOpt, ...nowOpt,
   });
   const agentFilesService = createAgentFilesService({
-    boardService, herdrClient, logger,
-    gitTimeoutSeconds: config.herdr.remote_exec_timeout_seconds,
-    ...nowOpt,
+    boardService, herdrClient, logger, gitTimeoutSeconds: config.herdr.remote_exec_timeout_seconds, ...nowOpt,
   });
   const ownerSendService = createOwnerSendService({
     boardService, conversationService, stagedImages, herdrClient, herdrDispatch, logger, remoteQueue,
@@ -182,11 +178,15 @@ function assembleRuntime(config: ServerConfig, logger: ServerLogger, options?: S
     ...(options?.claudeBin !== undefined ? { claudeBin: options.claudeBin } : {}),
     ...(options?.agyBin !== undefined ? { agyBin: options.agyBin } : {}), ...nowOpt,
   });
-  return { herdrScope, store, authService, ownerToken: authService.ensureOwnerToken(), boardService, conversationService, agentActionService, agentSlashCommandsService, agentFilesService, ownerSendService, questionService, agentLaunchService, boundPortRef };
+  const { githubCliAdapter, ciService } = createGithubCiRuntime({
+    boardService, projectResolver, ...(options?.createGithubCliAdapter !== undefined ? { createGithubCliAdapter: options.createGithubCliAdapter } : {}), ...nowOpt,
+  });
+  return { herdrScope, githubCliAdapter, store, authService, ownerToken: authService.ensureOwnerToken(), boardService, ciService, conversationService, agentActionService, agentSlashCommandsService, agentFilesService, ownerSendService, questionService, agentLaunchService, boundPortRef };
 }
 
 async function stopRuntimeServices(runtime: AssembledRuntime): Promise<void> {
   const herdrClosePromise = runtime.herdrScope.close();
+  runtime.githubCliAdapter.dispose();
   runtime.agentLaunchService.close();
   runtime.questionService.close(); runtime.agentActionService.close(); runtime.conversationService.close();
   await runtime.boardService.stop();
@@ -238,7 +238,7 @@ export async function startServer(options?: StartServerOptions): Promise<Running
     await runtime.boardService.start();
     const readBoardStaticAsset = resolveBoardStaticReader(options);
     const app = createHttpApp({
-      authService: runtime.authService, boardService: runtime.boardService,
+      authService: runtime.authService, boardService: runtime.boardService, ciService: runtime.ciService,
       conversationService: runtime.conversationService, agentActionService: runtime.agentActionService,
       questionService: runtime.questionService,
       extraHandlers: [

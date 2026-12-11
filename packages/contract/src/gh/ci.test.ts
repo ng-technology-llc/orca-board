@@ -4,7 +4,7 @@ import {
   CI_MAX_COMPLETED_RUNS,
   CI_RUNNER_KINDS,
   CI_RUN_CONCLUSIONS,
-  GH_API_ERROR_KINDS,
+  GITHUB_UNAVAILABLE_REASONS,
   ListCiInputSchema,
   ListCiOutputSchema,
   ciContract,
@@ -76,7 +76,7 @@ it("exports valid owner-only ci.list procedure metadata and deterministic versio
     access: { auth: "bearer", allowedIdentities: ["owner"] },
     cli: { exposeToAiCli: false },
   });
-  expect(GH_API_ERROR_KINDS).toEqual([
+  expect(GITHUB_UNAVAILABLE_REASONS).toEqual([
     "gh_not_found",
     "not_logged_in",
     "no_access",
@@ -85,7 +85,7 @@ it("exports valid owner-only ci.list procedure metadata and deterministic versio
     "failed",
   ]);
   expect(CI_RUN_CONCLUSIONS).toEqual(["success", "failure", "cancelled", "other"]);
-  expect(CI_RUNNER_KINDS).toEqual(["self_hosted", "github_hosted", "unassigned"]);
+  expect(CI_RUNNER_KINDS).toEqual(["self_hosted", "github_hosted", "unassigned", "unknown"]);
 });
 
 it("validates ListCiInputSchema and rejects empty or unknown fields", () => {
@@ -102,7 +102,27 @@ it("validates ListCiOutputSchema and enforces completed run cap", () => {
     projectName: "Err",
     owner: "example-org",
     repo: "err-repo",
-    queued: [],
+    queued: [
+      {
+        id: 2,
+        workflowName: null,
+        branch: "main",
+        event: "push",
+        startedAt: "2026-12-10T09:00:00Z",
+        htmlUrl: "https://github.com/example-org/err-repo/actions/runs/2",
+        jobs: [
+          {
+            id: 21,
+            name: "mystery",
+            status: "in_progress",
+            runnerKind: "unknown" as const,
+            runnerName: "mystery-box",
+            htmlUrl: "https://github.com/example-org/err-repo/actions/runs/2/job/21",
+          },
+        ],
+        jobsError: null,
+      },
+    ],
     inProgress: [],
     completed: [],
     runners: { status: "unavailable" as const, reason: "no_access" as const },

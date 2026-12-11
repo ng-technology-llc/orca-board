@@ -108,7 +108,7 @@ describe("buildReadJsonArgv", () => {
 describe("buildReadApiArgv", () => {
   const target = { owner: "acme", repo: "widgets", slug: "acme/widgets" };
 
-  it("accepts exact repos/<owner>/<repo> or repos/<owner>/<repo>/... with explicit GET", () => {
+  it("accepts exact repos/<owner>/<repo> or orgs/<owner> paths with explicit GET", () => {
     expect(buildReadApiArgv("repos/{owner}/{repo}", target)).toEqual([
       "api",
       "--method",
@@ -120,6 +120,18 @@ describe("buildReadApiArgv", () => {
       "--method",
       "GET",
       "repos/acme/widgets/actions/runs?per_page=10",
+    ]);
+    expect(buildReadApiArgv("orgs/{org}/actions/runners?per_page=100", target)).toEqual([
+      "api",
+      "--method",
+      "GET",
+      "orgs/acme/actions/runners?per_page=100",
+    ]);
+    expect(buildReadApiArgv("orgs/acme/actions/runners", target)).toEqual([
+      "api",
+      "--method",
+      "GET",
+      "orgs/acme/actions/runners",
     ]);
   });
 
@@ -140,6 +152,11 @@ describe("buildReadApiArgv", () => {
       "repos/other/repo/issues",
       "repos/{owner}/{repo}2/issues",
       "/repos/{owner}/{repo}/issues",
+      "orgs/other-org/actions/runners",
+      "orgs/{org}2/actions/runners",
+      "orgs/{org}/../other/actions/runners",
+      "orgs/{org}/%2e%2e/other/actions/runners",
+      "/orgs/{org}/actions/runners",
       "users/{owner}",
       "repos/{owner}/{repo}/issues --method POST",
     ]) {

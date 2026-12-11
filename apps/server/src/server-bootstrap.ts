@@ -5,11 +5,26 @@ import {
   type BoardStaticAssetReader,
 } from "./adapters/board-static.ts";
 import type { LoadConfigOptions, ServerConfig } from "./adapters/config.ts";
+import {
+  createGithubCliAdapter,
+  type GithubCliAdapter,
+  type GithubCliAdapterOptions,
+} from "./adapters/github-cli.ts";
 import { acquireExclusiveLock, type ExclusiveFileLock } from "./adapters/lock.ts";
 import { createFileLogger, type ServerLogger } from "./adapters/logger.ts";
+import type { ProjectResolverPort } from "./adapters/project-resolver.ts";
 import { buildServerSanitizerContext } from "./server-lifecycle.ts";
+import type { BoardService } from "./service/board-service.ts";
+import type { CiService } from "./service/ci-service.ts";
+import { createWiredCiService } from "./service/ci-wiring.ts";
 
 const DEFAULT_BOARD_DIST_DIR = resolve(import.meta.dirname, "../../board/dist");
+const DEFAULT_GITHUB_CLI_TIMEOUT_MS = 15_000;
+const DEFAULT_GITHUB_CLI_CACHE_TTL_MS = 30_000;
+
+export type GithubCliAdapterFactory = (
+  options: GithubCliAdapterOptions,
+) => GithubCliAdapter;
 
 export interface StartupHelperOptions {
   readonly configOptions?: LoadConfigOptions;
@@ -82,4 +97,28 @@ export function resolveBoardStaticReader(
   const fromEnv = envMap["ORCA_BOARD_DIST_DIR"]?.trim();
   const targetDir = fromEnv !== undefined && fromEnv.length > 0 ? fromEnv : DEFAULT_BOARD_DIST_DIR;
   return createBoardStaticAssetReader(targetDir) ?? undefined;
+}
+
+export function createGithubCiRuntime(params: {
+  readonly boardService: BoardService;
+  readonly projectResolver: ProjectResolverPort;
+  readonly createGithubCliAdapter?: GithubCliAdapterFactory;
+  readonly now?: () => Date;
+}): {
+  readonly githubCliAdapter: GithubCliAdapter;
+  readonly ciService: CiService;
+} {
+  const factory = params.createGithubCliAdapter ?? createGithubCliAdapter;
+  const nowFn = params.now;
+  const githubCliAdapter = factory({
+    timeoutMs: DEFAULT_GITHUB_CLI_TIMEOUT_MS,
+    cacheTtlMs: DEFAULT_GITHUB_CLI_CACHE_TTL_MS,
+    ...(nowFn !== undefined ? { now: () => nowFn().getTime() } : {}),
+  });
+  const ciService = createWiredCiService({
+    boardService: params.boardService,
+    projectResolver: params.projectResolver,
+    githubCliAdapter,
+  });
+  return { githubCliAdapter, ciService };
 }
