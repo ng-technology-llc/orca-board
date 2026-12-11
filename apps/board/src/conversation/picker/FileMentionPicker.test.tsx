@@ -7,6 +7,7 @@ import {
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
+import { StrictMode } from "react";
 import { afterEach, expect, it } from "vitest";
 import { createBoardApiClient } from "../../shared/api-client.ts";
 import { MessageComposer } from "../composer/MessageComposer.tsx";
@@ -22,7 +23,7 @@ function makeAgent(
 ): AgentSummary {
   return AgentSummarySchema.parse({
     id, terminalId: id, machineCode: "m1", machineLabel: null, projectId: "repo:1111111111111111",
-    name: provider === "claude_code" ? "claude-dev" : "agy-dev",
+    name: provider === "claude_code" ? "claude-dev" : `agy-${id}`,
     parentTerminalId: null, roleLabel: null, groupLabel: null, provider, status: "idle",
     waitingKind: null, statusSince: "2026-12-11T09:00:00.000Z", activity: null, turnSeq: 1,
   });
@@ -49,8 +50,7 @@ function makeFilesResponse(reply: FilesReply): Response {
   }
   return new Response(
     JSON.stringify({
-      root: reply.root,
-      files: reply.files.map((path) => ({ path })),
+      root: reply.root, files: reply.files.map((path) => ({ path })),
       truncated: false, indexTruncated: false, fetchedAt: "2026-12-11T09:00:00.000Z",
     }),
     { status: 200, headers: { "content-type": "application/json" } },
@@ -75,14 +75,14 @@ function createFakeFetch(
       refresh: url.searchParams.get("refresh") === "true",
     };
     calls.push(call);
-    const reply = await handler(call);
-    return makeFilesResponse(reply);
+    return makeFilesResponse(await handler(call));
   };
 }
 
 function renderFileComposer(options: {
   readonly agent?: AgentSummary;
   readonly locale?: "zh-CN" | "en";
+  readonly strictMode?: boolean;
   readonly handler: (call: FilesFetchCall) => FilesReply | Promise<FilesReply>;
 }) {
   const calls: FilesFetchCall[] = [];
@@ -104,26 +104,30 @@ function renderFileComposer(options: {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
-  render(
-    <QueryClientProvider client={queryClient}>
-      <MessageComposer
-        locale={options.locale ?? "zh-CN"}
-        apiBundle={apiBundle}
-        ownerSendClient={ownerSendClient}
-        agent={options.agent ?? makeAgent("agy")}
-        viewingPreviousSession={false}
-        quotes={[]}
-        onRemoveQuote={() => undefined}
-        onQuotesSent={() => undefined}
-        onBackToCurrentSession={() => undefined}
-        onOpenTerminalFallback={() => undefined}
-        onMessageSent={() => undefined}
-        onUnauthorized={() => undefined}
-        onVersionMismatch={() => undefined}
-      />
-    </QueryClientProvider>,
-  );
-  return { calls, sent };
+  const buildTree = (agent: AgentSummary) => {
+    const inner = (
+      <QueryClientProvider client={queryClient}>
+        <MessageComposer
+          locale={options.locale ?? "zh-CN"}
+          apiBundle={apiBundle}
+          ownerSendClient={ownerSendClient}
+          agent={agent}
+          viewingPreviousSession={false}
+          quotes={[]}
+          onRemoveQuote={() => undefined}
+          onQuotesSent={() => undefined}
+          onBackToCurrentSession={() => undefined}
+          onOpenTerminalFallback={() => undefined}
+          onMessageSent={() => undefined}
+          onUnauthorized={() => undefined}
+          onVersionMismatch={() => undefined}
+        />
+      </QueryClientProvider>
+    );
+    return options.strictMode === true ? <StrictMode>{inner}</StrictMode> : inner;
+  };
+  const rendered = render(buildTree(options.agent ?? makeAgent("agy")));
+  return { calls, sent, rerenderAgent: (next: AgentSummary) => { rendered.rerender(buildTree(next)); } };
 }
 
 it("does not intercept file picker navigation or selection keys during IME composition", async () => {
@@ -134,16 +138,13 @@ it("does not intercept file picker navigation or selection keys during IME compo
   const textarea = screen.getByTestId("composer-textarea");
 
   await user.type(textarea, "@");
-  await waitFor(() => {
-    expect(screen.getAllByRole("option")).toHaveLength(2);
-  });
+  await waitFor(() => { expect(screen.getAllByRole("option")).toHaveLength(2); });
   const initialActive = textarea.getAttribute("aria-activedescendant");
   expect(initialActive).not.toBeNull();
 
   fireEvent.compositionStart(textarea);
   for (const key of ["ArrowDown", "ArrowUp", "Enter", "Tab", "Escape"]) {
-    const notCanceled = fireEvent.keyDown(textarea, { key });
-    expect(notCanceled).toBe(true);
+    expect(fireEvent.keyDown(textarea, { key })).toBe(true);
   }
   expect(textarea.getAttribute("aria-activedescendant")).toBe(initialActive);
   expect(sent).toEqual([]);
@@ -151,9 +152,7 @@ it("does not intercept file picker navigation or selection keys during IME compo
   fireEvent.compositionEnd(textarea);
   fireEvent.keyDown(textarea, { key: "ArrowDown" });
   fireEvent.keyDown(textarea, { key: "Enter" });
-  await waitFor(() => {
-    expect(screen.queryByRole("listbox")).toBeNull();
-  });
+  await waitFor(() => { expect(screen.queryByRole("listbox")).toBeNull(); });
   expect(textarea instanceof HTMLTextAreaElement ? textarea.value : "").toBe("/work/repo/src/app.ts ");
   expect(sent).toEqual([]);
 });
@@ -167,40 +166,30 @@ it("shows dedicated not-in-git-repo message without retry button and still allow
   const textarea = screen.getByTestId("composer-textarea");
 
   await user.type(textarea, "@");
-  await waitFor(() => {
-    expect(screen.getByText("当前工作目录不在 git 仓库里")).toBeTruthy();
-  });
+  await waitFor(() => { expect(screen.getByText("当前工作目录不在 git 仓库里")).toBeTruthy(); });
   expect(screen.queryByRole("button", { name: "重试" })).toBeNull();
 
   await user.keyboard("{Enter}");
-  await waitFor(() => {
-    expect(sent).toEqual(["@"]);
-  });
+  await waitFor(() => { expect(sent).toEqual(["@"]); });
 });
 
 it("ignores stale responses when an earlier query resolves after a newer query", async () => {
   const user = userEvent.setup();
   let resolveStale: (reply: FilesReply) => void = () => undefined;
-  const stalePromise = new Promise<FilesReply>((resolve) => {
-    resolveStale = resolve;
-  });
+  const stalePromise = new Promise<FilesReply>((resolve) => { resolveStale = resolve; });
 
   renderFileComposer({
-    handler: (call) => {
-      if (call.query === "") return stalePromise;
-      return { root: "/work/repo", files: ["src/components/ComposerBox.tsx"] };
-    },
+    handler: (call) =>
+      call.query === ""
+        ? stalePromise
+        : { root: "/work/repo", files: ["src/components/ComposerBox.tsx"] },
   });
   const textarea = screen.getByTestId("composer-textarea");
 
   await user.type(textarea, "@");
-  await waitFor(() => {
-    expect(screen.getByText("读取中...")).toBeTruthy();
-  });
+  await waitFor(() => { expect(screen.getByText("读取中...")).toBeTruthy(); });
   await user.type(textarea, "comp");
-  await waitFor(() => {
-    expect(screen.getByRole("option").textContent).toContain("ComposerBox.tsx");
-  });
+  await waitFor(() => { expect(screen.getByRole("option").textContent).toContain("ComposerBox.tsx"); });
 
   resolveStale({ root: "/work/repo", files: ["stale-file.ts"] });
   await Promise.resolve();
@@ -208,10 +197,36 @@ it("ignores stale responses when an earlier query resolves after a newer query",
   expect(screen.getByRole("option").textContent).toContain("ComposerBox.tsx");
 });
 
-it("retries with refresh=true when retry button is clicked after an error", async () => {
+it("switches to loading and blocks selecting stale results during debounce when query changes", async () => {
+  const user = userEvent.setup();
+  const pendingComp = new Promise<FilesReply>(() => undefined);
+  const { sent } = renderFileComposer({
+    handler: (call) =>
+      call.query === "comp"
+        ? pendingComp
+        : { root: "/work/repo", files: ["src/color.ts"] },
+  });
+  const textarea = screen.getByTestId("composer-textarea");
+
+  await user.type(textarea, "@co");
+  await waitFor(() => { expect(screen.getByRole("option").textContent).toContain("color.ts"); });
+
+  // Immediately after typing "mp", query mismatches the cached "@co" result:
+  // picker must show loading, expose no clickable options, and let Enter send "@comp" as-is.
+  await user.type(textarea, "mp");
+  expect(screen.getByText("读取中...")).toBeTruthy();
+  expect(screen.queryAllByRole("option")).toEqual([]);
+  expect(textarea.getAttribute("aria-activedescendant")).toBeNull();
+
+  await user.keyboard("{Enter}");
+  await waitFor(() => { expect(sent).toEqual(["@comp"]); });
+});
+
+it("preserves refresh=true on retry under React StrictMode double-invoked effects", async () => {
   const user = userEvent.setup();
   const { calls } = renderFileComposer({
     locale: "en",
+    strictMode: true,
     handler: (call) =>
       call.refresh
         ? { root: "/work/repo", files: ["README.md"] }
@@ -226,8 +241,22 @@ it("retries with refresh=true when retry button is clicked after an error", asyn
   expect(calls.some((c) => c.refresh)).toBe(false);
 
   await user.click(screen.getByRole("button", { name: "Retry" }));
-  await waitFor(() => {
-    expect(screen.getByRole("option").textContent).toContain("README.md");
-  });
+  await waitFor(() => { expect(screen.getByRole("option").textContent).toContain("README.md"); });
   expect(calls.some((c) => c.refresh)).toBe(true);
+});
+
+it("resets tracked caret when switching agents so existing @ text does not auto-open picker", async () => {
+  const user = userEvent.setup();
+  const { rerenderAgent } = renderFileComposer({
+    agent: makeAgent("agy", "m1:t1"),
+    handler: () => ({ root: "/work/repo", files: ["src/components/ComposerBox.tsx"] }),
+  });
+  const textarea = screen.getByTestId("composer-textarea");
+
+  await user.type(textarea, "@comp");
+  await waitFor(() => { expect(screen.getByRole("option").textContent).toContain("ComposerBox.tsx"); });
+
+  rerenderAgent(makeAgent("agy", "m1:t2"));
+  await waitFor(() => { expect(screen.queryByRole("listbox")).toBeNull(); });
+  expect(textarea instanceof HTMLTextAreaElement ? textarea.value : "").toBe("@comp");
 });
