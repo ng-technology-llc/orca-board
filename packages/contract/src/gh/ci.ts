@@ -6,23 +6,9 @@ import { z } from "zod";
 import { defineProcedure } from "../api-definition/procedure.ts";
 import { computeContractVersion } from "../api-definition/version.ts";
 import { IsoTimestampSchema } from "../shared/identifiers.ts";
+import { GithubUnavailableReasonSchema } from "../shared/vocabulary.ts";
 
 export const CI_MAX_COMPLETED_RUNS = 10;
-
-/**
- * Shared GitHub CLI / REST failure reasons aligned with #426.
- * Deduplicated into the shared GitHub contract once #426 lands.
- */
-export const GH_API_ERROR_KINDS = [
-  "gh_not_found",
-  "not_logged_in",
-  "no_access",
-  "not_on_github",
-  "timeout",
-  "failed",
-] as const;
-export const GhApiErrorKindSchema = z.enum(GH_API_ERROR_KINDS);
-export type GhApiErrorKind = z.infer<typeof GhApiErrorKindSchema>;
 
 export const CI_RUN_CONCLUSIONS = [
   "success",
@@ -37,6 +23,7 @@ export const CI_RUNNER_KINDS = [
   "self_hosted",
   "github_hosted",
   "unassigned",
+  "unknown",
 ] as const;
 export const CiRunnerKindSchema = z.enum(CI_RUNNER_KINDS);
 export type CiRunnerKind = z.infer<typeof CiRunnerKindSchema>;
@@ -56,7 +43,7 @@ export type CiJob = z.infer<typeof CiJobSchema>;
 
 const CiRunBaseFields = {
   id: z.number().int().nonnegative(),
-  workflowName: z.string().min(1).max(500),
+  workflowName: z.string().min(1).max(500).nullable(),
   branch: z.string().max(500),
   event: z.string().min(1).max(100),
   startedAt: IsoTimestampSchema,
@@ -66,7 +53,7 @@ const CiRunBaseFields = {
 export const CiActiveRunSchema = z.strictObject({
   ...CiRunBaseFields,
   jobs: z.array(CiJobSchema),
-  jobsError: GhApiErrorKindSchema.nullable(),
+  jobsError: GithubUnavailableReasonSchema.nullable(),
 });
 export type CiActiveRun = z.infer<typeof CiActiveRunSchema>;
 
@@ -91,7 +78,7 @@ export const CiProjectRunnersSchema = z.discriminatedUnion("status", [
   }),
   z.strictObject({
     status: z.literal("unavailable"),
-    reason: GhApiErrorKindSchema,
+    reason: GithubUnavailableReasonSchema,
   }),
 ]);
 export type CiProjectRunners = z.infer<typeof CiProjectRunnersSchema>;
@@ -105,7 +92,7 @@ export const CiProjectSchema = z.strictObject({
   inProgress: z.array(CiActiveRunSchema),
   completed: z.array(CiCompletedRunSchema).max(CI_MAX_COMPLETED_RUNS),
   runners: CiProjectRunnersSchema,
-  error: GhApiErrorKindSchema.nullable(),
+  error: GithubUnavailableReasonSchema.nullable(),
 });
 export type CiProject = z.infer<typeof CiProjectSchema>;
 

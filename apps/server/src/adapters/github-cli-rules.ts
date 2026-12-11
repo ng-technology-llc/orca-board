@@ -141,12 +141,19 @@ export function buildReadApiArgv(
 ): readonly string[] | null {
   const resolved = path
     .replaceAll("{owner}", target.owner)
-    .replaceAll("{repo}", target.repo);
+    .replaceAll("{repo}", target.repo)
+    .replaceAll("{org}", target.owner);
   if (hasUnsafeApiPathChars(resolved)) return null;
   const queryIdx = resolved.indexOf("?");
   const pathPart = queryIdx === -1 ? resolved : resolved.slice(0, queryIdx);
-  const expectedPrefix = `repos/${target.owner}/${target.repo}`;
-  if (!isSafeRepoApiPathPart(pathPart, expectedPrefix)) return null;
+  const repoPrefix = `repos/${target.owner}/${target.repo}`;
+  const orgPrefix = `orgs/${target.owner}`;
+  if (
+    !isSafeRepoApiPathPart(pathPart, repoPrefix) &&
+    !isSafeRepoApiPathPart(pathPart, orgPrefix)
+  ) {
+    return null;
+  }
   return ["api", "--method", "GET", resolved];
 }
 

@@ -2,9 +2,10 @@ import { expect, it } from "vitest";
 import {
   classifyJobRunner,
   extractGhApiErrorKind,
+  mapCompletedRun,
   mapGhConclusion,
 } from "./ci-github-parser.ts";
-import { createCiService } from "./ci-service.ts";
+import { CI_MAX_CONCURRENT_GH_REQUESTS, createCiService } from "./ci-service.ts";
 
 function fakeEdgeGhApi(calls: string[]): (rawPath: string) => Promise<unknown> {
   return (rawPath) => {
@@ -107,6 +108,29 @@ it("classifies job runners across self-hosted list, group name, labels, and unas
       new Set(),
     ),
   ).toEqual({ runnerKind: "self_hosted", runnerName: "my-box" });
+  expect(
+    classifyJobRunner(
+      { ...base, runner_name: "mystery-box", runner_group_name: null, labels: ["linux"] },
+      new Set(),
+    ),
+  ).toEqual({ runnerKind: "unknown", runnerName: "mystery-box" });
+});
+
+it("falls back workflowName from name to display_title and finally null without hardcoded English", () => {
+  const baseRun = {
+    id: 1,
+    head_branch: "main",
+    event: "push",
+    status: "completed",
+    conclusion: "success",
+    run_started_at: "2026-12-10T10:00:00Z",
+    created_at: "2026-12-10T10:00:00Z",
+    html_url: "https://github.com/example-org/demo/actions/runs/1",
+  };
+  expect(mapCompletedRun({ ...baseRun, name: "ci", display_title: "feat: x" }).workflowName).toBe("ci");
+  expect(mapCompletedRun({ ...baseRun, name: null, display_title: "feat: x" }).workflowName).toBe("feat: x");
+  expect(mapCompletedRun({ ...baseRun, name: "   ", display_title: "" }).workflowName).toBeNull();
+  expect(mapCompletedRun({ ...baseRun, name: null, display_title: null }).workflowName).toBeNull();
 });
 
 it("falls back to repos/{owner}/{repo} for owner type when a repo has no runs and isolates per-run job errors", async () => {
@@ -131,6 +155,7 @@ it("falls back to repos/{owner}/{repo} for owner type when a repo has no runs an
   expect(activeProj?.queued[0]?.jobsError).toBe("timeout");
   expect(activeProj?.queued[0]?.branch).toBe("");
   expect(activeProj?.queued[0]?.startedAt).toBe("2026-12-10T10:00:00Z");
-  expect(calls.filter((p) => p === "orgs/example-org/actions/runners")).toHaveLength(1);
+  expect(calls.filter((p) => p === "orgs/example-org/actions/runners?per_page=100")).toHaveLength(1);
   expect(calls).toContain("repos/example-org/empty-repo");
+  expect(CI_MAX_CONCURRENT_GH_REQUESTS).toBe(4);
 });

@@ -3,7 +3,7 @@ import {
   type CiActiveRun,
   type CiProject,
   type CiProjectRunners,
-  type GhApiErrorKind,
+  type GithubUnavailableReason,
   type ListCiInput,
   type ListCiOutput,
 } from "@orca-board/contract";
@@ -24,7 +24,10 @@ import {
   type ParsedGhRun,
 } from "./ci-github-parser.ts";
 
-interface CiGithubRepo {
+export const CI_MAX_CONCURRENT_GH_REQUESTS = 4;
+const CI_GH_API_PER_PAGE = 100;
+
+export interface CiGithubRepo {
   readonly projectId: string;
   readonly projectName: string;
   readonly owner: string;
@@ -32,7 +35,7 @@ interface CiGithubRepo {
 }
 
 export interface CiServiceDeps {
-  readonly ghApi: (path: string) => Promise<unknown>;
+  readonly ghApi: (path: string, remote?: string) => Promise<unknown>;
   readonly listGithubRepos: () => Promise<readonly CiGithubRepo[]>;
 }
 
@@ -58,15 +61,55 @@ type RunBucketsResult =
       readonly inProgress: readonly ParsedGhRun[];
       readonly completed: readonly ParsedGhRun[];
     }
-  | { readonly ok: false; readonly error: GhApiErrorKind };
+  | { readonly ok: false; readonly error: GithubUnavailableReason };
 
 type RunJobsFetchResult =
   | { readonly ok: true; readonly jobs: readonly ParsedGhJob[] }
-  | { readonly ok: false; readonly error: GhApiErrorKind };
+  | { readonly ok: false; readonly error: GithubUnavailableReason };
 
 type OwnerTypeResult =
   | { readonly ok: true; readonly ownerType: GhOwnerType }
-  | { readonly ok: false; readonly error: GhApiErrorKind };
+  | { readonly ok: false; readonly error: GithubUnavailableReason };
+
+function createConcurrencyLimiter(
+  maxConcurrent: number,
+): <T>(task: () => Promise<T>) => Promise<T> {
+  const limit = Math.max(1, maxConcurrent);
+  let active = 0;
+  const waiters: Array<() => void> = [];
+
+  async function acquire(): Promise<void> {
+    if (active < limit) {
+      active += 1;
+      return;
+    }
+    await new Promise<void>((resolve) => {
+      waiters.push(resolve);
+    });
+  }
+
+  function release(): void {
+    const next = waiters.shift();
+    if (next !== undefined) {
+      next();
+      return;
+    }
+    active -= 1;
+  }
+
+  return async <T>(task: () => Promise<T>): Promise<T> => {
+    await acquire();
+    try {
+      return await task();
+    } finally {
+      release();
+    }
+  };
+}
+
+function repoRemote(repo: CiGithubRepo): string {
+  return `github.com/${repo.owner}/${repo.repo}`;
+}
 
 function buildRepoRunsPath(
   repo: CiGithubRepo,
@@ -74,20 +117,21 @@ function buildRepoRunsPath(
 ): string {
   const owner = encodeURIComponent(repo.owner);
   const name = encodeURIComponent(repo.repo);
-  const extra =
-    status === "completed" ? `&per_page=${String(CI_MAX_COMPLETED_RUNS)}` : "";
-  return `repos/${owner}/${name}/actions/runs?status=${status}${extra}`;
+  const perPage =
+    status === "completed" ? CI_MAX_COMPLETED_RUNS : CI_GH_API_PER_PAGE;
+  return `repos/${owner}/${name}/actions/runs?status=${status}&per_page=${String(perPage)}`;
 }
 
 async function fetchRepoRunBuckets(
   repo: CiGithubRepo,
   ghApi: CiServiceDeps["ghApi"],
 ): Promise<RunBucketsResult> {
+  const remote = repoRemote(repo);
   try {
     const [queuedRaw, inProgressRaw, completedRaw] = await Promise.all([
-      ghApi(buildRepoRunsPath(repo, "queued")),
-      ghApi(buildRepoRunsPath(repo, "in_progress")),
-      ghApi(buildRepoRunsPath(repo, "completed")),
+      ghApi(buildRepoRunsPath(repo, "queued"), remote),
+      ghApi(buildRepoRunsPath(repo, "in_progress"), remote),
+      ghApi(buildRepoRunsPath(repo, "completed"), remote),
     ]);
     const queued = [...parseGhRunsResponse(queuedRaw)].sort(compareRunsNewestFirst);
     const inProgress = [...parseGhRunsResponse(inProgressRaw)].sort(
@@ -113,7 +157,7 @@ async function resolveRepoOwnerType(
   }
   try {
     const path = `repos/${encodeURIComponent(repo.owner)}/${encodeURIComponent(repo.repo)}`;
-    const parsed = parseGhRepoOwnerType(await ghApi(path));
+    const parsed = parseGhRepoOwnerType(await ghApi(path, repoRemote(repo)));
     if (parsed === null) {
       return { ok: false, error: "failed" };
     }
@@ -125,10 +169,11 @@ async function resolveRepoOwnerType(
 
 async function fetchRunnersAtPath(
   path: string,
+  remote: string,
   ghApi: CiServiceDeps["ghApi"],
 ): Promise<CiProjectRunners> {
   try {
-    const raw = await ghApi(path);
+    const raw = await ghApi(path, remote);
     const runners = parseGhRunnersResponse(raw).map(mapGhRunner);
     return { status: "available", items: runners };
   } catch (err: unknown) {
@@ -137,17 +182,17 @@ async function fetchRunnersAtPath(
 }
 
 function fetchOrgRunnersOnce(
-  org: string,
+  repo: CiGithubRepo,
   ghApi: CiServiceDeps["ghApi"],
   orgRunnersCache: Map<string, Promise<CiProjectRunners>>,
 ): Promise<CiProjectRunners> {
-  const key = org.toLowerCase();
+  const key = repo.owner.toLowerCase();
   const cached = orgRunnersCache.get(key);
   if (cached !== undefined) {
     return cached;
   }
-  const path = `orgs/${encodeURIComponent(org)}/actions/runners`;
-  const pending = fetchRunnersAtPath(path, ghApi);
+  const path = `orgs/${encodeURIComponent(repo.owner)}/actions/runners?per_page=${String(CI_GH_API_PER_PAGE)}`;
+  const pending = fetchRunnersAtPath(path, repoRemote(repo), ghApi);
   orgRunnersCache.set(key, pending);
   return pending;
 }
@@ -163,10 +208,10 @@ async function fetchProjectRunners(
     return { status: "unavailable", reason: ownerTypeResult.error };
   }
   if (ownerTypeResult.ownerType === "Organization") {
-    return fetchOrgRunnersOnce(repo.owner, ghApi, orgRunnersCache);
+    return fetchOrgRunnersOnce(repo, ghApi, orgRunnersCache);
   }
-  const path = `repos/${encodeURIComponent(repo.owner)}/${encodeURIComponent(repo.repo)}/actions/runners`;
-  return fetchRunnersAtPath(path, ghApi);
+  const path = `repos/${encodeURIComponent(repo.owner)}/${encodeURIComponent(repo.repo)}/actions/runners?per_page=${String(CI_GH_API_PER_PAGE)}`;
+  return fetchRunnersAtPath(path, repoRemote(repo), ghApi);
 }
 
 async function fetchJobsForRun(
@@ -174,9 +219,9 @@ async function fetchJobsForRun(
   runId: number,
   ghApi: CiServiceDeps["ghApi"],
 ): Promise<RunJobsFetchResult> {
-  const path = `repos/${encodeURIComponent(repo.owner)}/${encodeURIComponent(repo.repo)}/actions/runs/${String(runId)}/jobs`;
+  const path = `repos/${encodeURIComponent(repo.owner)}/${encodeURIComponent(repo.repo)}/actions/runs/${String(runId)}/jobs?per_page=${String(CI_GH_API_PER_PAGE)}`;
   try {
-    const jobs = parseGhJobsResponse(await ghApi(path));
+    const jobs = parseGhJobsResponse(await ghApi(path, repoRemote(repo)));
     return { ok: true, jobs };
   } catch (err: unknown) {
     return { ok: false, error: extractGhApiErrorKind(err) };
@@ -255,6 +300,9 @@ async function loadProjectCi(
 }
 
 export function createCiService(deps: CiServiceDeps): CiService {
+  const runLimited = createConcurrencyLimiter(CI_MAX_CONCURRENT_GH_REQUESTS);
+  const limitedGhApi: CiServiceDeps["ghApi"] = (path, remote) =>
+    runLimited(() => deps.ghApi(path, remote));
   return {
     async list(input: ListCiInput): Promise<ListCiOutput> {
       const repos = await deps.listGithubRepos();
@@ -268,7 +316,7 @@ export function createCiService(deps: CiServiceDeps): CiService {
       const orgRunnersCache = new Map<string, Promise<CiProjectRunners>>();
       const projects = await Promise.all(
         targetRepos.map((repo) =>
-          loadProjectCi(repo, deps.ghApi, orgRunnersCache),
+          loadProjectCi(repo, limitedGhApi, orgRunnersCache),
         ),
       );
       return { projects };
