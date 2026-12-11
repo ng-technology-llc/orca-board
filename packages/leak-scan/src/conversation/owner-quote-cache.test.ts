@@ -2,7 +2,9 @@ import {
   appendFileSync,
   mkdirSync,
   mkdtempSync,
+  realpathSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -138,7 +140,24 @@ describe("conversation discovery and default roots", () => {
     expect(resolveDefaultOwnerQuoteCacheDir(env)).toBe(join(xdgCache, "orca-board", "owner-quote"));
 
     const found = discoverConversationFiles([...defaultRoots, ...defaultRoots]);
-    expect(found.map((f) => f.path)).toEqual([agyDirect, topSession, agySwap].sort());
+    expect(found.map((f) => f.path)).toEqual(
+      [agyDirect, topSession, agySwap].map((file) => realpathSync(file)).sort(),
+    );
+  });
+});
+
+describe("conversation discovery symlink canonicalization", () => {
+  it("canonicalizes and deduplicates transcripts discovered through a symlinked root", () => {
+    const work = makeTempDir("oq-disc-symlink-");
+    const realRoot = join(work, "real");
+    const linkRoot = join(work, "link");
+    const sessionFile = join(realRoot, "projects", "-proj", "s1.jsonl");
+    mkdirSync(dirname(sessionFile), { recursive: true });
+    writeFileSync(sessionFile, "");
+    symlinkSync(realRoot, linkRoot, "dir");
+
+    const found = discoverConversationFiles([linkRoot, realRoot]);
+    expect(found.map((f) => f.path)).toEqual([realpathSync(sessionFile)]);
   });
 });
 

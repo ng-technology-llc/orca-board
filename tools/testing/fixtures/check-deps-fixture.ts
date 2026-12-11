@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -67,8 +67,9 @@ const WORKSPACE_PACKAGES = [
 
 async function createTempWorkspace(
   files: Readonly<Record<string, string>>,
+  tempRoot: string = tmpdir(),
 ): Promise<string> {
-  const tempDir = await mkdtemp(join(tmpdir(), "orca-deps-test-"));
+  const tempDir = await mkdtemp(join(tempRoot, "orca-deps-test-"));
   const scopeDir = join(tempDir, "node_modules", "@orca-board");
   await Promise.all([
     mkdir(scopeDir, { recursive: true }),
@@ -114,6 +115,7 @@ async function createTempWorkspace(
 export async function cruiseTempWorkspace(
   files: Readonly<Record<string, string>>,
   targets: readonly string[] = ["apps", "packages", "tools"],
+  cruiseOptions?: { readonly tempRoot?: string },
 ): Promise<{
   readonly exitCode: number;
   readonly result: ICruiseResult;
@@ -122,12 +124,13 @@ export async function cruiseTempWorkspace(
   if (baseCruiseOptions === undefined) {
     throw new Error("未初始化 dependency-cruiser 配置");
   }
-  const tempDir = await createTempWorkspace(files);
+  const tempDir = await createTempWorkspace(files, cruiseOptions?.tempRoot);
   try {
+    const canonicalBaseDir = await realpath(tempDir);
     const options: ICruiseOptions = {
       ...baseCruiseOptions,
-      baseDir: tempDir,
-      tsConfig: { fileName: join(tempDir, "tsconfig.json") },
+      baseDir: canonicalBaseDir,
+      tsConfig: { fileName: join(canonicalBaseDir, "tsconfig.json") },
       validate: true,
     };
     const cruised = await cruise([...targets], options);

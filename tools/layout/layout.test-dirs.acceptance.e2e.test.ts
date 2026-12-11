@@ -6,7 +6,7 @@
 import { spawn } from "node:child_process";
 import { generateKeyPairSync } from "node:crypto";
 import { existsSync } from "node:fs";
-import { copyFile, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join, relative, resolve } from "node:path";
 import { parseJson } from "@orca-board/contract";
@@ -140,7 +140,8 @@ it.each(TEST_DIR_CASES)("第 4 条：覆盖率不算 $dir 里的文件（同包�
   const result = await runCommand(join(REPO_ROOT, "node_modules", ".bin", "vitest"), args, root, checkEnv(REPO_ROOT, work));
   expect(result.code, result.output).toBe(0);
   const summary = parseJson(await readFile(join(reports, "coverage-summary.json"), "utf8"), CoverageSummarySchema);
-  const counted = Object.keys(summary).map((key) => relative(root, key));
+  const realRoot = await realpath(root);
+  const counted = Object.keys(summary).map((key) => relative(realRoot, key));
   expect(counted).toContain(normal);
   expect(counted).not.toContain(c.fixture.path);
 });
