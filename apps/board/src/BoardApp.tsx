@@ -59,13 +59,16 @@ function readIsWideViewport(): boolean {
 
 function subscribeWideViewport(onStoreChange: () => void): () => void {
   if (typeof window === "undefined") return () => undefined;
+  window.addEventListener("resize", onStoreChange);
   if (typeof window.matchMedia !== "function") {
-    window.addEventListener("resize", onStoreChange);
     return () => { window.removeEventListener("resize", onStoreChange); };
   }
   const mql = window.matchMedia(WIDE_VIEWPORT_QUERY);
   mql.addEventListener("change", onStoreChange);
-  return () => { mql.removeEventListener("change", onStoreChange); };
+  return () => {
+    window.removeEventListener("resize", onStoreChange);
+    mql.removeEventListener("change", onStoreChange);
+  };
 }
 
 function defaultReloadPage(): void {

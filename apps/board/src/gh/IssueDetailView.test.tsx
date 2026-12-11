@@ -41,38 +41,24 @@ function makeIssuePayload(overrides: Record<string, unknown> = {}): Record<strin
   };
 }
 
+function makeExitedAgentIssuePayload(): Record<string, unknown> {
+  return makeIssuePayload({
+    body: "   ",
+    workGroups: [{ name: "grp-111", agents: [{ id: EXITED_AGENT_ID, status: "unreported" }] }],
+    comments: [
+      { author: "octo", createdAt: "2026-12-07T09:00:00.000Z", body: `[Bad Link](${JS_SCHEME_URL}) and [Safe Link](${SAFE_DOC_URL})` },
+      { author: "octo", createdAt: "2026-12-07T09:00:00.000Z", body: "Second same-second comment" },
+    ],
+  });
+}
+
 it("renders empty body placeholder, neutralizes javascript: links, and handles exited work-group AIs", async () => {
   const user = userEvent.setup();
   const onOpenAgent = vi.fn();
   const apiBundle = createBoardApiClient({
     baseUrl: "http://127.0.0.1:47130",
     getToken: () => "tok-owner",
-    fetch: () =>
-      Promise.resolve(
-        jsonResponse(
-          makeIssuePayload({
-            body: "   ",
-            workGroups: [
-              {
-                name: "grp-111",
-                agents: [{ id: EXITED_AGENT_ID, status: "unreported" }],
-              },
-            ],
-            comments: [
-              {
-                author: "octo",
-                createdAt: "2026-12-07T09:00:00.000Z",
-                body: `[Bad Link](${JS_SCHEME_URL}) and [Safe Link](${SAFE_DOC_URL})`,
-              },
-              {
-                author: "octo",
-                createdAt: "2026-12-07T09:00:00.000Z",
-                body: "Second same-second comment",
-              },
-            ],
-          }),
-        ),
-      ),
+    fetch: () => Promise.resolve(jsonResponse(makeExitedAgentIssuePayload())),
   });
 
   render(
@@ -98,8 +84,59 @@ it("renders empty body placeholder, neutralizes javascript: links, and handles e
   expect(safeAnchor?.getAttribute("target")).toBe("_blank");
   expect(safeAnchor?.getAttribute("rel")).toBe("noopener noreferrer");
 
-  await user.click(screen.getByRole("button", { name: /m1:t99/u }));
+  const exitedLabel = enMessages["board.agent_exited_fallback_name"];
+  expect(screen.queryByText(/m1:t99/u)).toBeNull();
+  const exitedButton = screen.getByRole("button", { name: new RegExp(exitedLabel, "u") });
+  expect(exitedButton.getAttribute("aria-label") ?? "").not.toContain("m1:t99");
+  expect(exitedButton.textContent).toContain(exitedLabel);
+  await user.click(exitedButton);
   expect(onOpenAgent).toHaveBeenCalledWith(EXITED_AGENT_ID);
+});
+
+it("skips Escape when defaultPrevented or IME isComposing, closes on plain Escape, and cleans up on unmount", async () => {
+  const onClose = vi.fn();
+  const apiBundle = createBoardApiClient({
+    baseUrl: "http://127.0.0.1:47130",
+    getToken: () => "tok-owner",
+    fetch: () => Promise.resolve(jsonResponse(makeIssuePayload())),
+  });
+
+  const { unmount } = render(
+    <IssueDetailView
+      locale="en"
+      apiBundle={apiBundle}
+      target={{ projectId: ALPHA_ID, number: 111 }}
+      projects={[]}
+      onClose={onClose}
+      onOpenAgent={vi.fn()}
+      onUnauthorized={vi.fn()}
+      onVersionMismatch={vi.fn()}
+    />,
+  );
+  await screen.findByText("Sample body");
+
+  const composingEscape = new KeyboardEvent("keydown", {
+    key: "Escape",
+    isComposing: true,
+    bubbles: true,
+    cancelable: true,
+  });
+  window.dispatchEvent(composingEscape);
+  expect(onClose).toHaveBeenCalledTimes(0);
+
+  const consumeFirst = (event: KeyboardEvent): void => {
+    event.preventDefault();
+  };
+  window.addEventListener("keydown", consumeFirst, { capture: true, once: true });
+  window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+  expect(onClose).toHaveBeenCalledTimes(0);
+
+  window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+  expect(onClose).toHaveBeenCalledTimes(1);
+
+  unmount();
+  window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+  expect(onClose).toHaveBeenCalledTimes(1);
 });
 
 it("ignores stale out-of-order responses when switching between issues", async () => {

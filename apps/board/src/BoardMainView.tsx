@@ -13,7 +13,9 @@ import type { QuoteDraftsController } from "./conversation/composer/composer-quo
 import type { QuestionsController } from "./questions/use-questions.ts";
 import { ConversationView } from "./conversation/messages/ConversationView.tsx";
 import { ProjectSection } from "./agents/ProjectSection.tsx";
-import { SidebarTabsPanel, resolveEffectiveProjectId, type SidebarTabId } from "./agents/SidebarTabStrip.tsx";
+import {
+  SidebarTabsPanel, isIssueTargetInScope, resolveEffectiveProjectId, type SidebarTabId,
+} from "./agents/SidebarTabStrip.tsx";
 import { buildTerminalTree, findProjectIdForSelection, type ProjectTreeSection } from "./agents/terminal-tree.ts";
 import { IssueDetailView } from "./gh/IssueDetailView.tsx";
 import type { SelectedIssueTarget } from "./gh/use-issue-detail.ts";
@@ -73,21 +75,15 @@ function findTerminalInProjects(projects: readonly ProjectGroup[], terminalId: T
 }
 
 export interface BoardMainViewProps {
-  readonly locale: Locale;
-  readonly apiBundle: BoardApiClientBundle;
+  readonly locale: Locale; readonly apiBundle: BoardApiClientBundle;
   readonly ownerSendClient: OwnerSendClient;
   readonly conversationStreamAdapter: ConversationStreamAdapter;
   readonly terminalScreenStreamAdapter: TerminalScreenStreamAdapter;
-  readonly questionsController: QuestionsController;
-  readonly quotesController: QuoteDraftsController;
-  readonly isExchanging: boolean;
-  readonly isAuthenticated: boolean;
-  readonly versionMismatch: boolean;
-  readonly isWideViewport: boolean;
-  readonly sidebarHeader: ReactElement | null;
-  readonly alertsNode?: ReactElement | null;
-  readonly snapshot: BoardStoreSnapshot;
-  readonly referenceNowMs: number;
+  readonly questionsController: QuestionsController; readonly quotesController: QuoteDraftsController;
+  readonly isExchanging: boolean; readonly isAuthenticated: boolean;
+  readonly versionMismatch: boolean; readonly isWideViewport: boolean;
+  readonly sidebarHeader: ReactElement | null; readonly alertsNode?: ReactElement | null;
+  readonly snapshot: BoardStoreSnapshot; readonly referenceNowMs: number;
   readonly selection: BoardSelection | null;
   readonly onSelectAgent: (agent: AgentSummary) => void;
   readonly onSelectAgentId?: (agentId: AgentId) => void;
@@ -95,8 +91,7 @@ export interface BoardMainViewProps {
   readonly onRenameAgent?: (agent: AgentSummary, name: string) => Promise<void>;
   readonly onSelectTerminal: (terminal: PlainTerminalSummary) => void;
   readonly onClearSelection: () => void;
-  readonly onUnauthorized: () => void;
-  readonly onVersionMismatch: () => void;
+  readonly onUnauthorized: () => void; readonly onVersionMismatch: () => void;
 }
 
 function toggleIdInSet(prev: ReadonlySet<string>, toggleId: string): ReadonlySet<string> {
@@ -117,12 +112,9 @@ function selectionKeyOf(selection: BoardSelection | null): string | null {
 }
 
 interface BoardProjectListProps extends BoardMainViewProps {
-  readonly isSidebar: boolean;
-  readonly sections: readonly ProjectTreeSection[];
-  readonly expandedProjectIds: ReadonlySet<string>;
-  readonly expandedToggleIds: ReadonlySet<string>;
-  readonly onToggleProject: (projectId: ProjectId) => void;
-  readonly onTogglePlainGroup: (toggleId: string) => void;
+  readonly isSidebar: boolean; readonly sections: readonly ProjectTreeSection[];
+  readonly expandedProjectIds: ReadonlySet<string>; readonly expandedToggleIds: ReadonlySet<string>;
+  readonly onToggleProject: (projectId: ProjectId) => void; readonly onTogglePlainGroup: (toggleId: string) => void;
 }
 
 function BoardProjectList(props: BoardProjectListProps): ReactElement {
@@ -210,14 +202,33 @@ function useSidebarProjectExpandState(sections: readonly ProjectTreeSection[], s
 function useSidebarTabsState(props: BoardMainViewProps) {
   const [activeTab, setActiveTab] = useState<SidebarTabId>("conversations");
   const [filterProjectId, setFilterProjectId] = useState<ProjectId | null>(null);
-  const [selectedIssue, setSelectedIssue] = useState<SelectedIssueTarget | null>(null);
+  const [rawSelectedIssue, setRawSelectedIssue] = useState<SelectedIssueTarget | null>(null);
   const selectedProjectId = resolveEffectiveProjectId(props.snapshot.projects, filterProjectId);
-  const onUnauthorized = props.onUnauthorized;
-  const handleUnauthorized = useCallback((): void => { setSelectedIssue(null); onUnauthorized(); }, [onUnauthorized]);
+  const selectedIssue =
+    rawSelectedIssue !== null && isIssueTargetInScope(props.snapshot.projects, selectedProjectId, rawSelectedIssue)
+      ? rawSelectedIssue : null;
+  if (rawSelectedIssue !== null && selectedIssue === null) setRawSelectedIssue(null);
+  const { isWideViewport, selection, onClearSelection, onUnauthorized } = props;
+  useEffect(() => {
+    if (!isWideViewport && selectedIssue !== null && selection !== null) onClearSelection();
+  }, [isWideViewport, onClearSelection, selectedIssue, selection]);
+  const handleUnauthorized = useCallback((): void => { setRawSelectedIssue(null); onUnauthorized(); }, [onUnauthorized]);
+  const handleSelectProjectId = useCallback((nextProjectId: ProjectId | null): void => {
+    setFilterProjectId(nextProjectId);
+    setRawSelectedIssue((prev) => (prev !== null && nextProjectId !== null && prev.projectId !== nextProjectId ? null : prev));
+  }, []);
+  const handleSelectIssue = useCallback((target: SelectedIssueTarget): void => {
+    setRawSelectedIssue(target);
+    if (!isWideViewport && selection !== null) onClearSelection();
+  }, [isWideViewport, onClearSelection, selection]);
+  const closeIssueDetail = useCallback((): void => {
+    setRawSelectedIssue(null);
+    if (!isWideViewport && selection !== null) onClearSelection();
+  }, [isWideViewport, onClearSelection, selection]);
   return {
     activeTab, onSelectTab: setActiveTab, locale: props.locale, projects: props.snapshot.projects,
-    selectedProjectId, onSelectProjectId: setFilterProjectId,
-    selectedIssue, onSelectIssue: setSelectedIssue, setSelectedIssue,
+    selectedProjectId, onSelectProjectId: handleSelectProjectId,
+    selectedIssue, onSelectIssue: handleSelectIssue, setSelectedIssue: setRawSelectedIssue, closeIssueDetail,
     apiBundle: props.apiBundle, referenceNowMs: props.referenceNowMs,
     onUnauthorized: handleUnauthorized, onVersionMismatch: props.onVersionMismatch,
   };
@@ -270,13 +281,13 @@ export function BoardMainView(props: BoardMainViewProps): ReactElement {
   const issueDetailNode = sidebarTabs.selectedIssue !== null ? (
     <IssueDetailView
       locale={props.locale} apiBundle={props.apiBundle} target={sidebarTabs.selectedIssue}
-      projects={props.snapshot.projects} onClose={() => { sidebarTabs.setSelectedIssue(null); }}
+      projects={props.snapshot.projects} onClose={sidebarTabs.closeIssueDetail}
       onOpenAgent={handleOpenIssueAgent}
       onUnauthorized={sidebarTabs.onUnauthorized} onVersionMismatch={props.onVersionMismatch}
     />
   ) : null;
 
-  if (!props.isWideViewport && props.selection === null) {
+  if (!props.isWideViewport && (props.selection === null || issueDetailNode !== null)) {
     return (
       <div className="board-narrow-home">
         <div hidden={issueDetailNode !== null}>
