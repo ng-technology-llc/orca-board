@@ -80,9 +80,28 @@ export async function withRenameBoard(layout: (root: string) => RenameLayout, bo
 }
 
 const rowSelector = (agentId: string): string => `aside.board-sidebar [role="treeitem"][data-terminal-id="${agentId}"]`;
+const COLLAPSED_PROJECT_TOGGLE = 'aside.board-sidebar [data-testid^="project-row-"] [aria-expanded="false"]';
+
+/**
+ * Expands collapsed sidebar project rows (#457) until `agent-open-<agentId>` becomes visible.
+ * Does nothing when the button is already visible (overview project list or an already expanded project).
+ */
+async function revealAgentOpenButton(page: Page, agentId: string): Promise<void> {
+  const button = page.getByTestId(`agent-open-${agentId}`).filter({ visible: true }).first();
+  await vi.waitFor(async () => {
+    if ((await button.count()) > 0) return;
+    const collapsed = page.locator(COLLAPSED_PROJECT_TOGGLE);
+    while ((await collapsed.count()) > 0) {
+      await collapsed.first().click();
+      if ((await button.count()) > 0) return;
+    }
+    expect(await button.count(), `agent-open-${agentId} is visible`).toBeGreaterThan(0);
+  }, { timeout: 8_000, interval: 50 });
+}
 
 /** Opens the conversation of `agentId` (its `agent-open-*` button) and waits for the left column and the conversation. */
 export async function openConversation(page: Page, agentId: string): Promise<void> {
+  await revealAgentOpenButton(page, agentId);
   await page.getByTestId(`agent-open-${agentId}`).filter({ visible: true }).first().click();
   await page.locator("aside.board-sidebar").waitFor({ state: "visible", timeout: 8_000 });
   await page.getByTestId("conversation-view").waitFor({ state: "visible", timeout: 8_000 });
