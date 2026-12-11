@@ -103,6 +103,10 @@ node tools/install-shims.ts
     # 或在 orca-board 仓库根目录运行
     node tools/guard/owner-quote/owner-quote.ts update
     ```
+- **扣掉推往仓库公开主干上已有的段落（`refs/remotes/<远端名>/main`）**：
+  - **扣哪份 `main`**：按本次 `git push` 推往的远端名，只认本地记录的该远端主干引用 `refs/remotes/<远端名>/main`（不拿其他远端或别的仓库的 `main` 来扣）；本地缓存文件（`${XDG_CACHE_HOME:-$HOME/.cache}/orca-board/owner-quote/public-main.sqlite`）只存加盐哈希、布隆过滤器与整数位置，不存明文和路径。
+  - **什么算原样有**：按原话检查同款切词（汉字逐字、英文数字成词，标点、空白、大小写、Markdown 记号不影响），外发文字里一段连续的词原样连续出现在 `refs/remotes/<远端名>/main` 某个**已跟踪**文本文件里，且该段不少于 `20` 个单位（`prose` 和 `raw` 两趟都照此扣），这一段就不算原话；不足 `20` 个单位的短公开词组**不扣**，避免拆碎放过新原话。
+  - **什么时候不扣**：直接推到网址（没有远端名）、找不到对应远端、没有 `refs/remotes/<远端名>/main` 引用、句子只在本地未推提交或远端非 `main` 分支里、以及不足 `20` 个单位的短公开词组，一律**不扣**，照原话规则判。手动预查也可执行 `node tools/guard/owner-quote/owner-quote.ts check --repo <仓库目录> [--remote <远端名>]`（默认 `origin`）。
 - **放行码怎么用（误拦时）**：
   - 替身因疑似交办人原话拦下时，会打印命中位置（不含原话与对话文件路径）以及一个只认当前内容与显式参数的放行码（不含原话）：
     ```text

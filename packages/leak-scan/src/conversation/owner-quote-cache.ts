@@ -1,10 +1,13 @@
 import { performance } from "node:perf_hooks";
+import { resolveRemoteMainTree } from "../leak-guard/git-public-main.ts";
 import {
   DEFAULT_OWNER_QUOTE_SHINGLE_K,
   inspectTextWithPostingLookup,
   type OwnerQuoteCheckResult,
 } from "../leak-guard/owner-quote-matcher.ts";
+import type { PublicMainPostingLookup } from "../leak-guard/public-main-mask.ts";
 import { loadOwnerQuoteExcludeList } from "./exclude-list.ts";
+import { openPublicMainSessionForTree, type PublicMainSession } from "./public-main-cache.ts";
 import { QuoteCacheStore, OwnerQuoteCacheError, type OpenQuoteCacheOptions } from "./quote-cache-store.ts";
 import { syncStoreWithRoots } from "./quote-cache-sync.ts";
 import { hashShingleToInt64 } from "./shingle-hash.ts";
@@ -36,12 +39,17 @@ export interface OpenOwnerQuoteCacheSessionOptions extends UpdateOwnerQuoteCache
 export interface OwnerQuoteCacheSession {
   readonly files: number;
   readonly bytesRead: number;
-  readonly checkText: (text: string) => OwnerQuoteCheckResult;
+  readonly checkText: (
+    text: string,
+    lookupPublicMainPostings?: PublicMainPostingLookup,
+  ) => OwnerQuoteCheckResult;
   readonly close: () => void;
 }
 
 export interface CheckOwnerQuoteCacheOptions extends OpenOwnerQuoteCacheSessionOptions {
   readonly text: string;
+  readonly lookupPublicMainPostings?: PublicMainPostingLookup;
+  readonly publicMainThresholdUnits?: number;
 }
 
 export interface OwnerQuoteCacheCheckResult {
@@ -118,10 +126,14 @@ export function openOwnerQuoteCacheSession(
   const { store, files, bytesRead } = openSyncedStore(options, shingleK);
   try {
     store.refreshReadState();
-    const checkText = (text: string): OwnerQuoteCheckResult =>
+    const checkText = (
+      text: string,
+      lookupPublicMainPostings?: PublicMainPostingLookup,
+    ): OwnerQuoteCheckResult =>
       inspectTextWithPostingLookup({
         text,
         shingleK,
+        ...(lookupPublicMainPostings !== undefined ? { lookupPublicMainPostings } : {}),
         ...(options.proseThresholdUnits !== undefined
           ? { proseThresholdUnits: options.proseThresholdUnits }
           : {}),
@@ -146,6 +158,40 @@ export function openOwnerQuoteCacheSession(
   }
 }
 
+export interface PublicMainCheckTarget {
+  readonly gitBin: string;
+  readonly repoDir: string;
+  readonly remoteName: string;
+  readonly env: Readonly<Record<string, string | undefined>>;
+}
+
+export interface CheckOwnerQuoteAndPublicMainOptions extends CheckOwnerQuoteCacheOptions {
+  readonly publicMain?: PublicMainCheckTarget;
+}
+
+function buildCheckResult(
+  verdict: OwnerQuoteCheckResult,
+  session: OwnerQuoteCacheSession,
+  t0: number,
+): OwnerQuoteCacheCheckResult {
+  const scoreUnits =
+    verdict.mode === "prose"
+      ? verdict.proseScoreUnits
+      : verdict.mode === "unstripped"
+        ? verdict.unstrippedScoreUnits
+        : Math.max(verdict.proseScoreUnits, verdict.unstrippedScoreUnits);
+  return {
+    matched: verdict.matched,
+    mode: verdict.mode,
+    scoreUnits,
+    proseScoreUnits: verdict.proseScoreUnits,
+    unstrippedScoreUnits: verdict.unstrippedScoreUnits,
+    files: session.files,
+    bytesRead: session.bytesRead,
+    ms: roundMs(performance.now() - t0),
+  };
+}
+
 /**
  * Incrementally updates the owner-quote cache and checks `options.text` for
  * substantial verbatim owner quotes via the shared two-pass matcher helper.
@@ -156,24 +202,44 @@ export function checkTextAgainstOwnerQuoteCache(
   const t0 = performance.now();
   const session = openOwnerQuoteCacheSession(options);
   try {
-    const verdict = session.checkText(options.text);
-    const scoreUnits =
-      verdict.mode === "prose"
-        ? verdict.proseScoreUnits
-        : verdict.mode === "unstripped"
-          ? verdict.unstrippedScoreUnits
-          : Math.max(verdict.proseScoreUnits, verdict.unstrippedScoreUnits);
-    return {
-      matched: verdict.matched,
-      mode: verdict.mode,
-      scoreUnits,
-      proseScoreUnits: verdict.proseScoreUnits,
-      unstrippedScoreUnits: verdict.unstrippedScoreUnits,
-      files: session.files,
-      bytesRead: session.bytesRead,
-      ms: roundMs(performance.now() - t0),
-    };
+    const verdict = session.checkText(options.text, options.lookupPublicMainPostings);
+    return buildCheckResult(verdict, session, t0);
   } finally {
+    session.close();
+  }
+}
+
+/**
+ * Checks `options.text` against the owner-quote cache and, when matched and
+ * `options.publicMain` is provided, subtracts verbatim spans from the target
+ * repository's `refs/remotes/<remoteName>/main` hash index.
+ */
+export async function checkTextWithPublicMainCache(
+  options: CheckOwnerQuoteAndPublicMainOptions,
+): Promise<OwnerQuoteCacheCheckResult> {
+  const t0 = performance.now();
+  const session = openOwnerQuoteCacheSession(options);
+  let publicSession: PublicMainSession | undefined;
+  try {
+    let verdict = session.checkText(options.text);
+    if (verdict.matched && options.publicMain !== undefined) {
+      const { gitBin, repoDir, remoteName, env } = options.publicMain;
+      const tree = await resolveRemoteMainTree({ gitBin, repoDir, remoteName, env });
+      if (tree.kind === "error") throw new OwnerQuoteCacheError("cache_io_error");
+      if (tree.kind === "found") {
+        publicSession = await openPublicMainSessionForTree({
+          cacheDir: options.cacheDir,
+          treeSha: tree.treeSha,
+          gitBin,
+          repoDir,
+          env,
+        });
+        verdict = session.checkText(options.text, publicSession.lookupPostings);
+      }
+    }
+    return buildCheckResult(verdict, session, t0);
+  } finally {
+    publicSession?.close();
     session.close();
   }
 }

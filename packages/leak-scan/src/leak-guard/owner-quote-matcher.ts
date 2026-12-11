@@ -1,12 +1,27 @@
+import {
+  buildShingleKey,
+  stripCodeForProse,
+  sumRangeUnits,
+  tokenizeMixedUnits,
+  type QuoteToken,
+} from "../shared/owner-quote-tokens.ts";
+import {
+  computePublicMainMask,
+  splitUnmaskedTokenRuns,
+  type PublicMainPostingLookup,
+} from "./public-main-mask.ts";
+
+export {
+  buildShingleKey,
+  stripCodeForProse,
+  tokenizeMixedUnits,
+  type QuoteToken,
+};
+
 export const DEFAULT_OWNER_QUOTE_PROSE_THRESHOLD_UNITS = 20;
 export const DEFAULT_OWNER_QUOTE_UNSTRIPPED_THRESHOLD_UNITS = 36;
 export const DEFAULT_OWNER_QUOTE_SHINGLE_K = 6;
 export const DEFAULT_OWNER_QUOTE_MAX_GAP_TOKENS = 3;
-
-export interface QuoteToken {
-  readonly norm: string;
-  readonly weight: 1 | 2;
-}
 
 export interface OwnerQuoteMatcherOptions {
   readonly proseThresholdUnits?: number;
@@ -33,85 +48,7 @@ interface ShingleHit {
   readonly docPos: number;
 }
 
-const FENCED_CODE_RE = /(?:^|\n)[ \t]*(`{3,}|~{3,})([^\n]*)\n([\s\S]*?)(?:\n[ \t]*\1[ \t]*(?=\n|$)|$)/gu;
-const INLINE_CODE_RE = /`([^`\n]+)`/gu;
-const QUOTE_PREFIX_RE = /^[ \t]*>+[ \t]?/gmu;
-const MIXED_TOKEN_RE = /(\p{Script=Han})|([A-Za-z0-9]+)/gu;
-const HAN_CHAR_RE = /\p{Script=Han}/gu;
-const PROSE_FENCE_LANGS: ReadonlySet<string> = new Set(["", "txt", "text", "plain", "md", "markdown"]);
-const CODE_SYNTAX_CHAR_RE = /[{};=<>$\\]/u;
 const DEFAULT_MAX_CORPUS_MESSAGES = 2000;
-
-function countHanChars(text: string): number {
-  return text.match(HAN_CHAR_RE)?.length ?? 0;
-}
-
-function shouldKeepFencedBlockAsProse(langRaw: string, body: string): boolean {
-  const hanCount = countHanChars(body);
-  const tokens = tokenizeMixedUnits(body);
-  if (hanCount >= 10 && tokens.length > 0 && hanCount / tokens.length >= 0.35) {
-    return true;
-  }
-  const lang = langRaw.trim().toLowerCase().split(/\s+/u)[0] ?? "";
-  if (PROSE_FENCE_LANGS.has(lang) && !CODE_SYNTAX_CHAR_RE.test(body) && tokens.length >= 6) {
-    return true;
-  }
-  return false;
-}
-
-/**
- * Strips genuine fenced code blocks and inline code spans while preserving
- * natural-language prose smuggled inside backticks or text fences (ADR 0018).
- */
-export function stripCodeForProse(text: string): string {
-  const withoutFences = text.replace(FENCED_CODE_RE, (...args: readonly unknown[]) => {
-    const langRaw = typeof args[2] === "string" ? args[2] : "";
-    const body = typeof args[3] === "string" ? args[3] : "";
-    return shouldKeepFencedBlockAsProse(langRaw, body) ? `\n${body}\n` : "\n";
-  });
-  const withoutInline = withoutFences.replace(INLINE_CODE_RE, (...args: readonly unknown[]) => {
-    const inner = typeof args[1] === "string" ? args[1] : "";
-    return countHanChars(inner) >= 6 ? ` ${inner} ` : " ";
-  });
-  return withoutInline.replace(QUOTE_PREFIX_RE, "");
-}
-
-/**
- * Tokenizes mixed CJK and English text into weighted units:
- * 1 Han character = 1 unit, 1 ASCII word/number token = 2 units.
- */
-export function tokenizeMixedUnits(text: string): readonly QuoteToken[] {
-  const tokens: QuoteToken[] = [];
-  for (const match of text.matchAll(MIXED_TOKEN_RE)) {
-    const han = match[1];
-    if (han !== undefined) {
-      tokens.push({ norm: han, weight: 1 });
-      continue;
-    }
-    const word = match[2];
-    if (word !== undefined) {
-      tokens.push({ norm: word.toLowerCase(), weight: 2 });
-    }
-  }
-  return tokens;
-}
-
-export function buildShingleKey(tokens: readonly QuoteToken[], start: number, k: number): string {
-  let key = tokens[start]?.norm ?? "";
-  for (let i = 1; i < k; i += 1) {
-    key += `\u001f${tokens[start + i]?.norm ?? ""}`;
-  }
-  return key;
-}
-
-function sumRangeUnits(tokens: readonly QuoteToken[], start: number, endExclusive: number): number {
-  let total = 0;
-  const limit = Math.min(endExclusive, tokens.length);
-  for (let i = Math.max(0, start); i < limit; i += 1) {
-    total += tokens[i]?.weight ?? 0;
-  }
-  return total;
-}
 
 function canExtendMatchChain(
   hit: ShingleHit,
@@ -138,6 +75,8 @@ export type OwnerQuotePostingLookup = (shingleKey: string, pass: OwnerQuotePass)
 export interface InspectOwnerQuoteParams {
   readonly text: string;
   readonly lookupPostings: OwnerQuotePostingLookup;
+  readonly lookupPublicMainPostings?: PublicMainPostingLookup;
+  readonly publicMainThresholdUnits?: number;
   readonly proseThresholdUnits?: number;
   readonly unstrippedThresholdUnits?: number;
   readonly shingleK?: number;
@@ -217,23 +156,68 @@ function scoreTokensWithPostingLookup(
   return scoreHitsByDoc(queryTokens, hitsByDoc, shingleK, maxGapTokens);
 }
 
+function scorePassWithOptionalPublicMain(params: {
+  readonly tokens: readonly QuoteToken[];
+  readonly pass: OwnerQuotePass;
+  readonly passThreshold: number;
+  readonly publicMainThreshold: number;
+  readonly lookupPostings: OwnerQuotePostingLookup;
+  readonly lookupPublicMainPostings: PublicMainPostingLookup | undefined;
+  readonly shingleK: number;
+  readonly maxGapTokens: number;
+}): number {
+  const { tokens, pass, passThreshold, publicMainThreshold, lookupPostings, lookupPublicMainPostings, shingleK, maxGapTokens } = params;
+  const unmaskedScore = scoreTokensWithPostingLookup(tokens, pass, lookupPostings, shingleK, maxGapTokens);
+  if (unmaskedScore < passThreshold || lookupPublicMainPostings === undefined) {
+    return unmaskedScore;
+  }
+  const masked = computePublicMainMask(tokens, lookupPublicMainPostings, shingleK, publicMainThreshold, pass);
+  if (!masked.includes(1)) return unmaskedScore;
+  let best = 0;
+  for (const run of splitUnmaskedTokenRuns(tokens, masked, shingleK)) {
+    const score = scoreTokensWithPostingLookup(run, pass, lookupPostings, shingleK, maxGapTokens);
+    if (score > best) best = score;
+  }
+  return best;
+}
+
 /**
  * Runs the two-pass (prose-stripped, then unstripped fallback) owner-quote
- * inspection against any posting-list backend (in-memory map or hash cache).
+ * inspection against any posting-list backend (in-memory map or hash cache),
+ * subtracting verbatim spans (>= publicMainThresholdUnits) from public main.
  */
 export function inspectTextWithPostingLookup(params: InspectOwnerQuoteParams): OwnerQuoteCheckResult {
   const proseThreshold = params.proseThresholdUnits ?? DEFAULT_OWNER_QUOTE_PROSE_THRESHOLD_UNITS;
   const unstrippedThreshold = params.unstrippedThresholdUnits ?? DEFAULT_OWNER_QUOTE_UNSTRIPPED_THRESHOLD_UNITS;
+  const publicMainThreshold = params.publicMainThresholdUnits ?? proseThreshold;
   const shingleK = params.shingleK ?? DEFAULT_OWNER_QUOTE_SHINGLE_K;
   const maxGapTokens = params.maxGapTokens ?? DEFAULT_OWNER_QUOTE_MAX_GAP_TOKENS;
 
   const proseTokens = tokenizeMixedUnits(stripCodeForProse(params.text));
-  const proseScoreUnits = scoreTokensWithPostingLookup(proseTokens, "prose", params.lookupPostings, shingleK, maxGapTokens);
+  const proseScoreUnits = scorePassWithOptionalPublicMain({
+    tokens: proseTokens,
+    pass: "prose",
+    passThreshold: proseThreshold,
+    publicMainThreshold,
+    lookupPostings: params.lookupPostings,
+    lookupPublicMainPostings: params.lookupPublicMainPostings,
+    shingleK,
+    maxGapTokens,
+  });
   if (proseScoreUnits >= proseThreshold) {
     return { matched: true, mode: "prose", proseScoreUnits, unstrippedScoreUnits: proseScoreUnits };
   }
   const rawTokens = tokenizeMixedUnits(params.text);
-  const unstrippedScoreUnits = scoreTokensWithPostingLookup(rawTokens, "raw", params.lookupPostings, shingleK, maxGapTokens);
+  const unstrippedScoreUnits = scorePassWithOptionalPublicMain({
+    tokens: rawTokens,
+    pass: "raw",
+    passThreshold: unstrippedThreshold,
+    publicMainThreshold,
+    lookupPostings: params.lookupPostings,
+    lookupPublicMainPostings: params.lookupPublicMainPostings,
+    shingleK,
+    maxGapTokens,
+  });
   if (unstrippedScoreUnits >= unstrippedThreshold) {
     return { matched: true, mode: "unstripped", proseScoreUnits, unstrippedScoreUnits };
   }

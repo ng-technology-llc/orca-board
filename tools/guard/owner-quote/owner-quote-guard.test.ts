@@ -135,7 +135,7 @@ it("findMatchedLineRanges 精准定位单行与跨多行折行的原话，干净
   expect(wrappedHit).toEqual([{ startLine: 10, endLine: 12 }]);
 });
 
-it("缓存锁超时或缓存目录不可用时按 fail-closed 报错，且绝不泄露路径或原话", () => {
+it("缓存锁超时或缓存目录不可用时按 fail-closed 报错，且绝不泄露路径或原话", async () => {
   const busyMsg = formatSafeOwnerQuoteError(new OwnerQuoteCacheError("cache_io_error", "SQLITE_BUSY"), "推");
   expect(busyMsg).toContain("等待锁超时");
   expect(busyMsg).toContain("SQLITE_BUSY");
@@ -159,7 +159,7 @@ it("缓存锁超时或缓存目录不可用时按 fail-closed 报错，且绝不
   // 用普通文件占住 XDG_CACHE_HOME，验证真实检查返回 error（不放行、不打放行码、不泄路径）
   const blockedCacheFile = join(tempDir, "not-a-dir");
   writeFileSync(blockedCacheFile, "blocker", "utf8");
-  const outcome = checkGhOutboundOwnerQuotes({
+  const outcome = await checkGhOutboundOwnerQuotes({
     args: ["issue", "comment", "1", "--body", "普通评论"],
     parts: [{ label: "--body", text: "普通评论" }],
     cwd: tempDir,
@@ -206,7 +206,7 @@ it("先完成 gitleaks 扫描再进入同步的原话库检查，避免原话库
   expect(deny).not.toContain("gitleaks 扫描超时");
 });
 
-it("审查二轮 #3：原话库 SQLite 写库出错时按原话库故障拦下，不误报成对话文件读不了", () => {
+it("审查二轮 #3：原话库 SQLite 写库出错时按原话库故障拦下，不误报成对话文件读不了", async () => {
   const homeDir = join(tempDir, "home");
   const xdgCache = join(tempDir, "xdg-cache");
   const sessionFile = join(homeDir, ".claude", "projects", "-repo", "s1.jsonl");
@@ -234,7 +234,7 @@ it("审查二轮 #3：原话库 SQLite 写库出错时按原话库故障拦下�
   } finally {
     rawDb.close();
   }
-  const outcome = checkGhOutboundOwnerQuotes({
+  const outcome = await checkGhOutboundOwnerQuotes({
     args: ["issue", "comment", "1", "--body", "干净文字"],
     parts: [{ label: "--body", text: "干净文字" }],
     cwd: tempDir,

@@ -107,7 +107,11 @@ export function assertReadOnlyGitArgs(args: readonly string[]): ParsedGitArgs {
   if (!ALLOWED_READONLY_GIT_SUBCOMMANDS.has(parsed.subcommand)) {
     throw new Error(`Disallowed git subcommand in leak-scan: ${parsed.subcommand}`);
   }
-  if (parsed.subcommand === "config" && !parsed.rest.includes("--get")) {
+  if (
+    parsed.subcommand === "config" &&
+    !parsed.rest.includes("--get") &&
+    !parsed.rest.includes("--get-regexp")
+  ) {
     throw new Error("Disallowed git config operation in leak-scan: only --get is permitted");
   }
   return parsed;
@@ -158,12 +162,24 @@ export interface GitCommandTextResult {
   readonly stderr: string;
 }
 
+function attachChildStdin(
+  stdinStream: NodeJS.WritableStream,
+  stdin: Buffer | string | undefined,
+): void {
+  stdinStream.on("error", () => undefined);
+  if (stdin === undefined) {
+    stdinStream.end();
+    return;
+  }
+  stdinStream.end(stdin);
+}
+
 export function captureReadOnlyGitBuffer(
   gitBin: string,
   args: readonly string[],
   cwd: string,
   env: Readonly<Record<string, string | undefined>>,
-  options?: { readonly timeoutMs?: number },
+  options?: { readonly timeoutMs?: number; readonly stdin?: Buffer | string },
 ): Promise<GitCommandBufferResult> {
   const parsed = assertReadOnlyGitArgs(args);
   const finalArgs = buildHardenedGitArgs(parsed);
@@ -182,8 +198,9 @@ export function captureReadOnlyGitBuffer(
     const child = spawn(resolvedBin, finalArgs, {
       cwd,
       env: childEnv,
-      stdio: ["ignore", "pipe", "pipe"],
+      stdio: ["pipe", "pipe", "pipe"],
     });
+    attachChildStdin(child.stdin, options?.stdin);
     const stdoutChunks: Buffer[] = [];
     const stderrChunks: Buffer[] = [];
     const timer = setTimeout(() => {

@@ -67,7 +67,7 @@ export interface CacheStateSnapshot {
   readonly bloom: Uint8Array | null;
 }
 
-function toBuffer(val: SQLOutputValue | undefined): Buffer | null {
+export function toBuffer(val: SQLOutputValue | undefined): Buffer | null {
   return val instanceof Uint8Array ? Buffer.from(val.buffer, val.byteOffset, val.byteLength) : null;
 }
 
@@ -85,7 +85,7 @@ function toBigIntVal(val: SQLOutputValue | undefined): bigint | null {
   return typeof val === "number" && Number.isSafeInteger(val) ? BigInt(val) : null;
 }
 
-function parseNonNegIntMeta(buf: Buffer | null): number | null {
+export function parseNonNegIntMeta(buf: Buffer | null): number | null {
   if (buf === null) return null;
   const text = buf.toString("utf8");
   if (!/^[0-9]+$/u.test(text)) return null;
@@ -97,7 +97,7 @@ export function computeBloomSha256(bloom: Uint8Array): Buffer {
   return createHash("sha256").update(bloom).digest();
 }
 
-function readBloomState(db: DatabaseSync): { readonly bloom: Uint8Array | null; readonly bloomCorrupt: boolean } {
+export function readBloomState(db: DatabaseSync): { readonly bloom: Uint8Array | null; readonly bloomCorrupt: boolean } {
   const getMeta = db.prepare("SELECT value FROM meta WHERE key = ?");
   const bloomRow = getMeta.get("bloom");
   const shaRow = getMeta.get("bloom_sha256");
@@ -148,9 +148,14 @@ export function rebuildAndPersistBloomInTx(db: DatabaseSync, targetBytes: number
   return rebuilt;
 }
 
-export function repairBloomInTxIfNeeded(db: DatabaseSync, meta: LoadedCacheMetaState): Uint8Array | null {
-  if (!meta.bloomCorrupt) return meta.bloom;
-  const targetBytes = computeTargetBloomBytes(meta.postingCount);
+export function repairBloomInTxIfNeeded(
+  db: DatabaseSync,
+  postingCount: number,
+  bloom: Uint8Array | null,
+  bloomCorrupt: boolean,
+): Uint8Array | null {
+  if (!bloomCorrupt) return bloom;
+  const targetBytes = computeTargetBloomBytes(postingCount);
   if (targetBytes === 0) {
     db.prepare("DELETE FROM meta WHERE key IN ('bloom', 'bloom_sha256')").run();
     return null;
@@ -175,8 +180,12 @@ export function initializeSchemaInTx(db: DatabaseSync): CacheStateSnapshot {
   };
 }
 
-export function hasRequiredSchema(db: DatabaseSync, tables: readonly unknown[]): boolean {
-  for (const [tableName, expectedCols] of Object.entries(REQUIRED_TABLE_COLUMNS)) {
+export function hasRequiredSchema(
+  db: DatabaseSync,
+  tables: readonly unknown[],
+  requiredColumns: Readonly<Record<string, readonly string[]>> = REQUIRED_TABLE_COLUMNS,
+): boolean {
+  for (const [tableName, expectedCols] of Object.entries(requiredColumns)) {
     if (!tables.includes(tableName)) return false;
     const actualCols = new Set(
       db.prepare(`PRAGMA table_info(${tableName})`).all().map((row) => row["name"]),

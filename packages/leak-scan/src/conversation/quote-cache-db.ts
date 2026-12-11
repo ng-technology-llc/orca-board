@@ -62,14 +62,14 @@ function configureConnection(db: DatabaseSync, busyTimeoutMs: number): void {
   }
 }
 
-function listTableNames(db: DatabaseSync): readonly unknown[] {
+export function listTableNames(db: DatabaseSync): readonly unknown[] {
   return db
     .prepare("SELECT name FROM sqlite_master WHERE type = 'table'")
     .all()
     .map((r) => r["name"]);
 }
 
-function validateAndRepairInTx(db: DatabaseSync): CacheStateSnapshot | null {
+function validateAndRepairQuoteDbInTx(db: DatabaseSync): CacheStateSnapshot | null {
   try {
     const tables = listTableNames(db);
     if (tables.length === 0) {
@@ -89,7 +89,7 @@ function validateAndRepairInTx(db: DatabaseSync): CacheStateSnapshot | null {
       .get();
     if (toSafeNumber(badFiles?.["cnt"]) !== 0) return null;
 
-    const bloom = repairBloomInTxIfNeeded(db, meta);
+    const bloom = repairBloomInTxIfNeeded(db, meta.postingCount, meta.bloom, meta.bloomCorrupt);
     return {
       seed: meta.seed,
       postingCount: meta.postingCount,
@@ -120,11 +120,15 @@ function closeDbQuietly(db: DatabaseSync | undefined): void {
   }
 }
 
-type OpenAttempt =
-  | { readonly kind: "ok"; readonly opened: OpenedQuoteCacheDb }
+type OpenAttempt<T> =
+  | { readonly kind: "ok"; readonly db: DatabaseSync; readonly state: T }
   | { readonly kind: "corrupt" };
 
-function attemptOpenUnderWriteLock(dbPath: string, busyTimeoutMs: number): OpenAttempt {
+function attemptOpenUnderWriteLock<T>(
+  dbPath: string,
+  busyTimeoutMs: number,
+  validateInTx: (db: DatabaseSync) => T | null,
+): OpenAttempt<T> {
   let db: DatabaseSync | undefined;
   let inTx = false;
   try {
@@ -133,7 +137,7 @@ function attemptOpenUnderWriteLock(dbPath: string, busyTimeoutMs: number): OpenA
     configureConnection(db, busyTimeoutMs);
     db.exec("BEGIN IMMEDIATE;");
     inTx = true;
-    const state = validateAndRepairInTx(db);
+    const state = validateInTx(db);
     if (state === null) {
       rollbackQuietly(db, inTx);
       inTx = false;
@@ -143,7 +147,7 @@ function attemptOpenUnderWriteLock(dbPath: string, busyTimeoutMs: number): OpenA
     db.exec("COMMIT;");
     inTx = false;
     tightenDbFilePermissions(dbPath);
-    return { kind: "ok", opened: { db, dbPath, ...state } };
+    return { kind: "ok", db, state };
   } catch (err: unknown) {
     rollbackQuietly(db, inTx);
     closeDbQuietly(db);
@@ -151,6 +155,36 @@ function attemptOpenUnderWriteLock(dbPath: string, busyTimeoutMs: number): OpenA
     if (err instanceof OwnerQuoteCacheError) throw err;
     throw new OwnerQuoteCacheError("cache_io_error", extractSafeCacheErrorCode(err));
   }
+}
+
+/**
+ * Opens an existing valid SQLite cache database under a write lock,
+ * initializes a new empty database atomically, or resets genuinely corrupted
+ * files under an exclusive reset lock. Never treats `SQLITE_BUSY` as corruption.
+ */
+export function openOrResetSqliteDb<T>(params: {
+  readonly dbPath: string;
+  readonly lockFileName?: string;
+  readonly busyTimeoutMs?: number;
+  readonly validateInTx: (db: DatabaseSync) => T | null;
+}): { readonly db: DatabaseSync; readonly dbPath: string; readonly state: T } {
+  const busyTimeoutMs = params.busyTimeoutMs ?? DEFAULT_CACHE_BUSY_TIMEOUT_MS;
+  const first = attemptOpenUnderWriteLock(params.dbPath, busyTimeoutMs, params.validateInTx);
+  if (first.kind === "ok") return { db: first.db, dbPath: params.dbPath, state: first.state };
+
+  return withResetFileLock(
+    params.dbPath,
+    busyTimeoutMs,
+    () => {
+      const recheck = attemptOpenUnderWriteLock(params.dbPath, busyTimeoutMs, params.validateInTx);
+      if (recheck.kind === "ok") return { db: recheck.db, dbPath: params.dbPath, state: recheck.state };
+      removeDbFiles(params.dbPath);
+      const fresh = attemptOpenUnderWriteLock(params.dbPath, busyTimeoutMs, params.validateInTx);
+      if (fresh.kind === "ok") return { db: fresh.db, dbPath: params.dbPath, state: fresh.state };
+      throw new OwnerQuoteCacheError("cache_io_error");
+    },
+    params.lockFileName,
+  );
 }
 
 /**
@@ -162,16 +196,10 @@ export function openOrResetQuoteCacheDb(
   dbPath: string,
   options?: OpenQuoteCacheOptions,
 ): OpenedQuoteCacheDb {
-  const busyTimeoutMs = options?.busyTimeoutMs ?? DEFAULT_CACHE_BUSY_TIMEOUT_MS;
-  const first = attemptOpenUnderWriteLock(dbPath, busyTimeoutMs);
-  if (first.kind === "ok") return first.opened;
-
-  return withResetFileLock(dbPath, busyTimeoutMs, () => {
-    const recheck = attemptOpenUnderWriteLock(dbPath, busyTimeoutMs);
-    if (recheck.kind === "ok") return recheck.opened;
-    removeDbFiles(dbPath);
-    const fresh = attemptOpenUnderWriteLock(dbPath, busyTimeoutMs);
-    if (fresh.kind === "ok") return fresh.opened;
-    throw new OwnerQuoteCacheError("cache_io_error");
+  const opened = openOrResetSqliteDb({
+    dbPath,
+    ...(options?.busyTimeoutMs !== undefined ? { busyTimeoutMs: options.busyTimeoutMs } : {}),
+    validateInTx: validateAndRepairQuoteDbInTx,
   });
+  return { db: opened.db, dbPath: opened.dbPath, ...opened.state };
 }
