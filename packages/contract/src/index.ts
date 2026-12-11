@@ -66,6 +66,9 @@ export {
   type RevokeDeviceOutput,
 } from "./agents/devices.ts";
 export {
+  AGENT_FILES_ERROR_CODES,
+  AGENT_FILES_ERROR_EXIT_CATEGORIES,
+  AGENT_FILES_ERROR_MESSAGE_I18N_KEYS,
   AGENT_NOT_FOUND_ERROR,
   AI_HINT_CODES,
   AI_HINT_I18N_KEYS,
@@ -276,6 +279,7 @@ export * from "./conversation/conversations.ts";
 export * from "./conversation/conversation-events.ts";
 export * from "./agents/agent-actions.ts";
 export * from "./conversation/slash-commands.ts";
+export * from "./conversation/agent-files.ts";
 export * from "./conversation/conversation-contract.ts";
 export * from "./questions/question-identifiers.ts";
 export * from "./questions/question-errors.ts";

@@ -34,6 +34,7 @@ export const zhCnErrors = {
   "errors.message.machine_not_found": "未找到目标电脑（{machine}）。",
   "errors.message.agent_launch_failed": "在 herdr-core 中启动 AI 失败（{reason}）。",
   "errors.message.slash_commands_unavailable": "暂时无法获取该 AI 的斜杠命令列表（{reason}）。",
+  "errors.message.agent_files_unavailable": "暂时无法获取该 AI 所在仓库的文件列表（{reason}）。",
   "errors.hint.check_credentials": "请检查凭证是否有效；在 herdr-core 终端内需使用明确分配的受限凭证。",
   "errors.hint.request_owner_action": "该操作仅限交办人执行，请转交交办人处理。",
   "errors.hint.restart_cli": "请停止重试，待命令工具与后台版本对齐后再重新执行。",
