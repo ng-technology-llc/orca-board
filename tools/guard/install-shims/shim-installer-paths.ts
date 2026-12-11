@@ -14,10 +14,12 @@ import {
 import {
   checkBinaryPathTrust,
   checkPathOwnerTrusted,
+  loadSystemPathTrustPolicy,
   verifyBashBinary,
   verifyGhBinary,
   verifyGitleaksBinary,
   verifyNodeBinary,
+  type PathTrustPolicy,
 } from "./shim-probes.ts";
 import { resolvePrivateConfigPath } from "../scan/types.ts";
 import { resolveInstallLocationPlan } from "./shim-location-migration.ts";
@@ -77,6 +79,7 @@ async function discoverTrustedBinary(params: {
   readonly priorityDirs: readonly string[];
   readonly pathText: string | undefined;
   readonly env: Readonly<Record<string, string | undefined>>;
+  readonly policy: PathTrustPolicy;
   readonly wrapperCheck?: WrapperCheckOptions;
   readonly verify: (candidate: string) => Promise<string | null>;
 }): Promise<{ readonly path: string | null; readonly rejectedReasons: readonly string[] }> {
@@ -92,7 +95,7 @@ async function discoverTrustedBinary(params: {
       });
       if (!notSelf) continue;
     }
-    const trustErr = await checkBinaryPathTrust(candidate, { checkAncestors: true });
+    const trustErr = await checkBinaryPathTrust(candidate, { checkAncestors: true, policy: params.policy });
     if (trustErr !== null) {
       rejectedReasons.push(`${candidate}（${trustErr}）`);
       continue;
@@ -117,6 +120,7 @@ async function validateExplicitBinary(params: {
   readonly candidate: string;
   readonly label: string;
   readonly env: Readonly<Record<string, string | undefined>>;
+  readonly policy: PathTrustPolicy;
   readonly wrapperCheck?: WrapperCheckOptions;
   readonly verify: (candidate: string) => Promise<string | null>;
 }): Promise<string> {
@@ -134,7 +138,7 @@ async function validateExplicitBinary(params: {
       throw new Error(`指定的 ${params.label} 不可执行或指向替身自身：${params.candidate}`);
     }
   }
-  const trustErr = await checkBinaryPathTrust(params.candidate, { checkAncestors: false });
+  const trustErr = await checkBinaryPathTrust(params.candidate, { checkAncestors: false, policy: params.policy });
   if (trustErr !== null) {
     throw new Error(`指定的 ${params.label} 权限不可信：${trustErr}`);
   }
@@ -152,6 +156,7 @@ async function resolveSingleBinary(params: {
   readonly explicit: string | null;
   readonly priorityDirs: readonly string[];
   readonly env: Readonly<Record<string, string | undefined>>;
+  readonly policy: PathTrustPolicy;
   readonly wrapperCheck?: WrapperCheckOptions;
   readonly verify: (candidate: string) => Promise<string | null>;
 }): Promise<string> {
@@ -160,6 +165,7 @@ async function resolveSingleBinary(params: {
       candidate: params.explicit,
       label: params.label,
       env: params.env,
+      policy: params.policy,
       ...(params.wrapperCheck !== undefined ? { wrapperCheck: params.wrapperCheck } : {}),
       verify: params.verify,
     });
@@ -169,6 +175,7 @@ async function resolveSingleBinary(params: {
     priorityDirs: params.priorityDirs,
     pathText: params.env["PATH"],
     env: params.env,
+    policy: params.policy,
     ...(params.wrapperCheck !== undefined ? { wrapperCheck: params.wrapperCheck } : {}),
     verify: params.verify,
   });
@@ -197,8 +204,9 @@ async function resolveTargetToolBinaries(params: {
   readonly homeDir: string;
   readonly env: Readonly<Record<string, string | undefined>>;
   readonly cwd: string;
+  readonly policy: PathTrustPolicy;
 }): Promise<TargetToolBinaries> {
-  const { input, binDir, homeDir, env, cwd } = params;
+  const { input, binDir, homeDir, env, cwd, policy } = params;
   const gitCheck: WrapperCheckOptions = {
     shimEnvVar: "ORCA_BOARD_GIT_SHIM",
     selfPaths: [join(binDir, "git")],
@@ -213,25 +221,25 @@ async function resolveTargetToolBinaries(params: {
     resolveSingleBinary({
       name: "bash", label: "bash", flagName: "--bash-bin",
       explicit: resolveOptionalAbsolute(input.bashBin, cwd),
-      priorityDirs: SYSTEM_TRUSTED_BIN_DIRS, env,
+      priorityDirs: SYSTEM_TRUSTED_BIN_DIRS, env, policy,
       verify: (bin) => verifyBashBinary(bin, cwd, env),
     }),
     resolveSingleBinary({
       name: "git", label: "真 git", flagName: "--real-git",
       explicit: resolveOptionalAbsolute(input.realGit, cwd),
-      priorityDirs: SYSTEM_TRUSTED_BIN_DIRS, env, wrapperCheck: gitCheck,
+      priorityDirs: SYSTEM_TRUSTED_BIN_DIRS, env, policy, wrapperCheck: gitCheck,
       verify: (bin) => verifyGitBinary(bin, cwd, env),
     }),
     resolveSingleBinary({
       name: "gh", label: "真 gh", flagName: "--real-gh",
       explicit: resolveOptionalAbsolute(input.realGh, cwd),
-      priorityDirs: SYSTEM_TRUSTED_BIN_DIRS, env, wrapperCheck: ghCheck,
+      priorityDirs: SYSTEM_TRUSTED_BIN_DIRS, env, policy, wrapperCheck: ghCheck,
       verify: (bin) => verifyGhBinary(bin, cwd, env),
     }),
     resolveSingleBinary({
       name: "gitleaks", label: "gitleaks", flagName: "--gitleaks-bin",
       explicit: resolveOptionalAbsolute(input.gitleaksBin, cwd),
-      priorityDirs: [join(homeDir, ".local", "bin"), ...SYSTEM_TRUSTED_BIN_DIRS], env,
+      priorityDirs: [join(homeDir, ".local", "bin"), ...SYSTEM_TRUSTED_BIN_DIRS], env, policy,
       verify: (bin) => verifyGitleaksBinary(bin, cwd, env),
     }),
   ]);
@@ -243,6 +251,7 @@ async function resolveTargetNodeBin(params: {
   readonly explicit: string | null;
   readonly env: Readonly<Record<string, string | undefined>>;
   readonly cwd: string;
+  readonly policy: PathTrustPolicy;
 }): Promise<string> {
   const verify = (bin: string): Promise<string | null> =>
     verifyNodeBinary(bin, params.cwd, params.env);
@@ -251,6 +260,7 @@ async function resolveTargetNodeBin(params: {
       candidate: params.explicit,
       label: "node",
       env: params.env,
+      policy: params.policy,
       verify,
     });
   }
@@ -284,12 +294,8 @@ export async function resolveAllInstallPaths(
       ...(params.installDir !== undefined ? { installDir: params.installDir } : {}),
     });
 
-  const nodeBin = await resolveTargetNodeBin({
-    explicit: resolveOptionalAbsolute(params.nodeBin, cwd),
-    env,
-    cwd,
-  });
-
+  const policy = await loadSystemPathTrustPolicy();
+  const nodeBin = await resolveTargetNodeBin({ explicit: resolveOptionalAbsolute(params.nodeBin, cwd), env, cwd, policy });
   const privateConfig =
     resolveOptionalAbsolute(params.privateConfig, cwd) ?? resolvePrivateConfigPath(env, homeDir);
   assertSafePathValue(privateConfig, "本机私人词配置路径");
@@ -297,16 +303,6 @@ export async function resolveAllInstallPaths(
   if (privErr !== null) {
     throw new Error(`本机私人词配置不可用（${privateConfig}：${privErr}），请先按 docs/privacy-words.md 配置。`);
   }
-
-  const tools = await resolveTargetToolBinaries({ input: params, binDir, homeDir, env, cwd });
-  return {
-    sourceRoot,
-    binDir,
-    isDefaultBinDir,
-    installDir,
-    legacyInstallDir,
-    nodeBin,
-    privateConfig,
-    ...tools,
-  };
+  const tools = await resolveTargetToolBinaries({ input: params, binDir, homeDir, env, cwd, policy });
+  return { sourceRoot, binDir, isDefaultBinDir, installDir, legacyInstallDir, nodeBin, privateConfig, ...tools };
 }

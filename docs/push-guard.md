@@ -10,6 +10,7 @@
   - 不再保留按子命令名整条原样放行的快速通道：bash 层仅对无子命令退出项（`--version`/`--help` 等）与逐 token 命中安全白名单的 `rev-parse` 免启 Node（执行前同样先核对无受禁环境变量并按白名单清洗环境），其余全部子命令与参数一律进入 TypeScript 对照从 `git` 帮助机械生成的选项表做 fail-closed 校验。
 - **不依赖运行时的 `HOME` 与 `PATH`**：
   - 安装脚本会在安装时从系统可信路径发现真 `git`、真 `gh`、`bash`、`node`、`gitleaks` 和本机私人词配置的绝对路径（不继承调用方的 `ORCA_BOARD_REAL_*` 环境变量，跳过相对路径段，核对属主为 root 或当前账号且无 other 或共享组写权限，并对 `git`、`gh`、`bash`、`node`、`gitleaks` 做版本/检出探针校验），全部写死进启动文件，启动文件与快照钩子的 shebang 也写死为真实 `bash` 绝对路径。
+    - 组可写目录（如 `0775`）的信任边界在 Linux 与 macOS 一致——只放行「只有 `root` 和当前账号能写」的路径：Linux 经 `/etc/group` 与 `/etc/passwd` 确认当前账号独占私有组（UPG）或 `root:root`；macOS 经 `/usr/bin/dscl` 从本地目录服务核对目标组（如 Homebrew 的 `admin`）的所有可写成员（含直接成员、`GroupMembers` UUID、主组是该组的账号以及递归展开的 `NestedGroups`，同时要求目录搜索路径仅为 `/Local/Default` 且不包含 `everyone`/`localaccounts` 等系统动态计算组），确认仅含 `root` 与当前账号时放行，包含其他账号或查不清时一律拒绝并写明目录与组名。
   - 别的项目跑测试时换掉 `HOME`（例如指向空临时目录）或把 `PATH` 收窄到只剩替身目录，非推送命令仍照常执行，推送仍按写死的路径正常检查。
   - 启动文件缺了任何一项必需的绝对路径（`ORCA_BOARD_REAL_GIT`、`ORCA_BOARD_NODE_BIN`、`ORCA_BOARD_GITLEAKS_BIN`、`ORCA_BOARD_PRIVATE_GITLEAKS`）时，替身直接报错并提示重装，不会悄悄退回按 `HOME` 或 `PATH` 推导。
 - **版本化只读快照与完整性校验**：
@@ -53,6 +54,14 @@ node tools/install-shims.ts \
 ```
 
 仓库里的替身检查代码更新、或本机 `node` / `git` / `gh` / `gitleaks` / 私人词配置路径有变动时，重新执行 `node tools/install-shims.ts` 即可原子切换到新版本。
+
+### macOS 安装说明与 Homebrew 目录放行条件
+
+1. 先按前置准备装好固定版本 `gitleaks` 并准备好 `gitleaks-private.toml`，确认 `~/.local/bin` 在 `PATH` 中排在 `/opt/homebrew/bin`、`/usr/local/bin`、`/usr/bin` 前面。
+2. 在仓库根目录直接运行 `node tools/install-shims.ts`，无需手工指定 `--real-git` 或 `--real-gh`；安装脚本会自动发现系统真 `git` 与 Homebrew 安装的真 `gh`（如 Apple Silicon 上的 `/opt/homebrew/bin/gh`）。
+3. **Homebrew 目录何时放行**：Apple Silicon 上 `/opt/homebrew/bin` 默认属主为当前账号、属组 `admin`、权限 `0775`。安装脚本会通过本机 `/usr/bin/dscl` 检查 `admin` 组的全部成员（含主组、直接成员、UUID 与嵌套组）：
+   - 本机仅使用本地目录（`CSPSearchPath` 仅为 `/Local/Default`）且 `admin` 组里只有 `root` 和当前账号时，自动放行；
+   - 若组里还有其他账号（例如多管理员共用一台 Mac）、包含系统动态计算组，或目录服务查不清组成员，会拒绝自动发现并点出具体目录与组名（不放松检查；此时需按报错用 `chmod g-w` 收紧目录组写权限，或改用 `--real-gh <绝对路径>` 显式指定可信路径）。
 
 ### 从旧位置迁过来
 
