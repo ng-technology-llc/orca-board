@@ -24,6 +24,7 @@ import {
   initBoardSession,
   useExchangeCodeAction,
   useMarkReadAction,
+  useQuoteDrafts,
   useRenameAgentAction,
   type BoardSessionOptions,
   type BoardSessionSetup,
@@ -138,6 +139,7 @@ function useBoardRuntimeState(props: BoardRuntimeProps) {
   const [versionMismatch, setVersionMismatch] = useState<boolean>(false);
   const [nowMs, setNowMs] = useState<number>(() => props.now());
   const [selection, setSelection] = useState<BoardSelection | null>(null);
+  const quotesController = useQuoteDrafts();
   const snapshot = useSyncExternalStore(
     (listener) => props.session.boardStore.subscribe(listener),
     () => props.session.boardStore.getSnapshot(),
@@ -148,6 +150,7 @@ function useBoardRuntimeState(props: BoardRuntimeProps) {
     props.session.boardStore.clearAll();
     props.session.questionStore.clearAll();
     props.session.queryClient.clear();
+    quotesController.clearAll();
     setSelection(null); setToken(null); setBannerError("UNAUTHORIZED");
   };
   const handleVersionMismatch = (): void => {
@@ -174,7 +177,7 @@ function useBoardRuntimeState(props: BoardRuntimeProps) {
   return {
     token, pendingAttempt, bannerError, setBannerError, versionMismatch,
     nowMs, snapshot, selection, setSelection, markRead, renameAgent,
-    questionsController, ...nav, handleUnauthorized, handleVersionMismatch,
+    questionsController, quotesController, ...nav, handleUnauthorized, handleVersionMismatch,
   };
 }
 
@@ -224,6 +227,7 @@ function BoardRuntime(props: BoardRuntimeProps): ReactElement {
           conversationStreamAdapter={props.session.conversationStreamAdapter}
           terminalScreenStreamAdapter={props.session.terminalScreenStreamAdapter}
           questionsController={state.questionsController}
+          quotesController={state.quotesController}
           isExchanging={state.token === null && state.pendingAttempt !== null}
           isAuthenticated={state.token !== null} versionMismatch={state.versionMismatch}
           isWideViewport={isWideViewport} sidebarHeader={isSidebarHeader ? headerNode : null}

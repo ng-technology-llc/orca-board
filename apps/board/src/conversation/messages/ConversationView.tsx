@@ -9,6 +9,7 @@ import {
   formatFallbackReasonLabel,
 } from "../../agents/labels.ts";
 import type { OwnerSendClient } from "../composer/owner-send-client.ts";
+import type { ComposerQuote, QuoteDraftsController } from "../composer/composer-quote-format.ts";
 import { useConversation } from "../session/use-conversation.ts";
 import { ConversationHeaderBar } from "./ConversationHeaderBar.tsx";
 import { ConversationMessageList } from "./ConversationMessageList.tsx";
@@ -26,6 +27,7 @@ export interface ConversationViewProps {
   readonly conversationStreamAdapter: ConversationStreamAdapter;
   readonly terminalScreenStreamAdapter?: TerminalScreenStreamAdapter;
   readonly questionsController: QuestionsController;
+  readonly quotesController: QuoteDraftsController;
   readonly referenceNowMs: number;
   readonly agentId: AgentId;
   readonly agent: AgentSummary | null;
@@ -76,6 +78,7 @@ function ConversationStageBody(props: {
   readonly manualTerminalMode: boolean;
   readonly scrollNonce: number;
   readonly onOpenTerminal: () => void;
+  readonly onQuote: (quote: ComposerQuote) => void;
   readonly onUnauthorized: () => void;
   readonly onVersionMismatch: () => void;
 }): ReactElement {
@@ -118,6 +121,7 @@ function ConversationStageBody(props: {
       onLoadOlder={conv.loadOlder}
       onOpenSession={props.onSelectSession}
       onOpenTerminalFallback={props.onOpenTerminal}
+      onQuote={props.onQuote}
       onUnauthorized={props.onUnauthorized}
       onVersionMismatch={props.onVersionMismatch}
     />
@@ -146,6 +150,7 @@ function ConversationPanels(props: {
   readonly scrollNonce: number;
   readonly onOpenTerminal: () => void;
   readonly onBackToCurrent: () => void;
+  readonly onQuote: (quote: ComposerQuote) => void;
 }): ReactElement {
   const { viewProps, conv } = props;
   const { locale, apiBundle, agentId, agent, onUnauthorized, onVersionMismatch } = viewProps;
@@ -179,6 +184,7 @@ function ConversationPanels(props: {
         manualTerminalMode={props.manualTerminalMode}
         scrollNonce={props.scrollNonce}
         onOpenTerminal={props.onOpenTerminal}
+        onQuote={props.onQuote}
         onUnauthorized={onUnauthorized}
         onVersionMismatch={onVersionMismatch}
       />
@@ -193,62 +199,67 @@ function ConversationPanels(props: {
   );
 }
 
+function useAgentQuoteHandlers(
+  agentId: AgentId,
+  quotesController: QuoteDraftsController,
+) {
+  const { addQuote, removeQuote, markQuotesSent } = quotesController;
+  const quotes = quotesController.getQuotes(agentId);
+  const onQuote = useCallback(
+    (quote: ComposerQuote): void => { addQuote(agentId, quote); },
+    [addQuote, agentId],
+  );
+  const onRemoveQuote = useCallback(
+    (index: number): void => { removeQuote(agentId, index); },
+    [agentId, removeQuote],
+  );
+  const onQuotesSent = useCallback(
+    (sentQuotes: readonly ComposerQuote[]): void => { markQuotesSent(agentId, sentQuotes); },
+    [agentId, markQuotesSent],
+  );
+  return { quotes, onQuote, onRemoveQuote, onQuotesSent };
+}
+
 export function ConversationView(props: ConversationViewProps): ReactElement {
   const { locale, apiBundle, agentId, agent, onUnauthorized, onVersionMismatch } = props;
   const [manualTerminalMode, setManualTerminalMode] = useState<boolean>(false);
   const [scrollNonce, setScrollNonce] = useState<number>(0);
   const conv = useConversation({
-    agentId,
-    apiBundle,
-    conversationStreamAdapter: props.conversationStreamAdapter,
-    onUnauthorized,
-    onVersionMismatch,
+    agentId, apiBundle, conversationStreamAdapter: props.conversationStreamAdapter,
+    onUnauthorized, onVersionMismatch,
   });
   const { sessionSwitchBus, selectSession } = useSessionSwitch(conv.selectSession);
+  const quoteHandlers = useAgentQuoteHandlers(agentId, props.quotesController);
   const openTerminal = (): void => { setManualTerminalMode(true); };
   const backToCurrent = (): void => { selectSession(null); };
 
   return (
     <section className="conversation-view" data-testid="conversation-view">
       <ConversationHeaderBar
-        locale={locale}
-        apiBundle={apiBundle}
-        agent={agent}
-        sessionSwitchBus={sessionSwitchBus}
-        sessionsOpen={conv.sessionsOpen}
-        manualTerminalMode={manualTerminalMode}
-        onBack={props.onBack}
+        locale={locale} apiBundle={apiBundle} agent={agent}
+        sessionSwitchBus={sessionSwitchBus} sessionsOpen={conv.sessionsOpen}
+        manualTerminalMode={manualTerminalMode} onBack={props.onBack}
         onToggleSessions={conv.toggleSessions}
         onToggleTerminalMode={() => { setManualTerminalMode((prev) => !prev); }}
-        onUnauthorized={onUnauthorized}
-        onVersionMismatch={onVersionMismatch}
+        onUnauthorized={onUnauthorized} onVersionMismatch={onVersionMismatch}
       />
       <ConversationPanels
-        viewProps={props}
-        conv={conv}
-        selectSession={selectSession}
-        manualTerminalMode={manualTerminalMode}
-        scrollNonce={scrollNonce}
-        onOpenTerminal={openTerminal}
-        onBackToCurrent={backToCurrent}
+        viewProps={props} conv={conv} selectSession={selectSession}
+        manualTerminalMode={manualTerminalMode} scrollNonce={scrollNonce}
+        onOpenTerminal={openTerminal} onBackToCurrent={backToCurrent}
+        onQuote={quoteHandlers.onQuote}
       />
       <MessageComposer
-        locale={locale}
-        apiBundle={apiBundle}
-        ownerSendClient={props.ownerSendClient}
-        agent={agent}
-        viewingPreviousSession={conv.viewingSessionId !== null}
-        quotes={[]}
-        onRemoveQuote={() => undefined}
-        onQuotesSent={() => undefined}
-        onBackToCurrentSession={backToCurrent}
-        onOpenTerminalFallback={openTerminal}
+        locale={locale} apiBundle={apiBundle} ownerSendClient={props.ownerSendClient}
+        agent={agent} viewingPreviousSession={conv.viewingSessionId !== null}
+        quotes={quoteHandlers.quotes} onRemoveQuote={quoteHandlers.onRemoveQuote}
+        onQuotesSent={quoteHandlers.onQuotesSent}
+        onBackToCurrentSession={backToCurrent} onOpenTerminalFallback={openTerminal}
         onMessageSent={(output, sentText) => {
           conv.recordSentMessage(output, sentText);
           setScrollNonce((n) => n + 1);
         }}
-        onUnauthorized={onUnauthorized}
-        onVersionMismatch={onVersionMismatch}
+        onUnauthorized={onUnauthorized} onVersionMismatch={onVersionMismatch}
       />
     </section>
   );

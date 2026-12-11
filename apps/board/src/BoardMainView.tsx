@@ -21,6 +21,7 @@ import type { ConversationStreamAdapter } from "./conversation/session/conversat
 import type { TerminalScreenStreamAdapter } from "./terminals/terminal-screen-stream.ts";
 import { formatBoardApiError } from "./agents/labels.ts";
 import type { OwnerSendClient } from "./conversation/composer/owner-send-client.ts";
+import type { QuoteDraftsController } from "./conversation/composer/composer-quote-format.ts";
 import type { QuestionsController } from "./questions/use-questions.ts";
 import { ConversationView } from "./conversation/messages/ConversationView.tsx";
 import { ProjectSection } from "./agents/ProjectSection.tsx";
@@ -99,6 +100,7 @@ export interface BoardMainViewProps {
   readonly conversationStreamAdapter: ConversationStreamAdapter;
   readonly terminalScreenStreamAdapter: TerminalScreenStreamAdapter;
   readonly questionsController: QuestionsController;
+  readonly quotesController: QuoteDraftsController;
   readonly isExchanging: boolean;
   readonly isAuthenticated: boolean;
   readonly versionMismatch: boolean;
@@ -183,7 +185,8 @@ function BoardDetailStage(props: {
         key={selection.agentId} locale={main.locale} apiBundle={main.apiBundle}
         ownerSendClient={main.ownerSendClient} conversationStreamAdapter={main.conversationStreamAdapter}
         terminalScreenStreamAdapter={main.terminalScreenStreamAdapter}
-        questionsController={main.questionsController} referenceNowMs={main.referenceNowMs}
+        questionsController={main.questionsController} quotesController={main.quotesController}
+        referenceNowMs={main.referenceNowMs}
         agentId={selection.agentId} agent={findAgentInProjects(main.snapshot.projects, selection.agentId)}
         onBack={main.onClearSelection}
         onUnauthorized={main.onUnauthorized} onVersionMismatch={main.onVersionMismatch}

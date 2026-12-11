@@ -30,7 +30,7 @@ export interface UseComposerControllerParams {
   readonly agent: AgentSummary | null;
   readonly isLocked: boolean;
   readonly quotes: readonly ComposerQuote[];
-  readonly onQuotesSent: () => void;
+  readonly onQuotesSent: (sentQuotes: readonly ComposerQuote[]) => void;
   readonly onMessageSent: (
     output: SendAgentMessageOutput,
     sentText: string,
@@ -203,7 +203,11 @@ function useImageUploadQueue(params: {
 
 function useSendMessageMutation(params: {
   readonly ownerSendClient: OwnerSendClient;
-  readonly onSuccess: (output: SendAgentMessageOutput, sentText: string, hadQuotes: boolean) => void;
+  readonly onSuccess: (
+    output: SendAgentMessageOutput,
+    sentText: string,
+    sentQuotes: readonly ComposerQuote[],
+  ) => void;
   readonly onUnauthorized: () => void;
   readonly onVersionMismatch: () => void;
   readonly onError: (code: BoardApiErrorCode) => void;
@@ -214,16 +218,16 @@ function useSendMessageMutation(params: {
       readonly expectedStatus: SendableAgentStatus;
       readonly text: string;
       readonly imageIds: readonly NonNullable<ComposerImageItem["imageId"]>[];
-      readonly hadQuotes: boolean;
+      readonly sentQuotes: readonly ComposerQuote[];
     }) => {
       const output = await params.ownerSendClient.sendMessage({
         agentId: input.agentId, expectedStatus: input.expectedStatus, text: input.text,
         ...(input.imageIds.length > 0 ? { imageIds: [...input.imageIds] } : {}),
       });
-      return { output, sentText: input.text, hadQuotes: input.hadQuotes };
+      return { output, sentText: input.text, sentQuotes: input.sentQuotes };
     },
-    onSuccess: ({ output, sentText, hadQuotes }) => {
-      params.onSuccess(output, sentText, hadQuotes);
+    onSuccess: ({ output, sentText, sentQuotes }) => {
+      params.onSuccess(output, sentText, sentQuotes);
     },
     onError: (err: unknown) => {
       const code = classifyApiError(err);
@@ -265,11 +269,11 @@ export function useComposerController(
   const uploadQueue = useImageUploadQueue({ apiBundle, onUnauthorized, onVersionMismatch, onError: setErrorCode });
   const sendMutation = useSendMessageMutation({
     ownerSendClient,
-    onSuccess: (output, sentText, hadQuotes) => {
+    onSuccess: (output, sentText, sentQuotes) => {
       setText("");
       uploadQueue.clearImages();
       setErrorCode(null);
-      if (hadQuotes) onQuotesSent();
+      if (sentQuotes.length > 0) onQuotesSent(sentQuotes);
       params.onMessageSent(output, sentText);
     },
     onUnauthorized, onVersionMismatch, onError: setErrorCode,
@@ -292,10 +296,11 @@ export function useComposerController(
     },
     send: () => {
       if (!canSubmit || agent === null || sendableStatus === null) return;
+      const sentQuotes = [...quotes];
       setErrorCode(null);
       sendMutation.mutate({
         agentId: agent.id, expectedStatus: sendableStatus,
-        text: formatQuotedMessage(quotes, text), imageIds: readyImageIds, hadQuotes: quotes.length > 0,
+        text: formatQuotedMessage(sentQuotes, text), imageIds: readyImageIds, sentQuotes,
       });
     },
   };
