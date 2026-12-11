@@ -8,24 +8,24 @@ import { createCiService } from "./ci-service.ts";
 // 小单没写死返回字段名，下面的取值函数按常见拼法先写；约定定下来后字段名不同，只改这一节。
 
 /** 出错种类（负责人 12-11 留言定的那组名字）。 */
-export type GhErrorKind = "gh_not_found" | "not_logged_in" | "no_access" | "not_on_github" | "timeout" | "failed";
+type GhErrorKind = "gh_not_found" | "not_logged_in" | "no_access" | "not_on_github" | "timeout" | "failed";
 
 /** 假 ghApi 抛的「带种类的错」。 */
-export function ghError(kind: GhErrorKind): Error {
+function ghError(kind: GhErrorKind): Error {
   return Object.assign(new Error(`gh ${kind}`), { kind, reason: kind, code: kind });
 }
 
 /** list() 的返回值：若包成 { ok, output } 就拆开。 */
 export function listOutput(result: unknown): unknown {
   const r = rec(result);
-  if (r.ok === true && "output" in r) return r.output;
+  if (r["ok"] === true && "output" in r) return r["output"];
   return result;
 }
 
 /** 返回里的项目列表、按 projectId 找项目。 */
 export const projectsOf = (output: unknown): readonly unknown[] => firstArray(rec(output), ["projects", "items"]);
 export function projectById(output: unknown, projectId: string): unknown {
-  const hit = projectsOf(output).find((p) => rec(p).projectId === projectId || rec(p).id === projectId);
+  const hit = projectsOf(output).find((p) => rec(p)["projectId"] === projectId || rec(p)["id"] === projectId);
   if (hit === undefined) throw new Error(`project ${projectId} missing from output`);
   return hit;
 }
@@ -46,7 +46,7 @@ export const runJobs = (run: unknown): readonly unknown[] => firstArray(rec(run)
 /** 任务所在机器：种类 + 机器名。 */
 export function jobRunner(job: unknown): { kind: unknown; name: unknown } {
   const j = rec(job);
-  const nested = rec(j.runner ?? j.machine);
+  const nested = rec(j["runner"] ?? j["machine"]);
   return {
     kind: firstDefined(j, ["runnerKind", "runnerType", "machineKind"]) ?? firstDefined(nested, ["kind", "type"]),
     name: firstDefined(j, ["runnerName", "machineName"]) ?? firstDefined(nested, ["name"]),
@@ -61,7 +61,7 @@ export const isUnassignedKind = (k: unknown): boolean =>
 /** 项目的自托管机器部分（读得到时的列表 / 读不到时的原因）。 */
 export function runnersPart(p: unknown): unknown {
   const r = rec(p);
-  return r.runners ?? r.selfHostedRunners ?? r.machines;
+  return r["runners"] ?? r["selfHostedRunners"] ?? r["machines"];
 }
 export function runnerList(p: unknown): readonly unknown[] | null {
   const part = runnersPart(p);
@@ -75,9 +75,9 @@ export function runnerList(p: unknown): readonly unknown[] | null {
 }
 export const runnerOnline = (runner: unknown): boolean => {
   const r = rec(runner);
-  return r.online === true || r.status === "online";
+  return r["online"] === true || r["status"] === "online";
 };
-export const runnerBusy = (runner: unknown): boolean => rec(runner).busy === true;
+export const runnerBusy = (runner: unknown): boolean => rec(runner)["busy"] === true;
 
 /** 不认识的 projectId：约定里的错。按「抛错，或返回值里带 not found / unknown 之类标记且没有项目」判。 */
 export async function expectUnknownProjectError(call: () => Promise<unknown>): Promise<void> {
@@ -92,7 +92,7 @@ export async function expectUnknownProjectError(call: () => Promise<unknown>): P
 // ─────────────────────────────────────────────────────────────────────────────
 
 // ───────── 通用小工具 ─────────
-export function isRecord(v: unknown): v is Record<string, unknown> {
+function isRecord(v: unknown): v is Record<string, unknown> {
   return typeof v === "object" && v !== null && !Array.isArray(v);
 }
 function isArray(v: unknown): v is readonly unknown[] {
@@ -135,8 +135,8 @@ export function findByValue(items: readonly unknown[], expected: unknown): unkno
 // ───────── 约定校验：用约定导出的 ci.list 输出 schema ─────────
 export function findCiListProcedure(): Record<string, unknown> {
   for (const value of Object.values(contractModule)) {
-    const ci = rec(rec(value).ci);
-    if (isRecord(ci.list) && "~orpc" in ci.list) return ci.list;
+    const ci = rec(rec(value)["ci"]);
+    if (isRecord(ci["list"]) && "~orpc" in ci["list"]) return ci["list"];
   }
   for (const [name, value] of Object.entries(contractModule)) {
     if (/ci/iu.test(name) && /list/iu.test(name) && isRecord(value) && "~orpc" in value) return value;
@@ -145,11 +145,11 @@ export function findCiListProcedure(): Record<string, unknown> {
 }
 const isValidateFn = (v: unknown): v is (value: unknown) => unknown => typeof v === "function";
 export async function expectMatchesContract(output: unknown): Promise<void> {
-  const schema = rec(rec(findCiListProcedure()["~orpc"]).outputSchema);
-  const validate = rec(schema["~standard"]).validate;
+  const schema = rec(rec(findCiListProcedure()["~orpc"])["outputSchema"]);
+  const validate = rec(schema["~standard"])["validate"];
   if (!isValidateFn(validate)) throw new Error("ci.list has no output schema");
   const result: unknown = await Promise.resolve(validate(output));
-  expect(rec(result).issues).toBeUndefined();
+  expect(rec(result)["issues"]).toBeUndefined();
 }
 
 // ───────── 假 GitHub ─────────
