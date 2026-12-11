@@ -198,7 +198,7 @@
   flex: 0 1000 auto;
   min-width: var(--size-sidebar-label-tag-min-width);
   font-size: var(--font-size-sm);
-  padding: var(--space-2xs) var(--space-xs);
+  padding: var(--space-2xs) var(--space-px);
 }
 
 .board-sidebar .agent-waiting-mark--badge {
@@ -206,7 +206,7 @@
   padding: var(--space-2xs) var(--space-xs);
 }
 
-@container terminal-name-slot (max-width: 75px) {
+@container terminal-name-slot (max-width: 79px) {
   .terminal-label-tag {
     display: none;
   }
