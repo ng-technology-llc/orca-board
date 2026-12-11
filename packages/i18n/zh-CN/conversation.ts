@@ -64,6 +64,8 @@ export const zhCnConversation = {
   "conversation.composer_add_image": "加图片",
   "conversation.composer_add_image_aria": "选择要附带的图片",
   "conversation.composer_remove_image_aria": "移除图片 {name}",
+  "conversation.composer_quotes_aria": "引用的内容",
+  "conversation.composer_remove_quote_aria": "移除引用",
   "conversation.composer_image_uploading": "上传中...",
   "conversation.composer_image_failed": "上传失败",
   "conversation.composer_image_alt": "待发送图片：{name}",

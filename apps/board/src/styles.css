@@ -5,7 +5,6 @@
 @import "./shared/sidebar-rows.css";
 @import "./conversation/rename/agent-rename.css";
 @import "./shared/disclosure-chevron.css";
-@import "./conversation/composer/remove-icon.css";
 @import "./terminals/plain-terminals.css";
 @import "./shared/detail-view.css";
 @import "./conversation/session/session.css";

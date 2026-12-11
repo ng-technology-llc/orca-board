@@ -11,6 +11,7 @@ import type { BoardApiClientBundle } from "../../shared/api-client.ts";
 import { extractClipboardImageFiles } from "./image-attachments.ts";
 import { formatAgentDisplayName, formatBoardApiError } from "../../agents/labels.ts";
 import type { OwnerSendClient } from "./owner-send-client.ts";
+import type { ComposerQuote } from "./composer-quote-format.ts";
 import {
   useComposerController,
   type ComposerController,
@@ -28,6 +29,9 @@ export interface MessageComposerProps {
   readonly ownerSendClient: OwnerSendClient;
   readonly agent: AgentSummary | null;
   readonly viewingPreviousSession: boolean;
+  readonly quotes: readonly ComposerQuote[];
+  readonly onRemoveQuote: (index: number) => void;
+  readonly onQuotesSent: () => void;
   readonly onBackToCurrentSession: () => void;
   readonly onOpenTerminalFallback: () => void;
   readonly onMessageSent: (
@@ -36,6 +40,76 @@ export interface MessageComposerProps {
   ) => void;
   readonly onUnauthorized: () => void;
   readonly onVersionMismatch: () => void;
+}
+
+function ComposerQuoteCard(props: {
+  readonly locale: Locale;
+  readonly quote: ComposerQuote;
+  readonly index: number;
+  readonly disabled: boolean;
+  readonly onRemove: (index: number) => void;
+}): ReactElement {
+  const { locale, quote, index, disabled, onRemove } = props;
+  const cardClass = quote.fromCode
+    ? "composer-quote-card composer-quote-card--code"
+    : "composer-quote-card";
+  const textClass = quote.fromCode
+    ? "composer-quote-text composer-quote-text--code"
+    : "composer-quote-text";
+  return (
+    <div className={cardClass} data-testid={`composer-quote-${String(index)}`}>
+      <p
+        className={textClass}
+        title={t(locale, "conversation.raw_text", { text: quote.text })}
+      >
+        {t(locale, "conversation.raw_text", { text: quote.text })}
+      </p>
+      <button
+        type="button"
+        className="composer-quote-remove"
+        disabled={disabled}
+        aria-label={t(locale, "conversation.composer_remove_quote_aria")}
+        onClick={() => { onRemove(index); }}
+      >
+        <span className="remove-icon" aria-hidden="true" />
+      </button>
+    </div>
+  );
+}
+
+function ComposerQuoteStrip(props: {
+  readonly locale: Locale;
+  readonly quotes: readonly ComposerQuote[];
+  readonly disabled: boolean;
+  readonly onRemoveQuote: (index: number) => void;
+}): ReactElement | null {
+  if (props.quotes.length === 0) return null;
+  const seenCounts = new Map<string, number>();
+  const keyedQuotes = props.quotes.map((quote, index) => {
+    const baseKey = `${quote.fromCode ? "code" : "text"}:${quote.text}`;
+    const occurrence = seenCounts.get(baseKey) ?? 0;
+    seenCounts.set(baseKey, occurrence + 1);
+    return { quote, index, key: `${baseKey}#${String(occurrence)}` };
+  });
+  return (
+    <div
+      className="composer-quote-strip"
+      data-testid="composer-quote-strip"
+      role="region"
+      aria-label={t(props.locale, "conversation.composer_quotes_aria")}
+    >
+      {keyedQuotes.map(({ quote, index, key }) => (
+        <ComposerQuoteCard
+          key={key}
+          locale={props.locale}
+          quote={quote}
+          index={index}
+          disabled={props.disabled}
+          onRemove={props.onRemoveQuote}
+        />
+      ))}
+    </div>
+  );
 }
 
 function ComposerBelowNotices(props: {
@@ -95,6 +169,44 @@ function handleComposerDrop(
   }
 }
 
+function ComposerAboveBar(props: {
+  readonly locale: Locale;
+  readonly lockInfo: ReturnType<typeof getComposerLockInfo>;
+  readonly quotes: readonly ComposerQuote[];
+  readonly ctrl: ComposerController;
+  readonly onRemoveQuote: (index: number) => void;
+  readonly onBackToCurrentSession: () => void;
+  readonly onOpenTerminalFallback: () => void;
+}): ReactElement {
+  const isLocked = props.lockInfo !== null;
+  return (
+    <>
+      {props.lockInfo !== null ? (
+        <ComposerLockBanner
+          locale={props.locale}
+          lockInfo={props.lockInfo}
+          onBackToCurrentSession={props.onBackToCurrentSession}
+          onOpenTerminalFallback={props.onOpenTerminalFallback}
+        />
+      ) : null}
+      <ComposerQuoteStrip
+        locale={props.locale}
+        quotes={props.quotes}
+        disabled={isLocked || props.ctrl.sending}
+        onRemoveQuote={props.onRemoveQuote}
+      />
+      <ComposerImageStrip
+        locale={props.locale}
+        images={props.ctrl.images}
+        disabled={props.ctrl.sending}
+        canRetry={!isLocked && !props.ctrl.sending}
+        onRetry={props.ctrl.retryImage}
+        onRemove={props.ctrl.removeImage}
+      />
+    </>
+  );
+}
+
 export function MessageComposer(props: MessageComposerProps): ReactElement {
   const { locale, agent } = props;
   const lockInfo = getComposerLockInfo(locale, agent, props.viewingPreviousSession);
@@ -104,6 +216,8 @@ export function MessageComposer(props: MessageComposerProps): ReactElement {
     ownerSendClient: props.ownerSendClient,
     agent,
     isLocked,
+    quotes: props.quotes,
+    onQuotesSent: props.onQuotesSent,
     onMessageSent: props.onMessageSent,
     onUnauthorized: props.onUnauthorized,
     onVersionMismatch: props.onVersionMismatch,
@@ -123,21 +237,14 @@ export function MessageComposer(props: MessageComposerProps): ReactElement {
       }}
     >
       <div className="composer-inner">
-        {lockInfo !== null ? (
-          <ComposerLockBanner
-            locale={locale}
-            lockInfo={lockInfo}
-            onBackToCurrentSession={props.onBackToCurrentSession}
-            onOpenTerminalFallback={props.onOpenTerminalFallback}
-          />
-        ) : null}
-        <ComposerImageStrip
+        <ComposerAboveBar
           locale={locale}
-          images={ctrl.images}
-          disabled={ctrl.sending}
-          canRetry={!isLocked && !ctrl.sending}
-          onRetry={ctrl.retryImage}
-          onRemove={ctrl.removeImage}
+          lockInfo={lockInfo}
+          quotes={props.quotes}
+          ctrl={ctrl}
+          onRemoveQuote={props.onRemoveQuote}
+          onBackToCurrentSession={props.onBackToCurrentSession}
+          onOpenTerminalFallback={props.onOpenTerminalFallback}
         />
         <ComposerInputBar
           locale={locale}

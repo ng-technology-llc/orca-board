@@ -94,6 +94,9 @@ function renderComposer(options: RenderComposerOptions) {
         ownerSendClient={ownerSendClient}
         agent={agent}
         viewingPreviousSession={false}
+        quotes={[]}
+        onRemoveQuote={() => undefined}
+        onQuotesSent={() => undefined}
         onBackToCurrentSession={() => undefined}
         onOpenTerminalFallback={() => undefined}
         onMessageSent={() => undefined}
