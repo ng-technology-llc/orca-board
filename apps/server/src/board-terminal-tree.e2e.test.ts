@@ -50,12 +50,12 @@ const MAIN_PLACEMENT: Readonly<Record<string, string>> = {
 };
 
 const MAIN_LABELS: Readonly<Record<string, Readonly<Record<string, string>>>> = {
-  "m1:t1": { role: "planner", group: "squad-a" },
+  "m1:t1": { role: "planner" },
   "m1:t2": { role: "coder" },
   "m1:t3": {},
-  "m1:t4": { group: "squad-b" },
+  "m1:t4": {},
   "m1:t5": {},
-  "m1:t6": { role: "runner", group: "squad-b" },
+  "m1:t6": { role: "runner" },
   "m1:t7": {},
   "m1:t8": {},
   "m1:t11": {},
@@ -109,12 +109,12 @@ it("#352 2 普通终端：下面挂着 AI 的普通终端和它下面的 AI 不�
   });
 });
 
-it("#352 3 标签：带 role=、group= 的终端那一行看得到这两个值，不带的不显示空标签", async () => {
+it("#352 3 标签：左栏带 role= 的终端那一行看得到角色值，按 #472 不显示 group= 分组标签，不带的不显示空标签", async () => {
   await withTreeBoard(MAIN_TERMINALS, "lead-claude", async ({ page, sidebar }) => {
     await expect.poll(async () => {
       await expandAllCollapsed(sidebar);
       return labelsAsSeen((await readSidebarTree(page)).labels, MAIN_LABELS);
-    }, { message: "每一行 data-label-key 标出的 role、group 跟终端标签一致", timeout: 5_000 }).toEqual(MAIN_LABELS);
+    }, { message: "每一行 data-label-key 标出的 role 跟终端标签一致且左栏不显示 group 标签", timeout: 5_000 }).toEqual(MAIN_LABELS);
   });
 });
 
@@ -148,10 +148,15 @@ it("#352 4 跟着变：后台推来新开一个终端（父是 t2）、关掉 t3
     await expect.poll(async () => {
       await expandAllCollapsed(sidebar);
       const tree = await readSidebarTree(page);
-      const t1Group = tree.labels["m1:t1"]?.["group"] ?? null;
-      return { placement: tree.placement, counts: tree.counts, t1Group: t1Group?.includes("squad-z") === true ? "squad-z" : t1Group };
-    }, { message: "变化后：t20 挂在 t2 下面，t3 不见了，t1 的 group 显示新值", timeout: 8_000 })
-      .toEqual({ placement: AFTER_CHANGES_PLACEMENT, counts: onceEach(AFTER_CHANGES_PLACEMENT), t1Group: "squad-z" });
+      const headerGroup = await page.getByTestId("conversation-view").locator('[data-label-key="group"]').textContent();
+      return {
+        placement: tree.placement,
+        counts: tree.counts,
+        sidebarT1Group: tree.labels["m1:t1"]?.["group"] ?? null,
+        headerT1Group: headerGroup?.includes("squad-z") === true ? "squad-z" : headerGroup,
+      };
+    }, { message: "变化后：t20 挂在 t2 下面，t3 不见了，左栏仍不显示 group，对话页头显示新值 squad-z", timeout: 8_000 })
+      .toEqual({ placement: AFTER_CHANGES_PLACEMENT, counts: onceEach(AFTER_CHANGES_PLACEMENT), sidebarT1Group: null, headerT1Group: "squad-z" });
     expect(await page.evaluate("window.__tree352NoReload"), "页面没有刷新").toBe("kept");
   });
 });

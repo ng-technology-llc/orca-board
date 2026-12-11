@@ -1,8 +1,9 @@
-import type { AgentStatus, WaitingKind } from "@orca-board/contract";
+import type { AgentProvider, AgentStatus, WaitingKind } from "@orca-board/contract";
 import { t, type Locale, type LocalizedText } from "@orca-board/i18n";
 import type { MouseEvent, ReactElement } from "react";
 
 export type TreeGuide = "pipe" | "tee" | "elbow" | "blank";
+export type TerminalFamily = AgentProvider | "plain";
 export type SidebarStatusDotKind = "waiting" | "working" | "unseen" | "seen";
 export type KnownTeamRoleKey =
   | "liaison"
@@ -164,31 +165,66 @@ export function resolveAgentDotKind(status: AgentStatus): SidebarStatusDotKind {
   }
 }
 
+export function formatTerminalFamilyLabel(locale: Locale, family: TerminalFamily): LocalizedText {
+  switch (family) {
+    case "claude_code": return t(locale, "board.provider_claude_code");
+    case "agy": return t(locale, "board.provider_agy");
+    case "codex": return t(locale, "board.provider_codex");
+    case "other": return t(locale, "board.provider_other");
+    case "plain": return t(locale, "board.family_plain_terminal");
+  }
+}
+
+function renderFamilyGlyph(family: TerminalFamily): ReactElement {
+  switch (family) {
+    case "claude_code":
+      return <path d="M8 3.2V12.8M3.85 5.6L12.15 10.4M12.15 5.6L3.85 10.4" fill="none" stroke="currentColor" strokeWidth={1.5} strokeLinecap="round" />;
+    case "agy":
+      return <path d="M8 3L9.7 6.3L13 8L9.7 9.7L8 13L6.3 9.7L3 8L6.3 6.3Z" fill="none" stroke="currentColor" strokeWidth={1.4} strokeLinejoin="round" />;
+    case "codex":
+      return <><path d="M8 3.2L12.2 5.6V10.4L8 12.8L3.8 10.4V5.6Z" fill="none" stroke="currentColor" strokeWidth={1.4} strokeLinejoin="round" /><circle cx="8" cy="8" r="1.4" fill="currentColor" /></>;
+    case "other":
+      return <><rect x="3" y="3.8" width="10" height="8.4" rx="2.2" fill="none" stroke="currentColor" strokeWidth={1.4} /><circle cx="6.2" cy="8" r="1" fill="currentColor" /><circle cx="9.8" cy="8" r="1" fill="currentColor" /></>;
+    case "plain":
+      return <><rect x="2.5" y="3.5" width="11" height="9" rx="1.8" fill="none" stroke="currentColor" strokeWidth={1.4} /><path d="M5 6.4L7 8L5 9.6M8.2 9.6H10.8" fill="none" stroke="currentColor" strokeWidth={1.4} strokeLinecap="round" strokeLinejoin="round" /></>;
+  }
+}
+
+export function TerminalFamilyIcon(props: { readonly family: TerminalFamily }): ReactElement {
+  return (
+    <svg className={`terminal-family-icon terminal-family-icon--${props.family}`} viewBox="0 0 16 16" aria-hidden="true" focusable="false">
+      {renderFamilyGlyph(props.family)}
+    </svg>
+  );
+}
+
 export function formatSidebarRowAriaLabel(
   locale: Locale,
   name: string,
+  familyText: LocalizedText,
   statusText: LocalizedText,
   roleLabel: string | null,
   groupLabel: string | null,
 ): LocalizedText {
   const labels = formatTerminalLabelSummary(locale, roleLabel, groupLabel);
   if (labels !== null) {
-    return t(locale, "board.sidebar_row_with_labels_aria", { name, status: statusText, labels });
+    return t(locale, "board.sidebar_row_with_labels_aria", { name, family: familyText, status: statusText, labels });
   }
-  return t(locale, "board.sidebar_row_aria", { name, status: statusText });
+  return t(locale, "board.sidebar_row_aria", { name, family: familyText, status: statusText });
 }
 
 export function formatSidebarRowTitle(
   locale: Locale,
+  familyText: LocalizedText,
   statusText: LocalizedText,
   roleLabel: string | null,
   groupLabel: string | null,
 ): LocalizedText {
   const labels = formatTerminalLabelSummary(locale, roleLabel, groupLabel);
   if (labels !== null) {
-    return t(locale, "board.sidebar_title_with_labels", { status: statusText, labels });
+    return t(locale, "board.sidebar_title_with_labels", { family: familyText, status: statusText, labels });
   }
-  return statusText;
+  return t(locale, "board.sidebar_title", { family: familyText, status: statusText });
 }
 
 function SidebarStatusDotIcon(props: {

@@ -113,34 +113,46 @@
 }
 
 .board-sidebar .plain-terminals-toggle {
-  padding: 0 var(--space-md);
-  gap: var(--space-xs);
-  font-size: var(--font-size-sm);
+  min-height: var(--size-sidebar-row-height);
+  padding: 0 var(--space-md) 0 var(--space-xl);
+  gap: 0;
+  font-size: var(--font-size-md);
+  line-height: var(--line-height-tight);
   border-radius: var(--radius-sm);
 }
 
 .board-sidebar .tree-plain-toggle-content {
-  padding: var(--space-xs) 0;
+  padding: var(--space-sm) 0;
   gap: var(--space-sm);
 }
 
+.board-sidebar .tree-plain-toggle-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--size-sidebar-family-icon);
+  height: var(--size-sidebar-family-icon);
+  flex: 0 0 auto;
+}
+
 .board-sidebar .tree-plain-toggle {
-  font-size: var(--font-size-xs);
+  font-size: var(--font-size-md);
   line-height: var(--line-height-tight);
 }
 
 .board-sidebar .tree-plain-toggle .tree-plain-toggle-content {
-  padding: var(--space-2xs) 0;
-  gap: var(--space-xs);
+  padding: var(--space-sm) 0;
+  gap: var(--space-sm);
 }
 
 .board-sidebar .plain-terminal-row {
   width: 100%;
   flex: 1 1 0;
   min-width: 0;
-  padding: 0 var(--space-md);
+  min-height: var(--size-sidebar-row-height);
+  padding: 0 var(--space-md) 0 var(--space-xl);
   gap: var(--space-xs);
-  font-size: var(--font-size-sm);
+  font-size: var(--font-size-2xl);
   line-height: var(--line-height-tight);
   flex-wrap: nowrap;
   border-radius: var(--radius-sm);
@@ -159,7 +171,7 @@
 .board-sidebar .plain-terminal-main {
   flex: 1 1 0;
   min-width: 0;
-  gap: var(--space-xs);
+  gap: 0;
 }
 
 .board-sidebar .plain-terminal-name {

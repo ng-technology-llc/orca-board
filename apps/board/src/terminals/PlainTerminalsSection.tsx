@@ -5,9 +5,11 @@ import {
   focusEnclosingTreeItem,
   formatSidebarRowAriaLabel,
   formatSidebarRowTitle,
+  formatTerminalFamilyLabel,
   formatTerminalLabelSummary,
   resolveTreeRowLabels,
   SidebarStatusDot,
+  TerminalFamilyIcon,
   TerminalLabelTags,
   TreeGuides,
   type TreeGuide,
@@ -44,14 +46,16 @@ function formatOpenTerminalAriaLabel(
 function PlainTerminalMain(props: {
   readonly locale: Locale;
   readonly terminal: PlainTerminalSummary;
+  readonly isSidebar: boolean;
   readonly guides: readonly TreeGuide[];
   readonly roleLabel: string | null;
   readonly groupLabel: string | null;
 }): ReactElement {
-  const { locale, terminal, guides, roleLabel, groupLabel } = props;
+  const { locale, terminal, isSidebar, guides, roleLabel, groupLabel } = props;
   return (
     <span className="plain-terminal-main">
       <TreeGuides guides={guides} />
+      {isSidebar ? <TerminalFamilyIcon family="plain" /> : null}
       <span className="plain-terminal-content">
         <span className="plain-terminal-name">
           {t(locale, "board.plain_terminal_name", { name: terminal.name })}
@@ -123,7 +127,7 @@ function PlainTerminalButton(props: {
       onClick={(event) => { props.onClickRow(event.currentTarget); }}
     >
       <PlainTerminalMain
-        locale={props.locale} terminal={props.terminal} guides={props.guides}
+        locale={props.locale} terminal={props.terminal} isSidebar={props.isSidebar} guides={props.guides}
         roleLabel={props.roleLabel} groupLabel={props.groupLabel}
       />
       {props.isSidebar ? (
@@ -147,17 +151,18 @@ function PlainTerminalRowView(props: PlainTerminalRowProps): ReactElement {
       ? t(locale, "board.plain_terminal_title", { title: terminal.title })
       : null;
   const readonlyText = t(locale, "board.plain_terminal_readonly");
-  const rowLabels = resolveTreeRowLabels(locale, terminal.roleLabel, terminal.groupLabel, suppressGroupLabel);
+  const familyText = formatTerminalFamilyLabel(locale, "plain");
+  const rowLabels = resolveTreeRowLabels(locale, terminal.roleLabel, terminal.groupLabel, suppressGroupLabel || isSidebar);
   const labelSummary = formatTerminalLabelSummary(locale, rowLabels.roleLabel, rowLabels.groupLabel);
   const rowTitle = isSidebar
-    ? formatSidebarRowTitle(locale, readonlyText, rowLabels.roleLabel, rowLabels.groupLabel)
+    ? formatSidebarRowTitle(locale, familyText, readonlyText, rowLabels.roleLabel, rowLabels.groupLabel)
     : (labelSummary ?? undefined);
 
   return (
     <li
       className={`plain-terminal-item${inCollapsedRootGroup ? " plain-terminal-item--root-collapsed" : ""}${selected ? " plain-terminal-item--selected" : ""}`}
       role="treeitem" aria-level={depth + 1} aria-selected={selected}
-      aria-label={isSidebar ? formatSidebarRowAriaLabel(locale, terminal.name, readonlyText, rowLabels.roleLabel, rowLabels.groupLabel) : undefined}
+      aria-label={isSidebar ? formatSidebarRowAriaLabel(locale, terminal.name, familyText, readonlyText, rowLabels.roleLabel, rowLabels.groupLabel) : undefined}
       tabIndex={tabIndex} data-terminal-id={terminal.id} data-testid={`plain-terminal-row-${terminal.id}`}
       onFocus={onFocusRow} onKeyDown={onKeyDownRow}
     >

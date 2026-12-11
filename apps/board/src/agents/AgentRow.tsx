@@ -10,10 +10,12 @@ import {
   focusEnclosingTreeItem,
   formatSidebarRowAriaLabel,
   formatSidebarRowTitle,
+  formatTerminalFamilyLabel,
   formatTerminalLabelSummary,
   resolveAgentDotKind,
   resolveTreeRowLabels,
   SidebarStatusDot,
+  TerminalFamilyIcon,
   TerminalLabelTags,
   TreeGuides,
   type TreeGuide,
@@ -82,16 +84,18 @@ function AgentActivityCell(props: {
 function AgentNameCell(props: {
   readonly locale: Locale;
   readonly agent: AgentSummary;
+  readonly isSidebar: boolean;
   readonly guides: readonly TreeGuide[];
   readonly roleLabel: string | null;
   readonly groupLabel: string | null;
 }): ReactElement {
-  const { locale, agent, guides, roleLabel, groupLabel } = props;
+  const { locale, agent, isSidebar, guides, roleLabel, groupLabel } = props;
   const machineReachable = isAgentMachineReachable(agent);
 
   return (
     <span className="agent-cell agent-cell--name">
       <TreeGuides guides={guides} />
+      {isSidebar ? <TerminalFamilyIcon family={agent.provider} /> : null}
       <span className="agent-name-content">
         <span className="agent-name-main">
           {t(locale, "board.agent_name", { name: agent.name })}
@@ -134,6 +138,7 @@ function AgentOverviewCells(props: {
       <AgentNameCell
         locale={locale}
         agent={agent}
+        isSidebar={false}
         guides={guides}
         roleLabel={roleLabel}
         groupLabel={groupLabel}
@@ -169,6 +174,7 @@ function AgentSidebarCells(props: {
       <AgentNameCell
         locale={props.locale}
         agent={props.agent}
+        isSidebar
         guides={props.guides}
         roleLabel={props.roleLabel}
         groupLabel={props.groupLabel}
@@ -238,11 +244,12 @@ function AgentRowView(props: AgentRowProps): ReactElement {
     referenceNowMs, isSelected, tabIndex = -1, onFocusRow, onKeyDownRow, onSelectAgent, onMarkReadAgent,
   } = props;
   const statusText = formatAgentStatusLabel(locale, agent);
+  const familyText = formatTerminalFamilyLabel(locale, agent.provider);
   const dotKind = resolveAgentDotKind(agent.status);
-  const rowLabels = resolveTreeRowLabels(locale, agent.roleLabel, agent.groupLabel, suppressGroupLabel);
+  const rowLabels = resolveTreeRowLabels(locale, agent.roleLabel, agent.groupLabel, suppressGroupLabel || isSidebar);
   const labelSummary = formatTerminalLabelSummary(locale, rowLabels.roleLabel, rowLabels.groupLabel);
   const rowTitle = isSidebar
-    ? formatSidebarRowTitle(locale, statusText, rowLabels.roleLabel, rowLabels.groupLabel)
+    ? formatSidebarRowTitle(locale, familyText, statusText, rowLabels.roleLabel, rowLabels.groupLabel)
     : (labelSummary ?? undefined);
   const isWaiting = agent.status === "waiting";
   const focusAndRun = (element: HTMLElement, action: () => void): void => {
@@ -255,7 +262,7 @@ function AgentRowView(props: AgentRowProps): ReactElement {
     <li
       className={formatAgentRowClassName(isSelected, isWaiting)}
       role="treeitem" aria-level={depth + 1} aria-selected={isSelected}
-      aria-label={isSidebar ? formatSidebarRowAriaLabel(locale, agent.name, statusText, rowLabels.roleLabel, rowLabels.groupLabel) : undefined}
+      aria-label={isSidebar ? formatSidebarRowAriaLabel(locale, agent.name, familyText, statusText, rowLabels.roleLabel, rowLabels.groupLabel) : undefined}
       aria-keyshortcuts={isSidebar && dotKind === "unseen" ? "Space" : undefined}
       tabIndex={tabIndex} data-terminal-id={agent.terminalId}
       data-testid={`agent-row-${agent.id}`} data-agent-status={agent.status}

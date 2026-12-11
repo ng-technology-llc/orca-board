@@ -11,16 +11,18 @@ import type { SessionLocatorPort } from "./adapters/conversation-types.ts";
 import { CHROMIUM_LAUNCH_ARGS, resolveBoardBrowserExecutable } from "./board-browser-test-fixture.ts";
 import { startServer, type RunningServer } from "./index.ts";
 
-// #352 acceptance criterion 3: in zh-CN and en, at 300px and 360px sidebar
+// #352 acceptance criterion 3 (updated for #472: sidebar rows are single-line
+// >=34px / <=44px and no longer render group tags, while detail views still
+// display both role and group): in zh-CN and en, at 300px and 360px sidebar
 // widths, verify the single-line yield order (status unclipped -> name >= 48px
-// or full -> tags shrink with ellipsis then hide while keeping tooltip,
+// or full -> role tag shrinks with ellipsis then hides while keeping tooltip,
 // aria-label, and detail view labels -> no mark-read button), continuous guide
-// lines, and row height <= 24px.
+// lines, and single-line row height <= 44px.
 const REPO_ROOT = resolve(import.meta.dirname, "../../..");
 const BOARD_DIR = resolve(REPO_ROOT, "apps/board");
 const SIDEBAR_WIDTHS_PX = [300, 360] as const;
 const MIN_LONG_NAME_WIDTH_PX = 48;
-const MAX_ROW_HEIGHT_PX = 24;
+const MAX_ROW_HEIGHT_PX = 44;
 const tempDirs: string[] = [];
 
 const EMPTY_SESSION_LOCATOR: SessionLocatorPort = {
@@ -45,7 +47,7 @@ const RowMeasureSchema = z.object({
   nameScrollWidth: z.number(),
   nameClientWidth: z.number(),
   role: TagMeasureSchema,
-  group: TagMeasureSchema,
+  hasGroupTag: z.boolean(),
   buttonTitle: z.string().nullable(),
   buttonAriaLabel: z.string().nullable(),
   hasMarkReadButton: z.boolean(),
@@ -174,7 +176,7 @@ async function measureRow(page: Page, terminalId: string): Promise<RowMeasure> {
     const name = row.querySelector(".agent-name-main");
     const role = row.querySelector('[data-label-key="role"]');
     const group = row.querySelector('[data-label-key="group"]');
-    if (!button || !slot || !status || !name || !role || !group) throw new Error("Missing row parts for " + ${JSON.stringify(terminalId)});
+    if (!button || !slot || !status || !name || !role) throw new Error("Missing row parts for " + ${JSON.stringify(terminalId)});
     const tagInfo = (el) => {
       const style = getComputedStyle(el);
       return {
@@ -190,7 +192,7 @@ async function measureRow(page: Page, terminalId: string): Promise<RowMeasure> {
       statusWidth: status.getBoundingClientRect().width,
       nameWidth: name.getBoundingClientRect().width,
       nameScrollWidth: name.scrollWidth, nameClientWidth: name.clientWidth,
-      role: tagInfo(role), group: tagInfo(group),
+      role: tagInfo(role), hasGroupTag: group !== null,
       buttonTitle: button.getAttribute("title"),
       buttonAriaLabel: button.getAttribute("aria-label"),
       hasMarkReadButton: row.querySelector(".agent-read-hint") !== null,
@@ -214,17 +216,15 @@ async function measureGuideGap(page: Page, upperId: string): Promise<number> {
   return z.number().parse(await page.evaluate(script));
 }
 
-function assertCommonRowRules(measure: RowMeasure, label: string, roleVal: string, groupVal: string): void {
+function assertCommonRowRules(measure: RowMeasure, label: string, roleVal: string): void {
   expect(measure.statusWidth, `${label} 状态彩点宽度 > 0`).toBeGreaterThan(0);
   expect(measure.statusScrollWidth, `${label} 状态彩点完整不切`).toBeLessThanOrEqual(measure.statusClientWidth);
   expect(measure.hasMarkReadButton, `${label} 行里无标为已读按钮`).toBe(false);
-  expect(measure.rowHeight, `${label} 行高 <= 24px`).toBeLessThanOrEqual(MAX_ROW_HEIGHT_PX);
+  expect(measure.rowHeight, `${label} 单行高度 <= 44px`).toBeLessThanOrEqual(MAX_ROW_HEIGHT_PX);
+  expect(measure.hasGroupTag, `${label} 左栏不显示 group 标签`).toBe(false);
   expect(measure.buttonTitle, `${label} 悬停提示含 role`).toContain(roleVal);
-  expect(measure.buttonTitle, `${label} 悬停提示含 group`).toContain(groupVal);
   expect(measure.buttonAriaLabel, `${label} 读屏含 role`).toContain(roleVal);
-  expect(measure.buttonAriaLabel, `${label} 读屏含 group`).toContain(groupVal);
   expect(measure.role.textOverflow, `${label} role 缩略用省略号`).toBe("ellipsis");
-  expect(measure.group.textOverflow, `${label} group 缩略用省略号`).toBe("ellipsis");
 }
 
 async function verifyLocaleLayout(page: Page, locale: "zh-CN" | "en"): Promise<void> {
@@ -234,15 +234,14 @@ async function verifyLocaleLayout(page: Page, locale: "zh-CN" | "en"): Promise<v
     const replyRow = await measureRow(page, "m1:t4");
     const shortRow = await measureRow(page, "m1:t5");
 
-    assertCommonRowRules(waitingRow, `${locale} ${String(widthPx)}px 等人长名`, "debugger", "squad-alpha");
+    assertCommonRowRules(waitingRow, `${locale} ${String(widthPx)}px 等人长名`, "debugger");
     expect(waitingRow.nameWidth, `${locale} ${String(widthPx)}px 等人长名 >= 48px`).toBeGreaterThanOrEqual(MIN_LONG_NAME_WIDTH_PX);
     expect(waitingRow.role.width).toBeGreaterThan(0);
-    expect(waitingRow.group.width).toBeGreaterThan(0);
 
-    assertCommonRowRules(replyRow, `${locale} ${String(widthPx)}px 新回复长名`, "tester", "squad-beta");
+    assertCommonRowRules(replyRow, `${locale} ${String(widthPx)}px 新回复长名`, "tester");
     expect(replyRow.nameWidth, `${locale} ${String(widthPx)}px 新回复长名 >= 48px`).toBeGreaterThanOrEqual(MIN_LONG_NAME_WIDTH_PX);
 
-    assertCommonRowRules(shortRow, `${locale} ${String(widthPx)}px 等人短名`, "coder", "squad-b");
+    assertCommonRowRules(shortRow, `${locale} ${String(widthPx)}px 等人短名`, "coder");
     expect(shortRow.nameScrollWidth, `${locale} ${String(widthPx)}px 短名完整显示`).toBeLessThanOrEqual(shortRow.nameClientWidth);
 
     expect(await measureGuideGap(page, "m1:t3"), `${locale} ${String(widthPx)}px 树线连续`).toBeLessThanOrEqual(0.5);
@@ -250,21 +249,12 @@ async function verifyLocaleLayout(page: Page, locale: "zh-CN" | "en"): Promise<v
 
   await setSidebarWidth(page, 300);
   const baseRow = await measureRow(page, "m1:t3");
-  const oneTagSidebarWidth = Math.round(300 - (baseRow.slotWidth - 80));
-  await setSidebarWidth(page, oneTagSidebarWidth);
-  const oneTagRow = await measureRow(page, "m1:t3");
-  assertCommonRowRules(oneTagRow, `${locale} 窄槽藏 group`, "debugger", "squad-alpha");
-  expect(oneTagRow.nameWidth, `${locale} 窄槽藏 group 时名字 >= 48px`).toBeGreaterThanOrEqual(MIN_LONG_NAME_WIDTH_PX);
-  expect(oneTagRow.group.width, `${locale} 放不下双标签时先藏 group`).toBe(0);
-  expect(oneTagRow.role.width, `${locale} 藏 group 时保留 role 缩略`).toBeGreaterThan(0);
-
   const noTagSidebarWidth = Math.round(300 - (baseRow.slotWidth - 60));
   await setSidebarWidth(page, noTagSidebarWidth);
   const noTagRow = await measureRow(page, "m1:t3");
-  assertCommonRowRules(noTagRow, `${locale} 极窄槽藏双标签`, "debugger", "squad-alpha");
-  expect(noTagRow.nameWidth, `${locale} 极窄槽藏双标签时名字 >= 48px`).toBeGreaterThanOrEqual(MIN_LONG_NAME_WIDTH_PX);
+  assertCommonRowRules(noTagRow, `${locale} 极窄槽藏标签`, "debugger");
+  expect(noTagRow.nameWidth, `${locale} 极窄槽藏标签时名字 >= 48px`).toBeGreaterThanOrEqual(MIN_LONG_NAME_WIDTH_PX);
   expect(noTagRow.role.width, `${locale} 省略号也放不下时藏 role`).toBe(0);
-  expect(noTagRow.group.width, `${locale} 省略号也放不下时藏 group`).toBe(0);
 
   await setSidebarWidth(page, 300);
 
