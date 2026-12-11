@@ -184,7 +184,7 @@ interface BoardWindow {
   readonly calls: FilesCall[];
   readonly sent: string[];
   readonly answered: { count: number };
-  /** 回不出去的（请求已被前台取消）。 */
+  /** 回不出去的（请求已被页面取消）。 */
   readonly lateFailures: string[];
 }
 
@@ -199,7 +199,7 @@ async function routeApis(context: BrowserContext, env: Env, options: FileBoardOp
     };
     const index = win.calls.push(call) - 1;
     const reply = await answer({ ...call, index });
-    // 压着的请求回来时，前台可能已经把它取消了；那时 Playwright 会报「请求已结束」，记一笔就行。
+    // 压着的请求回来时，页面可能已经把它取消了；那时 Playwright 会报「请求已结束」，记一笔就行。
     try {
       await fulfillFiles(route, reply, env.repoRoot);
     } catch (error: unknown) {
