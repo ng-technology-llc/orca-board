@@ -20,18 +20,8 @@ if [ -x "$dest/actionlint" ] && "$dest/actionlint" -version 2>/dev/null | head -
   exit 0
 fi
 
-verify_sha256() {
-  local expected=$1
-  local target=$2
-  if command -v sha256sum >/dev/null 2>&1; then
-    printf '%s  %s\n' "$expected" "$target" | sha256sum -c --quiet -
-  elif command -v shasum >/dev/null 2>&1; then
-    printf '%s  %s\n' "$expected" "$target" | shasum -a 256 -c --quiet -
-  else
-    echo "缺少 sha256sum 或 shasum，无法校验下载文件完整性" >&2
-    exit 1
-  fi
-}
+# shellcheck source=ci-guards/checksum/verify-sha256.sh
+source "$repo_root/tools/ci-guards/checksum/verify-sha256.sh"
 
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT

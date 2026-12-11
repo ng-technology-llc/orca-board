@@ -58,37 +58,15 @@ resolve_cache_root() {
   fi
 }
 
-verify_sha256() {
-  local expected=$1
-  local target=$2
-  local label=$3
-  if command -v sha256sum >/dev/null 2>&1; then
-    if ! printf '%s  %s\n' "$expected" "$target" | sha256sum -c --quiet -; then
-      echo "SHA-256 校验失败（${label}）：${target}" >&2
-      return 1
-    fi
-  elif command -v shasum >/dev/null 2>&1; then
-    if ! printf '%s  %s\n' "$expected" "$target" | shasum -a 256 -c --quiet -; then
-      echo "SHA-256 校验失败（${label}）：${target}" >&2
-      return 1
-    fi
-  else
-    echo "缺少 sha256sum 或 shasum，无法校验文件完整性" >&2
-    return 1
-  fi
-}
+script_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+repo_root=$(cd "$script_dir/../../.." && pwd)
+# shellcheck source=../../ci-guards/checksum/verify-sha256.sh
+source "$repo_root/tools/ci-guards/checksum/verify-sha256.sh"
 
 compute_tree_sha256() {
   local dir=$1
-  local -a hash_cmd
-  if command -v sha256sum >/dev/null 2>&1; then
-    hash_cmd=(sha256sum)
-  elif command -v shasum >/dev/null 2>&1; then
-    hash_cmd=(shasum -a 256)
-  else
-    echo "缺少 sha256sum 或 shasum，无法校验文件完整性" >&2
-    return 1
-  fi
+  local -a SHA256_CMD
+  resolve_sha256_cmd || return 1
   (
     cd "$dir"
     local file_list link_list
@@ -96,14 +74,14 @@ compute_tree_sha256() {
     link_list=$(LC_ALL=C find . -type l | LC_ALL=C sort)
     {
       if [ -n "$file_list" ]; then
-        printf '%s\n' "$file_list" | tr '\n' '\0' | xargs -0 "${hash_cmd[@]}"
+        printf '%s\n' "$file_list" | tr '\n' '\0' | xargs -0 "${SHA256_CMD[@]}"
       fi
       if [ -n "$link_list" ]; then
         printf '%s\n' "$link_list" | while IFS= read -r link; do
           printf 'LINK  %s -> %s\n' "$link" "$(readlink "$link")"
         done
       fi
-    } | "${hash_cmd[@]}" | awk '{print $1}'
+    } | "${SHA256_CMD[@]}" | awk '{print $1}'
   )
 }
 
