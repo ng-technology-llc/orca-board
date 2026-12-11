@@ -4,17 +4,17 @@ import { enMessages, zhCnMessages, type Locale } from "@orca-board/i18n";
 import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
-import type { EventStreamAdapter } from "../agents/event-stream.ts";
-import { BoardApp } from "../BoardApp.tsx";
-import type { ConversationStreamAdapter } from "../conversation/session/conversation-stream.ts";
-import { createBrowserCredentialStore } from "../pairing/auth.ts";
-import { createBoardApiClient } from "../shared/api-client.ts";
+import type { EventStreamAdapter } from "../../agents/event-stream.ts";
+import { BoardApp } from "../../BoardApp.tsx";
+import type { ConversationStreamAdapter } from "../../conversation/session/conversation-stream.ts";
+import { createBrowserCredentialStore } from "../../pairing/auth.ts";
+import { createBoardApiClient } from "../../shared/api-client.ts";
 import {
   QueueStream,
   createFakeSeg3Fetch,
   createMemoryStorage,
   makeSeg3BoardSnapshot,
-} from "./board-conversation-test-fixture.ts";
+} from "../conversation/board-conversation-test-fixture.ts";
 
 // #457 验收标准 7（组件测试）：宽屏（1280px）打开一个 AI 的对话后，左栏 `aside.board-sidebar` 顶上有一排标签
 // （role=tablist），里面只有一个 role=tab「对话」、aria-selected=true；中文、英文界面的文字分别是两份词典里

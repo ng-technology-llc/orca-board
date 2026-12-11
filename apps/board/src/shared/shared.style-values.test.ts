@@ -7,9 +7,9 @@ import {
   isAllowedSpacing,
   parseCss,
   SPACING_PROPERTY_RE,
-} from "../testing/css-declarations-test-fixture.ts";
-import { readTextFile } from "../testing/board-files-test-fixture.ts";
-import { scanHtml, scanScript, type SourceChunk } from "../testing/source-scan-test-fixture.ts";
+} from "../testing/style-checks/css-declarations-test-fixture.ts";
+import { readTextFile } from "../testing/style-checks/board-files-test-fixture.ts";
+import { scanHtml, scanScript, type SourceChunk } from "../testing/style-checks/source-scan-test-fixture.ts";
 
 // #323 1：apps/board/ 下的 .css、.ts、.tsx、.html（测试文件、src/testing/、构建产物和依赖除外），
 // 取值表 shared/tokens.css 以外，颜色、字号、间距只引用取值表，且不定义自定义属性。

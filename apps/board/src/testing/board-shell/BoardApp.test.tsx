@@ -9,12 +9,12 @@ import {
 import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { afterEach, expect, it } from "vitest";
-import { createBoardApiClient } from "../shared/api-client.ts";
-import { createBrowserCredentialStore } from "../pairing/auth.ts";
-import type { EventStreamAdapter } from "../agents/event-stream.ts";
-import type { ConversationStreamAdapter } from "../conversation/session/conversation-stream.ts";
-import { BoardApp } from "../BoardApp.tsx";
-import { createMemoryStorage, QueueStream } from "./board-conversation-test-fixture.ts";
+import { createBoardApiClient } from "../../shared/api-client.ts";
+import { createBrowserCredentialStore } from "../../pairing/auth.ts";
+import type { EventStreamAdapter } from "../../agents/event-stream.ts";
+import type { ConversationStreamAdapter } from "../../conversation/session/conversation-stream.ts";
+import { BoardApp } from "../../BoardApp.tsx";
+import { createMemoryStorage, QueueStream } from "../conversation/board-conversation-test-fixture.ts";
 
 const IDLE_CONV_ADAPTER: ConversationStreamAdapter = {
   subscribeConversation: (...args) => Promise.resolve(new QueueStream<ConversationEvent>().toIterable(args[1].signal)),

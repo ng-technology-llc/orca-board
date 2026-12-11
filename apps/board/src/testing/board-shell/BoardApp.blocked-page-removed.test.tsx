@@ -3,7 +3,7 @@
 // 假后台、假事件流、翻页和查字样的办法见 ./blocked-page-removed-test-fixture.ts。
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
-import { BoardApp } from "../index.ts";
+import { BoardApp } from "../../index.ts";
 import {
   createBoardHarness,
   forbiddenWordingOnEveryPage,

@@ -13,14 +13,14 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { userEvent } from "@testing-library/user-event";
 import { useState, useSyncExternalStore } from "react";
 import { afterEach, expect, it } from "vitest";
-import { createBoardApiClient } from "../shared/api-client.ts";
-import { createBrowserCredentialStore } from "../pairing/auth.ts";
-import { createConversationStore, type ConversationStore } from "../conversation/session/conversation-store.ts";
-import type { ConversationStreamAdapter } from "../conversation/session/conversation-stream.ts";
-import type { EventStreamAdapter } from "../agents/event-stream.ts";
-import type { TerminalScreenStreamAdapter } from "../terminals/terminal-screen-stream.ts";
-import { BoardApp } from "../BoardApp.tsx";
-import { ConversationMessageList } from "../conversation/messages/ConversationMessageList.tsx";
+import { createBoardApiClient } from "../../shared/api-client.ts";
+import { createBrowserCredentialStore } from "../../pairing/auth.ts";
+import { createConversationStore, type ConversationStore } from "../../conversation/session/conversation-store.ts";
+import type { ConversationStreamAdapter } from "../../conversation/session/conversation-stream.ts";
+import type { EventStreamAdapter } from "../../agents/event-stream.ts";
+import type { TerminalScreenStreamAdapter } from "../../terminals/terminal-screen-stream.ts";
+import { BoardApp } from "../../BoardApp.tsx";
+import { ConversationMessageList } from "../../conversation/messages/ConversationMessageList.tsx";
 import {
   QueueStream,
   createFakeSeg3Fetch,

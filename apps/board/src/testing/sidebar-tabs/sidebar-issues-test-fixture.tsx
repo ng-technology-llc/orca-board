@@ -19,12 +19,12 @@ import { enMessages, zhCnMessages, type Locale } from "@orca-board/i18n";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import { userEvent, type UserEvent } from "@testing-library/user-event";
 import { expect, vi } from "vitest";
-import type { EventStreamAdapter } from "../agents/event-stream.ts";
-import { BoardApp } from "../BoardApp.tsx";
-import type { ConversationStreamAdapter } from "../conversation/session/conversation-stream.ts";
-import { createBrowserCredentialStore } from "../pairing/auth.ts";
-import { createBoardApiClient } from "../shared/api-client.ts";
-import { QueueStream, createFakeSeg3Fetch, createMemoryStorage } from "./board-conversation-test-fixture.ts";
+import type { EventStreamAdapter } from "../../agents/event-stream.ts";
+import { BoardApp } from "../../BoardApp.tsx";
+import type { ConversationStreamAdapter } from "../../conversation/session/conversation-stream.ts";
+import { createBrowserCredentialStore } from "../../pairing/auth.ts";
+import { createBoardApiClient } from "../../shared/api-client.ts";
+import { QueueStream, createFakeSeg3Fetch, createMemoryStorage } from "../conversation/board-conversation-test-fixture.ts";
 
 export const ALPHA_ID = "repo:aaaaaaaaaaaaaaaa";
 export const BETA_ID = "repo:bbbbbbbbbbbbbbbb";

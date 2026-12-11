@@ -5,7 +5,7 @@
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
-import { BoardApp } from "../index.ts";
+import { BoardApp } from "../../index.ts";
 import {
   blockedRequests,
   createBoardHarness,

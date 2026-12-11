@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
-import { readTextFile } from "../testing/board-files-test-fixture.ts";
-import { parseCss } from "../testing/css-declarations-test-fixture.ts";
+import { readTextFile } from "../testing/style-checks/board-files-test-fixture.ts";
+import { parseCss } from "../testing/style-checks/css-declarations-test-fixture.ts";
 
 // #397 验收 2：取值表原有的值一个没变（名字和值）。下面是动工前主干 8570ebf 上 tokens.css 的全部取值。
 const ORIGINAL_VALUES: Readonly<Record<string, string>> = {
