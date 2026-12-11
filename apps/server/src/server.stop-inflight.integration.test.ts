@@ -212,6 +212,7 @@ it.each<[OwnerAction, string]>([
   const fx = await startFixture(`orca-stop-inflight-480-${action}-`);
   const op = startOwnerAction(fx.server, action);
   await expect.poll(() => readLines(fx.receivedLog), { message: "假 hc 收到了这次操作" }).toContain(HC_METHOD[action]);
+  expect(runningProcessesOf(fx.fakeHcBin), "假 hc 活着时应能被查到").not.toEqual([]);
   op.abort();
   await op.settled;
 
@@ -243,6 +244,7 @@ it("#480 标准 1、2（CI 里的顺序）：后台已接下发消息、还没�
   armed = true;
   const op = startOwnerAction(fx.server, "send");
   await parked;
+  expect(runningProcessesOf(fx.fakeHcBin), "停后台前活着的假 hc 应能被查到").not.toEqual([]);
 
   // 跟 CI 里一样：stop() 先开始，这次发消息随后才往下走。
   const reachedHc = whenLineAppears(fx.rootDir, fx.receivedLog, "terminal.send");

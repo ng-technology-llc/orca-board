@@ -77,19 +77,25 @@ function isLinuxProcessAlive(pid: number, deps: HostInspectionDeps): boolean {
     throw err;
   }
   const parsed = parseLinuxStatFields(statRaw);
-  return parsed !== null && !isDeadProcessState(parsed.state);
+  if (parsed === null) {
+    throw new Error(`Unable to parse process state from ${statFile}`);
+  }
+  return !isDeadProcessState(parsed.state);
 }
 
 function isPosixProcessAlive(pid: number, deps: HostInspectionDeps): boolean {
   const runCommand = deps.runCommand ?? defaultRunCommand;
   const result = runCommand("ps", ["-o", "stat=", "-p", String(pid)]);
   if (result.error !== undefined) throw result.error;
-  if (result.status === 1 && result.stdout.trim() === "") return false;
+  if (result.status === 1 && result.stdout.trim() === "" && result.stderr.trim() === "") return false;
   if (result.status !== 0) {
     throw new Error(`ps failed for pid ${String(pid)} (status ${String(result.status)}): ${result.stderr.trim()}`);
   }
   const state = result.stdout.trim().split(/\s+/u)[0] ?? "";
-  return state !== "" && !isDeadProcessState(state);
+  if (state === "") {
+    throw new Error(`Unable to parse process state from ps output for pid ${String(pid)}`);
+  }
+  return !isDeadProcessState(state);
 }
 
 /** True while `pid` is a live (non-zombie) process on Linux (/proc) or macOS/POSIX (ps). */
@@ -109,7 +115,7 @@ function findLinuxProcessesByCmdline(needle: string, deps: HostInspectionDeps): 
     try {
       cmdline = readText(`/proc/${entry}/cmdline`, "utf8");
     } catch (err: unknown) {
-      if (isVanishedProcError(err) || errorCodeOf(err) === "EACCES") continue;
+      if (isVanishedProcError(err)) continue;
       throw err;
     }
     if (cmdline.includes(needle)) found.push(`${entry} ${cmdline.split("\0").join(" ").trim()}`);
@@ -227,7 +233,7 @@ function readPosixTcpEndpoints(serverPort: number, deps: HostInspectionDeps): Tc
   const runCommand = deps.runCommand ?? defaultRunCommand;
   const result = runCommand("lsof", ["-nP", "-F", "nT", `-iTCP:${String(serverPort)}`]);
   if (result.error !== undefined) throw result.error;
-  if (result.status === 1 && result.stdout.trim() === "") return [];
+  if (result.status === 1 && result.stdout.trim() === "" && result.stderr.trim() === "") return [];
   if (result.status !== 0) {
     throw new Error(`lsof failed for TCP port ${String(serverPort)} (status ${String(result.status)}): ${result.stderr.trim()}`);
   }
