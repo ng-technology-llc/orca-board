@@ -11,6 +11,12 @@ import { fakeHcExecResult } from "./herdr-exec-test-fixture.ts";
 import type { HerdrClientPort } from "./herdr-types.ts";
 import { createNoopLogger } from "./logger.ts";
 
+const DUMMY_OID = "0123456789abcdef0123456789abcdef01234567";
+
+function stagedLine(tag: string, mode: string, path: string, stage = 0): string {
+  return `${tag} ${mode} ${DUMMY_OID} ${String(stage)}\t${path}`;
+}
+
 function makeFakeHerdrClient(execOnMachine: HerdrClientPort["execOnMachine"]): HerdrClientPort {
   return {
     start: vi.fn(),
@@ -53,59 +59,63 @@ it("parses valid absolute repo root and rejects empty, multiline, relative, NUL,
   });
 });
 
-it("parses NUL-delimited ls-files output with spaces, deduplicates conflicts, and enforces bounds", () => {
+it("parses -s -t -z output: excludes deleted files, gitlink submodules, skip-worktree, deduplicates conflicts", () => {
   expect(parseGitLsFilesOutput(Buffer.alloc(0))).toEqual({
     ok: true,
     paths: [],
     indexTruncated: false,
   });
 
-  const payload = Buffer.from("src/a.ts\0src/a.ts\0docs/my file.md\0dir/\0.\0", "utf8");
-  expect(parseGitLsFilesOutput(payload)).toEqual({
+  const entries = [
+    "? fresh\tname.md",
+    stagedLine("H", "100644", "src/a.ts", 1),
+    stagedLine("M", "100644", "src/a.ts", 2),
+    stagedLine("H", "100755", "bin/run.sh"),
+    stagedLine("H", "120000", "docs/link.md"),
+    stagedLine("H", "100644", "docs/my file.md"),
+    stagedLine("H", "100644", "removed.txt"),
+    stagedLine("R", "100644", "removed.txt"),
+    stagedLine("H", "160000", "vendor/sub"),
+    stagedLine("S", "100644", "sparse-skipped.txt"),
+    "? dir/",
+    "? .",
+  ];
+  expect(parseGitLsFilesOutput(Buffer.from(`${entries.join("\0")}\0`, "utf8"))).toEqual({
     ok: true,
-    paths: ["src/a.ts", "docs/my file.md"],
+    paths: ["fresh\tname.md", "src/a.ts", "bin/run.sh", "docs/link.md", "docs/my file.md"],
     indexTruncated: false,
   });
+});
 
-  const capped = parseGitLsFilesOutput(
-    Buffer.from("a.ts\0b.ts\0c.ts\0", "utf8"),
-    { maxFiles: 2 },
-  );
-  expect(capped).toEqual({
-    ok: true,
-    paths: ["a.ts", "b.ts"],
-    indexTruncated: true,
-  });
+it("enforces file count, path length, stream truncation, and rejects malformed ls-files output", () => {
+  expect(
+    parseGitLsFilesOutput(Buffer.from(`${["? a.ts", "? b.ts", "? c.ts"].join("\0")}\0`, "utf8"), {
+      maxFiles: 2,
+    }),
+  ).toEqual({ ok: true, paths: ["a.ts", "b.ts"], indexTruncated: true });
 
-  const overlong = parseGitLsFilesOutput(
-    Buffer.from("short.ts\0very-long-name.ts\0ok.ts\0", "utf8"),
-    { maxPathLength: 10 },
-  );
-  expect(overlong).toEqual({
-    ok: true,
-    paths: ["short.ts", "ok.ts"],
-    indexTruncated: true,
-  });
+  expect(
+    parseGitLsFilesOutput(
+      Buffer.from(`${["? short.ts", "? very-long-name.ts", "? ok.ts"].join("\0")}\0`, "utf8"),
+      { maxPathLength: 10 },
+    ),
+  ).toEqual({ ok: true, paths: ["short.ts", "ok.ts"], indexTruncated: true });
 
-  // Stream truncated mid-entry: keeps complete entries and drops partial tail.
-  const truncatedStream = parseGitLsFilesOutput(
-    Buffer.from("one.ts\0two.ts\0partial-cut", "utf8"),
-    { streamTruncated: true },
-  );
-  expect(truncatedStream).toEqual({
-    ok: true,
-    paths: ["one.ts", "two.ts"],
-    indexTruncated: true,
-  });
+  expect(
+    parseGitLsFilesOutput(Buffer.from("? one.ts\0? two.ts\0? partial-cut", "utf8"), {
+      streamTruncated: true,
+    }),
+  ).toEqual({ ok: true, paths: ["one.ts", "two.ts"], indexTruncated: true });
 
-  // Non-truncated output missing trailing NUL is rejected as unreadable.
-  expect(parseGitLsFilesOutput(Buffer.from("not-null-delimited", "utf8"))).toEqual({
+  expect(parseGitLsFilesOutput(Buffer.from("? missing-nul", "utf8"))).toEqual({
     ok: false,
     reason: "unreadable_git_output",
   });
-
-  // Invalid UTF-8 bytes inside an entry are rejected as unreadable.
-  expect(parseGitLsFilesOutput(Buffer.from([0x61, 0xff, 0x00]))).toEqual({
+  expect(parseGitLsFilesOutput(Buffer.from("garbage-without-tag\0", "utf8"))).toEqual({
+    ok: false,
+    reason: "unreadable_git_output",
+  });
+  expect(parseGitLsFilesOutput(Buffer.from([0x3f, 0x20, 0x61, 0xff, 0x00]))).toEqual({
     ok: false,
     reason: "unreadable_git_output",
   });
@@ -125,21 +135,19 @@ it("classifies git exit codes into not_in_git_repo, git_not_found, and git_comma
   expect(classifyGitExitReason("rev_parse", 127, "git: not found")).toBe("git_not_found");
 });
 
-it("maps remote herdr exec results and RPC errors for resolveGitRepoRoot and listGitRepoFiles", async () => {
+it("runs remote rev-parse and ls-files through dedicated herdr exec and maps timeouts", async () => {
   const execMock = vi.fn<HerdrClientPort["execOnMachine"]>();
-  const herdrClient = makeFakeHerdrClient(execMock);
-  const logger = createNoopLogger();
-  const baseTarget = {
-    herdrClient,
+  const target = {
+    herdrClient: makeFakeHerdrClient(execMock),
     machineName: "box2",
     machineCode: "m2",
     cwd: "/remote/repo/sub",
     timeoutSeconds: 5,
-    logger,
+    logger: createNoopLogger(),
   } as const;
 
   execMock.mockResolvedValueOnce(fakeHcExecResult({ stdout: "/remote/repo\n" }));
-  expect(await resolveGitRepoRoot(baseTarget)).toEqual({ ok: true, root: "/remote/repo" });
+  expect(await resolveGitRepoRoot(target)).toEqual({ ok: true, root: "/remote/repo" });
   expect(execMock).toHaveBeenCalledWith(
     expect.objectContaining({
       machineName: "box2",
@@ -151,29 +159,59 @@ it("maps remote herdr exec results and RPC errors for resolveGitRepoRoot and lis
     }),
   );
 
-  execMock.mockResolvedValueOnce(fakeHcExecResult({ stdout: "a.ts\0b/c.ts\0" }));
-  expect(await listGitRepoFiles({ ...baseTarget, cwd: "/remote/repo" })).toEqual({
+  execMock.mockResolvedValueOnce(
+    fakeHcExecResult({ stdout: `${stagedLine("H", "100644", "a.ts")}\0? b/c.ts\0` }),
+  );
+  expect(await listGitRepoFiles({ ...target, cwd: "/remote/repo" })).toEqual({
     ok: true,
     paths: ["a.ts", "b/c.ts"],
     indexTruncated: false,
   });
+  expect(execMock).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      argv: ["git", "ls-files", "--cached", "--others", "--deleted", "--exclude-standard", "-s", "-t", "-z"],
+    }),
+  );
 
   execMock.mockResolvedValueOnce(fakeHcExecResult({ timedOut: true, code: null }));
-  expect(await listGitRepoFiles({ ...baseTarget, cwd: "/remote/repo" })).toEqual({
+  expect(await listGitRepoFiles({ ...target, cwd: "/remote/repo" })).toEqual({
     ok: false,
     code: "AGENT_FILES_UNAVAILABLE",
     reason: "git_timed_out",
   });
+});
 
-  execMock.mockRejectedValueOnce(new HerdrRpcError(-32000, "spawn failed", { kind: "spawn_failed" }));
-  expect(await resolveGitRepoRoot(baseTarget)).toEqual({
+it("distinguishes remote spawn_failed git_not_found vs missing cwd and maps unreachable", async () => {
+  const execMock = vi.fn<HerdrClientPort["execOnMachine"]>();
+  const target = {
+    herdrClient: makeFakeHerdrClient(execMock),
+    machineName: "box2",
+    machineCode: "m2",
+    cwd: "/remote/missing",
+    timeoutSeconds: 5,
+    logger: createNoopLogger(),
+  } as const;
+
+  execMock
+    .mockRejectedValueOnce(new HerdrRpcError(-32000, "spawn failed", { kind: "spawn_failed" }))
+    .mockRejectedValueOnce(new HerdrRpcError(-32000, "spawn failed", { kind: "spawn_failed" }));
+  expect(await resolveGitRepoRoot(target)).toEqual({
     ok: false,
     code: "AGENT_FILES_UNAVAILABLE",
     reason: "git_not_found",
   });
 
+  execMock
+    .mockRejectedValueOnce(new HerdrRpcError(-32000, "spawn failed", { kind: "spawn_failed" }))
+    .mockResolvedValueOnce(fakeHcExecResult({ stdout: "git version 2.45.0\n", code: 0 }));
+  expect(await resolveGitRepoRoot(target)).toEqual({
+    ok: false,
+    code: "AGENT_FILES_UNAVAILABLE",
+    reason: "terminal_cwd_unavailable",
+  });
+
   execMock.mockRejectedValueOnce(new HerdrRpcError(-32000, "offline", { kind: "unreachable" }));
-  expect(await resolveGitRepoRoot(baseTarget)).toEqual({
+  expect(await resolveGitRepoRoot(target)).toEqual({
     ok: false,
     code: "MACHINE_UNREACHABLE",
     machineCode: "m2",
