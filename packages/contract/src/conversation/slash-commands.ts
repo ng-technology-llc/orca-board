@@ -6,7 +6,7 @@ import {
 } from "../api-definition/errors.ts";
 import { defineProcedure } from "../api-definition/procedure.ts";
 import { computeContractVersion } from "../api-definition/version.ts";
-import { MACHINE_UNREACHABLE_ERROR } from "../conversation/conversation-errors.ts";
+import { MACHINE_UNREACHABLE_ERROR } from "./conversation-errors.ts";
 import { AgentIdSchema, IsoTimestampSchema } from "../shared/identifiers.ts";
 
 export const SLASH_COMMAND_NAME_MAX_LENGTH = 160;

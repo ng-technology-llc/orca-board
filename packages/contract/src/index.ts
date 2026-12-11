@@ -275,7 +275,7 @@ export * from "./conversation/conversation-blocks.ts";
 export * from "./conversation/conversations.ts";
 export * from "./conversation/conversation-events.ts";
 export * from "./agents/agent-actions.ts";
-export * from "./agents/slash-commands.ts";
+export * from "./conversation/slash-commands.ts";
 export * from "./conversation/conversation-contract.ts";
 export * from "./questions/question-identifiers.ts";
 export * from "./questions/question-errors.ts";
