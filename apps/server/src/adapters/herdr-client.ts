@@ -7,10 +7,10 @@ import {
 import {
   HerdrRpcError,
   assertHerdrRpcMethodAllowed,
-  openHerdrConnection,
-  openHerdrRawTransport,
+  createHerdrProcessScope,
   type HerdrConnection,
   type HerdrConnectionOptions,
+  type HerdrProcessScope,
 } from "./herdr-connection.ts";
 import { HerdrFramedClient } from "./herdr-framed-client.ts";
 import { HerdrEventDispatcher, HerdrReconnectWatchdog } from "./herdr-notifications.ts";
@@ -47,12 +47,14 @@ export interface HerdrClientOptions {
   readonly heartbeatTimeoutMs: number;
   readonly logger: ServerLogger;
   readonly openConnection?: (opts: HerdrConnectionOptions) => HerdrConnection;
+  readonly processScope?: HerdrProcessScope;
 }
 
 const RPC_CALL_TIMEOUT_MS = 10000;
 
 class HerdrClientImpl implements HerdrClientPort {
   private readonly options: HerdrClientOptions;
+  private readonly scope: HerdrProcessScope;
   private readonly openConn: (opts: HerdrConnectionOptions) => HerdrConnection;
   private readonly dispatcher: HerdrEventDispatcher;
   private readonly watchdog: HerdrReconnectWatchdog;
@@ -68,7 +70,8 @@ class HerdrClientImpl implements HerdrClientPort {
 
   constructor(options: HerdrClientOptions) {
     this.options = options;
-    this.openConn = options.openConnection ?? openHerdrConnection;
+    this.scope = options.processScope ?? createHerdrProcessScope();
+    this.openConn = options.openConnection ?? ((opts) => this.scope.openConnection(opts));
     this.watchdog = new HerdrReconnectWatchdog({
       reconnectInitialMs: options.reconnectInitialMs,
       reconnectMaxMs: options.reconnectMaxMs,
@@ -84,13 +87,17 @@ class HerdrClientImpl implements HerdrClientPort {
     });
     this.remoteExecPool = new HerdrRemoteExecPool({
       openConnection: (label, onClose) => this.openLabeledConnection(label, { onClose }),
-      isStopped: () => this.stopped,
+      isStopped: () => this.isStopped(),
       logger: options.logger,
     });
   }
 
+  private isStopped(): boolean {
+    return this.stopped || this.scope.isClosed();
+  }
+
   private isStale(gen: number): boolean {
-    return this.stopped || gen !== this.generation;
+    return this.isStopped() || gen !== this.generation;
   }
 
   private setConnected(next: boolean): void {
@@ -125,9 +132,7 @@ class HerdrClientImpl implements HerdrClientPort {
     const created = this.openLabeledConnection("rpc", {
       onClose: (reason) => {
         if (this.rpcConn === created) this.rpcConn = null;
-        if (!this.stopped) {
-          this.options.logger.warn("herdr_rpc_connection_closed", { reason });
-        }
+        if (!this.isStopped()) this.options.logger.warn("herdr_rpc_connection_closed", { reason });
       },
     });
     this.rpcConn = created;
@@ -143,13 +148,11 @@ class HerdrClientImpl implements HerdrClientPort {
       ...(this.options.env !== undefined ? { env: this.options.env } : {}),
     };
     const created = new HerdrFramedClient({
-      openTransport: (cbs) => openHerdrRawTransport(transportOpts, cbs),
+      openTransport: (cbs) => this.scope.openRawTransport(transportOpts, cbs),
       createRpcError: (code, msg, data) => new HerdrRpcError(code, msg, data),
       assertMethodAllowed: (method) => { assertHerdrRpcMethodAllowed(method, false); },
       logger: this.options.logger,
-      onClose: () => {
-        if (this.framedClient === created) this.framedClient = null;
-      },
+      onClose: () => { if (this.framedClient === created) this.framedClient = null; },
     });
     this.framedClient = created;
     return created;
@@ -220,7 +223,7 @@ class HerdrClientImpl implements HerdrClientPort {
   }
 
   private scheduleReconnect(reason: string): void {
-    if (this.stopped) return;
+    if (this.isStopped()) return;
     this.dispatcher.reset();
     this.setConnected(false);
     this.generation += 1;
@@ -284,16 +287,12 @@ class HerdrClientImpl implements HerdrClientPort {
   }
 
   attachTerminalObserve(params: HerdrAttachObserveParams): Promise<HerdrAttachSession> {
-    if (this.stopped) {
-      return Promise.reject(new Error("herdr client is stopped"));
-    }
+    if (this.isStopped()) return Promise.reject(new Error("herdr client is stopped"));
     return this.ensureFramedClient().attachObserve(params);
   }
 
   setTerminalLabels(params: HerdrSetTerminalLabelsParams): Promise<HerdrTerminal> {
-    if (this.stopped) {
-      return Promise.reject(new Error("herdr client is stopped"));
-    }
+    if (this.isStopped()) return Promise.reject(new Error("herdr client is stopped"));
     return callSetTerminalLabels(this.ensureRpcConnection(), params);
   }
 
@@ -314,6 +313,7 @@ class HerdrClientImpl implements HerdrClientPort {
     this.eventsConn = null;
     this.rpcConn = null;
     this.framedClient = null;
+    closings.push(this.scope.close());
     await Promise.all(closings);
   }
 }
