@@ -59,7 +59,7 @@ export const PROBE_COMMANDS: readonly ProbeCommand[] = [
   { name: "clear", description: "Clear conversation history and free up context", argumentHint: "[note]", aliases: ["reset", "new"], builtin: true },
 ];
 
-interface TerminalSpec {
+export interface TerminalSpec {
   readonly name: string;
   readonly provider: "claude" | "agy";
   /** Working folder name; every terminal with the same `dir` shares one folder. */
@@ -143,7 +143,7 @@ function isolatedPath(fakeBinDir: string): string {
   return [fakeBinDir, ...kept].join(delimiter);
 }
 
-function terminalRecord(spec: TerminalSpec, index: number, cwd: string, createdMs: number): Record<string, unknown> {
+export function terminalRecord(spec: TerminalSpec, index: number, cwd: string, createdMs: number): Record<string, unknown> {
   const bin = spec.provider === "agy" ? "agy" : "claude";
   return {
     address: spec.machine === undefined ? `t${String(index + 1)}` : `${spec.machine}/r${String(index + 1)}`,
@@ -160,7 +160,7 @@ function writeProbeTimeout(serverEnv: Readonly<Record<string, string>>, seconds:
   writeFileSync(configFile, `[${PROBE_TIMEOUT_SECTION}]\n${PROBE_TIMEOUT_KEY} = ${String(seconds)}\n`, "utf8");
 }
 
-async function listAgentIds(server: RunningServer, names: readonly string[]): Promise<ReadonlyMap<string, string>> {
+export async function listAgentIds(server: RunningServer, names: readonly string[]): Promise<ReadonlyMap<string, string>> {
   const ids = new Map<string, string>();
   await vi.waitFor(async () => {
     const res = await fetch(`${server.baseUrl}${API_PREFIX}/agents`, {
