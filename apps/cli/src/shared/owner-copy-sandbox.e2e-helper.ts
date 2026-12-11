@@ -11,6 +11,7 @@ import { tmpdir, userInfo } from "node:os";
 import { join, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 import { parseJson } from "@orca-board/contract";
+import { buildFakeLaunchctlScript } from "@orca-board/host-runtime";
 import { z } from "zod";
 import { seatbeltSelfTestSource, seatbeltSource } from "./owner-copy-seatbelt.e2e-helper.ts";
 
@@ -206,7 +207,7 @@ async function selfTestSeatbelt(root: string, env: Readonly<Record<string, strin
 
 async function populateSandbox(root: string, canary: RecordingServer, cleanup: () => Promise<void>): Promise<GuardSandbox> {
   const d = (...parts: string[]): string => join(root, ...parts);
-  for (const dir of ["home", "xdg/config", "xdg/data", "xdg/state", "xdg/cache", "run", "fakebin", "canary"]) {
+  for (const dir of ["home", "xdg/config", "xdg/data", "xdg/state", "xdg/cache", "run", "fakebin", "canary", "launchd-state"]) {
     await mkdir(d(dir), { recursive: true, mode: 0o700 });
   }
   const owner = ownerCopyPaths();
@@ -217,7 +218,11 @@ async function populateSandbox(root: string, canary: RecordingServer, cleanup: (
     filePrefixes: [owner.unitFile, owner.plistFile],
   }));
   const managerScript = `#!/bin/sh\nprintf '%s %s\\n' "$(basename "$0")" "$*" >> ${shQuote(d("managers.log"))}\nexit 0\n`;
-  for (const name of ["systemctl", "launchctl", "loginctl"]) await writeExecutable(d("fakebin", name), managerScript);
+  for (const name of ["systemctl", "loginctl"]) await writeExecutable(d("fakebin", name), managerScript);
+  await writeExecutable(
+    d("fakebin", "launchctl"),
+    buildFakeLaunchctlScript({ logFile: d("managers.log"), stateDir: d("launchd-state") }),
+  );
   await writeExecutable(d("fakebin", "hc"), FAKE_HC);
   const env: Record<string, string> = {
     PATH: `${d("fakebin")}:${process.env["PATH"] ?? "/usr/bin:/bin"}`,

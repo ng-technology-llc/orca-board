@@ -15,6 +15,7 @@ import { createServer } from "node:net";
 import { tmpdir, userInfo } from "node:os";
 import { delimiter, join, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
+import { buildFakeLaunchctlScript } from "@orca-board/host-runtime";
 import { seatbeltPreload, seatbeltSelfTest } from "./real-verify.seatbelt.acceptance.e2e-helper.ts";
 
 export const OWNER_PORT = 47821;
@@ -53,6 +54,10 @@ export interface Sandbox {
   readonly verifyRoot: string;
   /** `<temp XDG_CONFIG_HOME>/systemd/user` */
   readonly unitDir: string;
+  /** `<temp HOME>/Library/LaunchAgents` */
+  readonly launchAgentsDir: string;
+  /** Platform service file directory (`launchAgentsDir` on macOS, `unitDir` on Linux). */
+  readonly serviceDir: string;
   readonly env: Readonly<Record<string, string>>;
   readonly recordFile: string;
   readonly managerLog: string;
@@ -157,7 +162,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
 
 async function populate(root: string, canary: Canary, cleanup: () => Promise<void>): Promise<Sandbox> {
   const p = (...parts: string[]): string => join(root, ...parts);
-  for (const dir of ["home", "xdg/config", "xdg/data", "xdg/state", "xdg/cache", "run", "fakebin", "canary"]) {
+  for (const dir of ["home", "xdg/config", "xdg/data", "xdg/state", "xdg/cache", "run", "fakebin", "canary", "launchd-state"]) {
     await mkdir(p(dir), { recursive: true, mode: 0o700 });
   }
   const sysHome = userInfo().homedir;
@@ -169,7 +174,15 @@ async function populate(root: string, canary: Canary, cleanup: () => Promise<voi
     trees: [owner.configDir, owner.dataDir, owner.stateDir, join(sysHome, ".cache", "orca-board-verify"), p("canary")],
     prefixes: [join(sysHome, ".config", "systemd", "user", "orca-board"), join(sysHome, "Library", "LaunchAgents", "io.orca-board.")],
   }), "utf8");
-  for (const name of ["systemctl", "launchctl", "loginctl"]) await writeExecutable(p("fakebin", name), fakeManager(p("managers.log")));
+  for (const name of ["systemctl", "loginctl"]) await writeExecutable(p("fakebin", name), fakeManager(p("managers.log")));
+  await writeExecutable(
+    p("fakebin", "launchctl"),
+    buildFakeLaunchctlScript({
+      logFile: p("managers.log"),
+      stateDir: p("launchd-state"),
+      rejectOwnerDefault: true,
+    }),
+  );
   await writeExecutable(p("fakebin", "hc"), FAKE_HC);
   const env: Record<string, string> = {
     PATH: `${p("fakebin")}${delimiter}${process.env["PATH"] ?? "/usr/bin:/bin"}`,
@@ -186,9 +199,12 @@ async function populate(root: string, canary: Canary, cleanup: () => Promise<voi
     NODE_OPTIONS: `--import=${pathToFileURL(preload).href}`,
   };
   await selfTest(p("canary"), p("seatbelt.log"), env, canary);
+  const unitDir = p("xdg/config", "systemd", "user");
+  const launchAgentsDir = p("home", "Library", "LaunchAgents");
   return {
     root, home: p("home"), xdgConfig: p("xdg/config"), xdgData: p("xdg/data"), xdgState: p("xdg/state"), xdgCache: p("xdg/cache"),
-    verifyRoot: p("xdg/cache", "orca-board-verify"), unitDir: p("xdg/config", "systemd", "user"),
+    verifyRoot: p("xdg/cache", "orca-board-verify"), unitDir, launchAgentsDir,
+    serviceDir: process.platform === "darwin" ? launchAgentsDir : unitDir,
     env, recordFile: p("seatbelt.log"), managerLog: p("managers.log"), cleanup,
   };
 }

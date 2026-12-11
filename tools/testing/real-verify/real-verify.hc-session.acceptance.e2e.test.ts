@@ -36,7 +36,8 @@ import {
 } from "./real-verify.acceptance.e2e-helper.ts";
 
 const INSTALL = ["service", "install", "--timeout-ms", "500"];
-const UNIT_RE = /^orca-board-[0-9a-f]{8}\.service$/u;
+const IS_DARWIN = process.platform === "darwin";
+const SERVICE_FILE_RE = IS_DARWIN ? /^io\.orca-board\.s-[0-9a-f]{8}\.plist$/u : /^orca-board-[0-9a-f]{8}\.service$/u;
 const HC_WAIT = { timeout: 5_000, interval: 50 };
 
 /** Each case owns and cleans up its own sandbox. */
@@ -104,11 +105,13 @@ async function cleanInstance(h: HcSandbox, instance: string, extraEnv: Readonly<
   };
 }
 
-/** `service install` for the instance; returns the run, the one printed session and HC_SESSION in the unit's environment. */
+/** `service install` for the instance; returns the run, the one printed session and HC_SESSION in the unit/plist environment. */
 async function installInstance(h: HcSandbox, instance: string): Promise<{ readonly run: RunResult; readonly printed: readonly string[]; readonly unitSession: string | null }> {
   const run = await runEntry(h.sb, ["--instance", instance, ...INSTALL]);
-  const unit = (await listDir(h.sb.unitDir)).find((name) => UNIT_RE.test(name));
-  const unitSession = unit === undefined ? null : envValue((await readUnit(h.sb, join(h.sb.unitDir, unit))).environment, "HC_SESSION");
+  const serviceFile = (await listDir(h.sb.serviceDir)).find((name) => SERVICE_FILE_RE.test(name));
+  if (serviceFile === undefined) return { run, printed: printedSessions(text(run)), unitSession: null };
+  const def = await readUnit(h.sb, join(h.sb.serviceDir, serviceFile));
+  const unitSession = IS_DARWIN ? (def.plistEnv["HC_SESSION"] ?? null) : envValue(def.environment, "HC_SESSION");
   return { run, printed: printedSessions(text(run)), unitSession };
 }
 
@@ -207,9 +210,11 @@ it("#223 3 5 6 外面不设 HC_SESSION、带着指向 default socket 的 HC_SOCK
   });
 });
 
-/** #223 5: one `hc server stop` for this instance's session, after the service's disable; no probing/starting call, none for another session. */
+/** #223 5: one `hc server stop` for this instance's session, after the service uninstall check/disable; no probing/starting call, none for another session. */
 function expectCleanStoppedOwnSession(clean: CleanObservation, session: string): void {
-  const disableAt = clean.order.findIndex((line) => /^systemctl .*\bdisable\b/u.test(line));
+  const disableAt = clean.order.findIndex((line) =>
+    IS_DARWIN ? /^launchctl (?:print|bootout) \S+\/io\.orca-board\.s-[0-9a-f]{8}\b/u.test(line) : /^systemctl .*\bdisable\b/u.test(line),
+  );
   const stopAt = clean.order.findIndex((line) => /^hc server stop\b/u.test(line));
   expect({
     stopSessions: clean.calls.filter((call) => isServerCall(call, "stop")).map((call) => call.HC_SESSION),
@@ -246,6 +251,7 @@ it("#223 7 替身 hc 的 server stop 退出码非 0：--clean 退出码非 0，�
     const session = install.printed[0] ?? "";
     expect(session).toMatch(SESSION_NAME_RE);
     const dir = join(h.sb.verifyRoot, "hc-three");
+    if (IS_DARWIN) await plant(dir, { "state/instance.txt": "keep" });
     expect(await exists(dir)).toBe(true);
 
     await writeFakeHc(h, 3);
@@ -270,18 +276,22 @@ it("#223 7 替身 hc 的 server stop 退出码非 0：--clean 退出码非 0，�
 it("#223 7 找不到 hc（ORCA_HC_BIN 指向不存在的文件、PATH 上也没有）：--clean 照样卸服务、删实例目录，退出码 0，stderr 说跳过了停 herdr-core", async () => {
   await inHcSandbox({}, async (h) => {
     const install = await installInstance(h, "hc-four");
-    const unit = (await listDir(h.sb.unitDir)).find((name) => UNIT_RE.test(name)) ?? "";
-    expect(unit, `装服务这一步没装上：\n${text(install.run)}`).toMatch(UNIT_RE);
+    const serviceFile = (await listDir(h.sb.serviceDir)).find((name) => SERVICE_FILE_RE.test(name)) ?? "";
+    expect(serviceFile, `装服务这一步没装上：\n${text(install.run)}`).toMatch(SERVICE_FILE_RE);
     const dir = join(h.sb.verifyRoot, "hc-four");
+    if (IS_DARWIN) await plant(dir, { "state/instance.txt": "remove" });
     expect(await exists(dir)).toBe(true);
 
     await removeFakeHc(h);
     const clean = await cleanInstance(h, "hc-four", { ORCA_HC_BIN: join(h.sb.root, "no-such-hc") });
+    const label = serviceFile.replace(/\.plist$/u, "");
     expect({
       timedOut: clean.run.timedOut,
       code: clean.run.code,
-      disabled: clean.order.some((line) => /^systemctl .*\bdisable\b/u.test(line) && line.includes(unit)),
-      unitFiles: await listDir(h.sb.unitDir),
+      disabled: clean.order.some((line) =>
+        IS_DARWIN ? /^launchctl bootout \S+\//u.test(line) && line.includes(`/${label}`) : /^systemctl .*\bdisable\b/u.test(line) && line.includes(serviceFile),
+      ),
+      unitFiles: await listDir(h.sb.serviceDir),
       instanceDirGone: !(await exists(dir)),
       saysSkipped: clean.run.stderr.split("\n").some((line) => /skip|跳过/iu.test(line) && /\bhc\b|herdr/iu.test(line)),
     }, `${clean.order.join("\n")}\n${text(clean.run)}`).toEqual({

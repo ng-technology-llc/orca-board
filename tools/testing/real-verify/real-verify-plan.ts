@@ -15,6 +15,7 @@ import {
   findOwnerCopyCollisions,
   parsePortValue,
   readNonEmptyEnv,
+  resolveRealVerifyRuntimeDir,
   resolveRuntimePort,
   resolveXdgCacheHome,
 } from "@orca-board/host-runtime";
@@ -38,6 +39,7 @@ export interface RealVerifyPlan {
   readonly port: number;
   readonly serviceName: string;
   readonly hcSession: string;
+  readonly ownedRuntimeDir: string | null;
   readonly ignoredOuterHcSession: string | null;
   readonly clean: boolean;
   readonly orcaArgs: readonly string[];
@@ -238,6 +240,8 @@ function assembleResolvedPlan(params: {
     };
   }
   const verifyEnv = buildRealVerifyEnv(instanceDir, params.env);
+  const runtimeDir = resolveRealVerifyRuntimeDir(instanceDir, params.env);
+  const ownedRuntimeDir = runtimeDir.owned ? runtimeDir.dir : null;
   const hcSession = deriveRealVerifyHcSession(instanceDir);
   const ignoredOuterHcSession = readNonEmptyEnv(params.env, HC_SESSION_ENV) ?? null;
   const isolatedPort = deriveIsolatedPort(instanceDir);
@@ -250,7 +254,7 @@ function assembleResolvedPlan(params: {
   const port = portRes.ok ? portRes.port : isolatedPort;
   const serviceName = deriveIsolatedServiceIdentity(instanceDir).serviceName;
   const targetCollision = firstCollisionRefusal("resolved target", {
-    dirs: [instanceDir],
+    dirs: ownedRuntimeDir !== null ? [instanceDir, ownedRuntimeDir] : [instanceDir],
     ports: [port],
     serviceNames: [serviceName],
   });
@@ -264,6 +268,7 @@ function assembleResolvedPlan(params: {
       port,
       serviceName,
       hcSession,
+      ownedRuntimeDir,
       ignoredOuterHcSession,
       clean: params.clean,
       orcaArgs: params.orcaArgs,

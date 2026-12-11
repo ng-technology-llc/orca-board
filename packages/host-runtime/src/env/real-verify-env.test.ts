@@ -14,8 +14,13 @@ import {
   HC_SESSION_ENV,
   HC_SOCKET_ENV,
   HC_TERMINAL_SOCKET_ENV,
+  MAX_HERDR_SOCKET_PATH_BYTES,
   REAL_VERIFY_HC_STATE_SUBDIR,
+  REAL_VERIFY_RUNTIME_DIR_PREFIX,
+  REAL_VERIFY_RUNTIME_DIR_ROOT,
   buildRealVerifyEnv,
+  deriveRealVerifyRuntimeDir,
+  resolveRealVerifyRuntimeDir,
 } from "./real-verify-env.ts";
 import { XDG_RUNTIME_DIR_ENV } from "./test-isolation-env.ts";
 
@@ -79,4 +84,28 @@ it("overrides external HC_SESSION whether unset, empty, whitespace, default, or 
 
 it("rejects blank orcaHome directory", () => {
   expect(() => buildRealVerifyEnv("   ", {})).toThrow(ORCA_HOME_ENV);
+});
+
+it("assigns a short per-instance XDG_RUNTIME_DIR when unset so macOS herdr-core sockets stay within 103 bytes", () => {
+  const longInstanceDir =
+    "/Users/example-developer/.cache/orca-board-verify/long-verification-instance-name";
+  const resolved = resolveRealVerifyRuntimeDir(longInstanceDir, {}, 501);
+  expect(resolved.owned).toBe(true);
+  expect(resolved.dir).toBe(deriveRealVerifyRuntimeDir(longInstanceDir, 501));
+  expect(resolved.dir.startsWith(`${REAL_VERIFY_RUNTIME_DIR_ROOT}/${REAL_VERIFY_RUNTIME_DIR_PREFIX}501-`)).toBe(true);
+
+  const env = buildRealVerifyEnv(longInstanceDir, {});
+  const runtimeDir = env[XDG_RUNTIME_DIR_ENV] ?? "";
+  const session = env[HC_SESSION_ENV] ?? "";
+  const realMacSocketPath = `/private${runtimeDir}/herdr-core/${session}.sock`;
+  expect(Buffer.byteLength(realMacSocketPath, "utf8")).toBeLessThanOrEqual(
+    MAX_HERDR_SOCKET_PATH_BYTES,
+  );
+
+  const preserved = resolveRealVerifyRuntimeDir(
+    longInstanceDir,
+    { [XDG_RUNTIME_DIR_ENV]: "/run/user/1000" },
+    1000,
+  );
+  expect(preserved).toEqual({ dir: "/run/user/1000", owned: false });
 });

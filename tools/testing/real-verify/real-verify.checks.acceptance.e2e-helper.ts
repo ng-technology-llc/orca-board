@@ -6,7 +6,7 @@
 import { readFile, writeFile } from "node:fs/promises";
 import { join, sep } from "node:path";
 import { parseJson } from "@orca-board/contract";
-import { ORCA_ISOLATED_RUN_ENV } from "@orca-board/host-runtime";
+import { ORCA_ISOLATED_RUN_ENV, parseLaunchdPlistEnvironment } from "@orca-board/host-runtime";
 import { z } from "zod";
 import {
   OWNER_PORT,
@@ -97,27 +97,36 @@ export async function refusalVerdict(sb: Sandbox, run: RunResult, why: RegExp, m
     ownerCopyOrPortAccesses: records.violations,
     serviceManagerCalls: await managerCalls(sb),
     createdUnderCache: await createdUnderCache(sb),
-    unitFiles: await listDir(sb.unitDir),
+    unitFiles: [...(await listDir(sb.unitDir)), ...(await listDir(sb.launchAgentsDir))],
   };
 }
 
 export interface UnitDefinition {
   readonly text: string;
   readonly environmentFiles: readonly string[];
-  /** Environment= lines plus the contents of every EnvironmentFile= inside the sandbox. */
+  /** Environment= lines plus the contents of every EnvironmentFile= inside the sandbox (or KEY="value" lines parsed from a launchd plist). */
   readonly environment: string;
+  /** Parsed environment variables when available from a launchd plist (empty for systemd units where `environment` text is used). */
+  readonly plistEnv: Readonly<Record<string, string>>;
 }
 
-/** Reads a unit file and the environment it gives its service; never reads an EnvironmentFile outside the sandbox. */
+/** Reads a systemd unit or macOS launchd plist and the environment it gives its service; never reads an EnvironmentFile outside the sandbox. */
 export async function readUnit(sb: Sandbox, unitFile: string): Promise<UnitDefinition> {
   const text = await readFile(unitFile, "utf8");
+  if (unitFile.endsWith(".plist")) {
+    const plistEnv = parseLaunchdPlistEnvironment(text);
+    const environment = Object.entries(plistEnv)
+      .map(([k, v]) => `${k}=${JSON.stringify(v)}`)
+      .join("\n");
+    return { text, environmentFiles: [], environment, plistEnv };
+  }
   const environmentFiles = [...text.matchAll(/^EnvironmentFile=-?(.+)$/gmu)].map((m) => (m[1] ?? "").trim().replaceAll("%%", "%"));
   const inline = [...text.matchAll(/^Environment=(.+)$/gmu)].map((m) => m[1] ?? "");
   const files: string[] = [];
   for (const file of environmentFiles) {
     if (isInside(file, sb.root)) files.push(await readFile(file, "utf8"));
   }
-  return { text, environmentFiles, environment: [...inline, ...files].join("\n") };
+  return { text, environmentFiles, environment: [...inline, ...files].join("\n"), plistEnv: {} };
 }
 
 let entryGuard: Promise<void> | undefined;
