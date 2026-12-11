@@ -16,8 +16,8 @@ import {
   makeSeg3BoardSnapshot,
 } from "../conversation/board-conversation-test-fixture.ts";
 
-// #457 验收标准 7（组件测试）：宽屏（1280px）打开一个 AI 的对话后，左栏 `aside.board-sidebar` 顶上有一排标签
-// （role=tablist），里面只有一个 role=tab「对话」、aria-selected=true；中文、英文界面的文字分别是两份词典里
+// #457 验收标准 7（按 #532 第 1 条更新，组件测试，宽屏 1280px）：宽屏打开一个 AI 的对话后，左栏 `aside.board-sidebar` 顶上有一排标签
+// （role=tablist），里面有「对话」「工单」两个 role=tab，默认「对话」aria-selected=true、「工单」为 false；中文、英文界面的文字分别是两份词典里
 // 同一个键的值。真浏览器里的位置和可见性见 apps/server/src/board-project-rows.e2e.test.ts。
 
 const OPEN_AGENT = "m1:t2";
@@ -56,32 +56,31 @@ function renderWideBoard(locale: Locale): void {
 interface TabStrip {
   readonly tabLists: number;
   readonly tabs: number;
-  readonly selected: string | null;
+  readonly selected: readonly (string | null)[];
   readonly disabled: boolean;
   readonly otherFocusables: number;
-  readonly onlyTabText: boolean;
+  readonly onlyTabTexts: boolean;
   readonly beforeProjects: boolean;
-  readonly text: string;
+  readonly texts: readonly string[];
 }
 
 function readTabStrip(sidebar: Element): TabStrip {
   const lists = Array.from(sidebar.querySelectorAll('[role="tablist"]'));
   const list = lists[0];
   const tabs = list === undefined ? [] : Array.from(list.querySelectorAll('[role="tab"]'));
-  const tab = tabs[0];
-  const text = (tab?.textContent ?? "").trim();
-  const others = list === undefined ? [] : Array.from(list.querySelectorAll(FOCUSABLE)).filter((el) => tab === undefined || !tab.contains(el));
+  const texts = tabs.map((el) => el.textContent.trim());
+  const others = list === undefined ? [] : Array.from(list.querySelectorAll(FOCUSABLE)).filter((el) => !tabs.some((tab) => tab.contains(el)));
   const projects = Array.from(sidebar.querySelectorAll('[data-testid^="project-section-"], [data-testid^="project-row-"]'));
   return {
     tabLists: lists.length,
     tabs: tabs.length,
-    selected: tab?.getAttribute("aria-selected") ?? null,
-    disabled: tab !== undefined && (tab.hasAttribute("disabled") || tab.getAttribute("aria-disabled") === "true"),
+    selected: tabs.map((el) => el.getAttribute("aria-selected")),
+    disabled: tabs.some((el) => el.hasAttribute("disabled") || el.getAttribute("aria-disabled") === "true"),
     otherFocusables: others.length,
-    onlyTabText: list !== undefined && list.textContent.trim() === text,
+    onlyTabTexts: list !== undefined && list.textContent.trim() === texts.join(""),
     beforeProjects: list !== undefined && projects.length > 0
       && projects.every((el) => (list.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0),
-    text,
+    texts,
   };
 }
 
@@ -110,16 +109,22 @@ afterEach(() => {
   setViewportWidth(1024);
 });
 
-it("#457 标准 7 标签排：左栏顶上一排标签只有一个「对话」（英文界面是对应的英文词），选中状态，文字来自两份词典的同一个键", async () => {
+it("#457 标准 7 标签排（按 #532 第 1 条更新）：左栏顶上一排标签有「对话」「工单」（英文界面是对应的英文词），默认选中「对话」，文字来自两份词典的同一个键", async () => {
   const zh = await openConversationAndReadTabs("zh-CN");
   const en = await openConversationAndReadTabs("en");
-  const shape = { tabLists: 1, tabs: 1, selected: "true", disabled: false, otherFocusables: 0, onlyTabText: true, beforeProjects: true };
-  expect({ ...zh, text: undefined }, "中文界面：一个 tablist、一个 tab，选中、没禁用、没有别的能点的东西，排在项目前面").toEqual({ ...shape, text: undefined });
-  expect({ ...en, text: undefined }, "英文界面：同上").toEqual({ ...shape, text: undefined });
-  expect(zh.text, "中文界面的标签叫「对话」").toBe("对话");
-  expect(en.text, "英文界面的标签是英文词，不是中文").toMatch(/^[A-Za-z][A-Za-z -]*$/u);
+  const shape = { tabLists: 1, tabs: 2, selected: ["true", "false"], disabled: false, otherFocusables: 0, onlyTabTexts: true, beforeProjects: true };
+  expect({ ...zh, texts: undefined }, "中文界面：一个 tablist、两个 tab，默认选中第一个、没禁用、没有别的能点的东西，排在项目前面").toEqual({ ...shape, texts: undefined });
+  expect({ ...en, texts: undefined }, "英文界面：同上").toEqual({ ...shape, texts: undefined });
+  expect(zh.texts, "中文界面的标签叫「对话」「工单」").toEqual(["对话", "工单"]);
+  for (const enText of en.texts) {
+    expect(enText, "英文界面的标签是英文词，不是中文").toMatch(/^[A-Za-z][A-Za-z -]*$/u);
+  }
 
-  const zhKeys = keysWithValue(zhCnMessages, zh.text);
-  const enKeys = new Set(keysWithValue(enMessages, en.text));
-  expect(zhKeys.filter((key) => enKeys.has(key)), `中文词典里值为「${zh.text}」、英文词典里同一个键的值为「${en.text}」的键至少有一个`).not.toEqual([]);
+  for (let i = 0; i < zh.texts.length; i += 1) {
+    const zhText = zh.texts[i] ?? "";
+    const enText = en.texts[i] ?? "";
+    const zhKeys = keysWithValue(zhCnMessages, zhText);
+    const enKeys = new Set(keysWithValue(enMessages, enText));
+    expect(zhKeys.filter((key) => enKeys.has(key)), `中文词典里值为「${zhText}」、英文词典里同一个键的值为「${enText}」的键至少有一个`).not.toEqual([]);
+  }
 });
