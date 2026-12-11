@@ -219,7 +219,7 @@ it("Review #4: immediately revokes hook credential, cleans hook dir, and cancels
   const herdrDispatch = makeRecordingDispatch(runCalls, { name: "c1", copyLabels: true });
   const boardService = createBoardService({
     herdrClient: herdr, store, eventBus, logger, activityThrottleMs: 50, crashedAgentRetentionHours: 24, machinePollIntervalMs: 60_000,
-    projectResolver: { resolveProject: () => Promise.resolve({ kind: "local", id: PROJECT_1, machineCode: LOCAL_MACHINE_CODE, name: "demo" }), lookupRemoteRepo: () => Promise.resolve(null), clearCache: () => undefined },
+    projectResolver: { resolveProject: () => Promise.resolve({ kind: "local", id: PROJECT_1, machineCode: LOCAL_MACHINE_CODE, name: "demo" }), clearCache: () => undefined },
   });
   await boardService.start();
   const launchSvc = createAgentLaunchService({ authService, boardService, herdrClient: herdr, herdrDispatch, store, logger, getLocalApiBaseUrl: () => "http://127.0.0.1:47821/api", remoteExecTimeoutSeconds: 10 });

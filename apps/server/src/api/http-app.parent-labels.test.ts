@@ -158,7 +158,6 @@ async function startBoard(records: readonly Record<string, unknown>[], machines:
     projectResolver: {
       resolveProject: (input) =>
         Promise.resolve({ kind: "local", id: deriveLocalProjectId(input.machineCode, input.cwd), machineCode: input.machineCode, name: "demo" }),
-      lookupRemoteRepo: () => Promise.resolve(null),
       clearCache: () => undefined,
     },
     store,

@@ -76,7 +76,6 @@ function makeStaticResolver(): ProjectResolverPort {
           ? { kind: "remote_repo", id: repoId, machineCode: null, name: "demo" }
           : { kind: "local", id: deriveLocalProjectId(input.machineCode, input.cwd), machineCode: input.machineCode, name: "demo" },
       ),
-    lookupRemoteRepo: (projectId) => Promise.resolve(projectId === repoId ? "github.com/org/demo" : null),
     clearCache(): void {
       // no-op
     },
@@ -145,7 +144,6 @@ it("serializes async resolveProject so fast exit/removed never resurrects zombie
           resolve({ kind: "local", id: deriveLocalProjectId(input.machineCode, input.cwd), machineCode: input.machineCode, name: "demo" });
         };
       }),
-    lookupRemoteRepo: () => Promise.resolve(null),
     clearCache(): void {
       // no-op
     },

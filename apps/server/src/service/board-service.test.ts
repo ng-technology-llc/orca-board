@@ -106,7 +106,6 @@ function setupMultiMachineFixture() {
           ? { kind: "remote_repo", id: sharedRepoId, machineCode: null, name: "orca-board" }
           : { kind: "local", id: deriveLocalProjectId(input.machineCode, input.cwd), machineCode: input.machineCode, name: "scratch" },
       ),
-    lookupRemoteRepo: (projectId) => Promise.resolve(projectId === sharedRepoId ? "github.com/org/orca-board" : null),
     clearCache(): void {
       // no-op
     },
@@ -213,7 +212,6 @@ it("throttles rapid working activity updates and never persists activity text in
       projectResolver: {
         resolveProject: (input) =>
           Promise.resolve({ kind: "local", id: deriveLocalProjectId(input.machineCode, input.cwd), machineCode: input.machineCode, name: "demo" }),
-        lookupRemoteRepo: () => Promise.resolve(null),
         clearCache(): void {
           // no-op
         },
