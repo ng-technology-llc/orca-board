@@ -59,10 +59,9 @@ function useEscapeToClose(onClose: () => void): void {
   useEffect(() => {
     if (typeof window === "undefined") return undefined;
     const handleKeyDown = (event: globalThis.KeyboardEvent): void => {
-      if (event.key === "Escape") {
-        event.preventDefault();
-        onClose();
-      }
+      if (event.key !== "Escape" || event.defaultPrevented || event.isComposing) return;
+      event.preventDefault();
+      onClose();
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => { window.removeEventListener("keydown", handleKeyDown); };
@@ -128,7 +127,9 @@ function IssueWorkGroupAgentRow(props: {
   readonly onOpenAgent: (agentId: AgentId) => void;
 }): ReactElement {
   const { locale, member, summary, onOpenAgent } = props;
-  const displayName = summary !== null ? formatAgentDisplayName(locale, summary) : member.id;
+  const displayName = summary !== null
+    ? formatAgentDisplayName(locale, summary)
+    : t(locale, "board.agent_exited_fallback_name");
   const waitingKind = member.status === "waiting" && summary?.status === "waiting" ? summary.waitingKind : null;
   const statusLabel = formatWorkGroupAgentStatus(locale, member.status, summary);
   return (

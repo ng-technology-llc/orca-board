@@ -64,6 +64,18 @@ export function resolveEffectiveProjectId(
     : null;
 }
 
+/** Checks whether `target` belongs to a `remote_repo` in `projects` and matches `selectedProjectId` (or `"All"`). */
+export function isIssueTargetInScope(
+  projects: readonly ProjectGroup[],
+  selectedProjectId: ProjectId | null,
+  target: SelectedIssueTarget,
+): boolean {
+  if (selectedProjectId !== null && target.projectId !== selectedProjectId) return false;
+  return projects.some(
+    (project) => project.kind === "remote_repo" && project.id === target.projectId,
+  );
+}
+
 /** Shared project filter dropdown reused by sidebar views such as Issues and CI. */
 export function SidebarProjectFilter(props: SidebarProjectFilterProps): ReactElement {
   const options = useMemo(() => listRemoteRepoProjects(props.projects), [props.projects]);

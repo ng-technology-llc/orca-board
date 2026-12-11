@@ -134,4 +134,13 @@ describe("#323 1 取值只在取值表里（apps/board/ 下 shared/tokens.css �
     ];
     expect(found, `共 ${String(found.length)} 处在取值表以外定义了自定义属性`).toEqual([]);
   });
+
+  it("keeps .sidebar-issues-page defined in a single stylesheet (shared/sidebar-rows.css)", () => {
+    const filesDefiningIssuesPage = SCAN.cssFiles.filter((cssPath) => {
+      const key = `../../${cssPath.slice("apps/board/".length)}`;
+      const parsed = parseCss(readTextFile(new URL(key, import.meta.url)));
+      return parsed.declarations.some((decl) => decl.selector === ".sidebar-issues-page");
+    });
+    expect(filesDefiningIssuesPage).toEqual(["apps/board/src/shared/sidebar-rows.css"]);
+  });
 });
