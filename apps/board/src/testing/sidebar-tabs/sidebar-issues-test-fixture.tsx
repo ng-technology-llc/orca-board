@@ -35,7 +35,7 @@ export const GAMMA = "gamma-local";
 export const OTHER_NAME = "Other";
 export const OPEN_AGENT = "m1:t2";
 
-function agent(id: string, projectId: string, name: string) {
+export function agent(id: string, projectId: string, name: string): Record<string, unknown> {
   return {
     id, terminalId: id, machineCode: "m1", machineLabel: null, projectId, name,
     parentTerminalId: null, roleLabel: null, groupLabel: null, provider: "claude_code",
@@ -70,8 +70,15 @@ export interface OpenBoard {
   readonly sidebar: HTMLElement;
 }
 
-/** 宽屏打开看板，从整页列表点开 alpha-two 的对话，等左栏出来、这个 AI 在左栏是选中的。 */
-export async function openBoardWithConversation(locale: Locale): Promise<OpenBoard> {
+export interface OpenBoardOptions {
+  /** 换掉默认的看板快照（要含 OPEN_AGENT）。 */
+  readonly snapshot?: Segment3BoardEvent;
+  /** 在默认假接口外面再包一层（如接管 ci.list）。 */
+  readonly wrapFetch?: (base: typeof globalThis.fetch) => typeof globalThis.fetch;
+}
+
+/** 宽屏打开看板，从整页列表点开 alpha-two（OPEN_AGENT）的对话，等左栏出来、这个 AI 在左栏是选中的。 */
+export async function openBoardWithConversation(locale: Locale, options: OpenBoardOptions = {}): Promise<OpenBoard> {
   setViewportWidth(1280);
   const user = userEvent.setup();
   const credentialStore = createBrowserCredentialStore(createMemoryStorage());
@@ -80,7 +87,7 @@ export async function openBoardWithConversation(locale: Locale): Promise<OpenBoa
   const convStream = new QueueStream<ConversationEvent>();
   const apiBundle = createBoardApiClient({
     baseUrl: "http://127.0.0.1:47130", getToken: () => credentialStore.read(),
-    fetch: createFakeSeg3Fetch({ sendAttempts: 0, interruptCalls: 0, markReadCalls: 0, uploadedImages: 0 }, convStream),
+    fetch: (options.wrapFetch ?? ((base) => base))(createFakeSeg3Fetch({ sendAttempts: 0, interruptCalls: 0, markReadCalls: 0, uploadedImages: 0 }, convStream)),
   });
   const eventAdapter: EventStreamAdapter = { subscribeEvents: (...args) => Promise.resolve(boardStream.toIterable(args[1].signal)) };
   const convAdapter: ConversationStreamAdapter = { subscribeConversation: (...args) => Promise.resolve(convStream.toIterable(args[1].signal)) };
@@ -92,7 +99,7 @@ export async function openBoardWithConversation(locale: Locale): Promise<OpenBoa
       locationHistory={{ location: { pathname: "/", search: "", hash: "" }, history: { replaceState: () => undefined } }}
     />,
   );
-  boardStream.push(makeSnapshot());
+  boardStream.push(options.snapshot ?? makeSnapshot());
   const list = await screen.findByTestId("project-list");
   await user.click(await within(list).findByTestId(`agent-open-${OPEN_AGENT}`));
   const sidebar = await waitFor(() => {
