@@ -53,9 +53,11 @@ const TRUSTED_DEFAULT_GH_PATHS: readonly string[] = [
 const UNTRUSTED_GH_DIR_PREFIXES: readonly string[] = [
   "/tmp/",
   "/var/tmp/",
+  "/var/folders/",
   "/dev/shm/",
   "/private/tmp/",
   "/private/var/tmp/",
+  "/private/var/folders/",
 ];
 
 const CREDENTIAL_HOST_RE = /^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?(?::\d{1,5})?$/u;

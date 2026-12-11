@@ -4,11 +4,16 @@ import { dirname, isAbsolute } from "node:path";
 import { formatUnknownError } from "../../quality/check-shared.ts";
 import { runGitleaksStdin } from "@orca-board/leak-scan";
 import { captureCommand, isIgnorableFsProbeError } from "../scan/types.ts";
+import {
+  loadMacOsGroupMembersLookup,
+  type GroupMembersLookupResult,
+} from "./macos-group-members.ts";
 
 export interface PathTrustPolicy {
   readonly currentUid: number;
   readonly currentGid: number;
   readonly isExclusiveUserPrivateGroup: (gid: number) => boolean;
+  readonly lookupGroupMembers?: (gid: number) => GroupMembersLookupResult;
 }
 
 function buildProbeGitHubToken(): string {
@@ -72,9 +77,17 @@ async function readOptionalEtcFile(filePath: string): Promise<string | null> {
   }
 }
 
-async function loadSystemPathTrustPolicy(): Promise<PathTrustPolicy> {
+export async function loadSystemPathTrustPolicy(): Promise<PathTrustPolicy> {
   const currentUid = typeof process.getuid === "function" ? process.getuid() : 0;
   const currentGid = typeof process.getgid === "function" ? process.getgid() : 0;
+  if (process.platform === "darwin") {
+    return {
+      currentUid,
+      currentGid,
+      isExclusiveUserPrivateGroup: (): boolean => false,
+      lookupGroupMembers: await loadMacOsGroupMembersLookup(),
+    };
+  }
   let username = "";
   try {
     username = userInfo().username;
@@ -86,20 +99,40 @@ async function loadSystemPathTrustPolicy(): Promise<PathTrustPolicy> {
     readOptionalEtcFile("/etc/passwd"),
   ]);
   const cache = new Map<number, boolean>();
-  return {
-    currentUid,
-    currentGid,
-    isExclusiveUserPrivateGroup: (gid: number): boolean => {
-      const cached = cache.get(gid);
-      if (cached !== undefined) return cached;
-      const result =
-        etcGroupText !== null &&
-        etcPasswdText !== null &&
-        isExclusiveUpgFromEtc({ gid, currentUid, username, etcGroupText, etcPasswdText });
-      cache.set(gid, result);
-      return result;
-    },
+  const isExclusiveUserPrivateGroup = (gid: number): boolean => {
+    const cached = cache.get(gid);
+    if (cached !== undefined) return cached;
+    const result =
+      etcGroupText !== null &&
+      etcPasswdText !== null &&
+      isExclusiveUpgFromEtc({ gid, currentUid, username, etcGroupText, etcPasswdText });
+    cache.set(gid, result);
+    return result;
   };
+  return { currentUid, currentGid, isExclusiveUserPrivateGroup };
+}
+
+function formatGroupLabel(gid: number, groupName?: string): string {
+  const trimmed = groupName?.trim();
+  return trimmed !== undefined && trimmed.length > 0 ? `${trimmed}(gid=${String(gid)})` : `gid=${String(gid)}`;
+}
+
+function evaluateGroupMembersTrust(params: {
+  readonly targetPath: string;
+  readonly gid: number;
+  readonly modeOctal: string;
+  readonly kindLabel: string;
+  readonly currentUid: number;
+  readonly lookup: GroupMembersLookupResult;
+}): string | null {
+  const groupDesc = formatGroupLabel(params.gid, params.lookup.groupName);
+  if (!params.lookup.ok) {
+    return `${params.kindLabel}存在无法确认独占的用户组写权限（${params.targetPath}，mode=${params.modeOctal}，组=${groupDesc}：${params.lookup.reason}），请执行 chmod g-w 收紧权限`;
+  }
+  const otherMembers = params.lookup.members.filter((m) => m.uid !== 0 && m.uid !== params.currentUid);
+  if (otherMembers.length === 0) return null;
+  const otherDesc = otherMembers.map((m) => `${m.name}(uid=${String(m.uid)})`).join("、");
+  return `${params.kindLabel}存在共享用户组写权限（${params.targetPath}，mode=${params.modeOctal}，组=${groupDesc}，包含其他账号：${otherDesc}），请执行 chmod g-w 收紧权限`;
 }
 
 export function evaluateStatTrust(params: {
@@ -124,7 +157,17 @@ export function evaluateStatTrust(params: {
       params.gid === params.policy.currentGid &&
       params.policy.isExclusiveUserPrivateGroup(params.gid);
     if (!isRootPrivateGroup && !isUserPrivateGroup) {
-      return `${params.kindLabel}存在共享用户组写权限（${params.targetPath}，mode=${modeOctal}），请执行 chmod g-w 收紧权限`;
+      if (params.policy.lookupGroupMembers !== undefined) {
+        return evaluateGroupMembersTrust({
+          targetPath: params.targetPath,
+          gid: params.gid,
+          modeOctal,
+          kindLabel: params.kindLabel,
+          currentUid: params.policy.currentUid,
+          lookup: params.policy.lookupGroupMembers(params.gid),
+        });
+      }
+      return `${params.kindLabel}存在共享用户组写权限（${params.targetPath}，mode=${modeOctal}，gid=${String(params.gid)}），请执行 chmod g-w 收紧权限`;
     }
   }
   return null;

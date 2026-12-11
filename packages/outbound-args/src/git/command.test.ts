@@ -310,4 +310,13 @@ it("第三次复查回归：编辑器严格正例白名单、GIT_TERMINAL_PROMPT
   expect(
     resolveGitCommandSync(["-c", "credential.https://x@github.com.helper=", "status"]),
   ).toMatchObject({ kind: "deny", code: "disallowed_global_flag" });
+
+  // macOS 临时目录（/var/folders 与 /private/var/folders）不得被当成受信任 gh 路径，须退回默认系统路径白名单
+  const macTempGhPaths = ["/var/folders/ab/cdef/T/test/gh", "/private/var/folders/ab/cdef/T/test/gh"];
+  for (const tempGh of macTempGhPaths) {
+    expect(resolveGitCommandSync(["-c", `credential.helper=!"${tempGh}" auth git-credential`, "status"], { trustedGhPaths: macTempGhPaths })).toMatchObject({ kind: "deny", code: "disallowed_global_flag" });
+  }
+  for (const defaultGh of ["/usr/bin/gh", "/opt/homebrew/bin/gh"] as const) {
+    expect(resolveGitCommandSync(["-c", `credential.helper=!"${defaultGh}" auth git-credential`, "status"], { trustedGhPaths: macTempGhPaths })).toEqual({ kind: "passthrough", subcommand: "status" });
+  }
 });
