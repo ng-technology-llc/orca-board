@@ -116,11 +116,7 @@ it("#215 1 外面给的 ORCA_PORT 不是 47821：照用，并打印出来", asyn
   expect(entryOutput(run)).toContain(String(port));
 });
 
-it("#215 1 service install：调假 systemctl 用 orca-board-<8 位>.service，单元文件写在临时 XDG_CONFIG_HOME/systemd/user/ 下，带着这份目录和标记", async () => {
-  const sb = await sandbox();
-  const mark = await recordMark(sb);
-  const run = await runEntry(sb, ["service", "install", "--timeout-ms", "500"]);
-  const dir = join(sb.verifyRoot, "default");
+async function expectLinuxServiceInstall(sb: Sandbox, dir: string, run: { readonly stdout: string; readonly stderr: string }): Promise<string> {
   const calls = (await managerCalls(sb)).filter((call) => call.startsWith("systemctl "));
   const units = [...new Set(calls.flatMap((call) => call.match(/orca-board[\w.-]*\.service/gu) ?? []))];
   expect(units, `${run.stderr}\n${calls.join("\n")}`).toEqual([expect.stringMatching(/^orca-board-[0-9a-f]{8}\.service$/u)]);
@@ -131,8 +127,34 @@ it("#215 1 service install：调假 systemctl 用 orca-board-<8 位>.service，�
   for (const file of definition.environmentFiles) expect(isInside(file, dir), file).toBe(true);
   expect(definition.environment).toMatch(new RegExp(`^"?${MARKER}="?[^"\\s]+`, "mu"));
   expect(definition.environment).toMatch(new RegExp(`^"?ORCA_HOME="?${escapeRegExp(dir)}"?$`, "mu"));
+  return unit.replace(/\.service$/u, "");
+}
+
+async function expectDarwinServiceInstall(sb: Sandbox, dir: string, run: { readonly stdout: string; readonly stderr: string }): Promise<string> {
+  const calls = (await managerCalls(sb)).filter((call) => call.startsWith("launchctl "));
+  const plists = [...new Set(calls.flatMap((call) => call.match(/io\.orca-board[\w.-]*\.plist/gu) ?? []))];
+  expect(plists, `${run.stderr}\n${calls.join("\n")}`).toEqual([expect.stringMatching(/^io\.orca-board\.s-[0-9a-f]{8}\.plist$/u)]);
+  const plist = plists[0] ?? "";
+  expect(calls.some((call) => /^launchctl bootstrap \S+ /u.test(call) && call.includes(plist)), calls.join("\n")).toBe(true);
+  expect(await listDir(sb.launchAgentsDir)).toEqual([plist]);
+  const definition = await readUnit(sb, join(sb.launchAgentsDir, plist));
+  expect(definition.text).toContain(dir);
+  expect(definition.plistEnv[MARKER] ?? "").toMatch(/\S/u);
+  expect(definition.plistEnv["ORCA_HOME"]).toBe(dir);
+  const hash = /^io\.orca-board\.s-([0-9a-f]{8})\.plist$/u.exec(plist)?.[1] ?? "";
+  return `orca-board-${hash}`;
+}
+
+it("#215 1 service install：调假服务管理器（Linux systemctl / macOS launchctl）装隔离服务，单元或 plist 写在临时服务目录下，带着这份目录和标记", async () => {
+  const sb = await sandbox();
+  const mark = await recordMark(sb);
+  const run = await runEntry(sb, ["service", "install", "--timeout-ms", "500"]);
+  const dir = join(sb.verifyRoot, "default");
+  const serviceName = process.platform === "darwin"
+    ? await expectDarwinServiceInstall(sb, dir, run)
+    : await expectLinuxServiceInstall(sb, dir, run);
   const printed = entryOutput(run);
-  expect(printed).toContain(unit.replace(/\.service$/u, ""));
+  expect(printed).toContain(serviceName);
   expect(printed).toContain(dir);
   expect(printed).toContain(String(deriveIsolatedPort(dir)));
   expect((await recordsSince(sb, mark)).violations).toEqual([]);

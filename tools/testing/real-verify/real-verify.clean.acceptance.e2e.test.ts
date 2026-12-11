@@ -51,28 +51,40 @@ async function snapshot(dir: string): Promise<Record<string, string>> {
 }
 
 const INSTALL = ["service", "install", "--timeout-ms", "500"];
-const UNIT_RE = /^orca-board-[0-9a-f]{8}\.service$/u;
+const IS_DARWIN = process.platform === "darwin";
+const SERVICE_FILE_RE = IS_DARWIN ? /^io\.orca-board\.s-[0-9a-f]{8}\.plist$/u : /^orca-board-[0-9a-f]{8}\.service$/u;
 
-it("#215 3 --clean：假 systemctl 收到这份服务的停用和卸载，这份目录删掉，orca-board-verify/ 下别的实例不动", async () => {
+function expectCleanServiceManagerCalls(calls: readonly string[], serviceFile: string): void {
+  if (IS_DARWIN) {
+    const label = serviceFile.replace(/\.plist$/u, "");
+    const bootoutAt = calls.findIndex((call) => /^launchctl bootout \S+\//u.test(call) && call.includes(`/${label}`));
+    expect(bootoutAt, `没收到 launchctl bootout：\n${calls.join("\n")}`).toBeGreaterThanOrEqual(0);
+    expect(calls.filter((call) => call.includes("io.orca-board.server"))).toEqual([]);
+    return;
+  }
+  const disableAt = calls.findIndex((call) => /^systemctl .*\bdisable\b/u.test(call) && call.includes(serviceFile));
+  expect(disableAt, `没收到停用：\n${calls.join("\n")}`).toBeGreaterThanOrEqual(0);
+  expect(calls.slice(disableAt).some((call) => /^systemctl .*\bdaemon-reload\b/u.test(call)), `停用后没让 systemd 重新加载：\n${calls.join("\n")}`).toBe(true);
+  expect(calls.filter((call) => call.includes("orca-board.service"))).toEqual([]);
+}
+
+it("#215 3 --clean：假服务管理器收到这份服务的停用和卸载，这份目录删掉，orca-board-verify/ 下别的实例不动", async () => {
   const sb = await sandbox();
   const keep = join(sb.verifyRoot, "keep-me");
   await plant(keep, { "keep.txt": "keep" });
   const dir = join(sb.verifyRoot, "clean-me");
   const install = await runEntry(sb, ["--instance", "clean-me", ...INSTALL]);
-  const unit = (await listDir(sb.unitDir)).find((name) => UNIT_RE.test(name)) ?? "";
-  expect(unit, `装服务这一步没装上：\n${install.stdout}\n${install.stderr}`).toMatch(UNIT_RE);
+  const serviceFile = (await listDir(sb.serviceDir)).find((name) => SERVICE_FILE_RE.test(name)) ?? "";
+  expect(serviceFile, `装服务这一步没装上：\n${install.stdout}\n${install.stderr}`).toMatch(SERVICE_FILE_RE);
+  if (IS_DARWIN) await plant(dir, { "state/instance.txt": "instance-data" });
   expect(await exists(dir)).toBe(true);
 
   const callMark = (await managerCalls(sb)).length;
   const mark = await recordMark(sb);
   const run = await runEntry(sb, ["--instance", "clean-me", "--clean"]);
   expect(run.code, `${run.stdout}\n${run.stderr}`).toBe(0);
-  const calls = (await managerCalls(sb)).slice(callMark);
-  const disableAt = calls.findIndex((call) => /^systemctl .*\bdisable\b/u.test(call) && call.includes(unit));
-  expect(disableAt, `没收到停用：\n${calls.join("\n")}`).toBeGreaterThanOrEqual(0);
-  expect(calls.slice(disableAt).some((call) => /^systemctl .*\bdaemon-reload\b/u.test(call)), `停用后没让 systemd 重新加载：\n${calls.join("\n")}`).toBe(true);
-  expect(calls.filter((call) => call.includes("orca-board.service"))).toEqual([]);
-  expect(await listDir(sb.unitDir)).toEqual([]);
+  expectCleanServiceManagerCalls((await managerCalls(sb)).slice(callMark), serviceFile);
+  expect(await listDir(sb.serviceDir)).toEqual([]);
   expect(await exists(dir)).toBe(false);
   expect(await snapshot(keep)).toEqual({ "keep.txt": "keep" });
   expect((await recordsSince(sb, mark)).violations).toEqual([]);

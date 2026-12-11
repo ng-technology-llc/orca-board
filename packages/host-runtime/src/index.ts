@@ -27,6 +27,11 @@ export {
   type ClaudeConversationOwnerText,
 } from "./conversation/owner-message-rules.ts";
 export {
+  buildFakeLaunchctlScript,
+  parseLaunchdPlistEnvironment,
+  type FakeLaunchctlScriptOptions,
+} from "./env/launchd-env.ts";
+export {
   BASE_SUBPROCESS_ENV_KEYS,
   buildScrubbedSubprocessEnv,
   filterAllowedEnv,
@@ -35,9 +40,15 @@ export {
   HC_SESSION_ENV,
   HC_SOCKET_ENV,
   HC_TERMINAL_SOCKET_ENV,
+  MAX_HERDR_SOCKET_PATH_BYTES,
   ORCA_HC_BIN_ENV,
   REAL_VERIFY_HC_STATE_SUBDIR,
+  REAL_VERIFY_RUNTIME_DIR_PREFIX,
+  REAL_VERIFY_RUNTIME_DIR_ROOT,
   buildRealVerifyEnv,
+  deriveRealVerifyRuntimeDir,
+  resolveRealVerifyRuntimeDir,
+  type ResolvedRealVerifyRuntimeDir,
 } from "./env/real-verify-env.ts";
 export {
   DBUS_SESSION_BUS_ADDRESS_ENV,

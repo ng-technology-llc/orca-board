@@ -4,7 +4,12 @@ import { lstat, readlink, realpath, rm } from "node:fs/promises";
 import { dirname, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { HC_SESSION_ENV } from "@orca-board/host-runtime";
-import { stopHerdrCoreSession } from "./real-verify-hc.ts";
+import {
+  assertSafeOwnedRuntimeDir,
+  cleanSafeOwnedRuntimeDir,
+  ensureSafeOwnedRuntimeDir,
+  stopHerdrCoreSession,
+} from "./real-verify-hc.ts";
 import {
   VERIFY_CACHE_SUBDIR,
   planRealVerifyRun,
@@ -152,6 +157,13 @@ async function runClean(plan: RealVerifyPlan): Promise<number> {
     process.stderr.write(`${preCheck.reason}\n`);
     return 1;
   }
+  if (plan.ownedRuntimeDir !== null) {
+    const rtCheck = await assertSafeOwnedRuntimeDir(plan.ownedRuntimeDir);
+    if (!rtCheck.ok) {
+      process.stderr.write(`${rtCheck.reason}\n`);
+      return 1;
+    }
+  }
   process.stderr.write(
     `[verify:real] clean instance=${plan.instanceName} dir=${plan.instanceDir} service=${plan.serviceName} session=${plan.hcSession}\n`,
   );
@@ -179,6 +191,13 @@ async function runClean(plan: RealVerifyPlan): Promise<number> {
   if (postCheck.exists) {
     await rm(plan.instanceDir, { recursive: true, force: true });
   }
+  if (plan.ownedRuntimeDir !== null) {
+    const rtClean = await cleanSafeOwnedRuntimeDir(plan.ownedRuntimeDir);
+    if (!rtClean.ok) {
+      process.stderr.write(`${rtClean.reason}\n`);
+      return 1;
+    }
+  }
   return 0;
 }
 
@@ -194,6 +213,13 @@ async function runRealVerifyCli(
   const { plan } = planned;
   if (plan.clean) {
     return runClean(plan);
+  }
+  if (plan.ownedRuntimeDir !== null) {
+    const ensured = await ensureSafeOwnedRuntimeDir(plan.ownedRuntimeDir);
+    if (!ensured.ok) {
+      process.stderr.write(`${ensured.reason}\n`);
+      return 1;
+    }
   }
   process.stderr.write(
     `[verify:real] instance=${plan.instanceName} dir=${plan.instanceDir} port=${String(plan.port)} service=${plan.serviceName} session=${plan.hcSession}\n`,

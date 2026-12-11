@@ -1,11 +1,14 @@
 import { SharedOverrideConfigSchema } from "@orca-board/contract";
 import {
   LOOPBACK_HOST,
+  parseLaunchdPlistEnvironment,
   resolveRuntimePaths,
   resolveRuntimePort,
 } from "@orca-board/host-runtime";
 import { parse as parseToml } from "smol-toml";
 import type { ServiceOpContext } from "./service-types.ts";
+
+export { parseLaunchdPlistEnvironment };
 
 export interface InstalledServiceRuntime {
   readonly installed: boolean;
@@ -132,29 +135,6 @@ export function parseSystemdInlineEnvironment(raw: string): Readonly<Record<stri
       const val = consumed.token.slice(eqIdx + 1).replaceAll("%%", "%");
       if (key.length > 0) out[key] = val;
     }
-  }
-  return out;
-}
-
-function unescapeXml(value: string): string {
-  return value
-    .replaceAll("&apos;", "'")
-    .replaceAll("&quot;", '"')
-    .replaceAll("&gt;", ">")
-    .replaceAll("&lt;", "<")
-    .replaceAll("&amp;", "&");
-}
-
-export function parseLaunchdPlistEnvironment(plistText: string): Readonly<Record<string, string>> {
-  const sectionMatch = /<key>EnvironmentVariables<\/key>\s*<dict>([\s\S]*?)<\/dict>/u.exec(plistText);
-  const body = sectionMatch?.[1];
-  if (body === undefined) return {};
-  const out: Record<string, string> = {};
-  const pairRe = /<key>([\s\S]*?)<\/key>\s*<string>([\s\S]*?)<\/string>/gu;
-  for (const match of body.matchAll(pairRe)) {
-    const rawKey = match[1];
-    const rawVal = match[2];
-    if (rawKey !== undefined && rawVal !== undefined) out[unescapeXml(rawKey)] = unescapeXml(rawVal);
   }
   return out;
 }
