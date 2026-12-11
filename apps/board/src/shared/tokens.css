@@ -11,7 +11,15 @@
   --color-bg-selected: #1a3868;
   --color-border-subtle: #2a2e37;
   --color-border-strong: #3a404d;
+  --color-tree-guide: #6d7586;
   --color-border-waiting: #d99b38;
+
+  /* Terminal family icon accents (distinct per provider/plain in dark sidebar) */
+  --color-family-claude: #e09f6b;
+  --color-family-agy: #76a8ff;
+  --color-family-codex: #7cdbc5;
+  --color-family-other: #c69cff;
+  --color-family-plain: #9da3b0;
 
   /* Text tiers (WCAG 2.2 AA >= 4.5:1 against page and surface backgrounds) */
   --color-text-primary: #eeeeef;
@@ -86,6 +94,7 @@
   --font-size-md: 14px;
   --font-size-lg: 15px;
   --font-size-xl: 16px;
+  --font-size-2xl: 17px;
   --line-height-tight: 1.2;
   --line-height-body: 1.4;
 
@@ -126,6 +135,12 @@
   /* Sidebar status dots (self-defined: 12px icon inside 16px hit slot so single-line row stays <= 24px) */
   --size-status-dot-slot: 16px;
   --size-status-dot: 12px;
+
+  /* Sidebar tree row sizing & geometry (#472: 17px names, >=34px rows, aligned icons & 16px indent steps) */
+  --size-sidebar-row-height: 34px;
+  --size-sidebar-tree-guide-width: 16px;
+  --size-sidebar-family-icon: 16px;
+  --size-sidebar-status-dot-slot: 20px;
 
   /* Conversation reading column, note cards, and composer */
   --size-reading-col: 720px;

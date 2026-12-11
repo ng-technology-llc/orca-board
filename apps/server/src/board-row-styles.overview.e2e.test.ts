@@ -64,8 +64,8 @@ it("#399 标准 5 角色、组标签：总览和左栏里，每个角色标签�
     await board.open("quiet-ai");
     const sidebar = await readLabelTags(board.page, "sidebar");
     const describe = (tags: typeof overview): string[] => tags.map((t) => `${t.key}=${t.text}`).sort();
-    expect({ 总览: describe(overview), 左栏: describe(sidebar) }, "lead-ai 的 role=planner、group=core 和 busy-ai 的 role=coder 在总览和左栏都看得到")
-      .toEqual({ 总览: ["group=core", "role=coder", "role=planner"], 左栏: ["group=core", "role=coder", "role=planner"] });
+    expect({ 总览: describe(overview), 左栏: describe(sidebar) }, "总览显示 role=planner、group=core、role=coder；左栏按 #472 不显示分组标签，只显示 role=planner、role=coder")
+      .toEqual({ 总览: ["group=core", "role=coder", "role=planner"], 左栏: ["role=coder", "role=planner"] });
     const wrong = [...overview.map((t) => ({ ...t, where: "总览" })), ...sidebar.map((t) => ({ ...t, where: "左栏" }))]
       .filter((t) => t.radii.length !== 4 || t.radii.some((r) => Math.abs(r - radiusSm) >= 0.01))
       .map((t) => `${t.where} ${t.key}=${t.text}: ${t.radii.join("/")}px`);

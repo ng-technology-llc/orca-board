@@ -2,7 +2,7 @@ import { expect, it } from "vitest";
 import { measureRow, setSidebarWidth, type RowMeasure } from "./board-status-dots-measure-test-fixture.ts";
 import { terminalId, withDotBoard, type DotTerminal } from "./board-status-dots-test-fixture.ts";
 
-// #386 验收标准 5：300px、360px 宽的左栏，中英文，长名和短名，第 3 层的行：行高不超过 24px，彩点完整显示
+// #386 验收标准 5（行高上限由 #472 调整为单行 <= 44px）：300px、360px 宽的左栏，中英文，长名和短名，第 3 层的行：单行高度不超过 44px，彩点完整显示
 // （整个露在外面、不被字压住、不比宽左栏时缩小），名字至少露 48px（更短的完整显示）。
 // 「#352 的预写测试 board-terminal-tree.e2e.test.ts 照样过」由那份测试自己判，这里不重写。
 //
@@ -28,14 +28,14 @@ const TERMINALS: readonly DotTerminal[] = [
 const SHORT_NAMES: ReadonlySet<string> = new Set(["ai", "ok"]);
 const NARROW_WIDTHS_PX = [300, 360] as const;
 const WIDE_REFERENCE_PX = 640;
-const MAX_ROW_HEIGHT_PX = 24;
+const MAX_ROW_HEIGHT_PX = 44;
 const MIN_NAME_WIDTH_PX = 48;
 const TOLERANCE_PX = 0.5;
 
 function rowProblems(spec: DotTerminal, m: RowMeasure, wide: RowMeasure): string[] {
   const problems: string[] = [];
   if (m.level !== 3) problems.push(`不是第 3 层（aria-level=${String(m.level)}）`);
-  if (m.rowHeight > MAX_ROW_HEIGHT_PX) problems.push(`行高 ${String(m.rowHeight)}px > 24px`);
+  if (m.rowHeight > MAX_ROW_HEIGHT_PX) problems.push(`行高 ${String(m.rowHeight)}px > ${String(MAX_ROW_HEIGHT_PX)}px`);
   if (m.dotCount !== 1) problems.push(`彩点 ${String(m.dotCount)} 个`);
   if (m.dotWidth <= 0 || m.dotHeight <= 0) problems.push("彩点没有大小");
   if (m.dotShownWidth < m.dotWidth - TOLERANCE_PX || m.dotShownHeight < m.dotHeight - TOLERANCE_PX) {
@@ -55,7 +55,7 @@ function rowProblems(spec: DotTerminal, m: RowMeasure, wide: RowMeasure): string
   return problems;
 }
 
-it("#386 标准 5 宽度和行高：300px、360px 宽的左栏，中英文，长名和短名，第 3 层的行：行高不超过 24px，彩点完整显示、不缩，名字至少露 48px（更短的完整显示）", async () => {
+it("#386 标准 5 宽度和行高：300px、360px 宽的左栏，中英文，长名和短名，第 3 层的行：单行高度不超过 44px，彩点完整显示、不缩，名字至少露 48px（更短的完整显示）", async () => {
   const verified: string[] = [];
   await withDotBoard(TERMINALS, { locales: ["zh-CN", "en"], openByName: "lead-claude" }, async ({ page }, locale) => {
     await expect.poll(async () => (await page.locator('aside.board-sidebar [role="treeitem"][data-terminal-id]').count()), {

@@ -53,10 +53,11 @@ function PlainToggleRow(props: {
       >
         <TreeGuides guides={props.guides} />
         <span className="tree-plain-toggle-content">
-          <span
-            className={`disclosure-chevron${props.expanded ? " disclosure-chevron--open" : ""}`}
-            aria-hidden="true"
-          />
+          <span className="tree-plain-toggle-icon" aria-hidden="true">
+            <span
+              className={`disclosure-chevron${props.expanded ? " disclosure-chevron--open" : ""}`}
+            />
+          </span>
           <span>
             {t(props.locale, "board.plain_terminals_toggle", { count: props.count })}
           </span>
@@ -69,6 +70,7 @@ function PlainToggleRow(props: {
 function TeamGroupRow(props: {
   readonly locale: Locale;
   readonly groupName: string;
+  readonly isSidebar: boolean;
   readonly depth: number;
   readonly guides: readonly TreeGuide[];
   readonly inCollapsedRootGroup: boolean;
@@ -94,6 +96,7 @@ function TeamGroupRow(props: {
         }}
       >
         <TreeGuides guides={props.guides} />
+        {props.isSidebar ? <span className="terminal-family-icon-spacer" aria-hidden="true" /> : null}
         <span className="team-group-content">
           <span className="team-group-name">
             {t(props.locale, "board.team_group_name", { group: props.groupName })}
@@ -133,7 +136,7 @@ export function TreeRowItem(props: {
   if (row.kind === "team_group") {
     return (
       <TeamGroupRow
-        locale={locale} groupName={row.groupName} depth={row.depth} guides={row.guides}
+        locale={locale} groupName={row.groupName} isSidebar={props.isSidebar} depth={row.depth} guides={row.guides}
         inCollapsedRootGroup={row.inCollapsedRootGroup}
         tabIndex={props.tabIndex} onFocusRow={props.onFocusRow}
         onKeyDownRow={props.onKeyDownRow}

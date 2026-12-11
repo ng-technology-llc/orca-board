@@ -15,7 +15,7 @@ import { LOCAL_PROJECT, withRowStylesBoard } from "./board-row-styles-test-fixtu
 // 树竖线从上一行穿到下一行的相邻两行：busy-ai→deep-ai、deep-ai→reply-ai、reply-ai→折叠行、折叠行→child-shell，共 4 处。
 const OPEN_BY = "quiet-ai";
 const MIN_LINE_CROSSINGS = 4;
-const MAX_ROW_HEIGHT_PX = 24;
+const MAX_ROW_HEIGHT_PX = 44;
 
 const radiusOk = (radii: readonly number[] | null, want: number): boolean => radii !== null && radii.length === 4 && radii.every((r) => Math.abs(r - want) < 0.01);
 
@@ -102,18 +102,18 @@ it("#399 标准 3 悬停和选中：左栏 AI 行、普通终端行、折叠行�
   });
 });
 
-it("#399 标准 3 行高照旧：左栏 300px、360px 宽时，第 3 层的行（deep-ai）高度不超过 24px", async () => {
+it("#399 标准 3 行高单行：左栏 300px、360px 宽时，第 3 层的行（deep-ai）保持单行高度（不超过 44px）", async () => {
   await withRowStylesBoard({ locales: ["zh-CN"] }, async (board) => {
     await board.open(OPEN_BY);
     const heights: Record<string, unknown> = {};
     for (const width of [300, 360]) {
       await setSidebarWidth(board.page, width);
       const deep = (await readSidebarLook(board.page)).rows.find((r) => r.name === "deep-ai");
-      heights[`${String(width)}px`] = { 层级: deep?.level, 不超过24px: deep !== undefined && deep.height <= MAX_ROW_HEIGHT_PX, 行高: deep?.height };
+      heights[`${String(width)}px`] = { 层级: deep?.level, 不超过44px: deep !== undefined && deep.height <= MAX_ROW_HEIGHT_PX, 行高: deep?.height };
     }
-    expect(heights, "两种宽度下 deep-ai 都在第 3 层、行高不超过 24px").toMatchObject({
-      "300px": { 层级: 3, 不超过24px: true },
-      "360px": { 层级: 3, 不超过24px: true },
+    expect(heights, "两种宽度下 deep-ai 都在第 3 层、单行高度不超过 44px").toMatchObject({
+      "300px": { 层级: 3, 不超过44px: true },
+      "360px": { 层级: 3, 不超过44px: true },
     });
   });
 });

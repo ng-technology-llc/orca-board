@@ -11,13 +11,13 @@ import type { SessionLocatorPort } from "./adapters/conversation-types.ts";
 import { CHROMIUM_LAUNCH_ARGS, resolveBoardBrowserExecutable } from "./board-browser-test-fixture.ts";
 import { startServer, type RunningServer } from "./index.ts";
 
-// #323 3：密排。按 1280×800 打开看板，左栏（选中一项后出现的 aside.board-sidebar）里
+// #323 3（行高口径已由 #472 更新为 >= 34px 单行）：按 1280×800 打开看板，左栏（选中一项后出现的 aside.board-sidebar）里
 // 一个终端一行：AI 的行（[data-testid^="agent-row-"]）和普通终端的行
-// （[data-testid^="plain-terminal-row-"]，展开「普通终端」后出现）高度都不超过 24px；
+// （[data-testid^="plain-terminal-row-"]，展开「普通终端」后出现）保持单行高度（不超过 44px）；
 // 正文 body 的字号就是 --font-size-body，且不大于 13px。
 const REPO_ROOT = resolve(import.meta.dirname, "../../..");
 const BOARD_DIR = resolve(REPO_ROOT, "apps/board");
-const MAX_ROW_HEIGHT_PX = 24;
+const MAX_ROW_HEIGHT_PX = 44;
 const MAX_BODY_FONT_PX = 13;
 const AI_ROW_COUNT = 6;
 const PLAIN_ROW_COUNT = 2;
@@ -172,7 +172,7 @@ afterEach(() => {
   }
 });
 
-it("#323 3 1280×800 打开看板：左栏里 AI 的行和普通终端的行高度都不超过 24px；body 字号用 --font-size-body 且不大于 13px", async () => {
+it("#323 3 1280×800 打开看板：左栏里 AI 的行和普通终端的行保持单行高度（不超过 44px）；body 字号用 --font-size-body 且不大于 13px", async () => {
   const server = await startDenseBoard();
   let browser: Browser | null = null;
   try {
