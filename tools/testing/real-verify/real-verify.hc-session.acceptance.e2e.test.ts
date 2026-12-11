@@ -189,6 +189,7 @@ it("#223 3 5 6 外面不设 HC_SESSION、带着指向 default socket 的 HC_SOCK
     const connect = serve.calls.find((call) => call.args[0] === "connect");
     const sessionDir = join(connect?.XDG_STATE_HOME ?? h.sb.xdgState, "herdr-core", session);
     expect(await exists(sessionDir), `替身 hc 没在验证环境的 XDG_STATE_HOME 下建出本实例会话目录 ${sessionDir}`).toBe(true);
+    await installInstance(h, "hc-two");
 
     const clean = await cleanInstance(h, "hc-two");
     expect(clean.run.code, text(clean.run)).toBe(0);
@@ -210,10 +211,10 @@ it("#223 3 5 6 外面不设 HC_SESSION、带着指向 default socket 的 HC_SOCK
   });
 });
 
-/** #223 5: one `hc server stop` for this instance's session, after the service uninstall check/disable; no probing/starting call, none for another session. */
+/** #223 5: one `hc server stop` for this instance's session, after the service's disable/bootout; no probing/starting call, none for another session. */
 function expectCleanStoppedOwnSession(clean: CleanObservation, session: string): void {
   const disableAt = clean.order.findIndex((line) =>
-    IS_DARWIN ? /^launchctl (?:print|bootout) \S+\/io\.orca-board\.s-[0-9a-f]{8}\b/u.test(line) : /^systemctl .*\bdisable\b/u.test(line),
+    IS_DARWIN ? /^launchctl bootout \S+\/io\.orca-board\.s-[0-9a-f]{8}\b/u.test(line) : /^systemctl .*\bdisable\b/u.test(line),
   );
   const stopAt = clean.order.findIndex((line) => /^hc server stop\b/u.test(line));
   expect({

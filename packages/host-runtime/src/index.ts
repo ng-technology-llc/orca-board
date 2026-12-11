@@ -26,11 +26,7 @@ export {
   stripAgyUserWrappers,
   type ClaudeConversationOwnerText,
 } from "./conversation/owner-message-rules.ts";
-export {
-  buildFakeLaunchctlScript,
-  parseLaunchdPlistEnvironment,
-  type FakeLaunchctlScriptOptions,
-} from "./env/launchd-env.ts";
+export { parseLaunchdPlistEnvironment } from "./env/launchd-env.ts";
 export {
   BASE_SUBPROCESS_ENV_KEYS,
   buildScrubbedSubprocessEnv,

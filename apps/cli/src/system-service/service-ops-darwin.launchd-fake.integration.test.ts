@@ -2,11 +2,12 @@ import { chmod, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import {
-  buildFakeLaunchctlScript,
+  DEFAULT_DARWIN_LABEL,
   parseLaunchdPlistEnvironment,
 } from "@orca-board/host-runtime";
 import { afterEach, expect, it, vi } from "vitest";
 import { CLI_EXIT_CODES } from "../shared/exit-codes.ts";
+import { buildFakeLaunchctl } from "../shared/owner-copy-sandbox.e2e-helper.ts";
 import { createDefaultCliDeps, runOrcaCli } from "../runner.ts";
 import { createDefaultServicePlatformAdapter } from "./service-platform.ts";
 
@@ -47,7 +48,7 @@ it("drives real installDarwinService and uninstallDarwinService against stateful
   const launchctlPath = join(sb.fakeBin, "launchctl");
   await writeFile(
     launchctlPath,
-    buildFakeLaunchctlScript({ logFile: sb.logFile, stateDir: sb.stateDir, rejectOwnerDefault: true }),
+    buildFakeLaunchctl(sb.logFile, sb.stateDir, true),
     { encoding: "utf8", mode: 0o755 },
   );
   await chmod(launchctlPath, 0o755);
@@ -103,4 +104,5 @@ it("drives real installDarwinService and uninstallDarwinService against stateful
   const logLines = (await readFile(sb.logFile, "utf8")).trim().split("\n");
   expect(logLines.some((line) => line.startsWith("launchctl bootstrap ") && line.includes(plistName))).toBe(true);
   expect(logLines.some((line) => line.startsWith("launchctl bootout ") && line.includes(`/${label}`))).toBe(true);
+  expect(logLines.some((line) => line.includes(DEFAULT_DARWIN_LABEL))).toBe(false);
 });

@@ -1,4 +1,4 @@
-import { mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -83,29 +83,49 @@ it("classifies hc server stop exit outcomes including timeout and non-zero statu
   });
 });
 
-it("creates, cleans, and refuses symlinked or out-of-root owned runtime dirs", async () => {
+it("creates, tightens to 0700, cleans, and refuses symlinked, foreign-owned, or out-of-root runtime dirs", async () => {
   const scratchRoot = await mkdtemp(join(tmpdir(), "orca-rt-test-"));
   const outside = await mkdtemp(join(tmpdir(), "orca-rt-outside-"));
   try {
     const validDir = join(scratchRoot, `${REAL_VERIFY_RUNTIME_DIR_PREFIX}501-deadbeef`);
     expect(await assertSafeOwnedRuntimeDir(validDir, scratchRoot)).toEqual({ ok: true, exists: false });
     expect(await ensureSafeOwnedRuntimeDir(validDir, scratchRoot)).toEqual({ ok: true });
-    expect(await assertSafeOwnedRuntimeDir(validDir, scratchRoot)).toEqual({ ok: true, exists: true });
+    expect(((await stat(validDir)).mode & 0o777)).toBe(0o700);
+    expect(await assertSafeOwnedRuntimeDir(validDir, scratchRoot)).toEqual({
+      ok: true,
+      exists: true,
+      mode: 0o700,
+    });
+
+    await chmod(validDir, 0o755);
+    expect(((await stat(validDir)).mode & 0o777)).toBe(0o755);
+    expect(await ensureSafeOwnedRuntimeDir(validDir, scratchRoot)).toEqual({ ok: true });
+    expect(((await stat(validDir)).mode & 0o777)).toBe(0o700);
+
+    const foreignUid = (typeof process.getuid === "function" ? process.getuid() : 1000) + 1;
+    await chmod(validDir, 0o755);
+    expect((await ensureSafeOwnedRuntimeDir(validDir, scratchRoot, foreignUid)).ok).toBe(false);
+    expect(((await stat(validDir)).mode & 0o777)).toBe(0o755);
+    expect((await cleanSafeOwnedRuntimeDir(validDir, scratchRoot, foreignUid)).ok).toBe(false);
+
     expect(await cleanSafeOwnedRuntimeDir(validDir, scratchRoot)).toEqual({ ok: true });
     expect(await assertSafeOwnedRuntimeDir(validDir, scratchRoot)).toEqual({ ok: true, exists: false });
 
     const linkedDir = join(scratchRoot, `${REAL_VERIFY_RUNTIME_DIR_PREFIX}501-cafebabe`);
+    await chmod(outside, 0o755);
     await symlink(outside, linkedDir, "dir");
-    const linkCheck = await assertSafeOwnedRuntimeDir(linkedDir, scratchRoot);
-    expect(linkCheck.ok).toBe(false);
+    expect((await assertSafeOwnedRuntimeDir(linkedDir, scratchRoot)).ok).toBe(false);
+    expect((await ensureSafeOwnedRuntimeDir(linkedDir, scratchRoot)).ok).toBe(false);
+    expect(((await stat(outside)).mode & 0o777)).toBe(0o755);
     expect((await cleanSafeOwnedRuntimeDir(linkedDir, scratchRoot)).ok).toBe(false);
 
     const filePath = join(scratchRoot, `${REAL_VERIFY_RUNTIME_DIR_PREFIX}501-12345678`);
     await writeFile(filePath, "not-a-dir", "utf8");
-    expect((await assertSafeOwnedRuntimeDir(filePath, scratchRoot)).ok).toBe(false);
+    expect((await ensureSafeOwnedRuntimeDir(filePath, scratchRoot)).ok).toBe(false);
 
     const wrongPrefix = join(scratchRoot, "other-dir");
-    expect((await assertSafeOwnedRuntimeDir(wrongPrefix, scratchRoot)).ok).toBe(false);
+    expect((await ensureSafeOwnedRuntimeDir(wrongPrefix, scratchRoot)).ok).toBe(false);
+    expect((await mkdir(join(scratchRoot, "sub"), { mode: 0o700 }), await assertSafeOwnedRuntimeDir(join(scratchRoot, "sub", `${REAL_VERIFY_RUNTIME_DIR_PREFIX}1`), scratchRoot)).ok).toBe(false);
   } finally {
     await rm(scratchRoot, { recursive: true, force: true });
     await rm(outside, { recursive: true, force: true });

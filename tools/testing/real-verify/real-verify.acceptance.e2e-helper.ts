@@ -15,7 +15,7 @@ import { createServer } from "node:net";
 import { tmpdir, userInfo } from "node:os";
 import { delimiter, join, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
-import { buildFakeLaunchctlScript } from "@orca-board/host-runtime";
+import { DEFAULT_DARWIN_LABEL, DEFAULT_SERVICE_NAME } from "@orca-board/host-runtime";
 import { seatbeltPreload, seatbeltSelfTest } from "./real-verify.seatbelt.acceptance.e2e-helper.ts";
 
 export const OWNER_PORT = 47821;
@@ -138,16 +138,27 @@ function shQuote(value: string): string {
   return `'${value.replaceAll("'", "'\\''")}'`;
 }
 
+const OWNER_DEFAULT_CASE_PATTERN = `${DEFAULT_SERVICE_NAME}.service|*${DEFAULT_DARWIN_LABEL}*`;
+
+function fakeManagerHeader(logFile: string): string {
+  return `#!/bin/sh\nprintf '%s %s\\n' "$(basename "$0")" "$*" >> ${shQuote(logFile)}\nfor arg in "$@"; do case "$arg" in ${OWNER_DEFAULT_CASE_PATTERN}) exit 1 ;; esac; done\n`;
+}
+
 function fakeManager(logFile: string): string {
-  return [
-    "#!/bin/sh",
-    `printf '%s %s\\n' "$(basename "$0")" "$*" >> ${shQuote(logFile)}`,
-    'for arg in "$@"; do',
-    '  case "$arg" in orca-board.service|*io.orca-board.server*) exit 1 ;; esac',
-    "done",
-    "exit 0",
-    "",
-  ].join("\n");
+  return `${fakeManagerHeader(logFile)}exit 0\n`;
+}
+
+function fakeLaunchctl(logFile: string, stateDir: string): string {
+  return `${fakeManagerHeader(logFile)}state_dir=${shQuote(stateDir)}
+if [ "$1" = "print" ]; then
+  case "$2" in */*/*) key=$(printf "%s" "$2" | tr "/" "_"); if [ -f "$state_dir/$key" ]; then printf "\\tstate = running\\n"; exit 0; fi; exit 113 ;; *) printf "domain ok\\n"; exit 0 ;; esac
+elif [ "$1" = "bootstrap" ]; then
+  mkdir -p "$state_dir" && : > "$state_dir/$(printf "%s/%s" "$2" "$(basename "$3" .plist)" | tr "/" "_")"
+elif [ "$1" = "bootout" ]; then
+  rm -f "$state_dir/$(printf "%s" "$2" | tr "/" "_")"
+fi
+exit 0
+`;
 }
 
 const FAKE_HC = `#!/usr/bin/env node
@@ -175,14 +186,7 @@ async function populate(root: string, canary: Canary, cleanup: () => Promise<voi
     prefixes: [join(sysHome, ".config", "systemd", "user", "orca-board"), join(sysHome, "Library", "LaunchAgents", "io.orca-board.")],
   }), "utf8");
   for (const name of ["systemctl", "loginctl"]) await writeExecutable(p("fakebin", name), fakeManager(p("managers.log")));
-  await writeExecutable(
-    p("fakebin", "launchctl"),
-    buildFakeLaunchctlScript({
-      logFile: p("managers.log"),
-      stateDir: p("launchd-state"),
-      rejectOwnerDefault: true,
-    }),
-  );
+  await writeExecutable(p("fakebin", "launchctl"), fakeLaunchctl(p("managers.log"), p("launchd-state")));
   await writeExecutable(p("fakebin", "hc"), FAKE_HC);
   const env: Record<string, string> = {
     PATH: `${p("fakebin")}${delimiter}${process.env["PATH"] ?? "/usr/bin:/bin"}`,
