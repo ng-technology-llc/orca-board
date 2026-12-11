@@ -9,7 +9,7 @@ import { t, type Locale } from "@orca-board/i18n";
 import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { afterEach, expect, it } from "vitest";
-import { BoardApp } from "../BoardApp.tsx";
+import { BoardApp } from "../../BoardApp.tsx";
 import {
   IDS,
   PROJECT_A,

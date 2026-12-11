@@ -28,7 +28,7 @@ import {
   waitForSidebar,
   type Shape,
   type TermSpec,
-} from "../testing/team-tree-test-fixture.ts";
+} from "../testing/agents-tree/team-tree-test-fixture.ts";
 
 afterEach(() => {
   cleanup();

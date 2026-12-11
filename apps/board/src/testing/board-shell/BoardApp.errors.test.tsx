@@ -2,8 +2,8 @@
 import { ORPCError } from "@orpc/client";
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it } from "vitest";
-import { createBrowserCredentialStore, type StorageLike } from "../pairing/auth.ts";
-import { BoardApp } from "../BoardApp.tsx";
+import { createBrowserCredentialStore, type StorageLike } from "../../pairing/auth.ts";
+import { BoardApp } from "../../BoardApp.tsx";
 
 function createMemoryStorage(): StorageLike {
   const map = new Map<string, string>();

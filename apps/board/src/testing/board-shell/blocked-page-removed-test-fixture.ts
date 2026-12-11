@@ -12,11 +12,11 @@ import {
 import { screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { vi } from "vitest";
-import type { BoardAppProps } from "../BoardApp.tsx";
-import type { EventStreamAdapter } from "../agents/event-stream.ts";
-import type { ConversationStreamAdapter } from "../conversation/session/conversation-stream.ts";
-import { createBrowserCredentialStore, type StorageLike } from "../pairing/auth.ts";
-import type { TerminalScreenStreamAdapter } from "../terminals/terminal-screen-stream.ts";
+import type { BoardAppProps } from "../../BoardApp.tsx";
+import type { EventStreamAdapter } from "../../agents/event-stream.ts";
+import type { ConversationStreamAdapter } from "../../conversation/session/conversation-stream.ts";
+import { createBrowserCredentialStore, type StorageLike } from "../../pairing/auth.ts";
+import type { TerminalScreenStreamAdapter } from "../../terminals/terminal-screen-stream.ts";
 
 const BASE_URL = "http://127.0.0.1:47130";
 const SERVER_TIME = "2026-12-09T10:00:00.000Z";

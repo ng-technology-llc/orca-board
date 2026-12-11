@@ -7,17 +7,17 @@ import {
 import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { afterEach, expect, it } from "vitest";
-import type { EventStreamAdapter } from "../agents/event-stream.ts";
-import { BoardApp } from "../BoardApp.tsx";
-import type { ConversationStreamAdapter } from "../conversation/session/conversation-stream.ts";
-import { createBrowserCredentialStore } from "../pairing/auth.ts";
-import { createBoardApiClient } from "../shared/api-client.ts";
+import type { EventStreamAdapter } from "../../agents/event-stream.ts";
+import { BoardApp } from "../../BoardApp.tsx";
+import type { ConversationStreamAdapter } from "../../conversation/session/conversation-stream.ts";
+import { createBrowserCredentialStore } from "../../pairing/auth.ts";
+import { createBoardApiClient } from "../../shared/api-client.ts";
 import {
   QueueStream,
   createFakeSeg3Fetch,
   createMemoryStorage,
   type FakeSeg3State,
-} from "./board-conversation-test-fixture.ts";
+} from "../conversation/board-conversation-test-fixture.ts";
 
 const PROJECT_ID = "local:m1:aaaaaaaaaaaaaaaa";
 

@@ -1,13 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { readTextFileIfExists } from "../testing/board-files-test-fixture.ts";
+import { readTextFileIfExists } from "../testing/style-checks/board-files-test-fixture.ts";
 import {
   composite,
   contrastRatio,
   parseCssColor,
   relativeLuminance,
   type Rgba,
-} from "../testing/color-contrast-test-fixture.ts";
-import { parseCss, resolveVars } from "../testing/css-declarations-test-fixture.ts";
+} from "../testing/style-checks/color-contrast-test-fixture.ts";
+import { parseCss, resolveVars } from "../testing/style-checks/css-declarations-test-fixture.ts";
 
 // #323 2、3：按小单里固定的名字读取值表 apps/board/src/shared/tokens.css；取值里引用别的变量的先解开再算。
 // 只认不在 @media/@supports 等条件块里的声明，同名后写的为准。
