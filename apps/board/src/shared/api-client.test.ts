@@ -2,6 +2,8 @@ import {
   AgentIdSchema,
   CONTRACT_VERSION,
   CONTRACT_VERSION_HEADER,
+  ISSUE_GROUP_KEYS,
+  ProjectIdSchema,
   TerminalIdSchema,
 } from "@orca-board/contract";
 import { ORPCError } from "@orpc/client";
@@ -9,6 +11,7 @@ import { expect, it } from "vitest";
 import {
   classifyApiError,
   createBoardApiClient,
+  extractGithubUnavailableReason,
   extractSlashCommandsUnavailableReason,
 } from "./api-client.ts";
 import { createOwnerSendClient } from "../conversation/composer/owner-send-client.ts";
@@ -181,4 +184,44 @@ it("serializes listSlashCommands with optional refresh query and classifies SLAS
   expect(classifyApiError(err)).toBe("SLASH_COMMANDS_UNAVAILABLE");
   expect(extractSlashCommandsUnavailableReason(err)).toBe("probe_exited_nonzero");
   expect(extractSlashCommandsUnavailableReason(new ORPCError("INTERNAL_ERROR", { status: 500 }))).toBeNull();
+});
+
+it("serializes issues.list and extracts GITHUB_UNAVAILABLE reason", async () => {
+  const paths: string[] = [];
+  const projectId = ProjectIdSchema.parse("repo:aaaaaaaaaaaaaaaa");
+  const bundle = createBoardApiClient({
+    baseUrl: "http://127.0.0.1:47130",
+    getToken: () => "tok-owner",
+    fetch: (input, init) => {
+      const req = input instanceof Request ? input : new Request(input, init);
+      paths.push(decodeURIComponent(new URL(req.url).pathname));
+      return Promise.resolve(
+        new Response(
+          JSON.stringify({
+            projectId,
+            truncated: false,
+            groups: ISSUE_GROUP_KEYS.map((key) => ({ key, issues: [] })),
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        ),
+      );
+    },
+  });
+
+  const result = await bundle.client.issues.list({ projectId });
+  expect(result.projectId).toBe(projectId);
+  expect(result.groups).toHaveLength(5);
+  expect(paths).toEqual(["/api/projects/repo:aaaaaaaaaaaaaaaa/issues"]);
+
+  const ghErr = new ORPCError("GITHUB_UNAVAILABLE", {
+    status: 502,
+    data: {
+      params: { reason: "not_logged_in" },
+      retryable: false,
+      aiHint: "request_owner_action",
+    },
+  });
+  expect(classifyApiError(ghErr)).toBe("GITHUB_UNAVAILABLE");
+  expect(extractGithubUnavailableReason(ghErr)).toBe("not_logged_in");
+  expect(extractGithubUnavailableReason(new ORPCError("INTERNAL_ERROR", { status: 500 }))).toBeNull();
 });

@@ -9,6 +9,7 @@ import {
 } from "@orca-board/i18n";
 import { useId, useMemo, useRef, type ChangeEvent, type KeyboardEvent, type ReactElement } from "react";
 import { SidebarCiPage } from "../gh/SidebarCiPage.tsx";
+import { SidebarIssuesPage } from "../gh/SidebarIssuesPage.tsx";
 import type { BoardApiClientBundle } from "../shared/api-client.ts";
 
 export type SidebarTabId = "conversations" | "issues" | "ci";
@@ -123,28 +124,14 @@ interface SidebarTabSpec {
   readonly renderPage: (context: SidebarTabPageContext) => ReactElement;
 }
 
-function SidebarIssuesPage(props: {
-  readonly locale: Locale;
-  readonly projects: readonly ProjectGroup[];
-  readonly selectedProjectId: ProjectId | null;
-  readonly onSelectProjectId: (projectId: ProjectId | null) => void;
-}): ReactElement {
+function renderProjectFilter(context: SidebarTabPageContext): ReactElement {
   return (
-    <section
-      className="sidebar-issues-page"
-      data-testid="sidebar-issues-page"
-      data-selected-project-id={props.selectedProjectId ?? ""}
-    >
-      <SidebarProjectFilter
-        locale={props.locale}
-        projects={props.projects}
-        selectedProjectId={props.selectedProjectId}
-        onSelectProjectId={props.onSelectProjectId}
-      />
-      <p className="sidebar-issues-empty">
-        {t(props.locale, "board.sidebar_issues_empty")}
-      </p>
-    </section>
+    <SidebarProjectFilter
+      locale={context.locale}
+      projects={context.projects}
+      selectedProjectId={context.selectedProjectId}
+      onSelectProjectId={context.onSelectProjectId}
+    />
   );
 }
 
@@ -160,9 +147,12 @@ const SIDEBAR_TABS: readonly SidebarTabSpec[] = [
     renderPage: (context) => (
       <SidebarIssuesPage
         locale={context.locale}
-        projects={context.projects}
+        projects={listRemoteRepoProjects(context.projects)}
         selectedProjectId={context.selectedProjectId}
-        onSelectProjectId={context.onSelectProjectId}
+        projectFilter={renderProjectFilter(context)}
+        apiBundle={context.apiBundle}
+        onUnauthorized={context.onUnauthorized}
+        onVersionMismatch={context.onVersionMismatch}
       />
     ),
   },
@@ -173,14 +163,7 @@ const SIDEBAR_TABS: readonly SidebarTabSpec[] = [
       <SidebarCiPage
         locale={context.locale}
         selectedProjectId={context.selectedProjectId}
-        projectFilter={(
-          <SidebarProjectFilter
-            locale={context.locale}
-            projects={context.projects}
-            selectedProjectId={context.selectedProjectId}
-            onSelectProjectId={context.onSelectProjectId}
-          />
-        )}
+        projectFilter={renderProjectFilter(context)}
         apiBundle={context.apiBundle}
         referenceNowMs={context.referenceNowMs}
         onUnauthorized={context.onUnauthorized}
