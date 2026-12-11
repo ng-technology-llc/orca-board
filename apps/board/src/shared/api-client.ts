@@ -7,6 +7,8 @@ import {
   CONTRACT_VERSION_HEADER,
   ERROR_MESSAGE_I18N_KEYS,
   ErrorCodeSchema,
+  GithubUnavailableErrorDataSchema,
+  ISSUES_ERROR_CODES,
   SEGMENT3_ERROR_CODES,
   SEGMENT5_ERROR_CODES,
   SLASH_COMMANDS_ERROR_CODES,
@@ -17,6 +19,7 @@ import {
   ciContract,
   contract,
   defineProcedure,
+  issuesContract,
   renameAgentProcedure,
   segment3Contract,
   segment5Contract,
@@ -25,6 +28,7 @@ import {
   type AgentFilesUnavailableReason,
   type ErrorCode,
   type ErrorMessageI18nKey,
+  type GithubUnavailableReason,
   type Segment3ErrorCode,
   type Segment5ErrorCode,
   type SlashCommandsErrorCode,
@@ -66,6 +70,7 @@ export const boardClientContract = {
     answer: segment5Contract.questions.answer,
   },
   ci: ciContract.ci,
+  issues: issuesContract.issues,
   events: {
     subscribe: boardEventsSubscribeProcedure,
   },
@@ -89,6 +94,9 @@ const Segment3ErrorCodeSchema = z.enum(SEGMENT3_ERROR_CODES);
 const Segment5ErrorCodeSchema = z.enum(SEGMENT5_ERROR_CODES);
 const SlashCommandsErrorCodeSchema = z.enum(SLASH_COMMANDS_ERROR_CODES);
 const AgentFilesErrorCodeSchema = z.enum(AGENT_FILES_ERROR_CODES);
+const IssuesErrorCodeSchema = z.enum(ISSUES_ERROR_CODES);
+
+type IssuesErrorCode = z.infer<typeof IssuesErrorCodeSchema>;
 
 const AlreadyResolvedParamsSchema = z.object({
   params: z.object({
@@ -102,6 +110,7 @@ export type BoardApiErrorCode =
   | Segment5ErrorCode
   | SlashCommandsErrorCode
   | AgentFilesErrorCode
+  | IssuesErrorCode
   | "NETWORK_ERROR"
   | "UNKNOWN_ERROR";
 
@@ -167,6 +176,8 @@ function classifyOrpcCodeAndStatus(
   if (parsedSlash.success) return parsedSlash.data;
   const parsedFiles = AgentFilesErrorCodeSchema.safeParse(code);
   if (parsedFiles.success) return parsedFiles.data;
+  const parsedIssues = IssuesErrorCodeSchema.safeParse(code);
+  if (parsedIssues.success) return parsedIssues.data;
   if (status === 401) return "UNAUTHORIZED";
   if (status === 413) return "IMAGE_TOO_LARGE";
   if (status === 415) return "UNSUPPORTED_IMAGE_TYPE";
@@ -215,6 +226,16 @@ export function extractAgentFilesUnavailableReason(
   return parsed.success ? parsed.data.params.reason : null;
 }
 
+export function extractGithubUnavailableReason(
+  error: unknown,
+): GithubUnavailableReason | null {
+  if (!(error instanceof ORPCError) || error.code !== "GITHUB_UNAVAILABLE") {
+    return null;
+  }
+  const parsed = GithubUnavailableErrorDataSchema.safeParse(error.data);
+  return parsed.success ? parsed.data.params.reason : null;
+}
+
 export function getErrorMessageKey(
   code: BoardApiErrorCode,
 ): ErrorMessageI18nKey {
@@ -225,6 +246,7 @@ export function getErrorMessageKey(
     case "AGENT_LAUNCH_FAILED":
     case "SLASH_COMMANDS_UNAVAILABLE":
     case "AGENT_FILES_UNAVAILABLE":
+    case "GITHUB_UNAVAILABLE":
       return ERROR_MESSAGE_I18N_KEYS.BACKEND_UNAVAILABLE;
     case "UNKNOWN_ERROR":
       return ERROR_MESSAGE_I18N_KEYS.INTERNAL_ERROR;
@@ -234,6 +256,7 @@ export function getErrorMessageKey(
     case "IMAGE_ATTACHMENT_NOT_FOUND":
     case "QUESTION_NOT_FOUND":
     case "MACHINE_NOT_FOUND":
+    case "ISSUE_NOT_FOUND":
       return ERROR_MESSAGE_I18N_KEYS.AGENT_NOT_FOUND;
     case "INVALID_CURSOR":
     case "IMAGE_TOO_LARGE":

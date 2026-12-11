@@ -87,7 +87,6 @@ export function SidebarCiPage(props: SidebarCiPageProps): ReactElement {
     <section
       className="sidebar-ci-page"
       data-testid="sidebar-ci-page"
-      data-selected-project-id={props.selectedProjectId ?? ""}
     >
       <div className="ci-toolbar">
         <div className="ci-toolbar-filter">{props.projectFilter}</div>

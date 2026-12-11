@@ -92,14 +92,6 @@
   outline-offset: -1px;
 }
 
-.sidebar-issues-empty {
-  margin: 0;
-  padding: var(--space-md) var(--space-xs);
-  color: var(--color-text-muted);
-  font-size: var(--font-size-body);
-  line-height: var(--line-height-body);
-}
-
 .board-sidebar .project-grid {
   gap: var(--space-lg);
 }
