@@ -1,6 +1,8 @@
 import {
+  AGENT_FILES_ERROR_CODES,
   API_PREFIX,
   AUTHORIZATION_HEADER,
+  AgentFilesUnavailableErrorDataSchema,
   CONTRACT_VERSION,
   CONTRACT_VERSION_HEADER,
   ERROR_MESSAGE_I18N_KEYS,
@@ -11,12 +13,15 @@ import {
   SlashCommandsUnavailableErrorDataSchema,
   Segment5BoardEventSchema,
   SubscribeEventsInputSchema,
+  agentFilesContract,
   contract,
   defineProcedure,
   renameAgentProcedure,
   segment3Contract,
   segment5Contract,
   slashCommandsContract,
+  type AgentFilesErrorCode,
+  type AgentFilesUnavailableReason,
   type ErrorCode,
   type ErrorMessageI18nKey,
   type Segment3ErrorCode,
@@ -51,6 +56,7 @@ export const boardClientContract = {
     uploadImage: segment3Contract.agents.uploadImage,
     interrupt: segment3Contract.agents.interrupt,
     listSlashCommands: slashCommandsContract.agents.listSlashCommands,
+    listFiles: agentFilesContract.agents.listFiles,
   },
   conversations: segment3Contract.conversations,
   terminals: segment3Contract.terminals,
@@ -80,6 +86,7 @@ export type BoardOrpcQueryUtils = RouterUtils<BoardContractClient>;
 const Segment3ErrorCodeSchema = z.enum(SEGMENT3_ERROR_CODES);
 const Segment5ErrorCodeSchema = z.enum(SEGMENT5_ERROR_CODES);
 const SlashCommandsErrorCodeSchema = z.enum(SLASH_COMMANDS_ERROR_CODES);
+const AgentFilesErrorCodeSchema = z.enum(AGENT_FILES_ERROR_CODES);
 
 const AlreadyResolvedParamsSchema = z.object({
   params: z.object({
@@ -92,6 +99,7 @@ export type BoardApiErrorCode =
   | Segment3ErrorCode
   | Segment5ErrorCode
   | SlashCommandsErrorCode
+  | AgentFilesErrorCode
   | "NETWORK_ERROR"
   | "UNKNOWN_ERROR";
 
@@ -155,6 +163,8 @@ function classifyOrpcCodeAndStatus(
   if (parsedSeg5.success) return parsedSeg5.data;
   const parsedSlash = SlashCommandsErrorCodeSchema.safeParse(code);
   if (parsedSlash.success) return parsedSlash.data;
+  const parsedFiles = AgentFilesErrorCodeSchema.safeParse(code);
+  if (parsedFiles.success) return parsedFiles.data;
   if (status === 401) return "UNAUTHORIZED";
   if (status === 413) return "IMAGE_TOO_LARGE";
   if (status === 415) return "UNSUPPORTED_IMAGE_TYPE";
@@ -193,6 +203,16 @@ export function extractSlashCommandsUnavailableReason(
   return parsed.success ? parsed.data.params.reason : null;
 }
 
+export function extractAgentFilesUnavailableReason(
+  error: unknown,
+): AgentFilesUnavailableReason | null {
+  if (!(error instanceof ORPCError) || error.code !== "AGENT_FILES_UNAVAILABLE") {
+    return null;
+  }
+  const parsed = AgentFilesUnavailableErrorDataSchema.safeParse(error.data);
+  return parsed.success ? parsed.data.params.reason : null;
+}
+
 export function getErrorMessageKey(
   code: BoardApiErrorCode,
 ): ErrorMessageI18nKey {
@@ -202,6 +222,7 @@ export function getErrorMessageKey(
     case "MACHINE_UNREACHABLE":
     case "AGENT_LAUNCH_FAILED":
     case "SLASH_COMMANDS_UNAVAILABLE":
+    case "AGENT_FILES_UNAVAILABLE":
       return ERROR_MESSAGE_I18N_KEYS.BACKEND_UNAVAILABLE;
     case "UNKNOWN_ERROR":
       return ERROR_MESSAGE_I18N_KEYS.INTERNAL_ERROR;

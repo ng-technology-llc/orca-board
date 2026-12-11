@@ -8,19 +8,26 @@ import {
   useEffect,
   useLayoutEffect,
   useRef,
+  useState,
   type ClipboardEvent,
   type KeyboardEvent,
   type ReactElement,
 } from "react";
 import type { BoardApiClientBundle } from "../../shared/api-client.ts";
 import { extractClipboardImageFiles } from "./image-attachments.ts";
-import { SlashCommandPicker } from "./SlashCommandPicker.tsx";
-import { useAutoGrowTextarea } from "./use-auto-grow-textarea.ts";
-import type { ComposerController } from "./use-composer.ts";
+import type { ComposerComboboxBinding } from "../picker/composer-picker-shared.ts";
+import { FileMentionPicker } from "../picker/FileMentionPicker.tsx";
+import { SlashCommandPicker } from "../picker/SlashCommandPicker.tsx";
+import {
+  useFileMentionPicker,
+  type FileMentionPickerState,
+} from "../picker/use-file-mention-picker.ts";
 import {
   useSlashCommandPicker,
   type SlashCommandPickerState,
-} from "./use-slash-command-picker.ts";
+} from "../picker/use-slash-command-picker.ts";
+import { useAutoGrowTextarea } from "./use-auto-grow-textarea.ts";
+import type { ComposerController } from "./use-composer.ts";
 
 export interface ComposerInputBarProps {
   readonly locale: Locale;
@@ -109,9 +116,7 @@ function ComposerAttachImageControl(props: {
         disabled={props.disabled}
         aria-label={t(props.locale, "conversation.composer_add_image_aria")}
         title={t(props.locale, "conversation.composer_add_image")}
-        onClick={() => {
-          fileInputRef.current?.click();
-        }}
+        onClick={() => { fileInputRef.current?.click(); }}
       >
         <AddImageIcon />
       </button>
@@ -140,9 +145,7 @@ function useTextareaCursorAndComposition(params: {
   const { textareaRef, text, isDisabled, isComposingRef, pendingCursorRef } = params;
 
   useEffect(() => {
-    if (isDisabled) {
-      isComposingRef.current = false;
-    }
+    if (isDisabled) isComposingRef.current = false;
   }, [isDisabled, isComposingRef]);
 
   useLayoutEffect(() => {
@@ -161,26 +164,26 @@ function ComposerTextareaField(props: {
   readonly agentName: string;
   readonly isLocked: boolean;
   readonly ctrl: ComposerController;
-  readonly picker: SlashCommandPickerState;
+  readonly combobox: ComposerComboboxBinding;
   readonly isComposingRef: React.RefObject<boolean>;
   readonly pendingCursorRef: React.RefObject<number | null>;
+  readonly onSelectionChange: (start: number, end: number) => void;
 }): ReactElement {
-  const { locale, agentName, isLocked, ctrl, picker, isComposingRef, pendingCursorRef } = props;
+  const { locale, agentName, isLocked, ctrl, combobox, isComposingRef, onSelectionChange } = props;
   const { textareaRef, measureRef, widthProbeRef } = useAutoGrowTextarea(ctrl.text);
   const isDisabled = isLocked || ctrl.sending;
-  const comboboxEnabled = picker.isSupported && !isLocked;
+  const comboboxEnabled = combobox.isSupported && !isLocked;
 
   useTextareaCursorAndComposition({
-    textareaRef,
-    text: ctrl.text,
-    isDisabled,
-    isComposingRef,
-    pendingCursorRef,
+    textareaRef, text: ctrl.text, isDisabled, isComposingRef, pendingCursorRef: props.pendingCursorRef,
   });
 
+  const syncSelection = (el: HTMLTextAreaElement): void => {
+    onSelectionChange(el.selectionStart, el.selectionEnd);
+  };
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>): void => {
     if (event.nativeEvent.isComposing || isComposingRef.current) return;
-    if (picker.handleKeyDown(event)) return;
+    if (combobox.handleKeyDown(event)) return;
     if (event.key === "Enter" && !event.shiftKey) {
       event.preventDefault();
       ctrl.send();
@@ -201,17 +204,18 @@ function ComposerTextareaField(props: {
         placeholder={t(locale, "conversation.composer_placeholder", { name: agentName })}
         aria-label={t(locale, "conversation.composer_aria", { name: agentName })}
         role={comboboxEnabled ? "combobox" : undefined}
-        aria-expanded={comboboxEnabled ? picker.isOpen : undefined}
+        aria-expanded={comboboxEnabled ? combobox.isOpen : undefined}
         aria-haspopup={comboboxEnabled ? "listbox" : undefined}
         aria-autocomplete={comboboxEnabled ? "list" : undefined}
-        aria-controls={comboboxEnabled && picker.isOpen ? picker.listboxId : undefined}
-        aria-activedescendant={
-          comboboxEnabled && picker.activeOptionId !== null ? picker.activeOptionId : undefined
-        }
+        aria-controls={comboboxEnabled && combobox.isOpen ? combobox.listboxId : undefined}
+        aria-activedescendant={comboboxEnabled && combobox.activeOptionId !== null ? combobox.activeOptionId : undefined}
         onCompositionStart={() => { isComposingRef.current = true; }}
-        onCompositionEnd={() => { isComposingRef.current = false; }}
+        onCompositionEnd={(e) => { isComposingRef.current = false; syncSelection(e.currentTarget); }}
         onBlur={() => { isComposingRef.current = false; }}
-        onChange={(e) => { ctrl.setText(e.currentTarget.value); }}
+        onChange={(e) => { syncSelection(e.currentTarget); ctrl.setText(e.currentTarget.value); }}
+        onSelect={(e) => { syncSelection(e.currentTarget); }}
+        onClick={(e) => { syncSelection(e.currentTarget); }}
+        onKeyUp={(e) => { syncSelection(e.currentTarget); }}
         onKeyDown={onKeyDown}
         onPaste={(e) => { handleTextareaPaste(e, ctrl.addFiles); }}
       />
@@ -219,47 +223,92 @@ function ComposerTextareaField(props: {
   );
 }
 
+function resolveActiveCombobox(
+  slashPicker: SlashCommandPickerState,
+  filePicker: FileMentionPickerState,
+): ComposerComboboxBinding {
+  if (slashPicker.isOpen) return slashPicker;
+  if (filePicker.isOpen) return filePicker;
+  return {
+    isSupported: slashPicker.isSupported || filePicker.isSupported,
+    isOpen: false,
+    listboxId: slashPicker.listboxId,
+    activeOptionId: null,
+    handleKeyDown: () => false,
+  };
+}
+
+function useComposerPickers(
+  props: ComposerInputBarProps,
+  isComposingRef: React.RefObject<boolean>,
+  pendingCursorRef: React.RefObject<number | null>,
+): {
+  readonly slashPicker: SlashCommandPickerState;
+  readonly filePicker: FileMentionPickerState;
+  readonly combobox: ComposerComboboxBinding;
+  readonly handleSelectionChange: (start: number, end: number) => void;
+} {
+  const { apiBundle, agent, isLocked, ctrl } = props;
+  const [selection, setSelection] = useState<{ readonly start: number; readonly end: number }>({
+    start: 0, end: 0,
+  });
+  const { setText } = ctrl;
+
+  const handleSelectionChange = useCallback((start: number, end: number): void => {
+    setSelection((prev) => (prev.start === start && prev.end === end ? prev : { start, end }));
+  }, []);
+  const handleApplySelection = useCallback((nextText: string, nextCursor: number): void => {
+    pendingCursorRef.current = nextCursor;
+    setSelection({ start: nextCursor, end: nextCursor });
+    setText(nextText);
+  }, [pendingCursorRef, setText]);
+  const handleSelectSlashText = useCallback((nextText: string): void => {
+    handleApplySelection(nextText, nextText.length);
+  }, [handleApplySelection]);
+
+  const slashPicker = useSlashCommandPicker({
+    apiBundle, agent, isLocked, sending: ctrl.sending, text: ctrl.text, isComposingRef,
+    onSelectText: handleSelectSlashText,
+    onUnauthorized: props.onUnauthorized, onVersionMismatch: props.onVersionMismatch,
+  });
+  const filePicker = useFileMentionPicker({
+    apiBundle, agent, isLocked, sending: ctrl.sending, text: ctrl.text,
+    selectionStart: selection.start, selectionEnd: selection.end, isComposingRef,
+    onApplySelection: handleApplySelection,
+    onUnauthorized: props.onUnauthorized, onVersionMismatch: props.onVersionMismatch,
+  });
+
+  return {
+    slashPicker,
+    filePicker,
+    combobox: resolveActiveCombobox(slashPicker, filePicker),
+    handleSelectionChange,
+  };
+}
+
 export function ComposerInputBar(props: ComposerInputBarProps): ReactElement {
-  const { locale, apiBundle, agent, agentName, isLocked, ctrl } = props;
+  const { locale, agentName, isLocked, ctrl } = props;
   const isComposingRef = useRef<boolean>(false);
   const pendingCursorRef = useRef<number | null>(null);
-  const { setText } = ctrl;
-  const handleSelectSlashText = useCallback(
-    (nextText: string): void => {
-      pendingCursorRef.current = nextText.length;
-      setText(nextText);
-    },
-    [setText],
+  const { slashPicker, filePicker, combobox, handleSelectionChange } = useComposerPickers(
+    props, isComposingRef, pendingCursorRef,
   );
-  const picker = useSlashCommandPicker({
-    apiBundle,
-    agent,
-    isLocked,
-    sending: ctrl.sending,
-    text: ctrl.text,
-    isComposingRef,
-    onSelectText: handleSelectSlashText,
-    onUnauthorized: props.onUnauthorized,
-    onVersionMismatch: props.onVersionMismatch,
-  });
 
   return (
     <div className="composer-capsule-anchor">
-      <SlashCommandPicker locale={locale} picker={picker} />
+      <SlashCommandPicker locale={locale} picker={slashPicker} />
+      <FileMentionPicker locale={locale} picker={filePicker} />
       <div className={`composer-capsule${isLocked ? " composer-capsule--locked" : ""}`}>
-        <ComposerAttachImageControl
-          locale={locale}
-          disabled={isLocked || ctrl.sending}
-          onAddFiles={ctrl.addFiles}
-        />
+        <ComposerAttachImageControl locale={locale} disabled={isLocked || ctrl.sending} onAddFiles={ctrl.addFiles} />
         <ComposerTextareaField
           locale={locale}
           agentName={agentName}
           isLocked={isLocked}
           ctrl={ctrl}
-          picker={picker}
+          combobox={combobox}
           isComposingRef={isComposingRef}
           pendingCursorRef={pendingCursorRef}
+          onSelectionChange={handleSelectionChange}
         />
         <ComposerSendButton locale={locale} sending={ctrl.sending} canSubmit={ctrl.canSubmit} />
       </div>

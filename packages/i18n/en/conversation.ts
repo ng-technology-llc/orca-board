@@ -78,13 +78,17 @@ export const enConversation = defineTranslation<typeof zhCnConversation>()({
   "conversation.composer_image_uploading": "Uploading...",
   "conversation.composer_image_failed": "Upload failed",
   "conversation.composer_image_alt": "Image attachment: {name}",
+  "conversation.composer_picker_loading": "Loading...",
+  "conversation.composer_picker_retry": "Retry",
   "conversation.slash_command_name": "/{name}",
   "conversation.slash_picker_listbox_aria": "Slash commands",
-  "conversation.slash_picker_loading": "Loading...",
   "conversation.slash_picker_empty": "No matching commands",
-  "conversation.slash_picker_retry": "Retry",
   "conversation.slash_picker_refresh": "Refresh",
   "conversation.slash_picker_builtin_badge": "Built-in",
+  "conversation.file_picker_listbox_aria": "Repository files",
+  "conversation.file_picker_empty": "No matching files",
+  "conversation.file_picker_not_in_git_repo":
+    "Current directory is not inside a git repository.",
   "conversation.lock_waiting_approval":
     "AI is waiting for your approval, so input is locked to avoid accidental confirmation. Handle it above or directly in the terminal.",
   "conversation.lock_waiting_answer":

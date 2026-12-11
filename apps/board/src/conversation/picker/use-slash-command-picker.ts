@@ -21,6 +21,11 @@ import {
   type BoardApiErrorCode,
 } from "../../shared/api-client.ts";
 import {
+  handlePickerKeyNavigation,
+  usePickerHighlight,
+  type ComposerComboboxBinding,
+} from "./composer-picker-shared.ts";
+import {
   buildSlashOptionIds,
   extractSlashQuery,
   filterSlashCommands,
@@ -32,18 +37,13 @@ export type SlashCommandsError =
   | { readonly kind: "unavailable"; readonly reason: string }
   | { readonly kind: "api"; readonly code: BoardApiErrorCode };
 
-export interface SlashCommandPickerState {
-  readonly isSupported: boolean;
-  readonly isOpen: boolean;
+export interface SlashCommandPickerState extends ComposerComboboxBinding {
   readonly status: "idle" | "loading" | "ready" | "error";
   readonly refreshing: boolean;
   readonly commands: readonly SlashCommand[];
   readonly optionIds: readonly string[];
   readonly activeIndex: number;
-  readonly listboxId: string;
-  readonly activeOptionId: string | null;
   readonly error: SlashCommandsError | null;
-  readonly handleKeyDown: (event: KeyboardEvent<HTMLTextAreaElement>) => boolean;
   readonly selectCommand: (command: SlashCommand) => void;
   readonly refresh: () => void;
   readonly retry: () => void;
@@ -201,59 +201,6 @@ function useSlashCommandsStore(params: {
   return { state, refresh, retry };
 }
 
-function handlePickerKeyNavigation(params: {
-  readonly event: KeyboardEvent<HTMLTextAreaElement>;
-  readonly isOpen: boolean;
-  readonly activeIndex: number;
-  readonly commands: readonly SlashCommand[];
-  readonly onDismiss: () => void;
-  readonly onMoveHighlight: (updater: (prev: number) => number) => void;
-  readonly onSelect: (command: SlashCommand) => void;
-}): boolean {
-  const { event, isOpen, activeIndex, commands } = params;
-  if (!isOpen) return false;
-  if (event.key === "Escape") { event.preventDefault(); params.onDismiss(); return true; }
-  if (activeIndex < 0) return false;
-  if (event.key === "ArrowDown") {
-    event.preventDefault();
-    params.onMoveHighlight((prev) => Math.min(prev + 1, commands.length - 1));
-    return true;
-  }
-  if (event.key === "ArrowUp") {
-    event.preventDefault();
-    params.onMoveHighlight((prev) => Math.max(prev - 1, 0));
-    return true;
-  }
-  if ((event.key === "Enter" || event.key === "Tab") && !event.shiftKey) {
-    const selected = commands[activeIndex];
-    if (selected !== undefined) { event.preventDefault(); params.onSelect(selected); return true; }
-  }
-  return false;
-}
-
-function useSlashPickerHighlight(
-  query: string | null,
-  commands: readonly SlashCommand[],
-  isOpen: boolean,
-  isReady: boolean,
-): {
-  readonly activeIndex: number;
-  readonly setHighlightedIndex: React.Dispatch<React.SetStateAction<number>>;
-} {
-  const filterKey = `${query ?? ""}\0${String(commands.length)}\0${commands[0]?.name ?? ""}`;
-  const [lastFilterKey, setLastFilterKey] = useState<string>(filterKey);
-  const [highlightedIndex, setHighlightedIndex] = useState<number>(0);
-  if (filterKey !== lastFilterKey) {
-    setLastFilterKey(filterKey);
-    setHighlightedIndex(0);
-  }
-  const activeIndex =
-    isOpen && isReady && commands.length > 0
-      ? Math.min(highlightedIndex, commands.length - 1)
-      : -1;
-  return { activeIndex, setHighlightedIndex };
-}
-
 export function useSlashCommandPicker(
   params: UseSlashCommandPickerParams,
 ): SlashCommandPickerState {
@@ -284,8 +231,9 @@ export function useSlashCommandPicker(
     () => buildSlashOptionIds(listboxId, filteredCommands),
     [listboxId, filteredCommands],
   );
-  const { activeIndex, setHighlightedIndex } = useSlashPickerHighlight(
-    query, filteredCommands, isOpen, state.status === "ready",
+  const filterKey = `${query ?? ""}\0${String(filteredCommands.length)}\0${filteredCommands[0]?.name ?? ""}`;
+  const { activeIndex, setHighlightedIndex } = usePickerHighlight(
+    filterKey, filteredCommands.length, isOpen, state.status === "ready",
   );
   const activeOptionId = activeIndex >= 0 ? (optionIds[activeIndex] ?? null) : null;
 
@@ -296,7 +244,7 @@ export function useSlashCommandPicker(
   const handleKeyDown = useCallback((event: KeyboardEvent<HTMLTextAreaElement>): boolean => {
     if (event.nativeEvent.isComposing || isComposingRef.current) return false;
     return handlePickerKeyNavigation({
-      event, isOpen, activeIndex, commands: filteredCommands,
+      event, isOpen, activeIndex, items: filteredCommands,
       onDismiss: () => { setDismissedForAgentId(claudeAgentId); },
       onMoveHighlight: setHighlightedIndex, onSelect: selectCommand,
     });
