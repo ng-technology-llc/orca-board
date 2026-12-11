@@ -9,6 +9,7 @@ import {
 } from "react";
 import {
   SidebarStatusDot,
+  TerminalFamilyIcon,
   TreeGuides,
   focusEnclosingTreeItem,
   resolveAgentDotKind,
@@ -110,16 +111,8 @@ function AgentRenameButton(props: {
         props.onStartRename();
       }}
     >
-      <svg className="agent-rename-icon" viewBox="0 0 12 12" aria-hidden="true">
-        <path
-          d="M8.6 1.6a1.1 1.1 0 0 1 1.6 1.6L4.1 9.3l-2.3.6.6-2.3 6.2-6Z"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="1.2"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        />
-      </svg>
+      {/* Drawn in CSS: the only picture ahead of a row's name is its family icon. */}
+      <span className="agent-rename-icon" aria-hidden="true" />
     </button>
   );
 }
@@ -151,6 +144,7 @@ function AgentRenameEditor(props: {
     <div className="agent-row agent-row--editing">
       <span className="agent-cell agent-cell--name">
         <TreeGuides guides={props.guides} />
+        <TerminalFamilyIcon family={agent.provider} />
         <input
           ref={inputRef} type="text" className="agent-rename-input"
           data-testid={`agent-rename-input-${agent.id}`} maxLength={MAX_AGENT_NAME_LENGTH}
