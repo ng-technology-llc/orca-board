@@ -5,6 +5,8 @@ import {
 } from "@orca-board/contract";
 
 const ABSOLUTE_PATH_RE = /^(?:\/|[A-Za-z]:[\\/])/u;
+const GIT_STAGE_HEADER_RE = /^([0-7]{6}) [0-9a-f]+ [0-3]$/iu;
+const GITLINK_MODE = "160000";
 const NOT_IN_REPO_STDERR_RE =
   /not a git repository|must be run in a work tree|不是\s*git\s*仓库|必须在工作区中运行/iu;
 const NON_REPO_FATAL_STDERR_RE =
@@ -51,21 +53,87 @@ export interface ParseGitLsFilesOptions {
   readonly maxPathLength?: number;
 }
 
-type DecodedEntryOutcome =
-  | { readonly kind: "ok"; readonly path: string }
+type DecodedLsFilesRecord =
+  | { readonly kind: "keep"; readonly path: string }
+  | { readonly kind: "delete"; readonly path: string }
   | { readonly kind: "skip" }
   | { readonly kind: "overlong" }
   | { readonly kind: "invalid" };
 
-function decodeRelativeEntry(rawSlice: Uint8Array, maxPathLength: number): DecodedEntryOutcome {
+function classifyRelativePath(path: string, maxPathLength: number): DecodedLsFilesRecord {
+  if (
+    path.length === 0 ||
+    path === "." ||
+    path === ".." ||
+    path.startsWith("/") ||
+    path.endsWith("/")
+  ) {
+    return { kind: "skip" };
+  }
+  if (path.length > maxPathLength) return { kind: "overlong" };
+  return { kind: "keep", path };
+}
+
+/**
+ * Parses one NUL-terminated record from `git ls-files --cached --others --deleted --exclude-standard -s -t -z`:
+ * - Untracked (`--others`): `? <path>`
+ * - Index entry (`--cached` / `--deleted`): `<tag> <mode> <oid> <stage>\t<path>`
+ */
+function decodeLsFilesRecord(rawSlice: Uint8Array, maxPathLength: number): DecodedLsFilesRecord {
   if (rawSlice.length === 0) return { kind: "skip" };
   const decoded = decodeUtf8Strict(rawSlice);
   if (decoded === null) return { kind: "invalid" };
-  if (decoded === "." || decoded === ".." || decoded.startsWith("/") || decoded.endsWith("/")) {
-    return { kind: "skip" };
+
+  if (decoded.startsWith("? ")) {
+    return classifyRelativePath(decoded.slice(2), maxPathLength);
   }
-  if (decoded.length > maxPathLength) return { kind: "overlong" };
-  return { kind: "ok", path: decoded };
+  if (decoded.length < 3 || decoded[1] !== " ") {
+    return { kind: "invalid" };
+  }
+  const tabIdx = decoded.indexOf("\t", 2);
+  if (tabIdx === -1) return { kind: "invalid" };
+  const headerMatch = GIT_STAGE_HEADER_RE.exec(decoded.slice(2, tabIdx));
+  if (headerMatch === null) return { kind: "invalid" };
+
+  const tag = decoded[0];
+  const mode = headerMatch[1];
+  const path = decoded.slice(tabIdx + 1);
+
+  if (tag === "R") return { kind: "delete", path };
+  if (tag === "S" || tag === "s" || mode === GITLINK_MODE) return { kind: "skip" };
+  return classifyRelativePath(path, maxPathLength);
+}
+
+interface ParsedLsFilesAccumulator {
+  readonly kept: Set<string>;
+  readonly deleted: Set<string>;
+  indexTruncated: boolean;
+}
+
+function applyDecodedRecord(
+  record: DecodedLsFilesRecord,
+  acc: ParsedLsFilesAccumulator,
+  maxFiles: number,
+): boolean {
+  if (record.kind === "invalid") return false;
+  if (record.kind === "delete") {
+    acc.deleted.add(record.path);
+    acc.kept.delete(record.path);
+    return true;
+  }
+  if (record.kind === "overlong") {
+    acc.indexTruncated = true;
+    return true;
+  }
+  if (record.kind === "skip" || acc.deleted.has(record.path) || acc.kept.has(record.path)) {
+    return true;
+  }
+  if (acc.kept.size >= maxFiles) {
+    acc.indexTruncated = true;
+    return true;
+  }
+  acc.kept.add(record.path);
+  return true;
 }
 
 export function parseGitLsFilesOutput(
@@ -85,34 +153,26 @@ export function parseGitLsFilesOutput(
     return { ok: false, reason: "unreadable_git_output" };
   }
 
-  let indexTruncated = streamTruncated;
-  const seen = new Set<string>();
-  const paths: string[] = [];
+  const acc: ParsedLsFilesAccumulator = {
+    kept: new Set<string>(),
+    deleted: new Set<string>(),
+    indexTruncated: streamTruncated,
+  };
   let start = 0;
-
   while (start < stdout.length) {
     const nullIndex = stdout.indexOf(0, start);
     if (nullIndex === -1) {
-      indexTruncated = true;
+      acc.indexTruncated = true;
       break;
     }
-    const entry = decodeRelativeEntry(stdout.subarray(start, nullIndex), maxPathLength);
+    const record = decodeLsFilesRecord(stdout.subarray(start, nullIndex), maxPathLength);
     start = nullIndex + 1;
-    if (entry.kind === "invalid") return { ok: false, reason: "unreadable_git_output" };
-    if (entry.kind === "overlong") {
-      indexTruncated = true;
-      continue;
+    if (!applyDecodedRecord(record, acc, maxFiles)) {
+      return { ok: false, reason: "unreadable_git_output" };
     }
-    if (entry.kind === "skip" || seen.has(entry.path)) continue;
-    if (paths.length >= maxFiles) {
-      indexTruncated = true;
-      break;
-    }
-    seen.add(entry.path);
-    paths.push(entry.path);
   }
 
-  return { ok: true, paths, indexTruncated };
+  return { ok: true, paths: [...acc.kept], indexTruncated: acc.indexTruncated };
 }
 
 export function classifyGitExitReason(

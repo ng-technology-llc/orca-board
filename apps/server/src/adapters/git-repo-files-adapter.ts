@@ -17,7 +17,7 @@ import type { ServerLogger } from "./logger.ts";
 
 export { classifyGitExitReason, parseGitLsFilesOutput, parseGitRepoRootOutput };
 
-const LOCAL_GIT_MAX_STDOUT_BYTES = 16 * 1024 * 1024;
+const LOCAL_GIT_MAX_STDOUT_BYTES = 24 * 1024 * 1024;
 const LOCAL_GIT_MAX_STDERR_BYTES = 64 * 1024;
 const SIGKILL_GRACE_MS = 500;
 
@@ -104,6 +104,8 @@ function resolveLocalGitClose(
     return { ok: false, code: "AGENT_FILES_UNAVAILABLE", reason: "git_timed_out" };
   }
   if (state.truncated && params.step === "ls_files") {
+    // We intentionally sent SIGTERM after stdout reached LOCAL_GIT_MAX_STDOUT_BYTES,
+    // so a non-zero exit code or signal is expected; parse the buffered complete NUL entries.
     return { ok: true, stdout: Buffer.concat(state.stdoutChunks), truncated: true };
   }
   if (code !== 0) {
@@ -173,55 +175,76 @@ function runLocalGitCommand(params: LocalGitRunParams): Promise<RawGitExecOutcom
       stdio: ["ignore", "pipe", "pipe"],
     });
     const state: LocalGitBuffers = {
-      stdoutChunks: [],
-      stderrChunks: [],
-      stdoutBytes: 0,
-      stderrBytes: 0,
-      truncated: false,
-      timedOut: false,
+      stdoutChunks: [], stderrChunks: [], stdoutBytes: 0, stderrBytes: 0, truncated: false, timedOut: false,
     };
     let settled = false;
+    let sigkillTimer: NodeJS.Timeout | null = null;
     const finish = (outcome: RawGitExecOutcome): void => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
+      if (sigkillTimer !== null) {
+        clearTimeout(sigkillTimer);
+        sigkillTimer = null;
+      }
       resolveOutcome(outcome);
     };
     const timer = setTimeout(() => {
       state.timedOut = true;
       killProcessGroup(child.pid, "SIGTERM");
-      setTimeout(() => {
+      sigkillTimer = setTimeout(() => {
         killProcessGroup(child.pid, "SIGKILL");
-      }, SIGKILL_GRACE_MS).unref();
+      }, SIGKILL_GRACE_MS);
+      sigkillTimer.unref();
     }, params.timeoutSeconds * 1000);
     timer.unref();
 
     attachLocalGitOutputCollectors(child, state);
-    child.on("error", (err: NodeJS.ErrnoException) => {
-      finish(mapLocalSpawnError(params, err));
-    });
-    child.on("close", (code, signal) => {
-      finish(resolveLocalGitClose(params, state, code, signal));
-    });
+    child.on("error", (err: NodeJS.ErrnoException) => { finish(mapLocalSpawnError(params, err)); });
+    child.on("close", (code, signal) => { finish(resolveLocalGitClose(params, state, code, signal)); });
   });
 }
 
-function mapRemoteExecThrow(
-  err: unknown,
-  machineCode: MachineCode,
+function isRemoteUnreachableKind(kind: string | null, machineCode: MachineCode): boolean {
+  return kind === "unreachable" || (kind === "not_found" && machineCode !== LOCAL_MACHINE_CODE);
+}
+
+async function classifyRemoteSpawnFailure(
+  target: GitRepoCommandTarget,
   step: GitStep,
-  logger: ServerLogger,
-): GitRepoAdapterError {
-  const kind = extractHerdrRpcErrorKind(err);
-  if (kind === "unreachable" || (kind === "not_found" && machineCode !== LOCAL_MACHINE_CODE)) {
-    return { ok: false, code: "MACHINE_UNREACHABLE", machineCode };
+): Promise<GitRepoAdapterError> {
+  try {
+    const probe = await target.herdrClient.execOnMachine({
+      machineName: target.machineName ?? target.machineCode,
+      ...(target.machineName === null ? { onLocalCore: true } : {}),
+      machineCode: target.machineCode,
+      dedicated: true,
+      argv: ["git", "--version"],
+      timeoutSeconds: target.timeoutSeconds,
+    });
+    if (probe.timed_out) {
+      return { ok: false, code: "AGENT_FILES_UNAVAILABLE", reason: "git_timed_out" };
+    }
+    if (probe.code === 0) {
+      target.logger.warn("agent_files_remote_cwd_unavailable", { machineCode: target.machineCode, step });
+      return { ok: false, code: "AGENT_FILES_UNAVAILABLE", reason: "terminal_cwd_unavailable" };
+    }
+    if (probe.code === 127) {
+      target.logger.warn("agent_files_remote_git_not_found", { machineCode: target.machineCode, step });
+      return { ok: false, code: "AGENT_FILES_UNAVAILABLE", reason: "git_not_found" };
+    }
+    return { ok: false, code: "AGENT_FILES_UNAVAILABLE", reason: "git_command_failed" };
+  } catch (probeErr: unknown) {
+    const probeKind = extractHerdrRpcErrorKind(probeErr);
+    if (isRemoteUnreachableKind(probeKind, target.machineCode)) {
+      return { ok: false, code: "MACHINE_UNREACHABLE", machineCode: target.machineCode };
+    }
+    if (probeKind === "spawn_failed") {
+      target.logger.warn("agent_files_remote_git_not_found", { machineCode: target.machineCode, step });
+      return { ok: false, code: "AGENT_FILES_UNAVAILABLE", reason: "git_not_found" };
+    }
+    return { ok: false, code: "AGENT_FILES_UNAVAILABLE", reason: "git_command_failed" };
   }
-  if (kind === "spawn_failed") {
-    logger.warn("agent_files_remote_git_not_found", { machineCode, step });
-    return { ok: false, code: "AGENT_FILES_UNAVAILABLE", reason: "git_not_found" };
-  }
-  logger.warn("agent_files_remote_git_exec_failed", { machineCode, step, error: err });
-  return { ok: false, code: "AGENT_FILES_UNAVAILABLE", reason: "git_command_failed" };
 }
 
 async function runRemoteGitCommand(params: {
@@ -242,59 +265,42 @@ async function runRemoteGitCommand(params: {
       timeoutSeconds: target.timeoutSeconds,
     });
   } catch (err: unknown) {
-    return mapRemoteExecThrow(err, target.machineCode, params.step, target.logger);
+    const kind = extractHerdrRpcErrorKind(err);
+    if (isRemoteUnreachableKind(kind, target.machineCode)) {
+      return { ok: false, code: "MACHINE_UNREACHABLE", machineCode: target.machineCode };
+    }
+    if (kind === "spawn_failed") {
+      return classifyRemoteSpawnFailure(target, params.step);
+    }
+    target.logger.warn("agent_files_remote_git_exec_failed", { machineCode: target.machineCode, step: params.step, error: err });
+    return { ok: false, code: "AGENT_FILES_UNAVAILABLE", reason: "git_command_failed" };
   }
 
   if (execResult.timed_out) {
-    target.logger.warn("agent_files_remote_git_timed_out", {
-      machineCode: target.machineCode,
-      step: params.step,
-      timeoutSeconds: target.timeoutSeconds,
-    });
+    target.logger.warn("agent_files_remote_git_timed_out", { machineCode: target.machineCode, step: params.step, timeoutSeconds: target.timeoutSeconds });
     return { ok: false, code: "AGENT_FILES_UNAVAILABLE", reason: "git_timed_out" };
   }
   if (execResult.code !== 0) {
-    const stderrText = execResult.stderr.toString("utf8");
-    const reason = classifyGitExitReason(params.step, execResult.code, stderrText);
+    const reason = classifyGitExitReason(params.step, execResult.code, execResult.stderr.toString("utf8"));
     if (reason !== "not_in_git_repo") {
-      target.logger.warn("agent_files_remote_git_nonzero", {
-        machineCode: target.machineCode,
-        step: params.step,
-        exitCode: execResult.code ?? null,
-        signal: execResult.signal ?? null,
-        reason,
-      });
+      target.logger.warn("agent_files_remote_git_nonzero", { machineCode: target.machineCode, step: params.step, exitCode: execResult.code ?? null, signal: execResult.signal ?? null, reason });
     }
     return { ok: false, code: "AGENT_FILES_UNAVAILABLE", reason };
   }
   return { ok: true, stdout: execResult.stdout, truncated: execResult.truncated };
 }
 
-function runGitCommand(
-  step: GitStep,
-  target: GitRepoCommandTarget,
-  argv: readonly string[],
-): Promise<RawGitExecOutcome> {
+function runGitCommand(step: GitStep, target: GitRepoCommandTarget, argv: readonly string[]): Promise<RawGitExecOutcome> {
   if (target.machineCode === LOCAL_MACHINE_CODE) {
-    return runLocalGitCommand({
-      step,
-      cwd: target.cwd,
-      argv,
-      timeoutSeconds: target.timeoutSeconds,
-      logger: target.logger,
-    });
+    return runLocalGitCommand({ step, cwd: target.cwd, argv, timeoutSeconds: target.timeoutSeconds, logger: target.logger });
   }
   return runRemoteGitCommand({ step, target, argv });
 }
 
-export async function resolveGitRepoRoot(
-  target: GitRepoCommandTarget,
-): Promise<ResolveGitRepoRootResult> {
+export async function resolveGitRepoRoot(target: GitRepoCommandTarget): Promise<ResolveGitRepoRootResult> {
   const execOutcome = await runGitCommand("rev_parse", target, ["rev-parse", "--show-toplevel"]);
   if (!execOutcome.ok) return execOutcome;
-  if (execOutcome.truncated) {
-    return { ok: false, code: "AGENT_FILES_UNAVAILABLE", reason: "unreadable_git_output" };
-  }
+  if (execOutcome.truncated) return { ok: false, code: "AGENT_FILES_UNAVAILABLE", reason: "unreadable_git_output" };
   const parsed = parseGitRepoRootOutput(execOutcome.stdout);
   if (!parsed.ok) {
     target.logger.warn("agent_files_unreadable_repo_root", { machineCode: target.machineCode });
@@ -303,20 +309,12 @@ export async function resolveGitRepoRoot(
   return parsed;
 }
 
-export async function listGitRepoFiles(
-  target: GitRepoCommandTarget,
-): Promise<ListGitRepoFilesResult> {
+export async function listGitRepoFiles(target: GitRepoCommandTarget): Promise<ListGitRepoFilesResult> {
   const execOutcome = await runGitCommand("ls_files", target, [
-    "ls-files",
-    "--cached",
-    "--others",
-    "--exclude-standard",
-    "-z",
+    "ls-files", "--cached", "--others", "--deleted", "--exclude-standard", "-s", "-t", "-z",
   ]);
   if (!execOutcome.ok) return execOutcome;
-  const parsed = parseGitLsFilesOutput(execOutcome.stdout, {
-    streamTruncated: execOutcome.truncated,
-  });
+  const parsed = parseGitLsFilesOutput(execOutcome.stdout, { streamTruncated: execOutcome.truncated });
   if (!parsed.ok) {
     target.logger.warn("agent_files_unreadable_ls_files", { machineCode: target.machineCode });
     return { ok: false, code: "AGENT_FILES_UNAVAILABLE", reason: parsed.reason };

@@ -10,8 +10,9 @@ import {
   type ProbeClaudeSlashCommandsOptions,
   type ProbeClaudeSlashCommandsResult,
 } from "../adapters/claude-slash-commands-probe.ts";
-import type { HerdrClientPort, HerdrTerminal } from "../adapters/herdr-types.ts";
+import type { HerdrClientPort } from "../adapters/herdr-types.ts";
 import type { ServerLogger } from "../adapters/logger.ts";
+import { normalizeWorkingDirKey, resolveAgentWorkingDir } from "./agent-working-dir.ts";
 import type { BoardService } from "./board-service.ts";
 
 const SLASH_COMMANDS_CACHE_TTL_MS = 10 * 60 * 1000;
@@ -45,19 +46,6 @@ interface CacheEntry {
   readonly fetchedAtMs: number;
   readonly seq: number;
   readonly output: ListAgentSlashCommandsOutput;
-}
-
-function normalizeCwdKey(cwd: string): string {
-  const trimmed = cwd.trim();
-  return trimmed.length > 1 ? trimmed.replace(/[\\/]+$/u, "") : trimmed;
-}
-
-function resolveAgentWorkingDir(terminal: HerdrTerminal | null): string | null {
-  if (terminal === null) return null;
-  const fgCwd = terminal.foreground?.cwd.trim();
-  if (fgCwd !== undefined && fgCwd.length > 0) return fgCwd;
-  const termCwd = terminal.cwd.trim();
-  return termCwd.length > 0 ? termCwd : null;
 }
 
 type ProbeTargetResolution =
@@ -118,7 +106,7 @@ class AgentSlashCommandsServiceImpl implements AgentSlashCommandsService {
       machineName: hcMachineName,
       machineCode,
       cwd,
-      cacheKey: `${machineCode}\0${normalizeCwdKey(cwd)}`,
+      cacheKey: `${machineCode}\0${normalizeWorkingDirKey(cwd)}`,
     };
   }
 

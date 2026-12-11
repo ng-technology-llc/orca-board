@@ -14,9 +14,10 @@ import {
   type ListGitRepoFilesResult,
   type ResolveGitRepoRootResult,
 } from "../adapters/git-repo-files-adapter.ts";
-import type { HerdrClientPort, HerdrTerminal } from "../adapters/herdr-types.ts";
+import type { HerdrClientPort } from "../adapters/herdr-types.ts";
 import type { ServerLogger } from "../adapters/logger.ts";
 import { indexRepoFiles, matchIndexedRepoFiles, type IndexedRepoFile } from "./agent-files-matcher.ts";
+import { normalizeWorkingDirKey, resolveAgentWorkingDir } from "./agent-working-dir.ts";
 import type { BoardService } from "./board-service.ts";
 
 export const AGENT_FILES_CACHE_TTL_MS = 30_000;
@@ -81,19 +82,6 @@ interface ResolvedAgentTarget {
   readonly cwdCacheKey: string;
 }
 
-function normalizeDirectoryKey(cwd: string): string {
-  const trimmed = cwd.trim();
-  return trimmed.length > 1 ? trimmed.replace(/[\\/]+$/u, "") : trimmed;
-}
-
-function pickAgentWorkingDirectory(terminal: HerdrTerminal | null): string | null {
-  if (terminal === null) return null;
-  const foregroundCwd = terminal.foreground?.cwd.trim();
-  if (foregroundCwd !== undefined && foregroundCwd.length > 0) return foregroundCwd;
-  const terminalCwd = terminal.cwd.trim();
-  return terminalCwd.length > 0 ? terminalCwd : null;
-}
-
 function setBoundedMapEntry<K, V>(map: Map<K, V>, key: K, value: V, maxEntries: number): void {
   if (map.has(key)) map.delete(key);
   map.set(key, value);
@@ -141,7 +129,7 @@ class AgentFilesServiceImpl implements AgentFilesService {
     ) {
       return { ok: false, code: "MACHINE_UNREACHABLE", machineCode };
     }
-    const cwd = pickAgentWorkingDirectory(runtime.terminal);
+    const cwd = resolveAgentWorkingDir(runtime.terminal);
     if (cwd === null) {
       return {
         ok: false,
@@ -155,7 +143,7 @@ class AgentFilesServiceImpl implements AgentFilesService {
         machineName: hcMachineName,
         machineCode,
         cwd,
-        cwdCacheKey: `${machineCode}\0${normalizeDirectoryKey(cwd)}`,
+        cwdCacheKey: `${machineCode}\0${normalizeWorkingDirKey(cwd)}`,
       },
     };
   }
