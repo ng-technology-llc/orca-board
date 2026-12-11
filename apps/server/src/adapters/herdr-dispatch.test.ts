@@ -229,3 +229,68 @@ it("routes local and remote claude slash-commands probes through HerdrClient.exe
   expect(seenCalls[1]?.params).toMatchObject({ on: "remote1" });
   await client.close();
 });
+
+it("opens and closes an isolated dedicated connection for dedicated execOnMachine calls without disturbing shared pool connections", async () => {
+  const exactProbeArgv = ["claude", ...CLAUDE_SLASH_COMMANDS_PROBE_ARGS];
+  const closeSpies: ReturnType<typeof vi.fn>[] = [];
+  let connIdx = 0;
+  const openSpy = vi.fn(() => {
+    const idx = connIdx;
+    connIdx += 1;
+    const { conn, closeSpy } = makeFakeConnection((method, params) => {
+      if (method === "machine.exec" && idx === 1 && params["cwd"] === "/missing") {
+        throw new Error("spawn_failed");
+      }
+      return fakeHcExecWireResult({ stdout: "{}", ms: 1 });
+    });
+    closeSpies.push(closeSpy);
+    return conn;
+  });
+
+  const client = createHerdrClient({
+    bin: "fake-hc",
+    reconnectInitialMs: 50,
+    reconnectMaxMs: 200,
+    heartbeatTimeoutMs: 10_000,
+    logger: createNoopLogger(),
+    openConnection: openSpy,
+  });
+
+  // 1. Open shared connection (idx 0)
+  await client.execOnMachine({ machineName: "remote1", machineCode: "m2", argv: ["pwd"], timeoutSeconds: 5 });
+  expect(closeSpies[0]).not.toHaveBeenCalled();
+
+  // 2. Failing dedicated call (idx 1) closes only its own connection, not shared conn 0
+  await expect(
+    client.execOnMachine({
+      machineName: "remote1",
+      machineCode: "m2",
+      dedicated: true,
+      argv: exactProbeArgv,
+      cwd: "/missing",
+      timeoutSeconds: 5,
+    }),
+  ).rejects.toThrow("spawn_failed");
+  expect(closeSpies[1]).toHaveBeenCalledTimes(1);
+  expect(closeSpies[0]).not.toHaveBeenCalled();
+
+  // 3. Successful dedicated call (idx 2) opens and closes its own connection, still keeping shared conn 0 open
+  const okProbe = await client.execOnMachine({
+    machineName: "remote1",
+    machineCode: "m2",
+    dedicated: true,
+    argv: exactProbeArgv,
+    cwd: "/ok",
+    timeoutSeconds: 5,
+  });
+  expect(okProbe.code).toBe(0);
+  expect(closeSpies[2]).toHaveBeenCalledTimes(1);
+  expect(closeSpies[0]).not.toHaveBeenCalled();
+
+  // 4. Shared connection 0 is still reused for subsequent non-dedicated exec
+  await client.execOnMachine({ machineName: "remote1", machineCode: "m2", argv: ["pwd"], timeoutSeconds: 5 });
+  expect(openSpy).toHaveBeenCalledTimes(3);
+
+  await client.close();
+  expect(closeSpies[0]).toHaveBeenCalledTimes(1);
+});

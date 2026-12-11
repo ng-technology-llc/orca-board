@@ -32,6 +32,10 @@ const ProvidersSectionSchema = z.strictObject({
   codex: ProviderCommandConfigSchema.optional(),
 });
 
+const ServerAgentsSectionSchema = AgentsSectionSchema.required({
+  slash_commands_probe_timeout_seconds: true,
+});
+
 export const RawConfigSchema = z
   .strictObject({
     server: ServerSectionSchema,
@@ -39,7 +43,7 @@ export const RawConfigSchema = z
     logging: LoggingSectionSchema,
     models: z.array(ModelAssignmentSchema).optional(),
     providers: ProvidersSectionSchema.optional(),
-    agents: AgentsSectionSchema.optional(),
+    agents: ServerAgentsSectionSchema,
     ...REMOVED_CONFIG_SECTION_SCHEMAS,
   })
   .superRefine(refineSharedHerdrSection);

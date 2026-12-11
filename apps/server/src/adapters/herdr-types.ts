@@ -200,6 +200,7 @@ export interface HerdrClientHandlers {
 export interface RemoteExecParams {
   readonly machineName: string;
   readonly onLocalCore?: boolean;
+  readonly dedicated?: boolean;
   readonly machineCode?: string;
   readonly argv: readonly string[];
   readonly cwd?: string;

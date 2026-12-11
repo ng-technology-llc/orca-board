@@ -194,3 +194,57 @@ it("does not cache failures and ignores stale inflight probe completion after re
   expect(cachedAfter).toMatchObject({ ok: true, output: { commands: [{ name: "fresh" }] } });
   expect(probeClaude).toHaveBeenCalledTimes(3);
 });
+
+it("coalesces concurrent refresh=true requests onto an inflight refresh probe, never onto an earlier normal probe", async () => {
+  const id = AgentIdSchema.parse("m1:t1");
+  const runtimes = new Map<string, AgentRuntimeTarget>([[id, makeRuntime({ agentId: id })]]);
+  let nowMs = Date.parse("2026-12-10T10:00:00.000Z");
+
+  let resolveNormal!: (val: ProbeClaudeSlashCommandsResult) => void;
+  const normalPromise = new Promise<ProbeClaudeSlashCommandsResult>((resolve) => {
+    resolveNormal = resolve;
+  });
+  let resolveRefresh!: (val: ProbeClaudeSlashCommandsResult) => void;
+  const refreshPromise = new Promise<ProbeClaudeSlashCommandsResult>((resolve) => {
+    resolveRefresh = resolve;
+  });
+  let callCount = 0;
+  const probeClaude = vi.fn(() => {
+    callCount += 1;
+    return callCount === 1 ? normalPromise : refreshPromise;
+  });
+
+  const service = createAgentSlashCommandsService({
+    boardService: makeFakeBoardService(runtimes),
+    herdrClient: UNUSED_HERDR,
+    logger: createNoopLogger(),
+    probeTimeoutSeconds: 15,
+    now: () => new Date(nowMs),
+    probeClaude,
+  });
+
+  const normalReq = service.listSlashCommands({ agentId: id });
+  nowMs += 500;
+  const refreshReq1 = service.listSlashCommands({ agentId: id, refresh: true });
+  const refreshReq2 = service.listSlashCommands({ agentId: id, refresh: true });
+
+  expect(probeClaude).toHaveBeenCalledTimes(2);
+
+  resolveRefresh({
+    ok: true,
+    commands: [{ name: "refreshed", description: "Fresh", argumentHint: null, aliases: [], builtin: false }],
+  });
+  const [res1, res2] = await Promise.all([refreshReq1, refreshReq2]);
+  expect(res1).toMatchObject({ ok: true, output: { commands: [{ name: "refreshed" }] } });
+  expect(res2).toMatchObject({ ok: true, output: { commands: [{ name: "refreshed" }] } });
+
+  nowMs += 500;
+  resolveNormal({
+    ok: true,
+    commands: [{ name: "stale-normal", description: "Stale", argumentHint: null, aliases: [], builtin: false }],
+  });
+  await normalReq;
+
+  const cached = await service.listSlashCommands({ agentId: id });
+  expect(cached).toMatchObject({ ok: true, output: { commands: [{ name: "refreshed" }] } });
+});

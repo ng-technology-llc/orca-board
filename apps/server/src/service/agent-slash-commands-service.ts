@@ -31,7 +31,6 @@ export interface AgentSlashCommandsServiceOptions {
   readonly logger: ServerLogger;
   readonly probeTimeoutSeconds: number;
   readonly homeDir?: string;
-  readonly cacheTtlMs?: number;
   readonly now?: () => Date;
   readonly probeClaude?: (
     options: ProbeClaudeSlashCommandsOptions,
@@ -61,22 +60,66 @@ function resolveAgentWorkingDir(terminal: HerdrTerminal | null): string | null {
   return termCwd.length > 0 ? termCwd : null;
 }
 
+type ProbeTargetResolution =
+  | {
+      readonly kind: "probe";
+      readonly machineName: string | null;
+      readonly machineCode: MachineCode;
+      readonly cwd: string;
+      readonly cacheKey: string;
+    }
+  | { readonly kind: "done"; readonly result: ListAgentSlashCommandsResult };
+
 class AgentSlashCommandsServiceImpl implements AgentSlashCommandsService {
   private readonly options: AgentSlashCommandsServiceOptions;
-  private readonly cacheTtlMs: number;
   private readonly now: () => Date;
   private readonly probeClaude: (
     options: ProbeClaudeSlashCommandsOptions,
   ) => Promise<ProbeClaudeSlashCommandsResult>;
   private readonly cache = new Map<string, CacheEntry>();
-  private readonly inflight = new Map<string, Promise<ListAgentSlashCommandsResult>>();
+  private readonly inflightNormal = new Map<string, Promise<ListAgentSlashCommandsResult>>();
+  private readonly inflightRefresh = new Map<string, Promise<ListAgentSlashCommandsResult>>();
   private nextProbeSeq = 0;
 
   constructor(options: AgentSlashCommandsServiceOptions) {
     this.options = options;
-    this.cacheTtlMs = options.cacheTtlMs ?? SLASH_COMMANDS_CACHE_TTL_MS;
     this.now = options.now ?? (() => new Date());
     this.probeClaude = options.probeClaude ?? probeClaudeSlashCommands;
+  }
+
+  private resolveProbeTarget(agentId: AgentId): ProbeTargetResolution {
+    const runtime = this.options.boardService.getAgentRuntime(agentId);
+    if (runtime === null) {
+      return { kind: "done", result: { ok: false, code: "AGENT_NOT_FOUND", agentId } };
+    }
+    if (runtime.summary.provider !== "claude_code") {
+      return {
+        kind: "done",
+        result: { ok: true, output: { supported: false, commands: [], fetchedAt: null } },
+      };
+    }
+    const { machineCode, hcMachineName, machineConnected } = runtime.machineInfo;
+    if (
+      !machineConnected ||
+      runtime.summary.machineReachable === false ||
+      (machineCode !== LOCAL_MACHINE_CODE && hcMachineName === null)
+    ) {
+      return { kind: "done", result: { ok: false, code: "MACHINE_UNREACHABLE", machineCode } };
+    }
+    const cwd = resolveAgentWorkingDir(runtime.terminal);
+    if (cwd === null) {
+      return {
+        kind: "done",
+        result: { ok: false, code: "SLASH_COMMANDS_UNAVAILABLE", reason: "terminal_cwd_unavailable" },
+      };
+    }
+    return {
+      kind: "probe",
+      machineName: hcMachineName,
+      machineCode,
+      cwd,
+      cacheKey: `${machineCode}\0${normalizeCwdKey(cwd)}`,
+    };
   }
 
   private async runProbeAndCache(params: {
@@ -113,60 +156,39 @@ class AgentSlashCommandsServiceImpl implements AgentSlashCommandsService {
   async listSlashCommands(
     input: ListAgentSlashCommandsInput,
   ): Promise<ListAgentSlashCommandsResult> {
-    const runtime = this.options.boardService.getAgentRuntime(input.agentId);
-    if (runtime === null) {
-      return { ok: false, code: "AGENT_NOT_FOUND", agentId: input.agentId };
-    }
-    if (runtime.summary.provider !== "claude_code") {
-      return {
-        ok: true,
-        output: { supported: false, commands: [], fetchedAt: null },
-      };
-    }
-    const { machineCode, hcMachineName, machineConnected } = runtime.machineInfo;
-    if (
-      !machineConnected ||
-      runtime.summary.machineReachable === false ||
-      (machineCode !== LOCAL_MACHINE_CODE && hcMachineName === null)
-    ) {
-      return { ok: false, code: "MACHINE_UNREACHABLE", machineCode };
-    }
-    const cwd = resolveAgentWorkingDir(runtime.terminal);
-    if (cwd === null) {
-      return {
-        ok: false,
-        code: "SLASH_COMMANDS_UNAVAILABLE",
-        reason: "terminal_cwd_unavailable",
-      };
-    }
+    const target = this.resolveProbeTarget(input.agentId);
+    if (target.kind === "done") return target.result;
 
-    const cacheKey = `${machineCode}\0${normalizeCwdKey(cwd)}`;
     const nowMs = this.now().getTime();
-    if (input.refresh !== true) {
-      const cached = this.cache.get(cacheKey);
-      if (cached !== undefined && nowMs - cached.fetchedAtMs < this.cacheTtlMs) {
+    const isRefresh = input.refresh === true;
+    if (!isRefresh) {
+      const cached = this.cache.get(target.cacheKey);
+      if (cached !== undefined && nowMs - cached.fetchedAtMs < SLASH_COMMANDS_CACHE_TTL_MS) {
         return { ok: true, output: cached.output };
       }
-      const pending = this.inflight.get(cacheKey);
-      if (pending !== undefined) {
-        return pending;
-      }
+      const pending =
+        this.inflightRefresh.get(target.cacheKey) ?? this.inflightNormal.get(target.cacheKey);
+      if (pending !== undefined) return pending;
+    } else {
+      const pendingRefresh = this.inflightRefresh.get(target.cacheKey);
+      if (pendingRefresh !== undefined) return pendingRefresh;
     }
 
     this.nextProbeSeq += 1;
+    const inflightMap = isRefresh ? this.inflightRefresh : this.inflightNormal;
     const probePromise = this.runProbeAndCache({
-      cacheKey,
+      cacheKey: target.cacheKey,
       seq: this.nextProbeSeq,
-      machineName: hcMachineName,
-      machineCode,
-      cwd,
+      machineName: target.machineName,
+      machineCode: target.machineCode,
+      cwd: target.cwd,
     });
-    this.inflight.set(cacheKey, probePromise);
+    inflightMap.set(target.cacheKey, probePromise);
     try {
       return await probePromise;
     } finally {
-      if (this.inflight.get(cacheKey) === probePromise) {
-        this.inflight.delete(cacheKey);
+      if (inflightMap.get(target.cacheKey) === probePromise) {
+        inflightMap.delete(target.cacheKey);
       }
     }
   }
