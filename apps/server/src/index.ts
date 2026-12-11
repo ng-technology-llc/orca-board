@@ -46,10 +46,15 @@ export {
   type ServerLogger, type SessionLocatorPort, type StoragePort,
 };
 
+type StartServerProjectResolverOption =
+  | ProjectResolverPort
+  | (Omit<ProjectResolverPort, "lookupRemoteRepo"> &
+      Partial<Pick<ProjectResolverPort, "lookupRemoteRepo">>);
+
 export interface StartServerOptions {
   readonly config?: ServerConfig; readonly configOptions?: LoadConfigOptions;
   readonly herdrClient?: HerdrClientPort; readonly herdrDispatch?: HerdrDispatchPort;
-  readonly projectResolver?: ProjectResolverPort; readonly sessionLocator?: SessionLocatorPort;
+  readonly projectResolver?: StartServerProjectResolverOption; readonly sessionLocator?: SessionLocatorPort;
   readonly localFileReader?: FileSliceReaderPort;
   readonly claudeHomeDir?: string; readonly claudeBin?: string; readonly agyBin?: string;
   readonly logger?: ServerLogger; readonly boardDistDir?: string; readonly now?: () => Date;
@@ -103,6 +108,24 @@ function resolveHerdrAdapters(
   return { herdrScope, herdrClient, herdrDispatch };
 }
 
+function resolveProjectResolver(
+  config: ServerConfig,
+  herdrClient: HerdrClientPort,
+  logger: ServerLogger,
+  resolver?: StartServerProjectResolverOption,
+): ProjectResolverPort {
+  if (resolver === undefined) {
+    return createProjectResolver({
+      herdrClient, cacheTtlMs: config.herdr.project_cache_ttl_ms, remoteExecTimeoutSeconds: config.herdr.remote_exec_timeout_seconds, logger,
+    });
+  }
+  return {
+    resolveProject: (input) => resolver.resolveProject(input),
+    lookupRemoteRepo: (projectId) => resolver.lookupRemoteRepo?.(projectId) ?? Promise.resolve(null),
+    clearCache: () => { resolver.clearCache(); },
+  };
+}
+
 function assembleRuntime(config: ServerConfig, logger: ServerLogger, options?: StartServerOptions): AssembledRuntime {
   const nowOpt = options?.now !== undefined ? { now: options.now } : {};
   const homeDir = resolveEffectiveHomeDir(options);
@@ -113,9 +136,7 @@ function assembleRuntime(config: ServerConfig, logger: ServerLogger, options?: S
     ownerTokenOverride: config.ownerTokenOverride, oneTimeCodeTtlSeconds: config.server.one_time_code_ttl_seconds, ...nowOpt,
   });
   const { herdrScope, herdrClient, herdrDispatch } = resolveHerdrAdapters(config, logger, options);
-  const projectResolver = options?.projectResolver ?? createProjectResolver({
-    herdrClient, cacheTtlMs: config.herdr.project_cache_ttl_ms, remoteExecTimeoutSeconds: config.herdr.remote_exec_timeout_seconds, logger,
-  });
+  const projectResolver = resolveProjectResolver(config, herdrClient, logger, options?.projectResolver);
   const eventBus = createBoardEventBus({
     store, retentionMaxEvents: config.server.sse_retention_max_events, retentionMaxHours: config.server.sse_retention_max_hours, ...nowOpt,
   });

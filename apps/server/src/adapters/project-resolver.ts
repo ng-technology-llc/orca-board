@@ -31,12 +31,13 @@ interface ResolveProjectInput {
 
 export interface ProjectResolverPort {
   resolveProject(input: ResolveProjectInput): Promise<ProjectSummary>;
-  lookupRemoteRepo?(projectId: ProjectId): Promise<string | null>;
-  clearCache(): void;
-}
-
-export interface ProjectResolver extends ProjectResolverPort {
+  /**
+   * Returns the normalized remote URL (e.g. `github.com/<owner>/<repo>`) for a
+   * `remote_repo` project ID. Only projects previously resolved by this resolver
+   * instance can be looked up; local projects, `"other"`, and unseen IDs return `null`.
+   */
   lookupRemoteRepo(projectId: ProjectId): Promise<string | null>;
+  clearCache(): void;
 }
 
 export interface ProjectResolverOptions {
@@ -86,7 +87,7 @@ async function defaultResolveLocalRealpath(cwd: string): Promise<string> {
   }
 }
 
-class ProjectResolverImpl implements ProjectResolver {
+class ProjectResolverImpl implements ProjectResolverPort {
   private readonly options: ProjectResolverOptions;
   private readonly now: () => number;
   private readonly runLocalGit: (cwd: string, args: readonly string[]) => Promise<GitCommandOutcome>;
@@ -257,6 +258,6 @@ class ProjectResolverImpl implements ProjectResolver {
 
 export function createProjectResolver(
   options: ProjectResolverOptions,
-): ProjectResolver {
+): ProjectResolverPort {
   return new ProjectResolverImpl(options);
 }
