@@ -34,9 +34,9 @@ function withCiService(options: CreateHttpAppOptions, ciService: CiService): Cre
 const BASE = "http://127.0.0.1:45998";
 
 function ciListUrl(): string {
-  const route = rec(rec(findCiListProcedure()["~orpc"]).route);
-  expect(route.method).toBe("GET");
-  const path = route.path;
+  const route = rec(rec(findCiListProcedure()["~orpc"])["route"]);
+  expect(route["method"]).toBe("GET");
+  const path = route["path"];
   if (typeof path !== "string") throw new Error("ci.list 没写 path");
   return `${BASE}${API_PREFIX}${path}`;
 }
@@ -177,6 +177,6 @@ it("标准 9：没有 CI 服务时返回现有的服务不可用错误（BACKEND
     headers: { [CONTRACT_VERSION_HEADER]: CONTRACT_VERSION, authorization: `Bearer ${ownerToken}` },
   });
   expect(res.status).toBe(503);
-  expect(rec(parseJson(await res.text(), z.unknown())).code).toBe("BACKEND_UNAVAILABLE");
+  expect(rec(parseJson(await res.text(), z.unknown()))["code"]).toBe("BACKEND_UNAVAILABLE");
   await cleanup();
 });
