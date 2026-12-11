@@ -1,6 +1,7 @@
 import {
   Segment5BoardEventSchema,
   SubscribeEventsInputSchema,
+  ciContract,
   contract,
   defineProcedure,
   renameAgentProcedure,
@@ -13,6 +14,7 @@ import { ORPCError, eventIterator, implement, withEventMeta } from "@orpc/server
 import type { AgentActionService } from "../service/agent-action-service.ts";
 import type { AuthenticatedCredential, AuthService } from "../service/auth-service.ts";
 import type { BoardService } from "../service/board-service.ts";
+import { CiProjectNotFoundError, type CiService } from "../service/ci-service.ts";
 import type { ConversationService } from "../service/conversation-service.ts";
 import type { QuestionService } from "../service/question-service.ts";
 import {
@@ -21,6 +23,7 @@ import {
   type RequestContext,
 } from "./orpc-shared.ts";
 import {
+  buildOrpcError,
   requireService,
   throwAgentActionError,
   throwConversationError,
@@ -33,6 +36,7 @@ import { throwQuestionServiceError } from "./segment5-handlers.ts";
 export interface CreateOrpcRouterOptions {
   readonly authService: AuthService;
   readonly boardService: BoardService;
+  readonly ciService?: CiService;
   readonly conversationService?: ConversationService;
   readonly agentActionService?: AgentActionService;
   readonly questionService?: QuestionService;
@@ -61,6 +65,7 @@ const serverContract = {
   conversations: segment3Contract.conversations,
   terminals: segment3Contract.terminals,
   questions: segment5Contract.questions,
+  ci: ciContract.ci,
   events: { subscribe: serverEventsSubscribeProcedure },
   auth: contract.auth,
 } as const;
@@ -187,12 +192,31 @@ function buildConversationHandlers(guarded: GuardedImplementer, options: CreateO
   };
 }
 
+function buildCiHandlers(guarded: GuardedImplementer, options: CreateOrpcRouterOptions) {
+  return {
+    list: guarded.ci.list.handler(async ({ input }) => {
+      if (options.ciService === undefined) {
+        throw buildOrpcError("BACKEND_UNAVAILABLE", 503, {}, true, "retry_with_backoff");
+      }
+      try {
+        return await options.ciService.list(input);
+      } catch (err: unknown) {
+        if (err instanceof CiProjectNotFoundError) {
+          throw buildOrpcError("INVALID_INPUT", 400, { field: "projectId" }, false, "fix_input");
+        }
+        throw err;
+      }
+    }),
+  };
+}
+
 function buildRouter(options: CreateOrpcRouterOptions) {
   const guarded = createGuardedImplementer(options);
   return guarded.router({
     agents: buildAgentHandlers(guarded, options),
     conversations: buildConversationHandlers(guarded, options),
     questions: buildQuestionHandlers(guarded, options),
+    ci: buildCiHandlers(guarded, options),
     terminals: {
       readScreen: guarded.terminals.readScreen.handler(async ({ input }) => {
         const res = await options.boardService.readTerminalScreen(input.terminalId, input.lines);
