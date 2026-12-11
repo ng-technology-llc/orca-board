@@ -17,9 +17,10 @@ import { buildServerSanitizerContext } from "./server-lifecycle.ts";
 import type { BoardService } from "./service/board-service.ts";
 import type { CiService } from "./service/ci-service.ts";
 import { createWiredCiService } from "./service/ci-wiring.ts";
+import { createIssuesService, type IssuesService } from "./service/issues-service.ts";
 
 const DEFAULT_BOARD_DIST_DIR = resolve(import.meta.dirname, "../../board/dist");
-const DEFAULT_GITHUB_CLI_TIMEOUT_MS = 15_000;
+const DEFAULT_GITHUB_CLI_TIMEOUT_MS = 10_000;
 const DEFAULT_GITHUB_CLI_CACHE_TTL_MS = 30_000;
 
 export type GithubCliAdapterFactory = (
@@ -107,6 +108,7 @@ export function createGithubCiRuntime(params: {
 }): {
   readonly githubCliAdapter: GithubCliAdapter;
   readonly ciService: CiService;
+  readonly issuesService: IssuesService;
 } {
   const factory = params.createGithubCliAdapter ?? createGithubCliAdapter;
   const nowFn = params.now;
@@ -120,5 +122,11 @@ export function createGithubCiRuntime(params: {
     projectResolver: params.projectResolver,
     githubCliAdapter,
   });
-  return { githubCliAdapter, ciService };
+  const issuesService = createIssuesService({
+    boardService: params.boardService,
+    projectResolver: params.projectResolver,
+    githubCli: githubCliAdapter,
+    ...(nowFn !== undefined ? { now: nowFn } : {}),
+  });
+  return { githubCliAdapter, ciService, issuesService };
 }

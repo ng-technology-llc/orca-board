@@ -33,6 +33,8 @@ export const enErrors = defineTranslation<typeof zhCnErrors>()({
   "errors.message.agent_launch_failed": "Failed to launch AI in herdr-core ({reason}).",
   "errors.message.slash_commands_unavailable": "Slash commands are currently unavailable for this agent ({reason}).",
   "errors.message.agent_files_unavailable": "Repository files are currently unavailable for this agent ({reason}).",
+  "errors.message.github_unavailable": "GitHub issues are currently unavailable for this project ({reason}).",
+  "errors.message.issue_not_found": "Issue #{number} was not found in project ({projectId}).",
   "errors.hint.check_credentials": "Verify your credential; inside a herdr-core terminal, use an explicitly assigned restricted credential.",
   "errors.hint.request_owner_action": "This action is restricted to the owner; ask the owner to perform it.",
   "errors.hint.restart_cli": "Stop retrying and restart once the CLI and backend versions match.",

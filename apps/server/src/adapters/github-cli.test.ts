@@ -4,6 +4,7 @@ import {
   buildReadApiArgv,
   buildReadJsonArgv,
   classifyGhFailure,
+  isGhResourceNotFound,
   parseGhJsonOutput,
   parseGithubRemote,
 } from "./github-cli.ts";
@@ -214,6 +215,27 @@ describe("classifyGhFailure", () => {
   it("maps unrecognized non-zero exit codes or null exit codes to failed", () => {
     expect(classifyGhFailure(1, "gh: Internal Server Error (HTTP 500)\n")).toBe("failed");
     expect(classifyGhFailure(null, "")).toBe("failed");
+  });
+});
+
+describe("isGhResourceNotFound", () => {
+  it("detects GraphQL unresolved issue or pull request errors without matching repository errors", () => {
+    expect(
+      isGhResourceNotFound(
+        "GraphQL: Could not resolve to an issue or pull request with the number of 9999. (repository.issue)\n",
+      ),
+    ).toBe(true);
+    expect(
+      isGhResourceNotFound(
+        "GraphQL: Could not resolve to an Issue with the number of 42.\n",
+      ),
+    ).toBe(true);
+    expect(
+      isGhResourceNotFound(
+        "GraphQL: Could not resolve to a Repository with the name 'acme/widgets'. (repository)\n",
+      ),
+    ).toBe(false);
+    expect(isGhResourceNotFound("gh: Internal Server Error (HTTP 500)\n")).toBe(false);
   });
 });
 

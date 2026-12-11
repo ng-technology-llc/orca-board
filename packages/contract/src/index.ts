@@ -97,6 +97,9 @@ export {
   ErrorParamsSchema,
   ForbiddenErrorDataSchema,
   INVALID_ONE_TIME_CODE_ERROR,
+  ISSUES_ERROR_CODES,
+  ISSUES_ERROR_EXIT_CATEGORIES,
+  ISSUES_ERROR_MESSAGE_I18N_KEYS,
   InternalErrorDataSchema,
   InvalidInputErrorDataSchema,
   InvalidOneTimeCodeErrorDataSchema,
@@ -290,3 +293,4 @@ export * from "./questions/questions-contract.ts";
 export * from "./release/collaboration-identifiers.ts";
 export * from "./release/release.ts";
 export * from "./gh/ci.ts";
+export * from "./gh/issues.ts";

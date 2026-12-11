@@ -5,6 +5,7 @@ import {
   buildReadApiArgv,
   buildReadJsonArgv,
   classifyGhFailure,
+  isGhResourceNotFound,
   parseGhJsonOutput,
   parseGithubRemote,
   type GithubReadResult,
@@ -15,6 +16,7 @@ export {
   buildReadApiArgv,
   buildReadJsonArgv,
   classifyGhFailure,
+  isGhResourceNotFound,
   parseGhJsonOutput,
   parseGithubRemote,
 };
@@ -98,7 +100,11 @@ function resolveGhClose(state: GhRunState, code: number | null): GithubReadResul
   if (state.stdoutOverflow) return { ok: false, reason: "failed" };
   if (code !== 0) {
     const stderrText = Buffer.concat(state.stderrChunks).toString("utf8");
-    return { ok: false, reason: classifyGhFailure(code, stderrText) };
+    const reason = classifyGhFailure(code, stderrText);
+    if (reason === "failed" && isGhResourceNotFound(stderrText)) {
+      return { ok: false, reason, notFound: true };
+    }
+    return { ok: false, reason };
   }
   return parseGhJsonOutput(Buffer.concat(state.stdoutChunks).toString("utf8"));
 }

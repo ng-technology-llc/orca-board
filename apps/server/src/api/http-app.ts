@@ -11,6 +11,7 @@ import type { AuthService } from "../service/auth-service.ts";
 import type { BoardService } from "../service/board-service.ts";
 import type { CiService } from "../service/ci-service.ts";
 import type { ConversationService } from "../service/conversation-service.ts";
+import type { IssuesService } from "../service/issues-service.ts";
 import type { QuestionService } from "../service/question-service.ts";
 import { createOrpcRouter } from "./orpc-router.ts";
 import {
@@ -36,6 +37,7 @@ export interface CreateHttpAppOptions {
   readonly authService: AuthService;
   readonly boardService: BoardService;
   readonly ciService?: CiService;
+  readonly issuesService?: IssuesService;
   readonly conversationService?: ConversationService;
   readonly agentActionService?: AgentActionService;
   readonly questionService?: QuestionService;
@@ -136,9 +138,8 @@ function createPrimaryOpenApiHandler(
   const router = createOrpcRouter({
     authService: options.authService,
     boardService: options.boardService,
-    ...(options.ciService !== undefined
-      ? { ciService: options.ciService }
-      : {}),
+    ...(options.ciService !== undefined ? { ciService: options.ciService } : {}),
+    ...(options.issuesService !== undefined ? { issuesService: options.issuesService } : {}),
     ...(options.conversationService !== undefined
       ? { conversationService: options.conversationService }
       : {}),

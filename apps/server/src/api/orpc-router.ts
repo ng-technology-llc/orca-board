@@ -4,6 +4,7 @@ import {
   ciContract,
   contract,
   defineProcedure,
+  issuesContract,
   renameAgentProcedure,
   segment3Contract,
   segment5Contract,
@@ -16,7 +17,9 @@ import type { AuthenticatedCredential, AuthService } from "../service/auth-servi
 import type { BoardService } from "../service/board-service.ts";
 import { CiProjectNotFoundError, type CiService } from "../service/ci-service.ts";
 import type { ConversationService } from "../service/conversation-service.ts";
+import type { IssuesService } from "../service/issues-service.ts";
 import type { QuestionService } from "../service/question-service.ts";
+import { throwIssuesServiceError } from "./issues-handlers.ts";
 import {
   createContractAuthMiddleware,
   type ApiLogger,
@@ -37,6 +40,7 @@ export interface CreateOrpcRouterOptions {
   readonly authService: AuthService;
   readonly boardService: BoardService;
   readonly ciService?: CiService;
+  readonly issuesService?: IssuesService;
   readonly conversationService?: ConversationService;
   readonly agentActionService?: AgentActionService;
   readonly questionService?: QuestionService;
@@ -66,6 +70,7 @@ const serverContract = {
   terminals: segment3Contract.terminals,
   questions: segment5Contract.questions,
   ci: ciContract.ci,
+  issues: issuesContract.issues,
   events: { subscribe: serverEventsSubscribeProcedure },
   auth: contract.auth,
 } as const;
@@ -210,6 +215,27 @@ function buildCiHandlers(guarded: GuardedImplementer, options: CreateOrpcRouterO
   };
 }
 
+function buildIssuesHandlers(guarded: GuardedImplementer, options: CreateOrpcRouterOptions) {
+  return {
+    list: guarded.issues.list.handler(async ({ input }) => {
+      if (options.issuesService === undefined) {
+        throw buildOrpcError("BACKEND_UNAVAILABLE", 503, {}, true, "retry_with_backoff");
+      }
+      const res = await options.issuesService.listIssues(input);
+      if (!res.ok) throwIssuesServiceError(res);
+      return res.output;
+    }),
+    get: guarded.issues.get.handler(async ({ input }) => {
+      if (options.issuesService === undefined) {
+        throw buildOrpcError("BACKEND_UNAVAILABLE", 503, {}, true, "retry_with_backoff");
+      }
+      const res = await options.issuesService.getIssue(input);
+      if (!res.ok) throwIssuesServiceError(res);
+      return res.output;
+    }),
+  };
+}
+
 function buildRouter(options: CreateOrpcRouterOptions) {
   const guarded = createGuardedImplementer(options);
   return guarded.router({
@@ -217,6 +243,7 @@ function buildRouter(options: CreateOrpcRouterOptions) {
     conversations: buildConversationHandlers(guarded, options),
     questions: buildQuestionHandlers(guarded, options),
     ci: buildCiHandlers(guarded, options),
+    issues: buildIssuesHandlers(guarded, options),
     terminals: {
       readScreen: guarded.terminals.readScreen.handler(async ({ input }) => {
         const res = await options.boardService.readTerminalScreen(input.terminalId, input.lines);
