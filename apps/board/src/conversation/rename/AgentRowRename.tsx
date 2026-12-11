@@ -1,9 +1,16 @@
 import { MAX_AGENT_NAME_LENGTH, type AgentSummary } from "@orca-board/contract";
-import { t, type Locale } from "@orca-board/i18n";
-import { useEffect, useRef, useState, type ReactElement } from "react";
+import { t, type Locale, type LocalizedText } from "@orca-board/i18n";
+import {
+  useEffect,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type ReactElement,
+} from "react";
 import {
   SidebarStatusDot,
   TreeGuides,
+  focusEnclosingTreeItem,
   resolveAgentDotKind,
   type TreeGuide,
 } from "../../terminals/TerminalTreeParts.tsx";
@@ -17,6 +24,11 @@ export interface AgentRowRenameState {
   readonly submit: () => void;
   readonly cancel: () => void;
   readonly blur: () => void;
+  /** F2 on the row itself starts renaming; every other key goes on to the tree. */
+  readonly handleRowKeyDown: (
+    event: KeyboardEvent<HTMLLIElement>,
+    onKeyDownRow: ((event: KeyboardEvent<HTMLLIElement>) => void) | undefined,
+  ) => void;
 }
 
 export function useAgentRowRename(params: {
@@ -63,10 +75,22 @@ export function useAgentRowRename(params: {
     if (!submittingRef.current) setEditing(false);
   };
 
-  return { editing, draft, saving, start, changeDraft: setDraft, submit, cancel, blur };
+  const handleRowKeyDown: AgentRowRenameState["handleRowKeyDown"] = (event, onKeyDownRow) => {
+    const startsRename = isSidebar && !editing && onRenameAgent !== undefined;
+    if (startsRename && event.key === "F2" && event.target === event.currentTarget) {
+      event.preventDefault();
+      start();
+      return;
+    }
+    onKeyDownRow?.(event);
+  };
+
+  return {
+    editing, draft, saving, start, changeDraft: setDraft, submit, cancel, blur, handleRowKeyDown,
+  };
 }
 
-export function AgentRenameButton(props: {
+function AgentRenameButton(props: {
   readonly locale: Locale;
   readonly agent: AgentSummary;
   readonly displayName: string;
@@ -99,7 +123,7 @@ export function AgentRenameButton(props: {
   );
 }
 
-export function AgentRenameEditor(props: {
+function AgentRenameEditor(props: {
   readonly locale: Locale;
   readonly agent: AgentSummary;
   readonly displayName: string;
@@ -149,6 +173,64 @@ export function AgentRenameEditor(props: {
           <SidebarStatusDot locale={locale} kind={props.dotKind} name={displayName} />
         )}
       </span>
+    </div>
+  );
+}
+
+/** The inside of a conversation row: its cells as a button, or the name editor in their place. */
+export function RenamableAgentRowBody(props: {
+  readonly locale: Locale;
+  readonly agent: AgentSummary;
+  readonly displayName: string;
+  readonly isSidebar: boolean;
+  readonly guides: readonly TreeGuide[];
+  readonly rowTitle: LocalizedText | undefined;
+  readonly openAriaLabel: LocalizedText;
+  readonly dotKind: ReturnType<typeof resolveAgentDotKind>;
+  readonly canRename: boolean;
+  readonly rename: AgentRowRenameState;
+  readonly onFocusRow: (() => void) | undefined;
+  readonly onSelectAgent: (agent: AgentSummary) => void;
+  readonly onMarkReadAgent: (agent: AgentSummary) => void;
+  readonly cells: ReactElement;
+}): ReactElement {
+  const { locale, agent, displayName, isSidebar, dotKind, rename } = props;
+  const showWaitingStripe = !isSidebar && agent.status === "waiting";
+  const focusAndRun = (element: HTMLElement, action: () => void): void => {
+    props.onFocusRow?.();
+    focusEnclosingTreeItem(element);
+    action();
+  };
+  return (
+    <div className="agent-row-container" title={isSidebar ? props.rowTitle : undefined}>
+      {showWaitingStripe ? (
+        <span className="agent-waiting-mark agent-waiting-mark--stripe" data-testid={`agent-waiting-mark-${agent.id}`} aria-hidden="true" />
+      ) : null}
+      {isSidebar && !rename.editing && props.canRename ? (
+        <AgentRenameButton locale={locale} agent={agent} displayName={displayName} onStartRename={rename.start} />
+      ) : null}
+      {isSidebar && rename.editing ? (
+        <AgentRenameEditor
+          locale={locale} agent={agent} displayName={displayName} guides={props.guides} dotKind={dotKind}
+          draft={rename.draft} saving={rename.saving}
+          onChangeDraft={rename.changeDraft} onSubmit={rename.submit} onCancel={rename.cancel} onBlur={rename.blur}
+        />
+      ) : (
+        <button
+          type="button" tabIndex={-1} className="agent-row agent-row--actionable"
+          data-testid={`agent-open-${agent.id}`} title={props.rowTitle}
+          aria-label={props.openAriaLabel}
+          onClick={(e) => { focusAndRun(e.currentTarget, () => { props.onSelectAgent(agent); }); }}
+        >
+          {props.cells}
+        </button>
+      )}
+      {isSidebar && dotKind === "unseen" ? (
+        <SidebarStatusDot
+          locale={locale} kind="unseen" name={displayName}
+          onMarkRead={(e) => { e.stopPropagation(); focusAndRun(e.currentTarget, () => { props.onMarkReadAgent(agent); }); }}
+        />
+      ) : null}
     </div>
   );
 }
