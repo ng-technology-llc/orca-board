@@ -6,8 +6,8 @@ import { ConfigValidationError, loadServerConfig, type LoadConfigOptions, type S
 import type { SessionLocatorPort } from "./adapters/conversation-types.ts";
 import { createOwnerCredentialFileStore } from "./adapters/credential-file.ts";
 import { createHerdrClient } from "./adapters/herdr-client.ts";
-import { createHerdrProcessScope, type HerdrProcessScope } from "./adapters/herdr-connection.ts";
 import { createDeniedHerdrDispatch, createHerdrDispatch, type HerdrDispatchPort } from "./adapters/herdr-dispatch.ts";
+import { createHerdrProcessScope, type HerdrProcessScope } from "./adapters/herdr-process-scope.ts";
 import type { HerdrClientPort } from "./adapters/herdr-types.ts";
 import type { FileSliceReaderPort } from "./adapters/local-file-slice-reader.ts";
 import { ServerAlreadyRunningError, type ExclusiveFileLock } from "./adapters/lock.ts";
