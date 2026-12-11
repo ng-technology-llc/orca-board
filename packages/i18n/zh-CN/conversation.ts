@@ -11,6 +11,8 @@ export const zhCnConversation = {
   "conversation.load_older": "加载更早的对话",
   "conversation.loading_older": "正在加载更早内容...",
   "conversation.jump_to_latest": "有新消息",
+  "conversation.quote_selection": "引用",
+  "conversation.quote_selection_aria": "引用选中内容",
   "conversation.view_terminal_screen": "看终端画面",
   "conversation.back_to_chat": "返回对话",
   "conversation.previous_sessions": "历史会话",

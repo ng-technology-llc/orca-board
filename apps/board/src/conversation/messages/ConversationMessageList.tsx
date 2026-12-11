@@ -2,10 +2,12 @@ import type { AgentId, ConversationSessionId } from "@orca-board/contract";
 import { t, type Locale } from "@orca-board/i18n";
 import { useLayoutEffect, useRef, useState, type ReactElement } from "react";
 import type { BoardApiClientBundle } from "../../shared/api-client.ts";
+import type { ComposerQuote } from "../composer/composer-quote-format.ts";
 import type { ConversationStoreSnapshot } from "../session/conversation-store.ts";
 import type { LoadOlderCallbacks } from "../session/use-conversation.ts";
 import { ConversationBlockItem } from "./ConversationBlocks.tsx";
 import { TrackedOutboundBubble } from "./ConversationMessageBubbles.tsx";
+import { ReplyQuoteButton } from "./ReplyQuoteButton.tsx";
 
 export interface ConversationMessageListProps {
   readonly locale: Locale;
@@ -18,6 +20,7 @@ export interface ConversationMessageListProps {
   readonly onOpenTerminalFallback: () => void;
   readonly onUnauthorized: () => void;
   readonly onVersionMismatch: () => void;
+  readonly onQuote?: (quote: ComposerQuote) => void;
 }
 
 const NEAR_BOTTOM_THRESHOLD_PX = 64;
@@ -85,6 +88,7 @@ function ConversationMessageContent(props: {
   readonly onOpenTerminalFallback: () => void;
   readonly onUnauthorized: () => void;
   readonly onVersionMismatch: () => void;
+  readonly onQuote?: (quote: ComposerQuote) => void;
 }): ReactElement {
   const { locale, snapshot } = props;
   if (snapshot.mode === "loading") {
@@ -118,6 +122,7 @@ function ConversationMessageContent(props: {
             onOpenTerminalFallback={props.onOpenTerminalFallback}
             onUnauthorized={props.onUnauthorized}
             onVersionMismatch={props.onVersionMismatch}
+            {...(props.onQuote !== undefined ? { onQuote: props.onQuote } : {})}
           />
         </div>
       ))}
@@ -285,6 +290,7 @@ export function ConversationMessageList(props: ConversationMessageListProps): Re
           </div>
         ) : null}
       </div>
+      <ReplyQuoteButton locale={locale} scrollRef={scrollRef} onQuote={props.onQuote} />
     </div>
   );
 }
