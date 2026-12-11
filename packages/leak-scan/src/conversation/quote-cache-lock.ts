@@ -192,8 +192,9 @@ export function withResetFileLock<T>(
   dbPath: string,
   timeoutMs: number,
   fn: () => T,
+  lockFileName: string = RESET_LOCK_FILENAME,
 ): T {
-  const lockPath = join(dirname(dbPath), RESET_LOCK_FILENAME);
+  const lockPath = join(dirname(dbPath), lockFileName);
   const deadline = Date.now() + Math.max(0, timeoutMs);
   let lockFd: number | null = null;
 

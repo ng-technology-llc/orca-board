@@ -39,6 +39,12 @@ node tools/install-shims.ts
 
 `gh` 替身与 `git` 替身共用同一份本机哈希原话库（默认位于 `${XDG_CACHE_HOME:-$HOME/.cache}/orca-board/owner-quote/`，只存哈希不存明文；装好替身后可运行 `node "${XDG_DATA_HOME:-$HOME/.local/share}/orca-board-shims/current/owner-quote.mjs" update` 提前预建）。
 
+### 扣掉目标仓库公开主干上已有的段落
+
+- **扣哪份 `main`**：只认当前目录所在仓库里、网址指向 `gh` 目标仓库的那个远端（`https`、`git@host:owner/repo.git`、`ssh://` 写法都认；未传 `-R`/`--repo` 且未设 `GH_REPO` 时，若当前仓库只有 `origin` 一个远端则认 `origin`）本地记录的 `refs/remotes/<远端名>/main`。对应公开段哈希索引（`public-main.sqlite`）只存哈希与数字，不存明文和路径。
+- **什么算原样有**：按原话检查同款切词，外发文字里一段连续的词原样连续出现在该 `refs/remotes/<远端名>/main` 某个**已跟踪**文本文件里，且不少于 `20` 个单位（`prose` 和 `raw` 两趟都扣），这一段就不算原话；不足 `20` 个单位的短公开词组**不扣**。
+- **什么时候不扣**：不在 git 仓库里、当前仓库找不到指向目标仓库的远端、没有 `refs/remotes/<远端名>/main` 引用、句子只在本地未推提交或远端非 `main` 分支里、`-R` 发往别的仓库、以及不足 `20` 个单位的短公开词组，一律**不扣**，照原话规则拦。
+
 被原话检查误拦时，替身会打印一个放行码（`ORCA_BOARD_OWNER_QUOTE_PASS=<放行码>`），只认这一次的命令参数、实际要发的文字（含 `--body-file`、标准输入与 `--fill`）、显式指定的目标（`-R`/`--repo`、`GH_REPO`、`GH_HOST`）以及本地分支/PR 上下文（改 git 远端或 `gh` 默认仓库不会让旧码失效）；保持原命令和内容不变，带上该环境变量重试即可放行原话这一项，密钥与本机私人词仍照常检查。详细说明见 [push-guard.md](push-guard.md#交办人原话库首次预建与放行码)。
 
 ## 安装后自检

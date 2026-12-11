@@ -32,6 +32,15 @@ export {
   type GitCommandTextResult,
 } from "./git/git-command.ts";
 export {
+  isValidRemoteName,
+  listGitRemotes,
+  resolveRemoteMainTree,
+  stripGitRepoOverrideEnv,
+  type GitRemoteEntry,
+  type ListGitRemotesResult,
+  type ResolveRemoteMainTreeResult,
+} from "./leak-guard/git-public-main.ts";
+export {
   extractGitCommitFiles,
   extractGitStagedFiles,
   type ExtractFilesOutcome,
@@ -158,13 +167,16 @@ export {
 export {
   DEFAULT_OWNER_QUOTE_DAYS,
   checkTextAgainstOwnerQuoteCache,
+  checkTextWithPublicMainCache,
   openOwnerQuoteCacheSession,
   updateOwnerQuoteCache,
+  type CheckOwnerQuoteAndPublicMainOptions,
   type CheckOwnerQuoteCacheOptions,
   type OpenOwnerQuoteCacheSessionOptions,
   type OwnerQuoteCacheCheckResult,
   type OwnerQuoteCacheSession,
   type OwnerQuoteCacheUpdateResult,
+  type PublicMainCheckTarget,
   type UpdateOwnerQuoteCacheOptions,
 } from "./conversation/owner-quote-cache.ts";
 export {
@@ -172,8 +184,19 @@ export {
   type OwnerQuoteCacheErrorCode,
 } from "./conversation/quote-cache-store.ts";
 export {
+  computePublicMainMask,
+  splitUnmaskedTokenRuns,
+  type PublicMainPosting,
+  type PublicMainPostingLookup,
+} from "./leak-guard/public-main-mask.ts";
+export {
   mayContainOwnerMessageLine,
 } from "./conversation/transcript-scanner.ts";
+export {
+  openPublicMainSessionForTree,
+  type OpenPublicMainSessionOptions,
+  type PublicMainSession,
+} from "./conversation/public-main-cache.ts";
 export {
   scanContentItems,
   scanLines,

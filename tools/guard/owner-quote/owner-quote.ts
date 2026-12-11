@@ -2,11 +2,12 @@ import { resolve } from "node:path";
 import {
   DEFAULT_OWNER_QUOTE_DAYS,
   OwnerQuoteCacheError,
-  checkTextAgainstOwnerQuoteCache,
+  checkTextWithPublicMainCache,
   getErrorCode,
   resolveDefaultOwnerQuoteCacheDir,
   resolveDefaultOwnerQuoteExcludeFile,
   resolveDefaultOwnerQuoteRoots,
+  resolveNonShimGitBinary,
   updateOwnerQuoteCache,
 } from "@orca-board/leak-scan";
 import { readStreamToBuffer } from "../scan/types.ts";
@@ -27,6 +28,8 @@ interface ParsedCliArgs {
   readonly days: number;
   readonly nowMs: number | undefined;
   readonly excludeFile: string | undefined;
+  readonly repo: string | undefined;
+  readonly remote: string;
 }
 
 class CliUsageError extends Error {
@@ -93,51 +96,77 @@ function parseIsoNowMs(raw: string): number {
   return parsed;
 }
 
+interface MutableCliState {
+  readonly roots: string[];
+  cacheDir: string | undefined;
+  days: number;
+  nowMs: number | undefined;
+  excludeFile: string | undefined;
+  repo: string | undefined;
+  remote: string | undefined;
+}
+
+type CliFlagHandler = (state: MutableCliState, value: string, rawSub: Subcommand) => void;
+
+const CLI_FLAG_TABLE: Readonly<Record<string, { readonly reason: string; readonly apply: CliFlagHandler }>> = {
+  "--roots": { reason: "missing_roots_value", apply: (s, v) => { s.roots.push(v); } },
+  "--cache-dir": { reason: "missing_cache_dir_value", apply: (s, v) => { s.cacheDir = v; } },
+  "--days": { reason: "missing_days_value", apply: (s, v) => { s.days = parsePositiveDays(v); } },
+  "--now": { reason: "missing_now_value", apply: (s, v) => { s.nowMs = parseIsoNowMs(v); } },
+  "--exclude-file": { reason: "missing_exclude_file_value", apply: (s, v) => { s.excludeFile = v; } },
+  "--repo": {
+    reason: "missing_repo_value",
+    apply: (s, v, sub) => {
+      if (sub !== "check") throw new CliUsageError("unknown_option");
+      s.repo = v;
+    },
+  },
+  "--remote": {
+    reason: "missing_remote_value",
+    apply: (s, v, sub) => {
+      if (sub !== "check") throw new CliUsageError("unknown_option");
+      s.remote = v;
+    },
+  },
+};
+
 function parseCliArgs(argv: readonly string[]): ParsedCliArgs {
   const rawSub = argv[0];
   if (rawSub !== "update" && rawSub !== "check") {
     throw new CliUsageError("unknown_subcommand");
   }
-  const roots: string[] = [];
-  let cacheDir: string | undefined;
-  let days = DEFAULT_OWNER_QUOTE_DAYS;
-  let nowMs: number | undefined;
-  let excludeFile: string | undefined;
-  let i = 1;
-  while (i < argv.length) {
-    const rootOpt = readOptionValue(argv, i, "--roots", "missing_roots_value");
-    if (rootOpt !== null) {
-      roots.push(rootOpt.value);
-      i += rootOpt.consumed;
-      continue;
-    }
-    const cacheOpt = readOptionValue(argv, i, "--cache-dir", "missing_cache_dir_value");
-    if (cacheOpt !== null) {
-      cacheDir = cacheOpt.value;
-      i += cacheOpt.consumed;
-      continue;
-    }
-    const daysOpt = readOptionValue(argv, i, "--days", "missing_days_value");
-    if (daysOpt !== null) {
-      days = parsePositiveDays(daysOpt.value);
-      i += daysOpt.consumed;
-      continue;
-    }
-    const nowOpt = readOptionValue(argv, i, "--now", "missing_now_value");
-    if (nowOpt !== null) {
-      nowMs = parseIsoNowMs(nowOpt.value);
-      i += nowOpt.consumed;
-      continue;
-    }
-    const excludeOpt = readOptionValue(argv, i, "--exclude-file", "missing_exclude_file_value");
-    if (excludeOpt !== null) {
-      excludeFile = excludeOpt.value;
-      i += excludeOpt.consumed;
-      continue;
-    }
-    throw new CliUsageError("unknown_option");
+  const state: MutableCliState = {
+    roots: [],
+    cacheDir: undefined,
+    days: DEFAULT_OWNER_QUOTE_DAYS,
+    nowMs: undefined,
+    excludeFile: undefined,
+    repo: undefined,
+    remote: undefined,
+  };
+  for (let i = 1; i < argv.length; ) {
+    const arg = argv[i] ?? "";
+    const flagName = arg.includes("=") ? arg.slice(0, arg.indexOf("=")) : arg;
+    const handler = CLI_FLAG_TABLE[flagName];
+    if (handler === undefined) throw new CliUsageError("unknown_option");
+    const opt = readOptionValue(argv, i, flagName, handler.reason);
+    if (opt === null) throw new CliUsageError("unknown_option");
+    handler.apply(state, opt.value, rawSub);
+    i += opt.consumed;
   }
-  return { subcommand: rawSub, roots, cacheDir, days, nowMs, excludeFile };
+  if (state.remote !== undefined && state.repo === undefined) {
+    throw new CliUsageError("missing_repo");
+  }
+  return {
+    subcommand: rawSub,
+    roots: state.roots,
+    cacheDir: state.cacheDir,
+    days: state.days,
+    nowMs: state.nowMs,
+    excludeFile: state.excludeFile,
+    repo: state.repo,
+    remote: state.remote ?? "origin",
+  };
 }
 
 /**
@@ -197,13 +226,25 @@ export async function runOwnerQuoteCli(params: {
     }
 
     const text = (await readStdin()).toString("utf8");
-    const result = checkTextAgainstOwnerQuoteCache({
+    const rawGit = env["ORCA_BOARD_REAL_GIT"]?.trim();
+    const gitBin = rawGit !== undefined && rawGit.length > 0 ? rawGit : resolveNonShimGitBinary("git", env);
+    const result = await checkTextWithPublicMainCache({
       roots,
       cacheDir,
       excludeFile,
       days: parsed.days,
       ...(parsed.nowMs !== undefined ? { nowMs: parsed.nowMs } : {}),
       text,
+      ...(parsed.repo !== undefined
+        ? {
+            publicMain: {
+              gitBin,
+              repoDir: resolve(cwd, parsed.repo),
+              remoteName: parsed.remote,
+              env,
+            },
+          }
+        : {}),
     });
     writeStdout(
       `${JSON.stringify({

@@ -1,8 +1,6 @@
 import {
-  DEFAULT_OWNER_QUOTE_DAYS,
   extractPrePushAddedTexts,
   isZeroSha,
-  openOwnerQuoteCacheSession,
   resolveDefaultOwnerQuoteCacheDir,
   resolveDefaultOwnerQuoteExcludeFile,
   resolveDefaultOwnerQuoteRoots,
@@ -11,6 +9,16 @@ import {
   type PrePushAddedCommit,
   type PrePushUpdate,
 } from "@orca-board/leak-scan";
+import {
+  openGhPublicMainSessionIfNeeded,
+  openPushPublicMainSessionIfNeeded,
+  scanWithOptionalPublicMainSession,
+} from "./owner-quote-public-main.ts";
+import {
+  findMatchedLineRanges,
+  formatLineRangeLabel,
+  type NumberedLine,
+} from "./owner-quote-line-ranges.ts";
 import {
   OWNER_QUOTE_PASS_ENV,
   buildGhOutboundPassScope,
@@ -25,20 +33,11 @@ import {
 
 export {
   OWNER_QUOTE_PASS_ENV,
+  findMatchedLineRanges,
   formatOwnerQuoteGuardFailure,
   formatSafeOwnerQuoteError,
   type OwnerQuoteGuardOutcome,
 };
-
-export interface NumberedLine {
-  readonly lineNumber: number;
-  readonly text: string;
-}
-
-export interface LineRange {
-  readonly startLine: number;
-  readonly endLine: number;
-}
 
 /**
  * 当调用方在测试里通过 `homeDir` 指定了临时家目录、而 `env.HOME` 未设时补齐 `HOME`，
@@ -53,64 +52,6 @@ function resolveOwnerQuoteEnv(
     return { ...env, HOME: homeDir };
   }
   return env;
-}
-
-function splitContiguousGroups(lines: readonly NumberedLine[]): readonly (readonly NumberedLine[])[] {
-  const groups: NumberedLine[][] = [];
-  for (const line of lines) {
-    const lastGroup = groups[groups.length - 1];
-    const lastLine = lastGroup?.[lastGroup.length - 1];
-    if (lastGroup !== undefined && lastLine !== undefined && line.lineNumber === lastLine.lineNumber + 1) {
-      lastGroup.push(line);
-    } else {
-      groups.push([line]);
-    }
-  }
-  return groups;
-}
-
-/**
- * 对带行号的新增行列表做原话定位：先整段查一次（干净文件 O(1) 跳过），
- * 命中后优先定位到精确单行，跨行折行时再退回到命中的连续行区间。
- */
-export function findMatchedLineRanges(
-  lines: readonly NumberedLine[],
-  checkText: (text: string) => OwnerQuoteCheckResult,
-): readonly LineRange[] {
-  if (lines.length === 0) return [];
-  const wholeText = lines.map((l) => l.text).join("\n");
-  if (!checkText(wholeText).matched) return [];
-
-  const singleLineHits: LineRange[] = [];
-  for (const line of lines) {
-    if (checkText(line.text).matched) {
-      singleLineHits.push({ startLine: line.lineNumber, endLine: line.lineNumber });
-    }
-  }
-  if (singleLineHits.length > 0) return singleLineHits;
-
-  const groupHits: LineRange[] = [];
-  for (const group of splitContiguousGroups(lines)) {
-    const first = group[0];
-    const last = group[group.length - 1];
-    if (first === undefined || last === undefined) continue;
-    if (checkText(group.map((l) => l.text).join("\n")).matched) {
-      groupHits.push({ startLine: first.lineNumber, endLine: last.lineNumber });
-    }
-  }
-  if (groupHits.length > 0) return groupHits;
-
-  const first = lines[0];
-  const last = lines[lines.length - 1];
-  return first !== undefined && last !== undefined
-    ? [{ startLine: first.lineNumber, endLine: last.lineNumber }]
-    : [];
-}
-
-function formatLineRangeLabel(range: LineRange): string {
-  return range.startLine === range.endLine
-    ? `第 ${String(range.startLine)} 行`
-    : `第 ${String(range.startLine)}-${String(range.endLine)} 行`;
 }
 
 function collectCommitQuoteFindings(
@@ -146,38 +87,58 @@ function collectBlobQuoteFindings(
   }
 }
 
-function openDefaultOwnerQuoteSession(
-  roots: readonly string[],
-  cacheDir: string,
-  excludeFile: string,
-) {
-  return openOwnerQuoteCacheSession({ roots, cacheDir, excludeFile, days: DEFAULT_OWNER_QUOTE_DAYS });
+function commitHasQuoteHit(
+  commit: PrePushAddedCommit,
+  checkText: (text: string) => OwnerQuoteCheckResult,
+): boolean {
+  if (commit.message.trim().length > 0 && checkText(commit.message).matched) return true;
+  return commit.files.some(
+    (file) => file.addedLines.length > 0 && checkText(file.addedLines.map((l) => l.text).join("\n")).matched,
+  );
+}
+
+function hasAnyGitAddedQuoteHit(
+  commits: readonly PrePushAddedCommit[],
+  tags: readonly { readonly message: string }[],
+  blobs: readonly PrePushAddedBlob[],
+  checkText: (text: string) => OwnerQuoteCheckResult,
+): boolean {
+  return (
+    commits.some((c) => commitHasQuoteHit(c, checkText)) ||
+    tags.some((tag) => checkText(tag.message).matched) ||
+    blobs.some((b) => b.lines.length > 0 && checkText(b.lines.map((l) => l.text).join("\n")).matched)
+  );
 }
 
 function scanGitAddedTextsInSession(params: {
   readonly roots: readonly string[];
   readonly cacheDir: string;
   readonly excludeFile: string;
+  readonly remoteName: string;
+  readonly remoteUrl: string;
+  readonly gitBin: string;
+  readonly cwd: string;
+  readonly gitEnv: Readonly<Record<string, string | undefined>>;
   readonly commits: readonly PrePushAddedCommit[];
   readonly tags: readonly { readonly shortSha: string; readonly refToken: string; readonly message: string }[];
   readonly blobs: readonly PrePushAddedBlob[];
-}): readonly string[] {
-  const findings: string[] = [];
-  const session = openDefaultOwnerQuoteSession(params.roots, params.cacheDir, params.excludeFile);
-  try {
-    for (const commit of params.commits) {
-      collectCommitQuoteFindings(commit, session.checkText, findings);
-    }
-    for (const tag of params.tags) {
-      if (session.checkText(tag.message).matched) {
-        findings.push(`- 附注标签 ${tag.shortSha}（${tag.refToken}）的说明`);
+}): Promise<readonly string[]> {
+  return scanWithOptionalPublicMainSession({
+    roots: params.roots,
+    cacheDir: params.cacheDir,
+    excludeFile: params.excludeFile,
+    hasQuoteHit: (checkText) => hasAnyGitAddedQuoteHit(params.commits, params.tags, params.blobs, checkText),
+    openPublicMain: () => openPushPublicMainSessionIfNeeded(params),
+    collectFindings: (checkText) => {
+      const findings: string[] = [];
+      for (const commit of params.commits) collectCommitQuoteFindings(commit, checkText, findings);
+      for (const tag of params.tags) {
+        if (checkText(tag.message).matched) findings.push(`- 附注标签 ${tag.shortSha}（${tag.refToken}）的说明`);
       }
-    }
-    collectBlobQuoteFindings(params.blobs, session.checkText, findings);
-    return findings;
-  } finally {
-    session.close();
-  }
+      collectBlobQuoteFindings(params.blobs, checkText, findings);
+      return findings;
+    },
+  });
 }
 
 function finalizeFindingsOutcome(params: {
@@ -236,10 +197,15 @@ export async function checkGitPushOwnerQuotes(params: {
       return { kind: "clean" };
     }
 
-    const findings = scanGitAddedTextsInSession({
+    const findings = await scanGitAddedTextsInSession({
       roots: resolveDefaultOwnerQuoteRoots(effectiveEnv),
       cacheDir,
       excludeFile: resolveDefaultOwnerQuoteExcludeFile(effectiveEnv),
+      remoteName: params.remoteName,
+      remoteUrl: params.remoteUrl,
+      gitBin: params.gitBin,
+      cwd: params.cwd,
+      gitEnv: params.gitEnv,
       commits: added.commits,
       tags: added.tags,
       blobs: added.blobs,
@@ -260,37 +226,55 @@ function splitTextToNumberedLines(text: string): readonly NumberedLine[] {
   return rawLines.map((lineText, idx) => ({ lineNumber: idx + 1, text: lineText }));
 }
 
+function hasAnyGhPartQuoteHit(
+  parts: readonly OutboundPassTextPart[],
+  checkText: (text: string) => OwnerQuoteCheckResult,
+): boolean {
+  for (const part of parts) {
+    if (checkText(part.text).matched) return true;
+  }
+  if (parts.length > 1 && checkText(parts.map((p) => p.text).join("\n")).matched) {
+    return true;
+  }
+  return false;
+}
+
 function scanGhPartsInSession(params: {
   readonly roots: readonly string[];
   readonly cacheDir: string;
   readonly excludeFile: string;
   readonly parts: readonly OutboundPassTextPart[];
-}): readonly string[] {
-  const findings: string[] = [];
-  const session = openDefaultOwnerQuoteSession(params.roots, params.cacheDir, params.excludeFile);
-  try {
-    for (const part of params.parts) {
-      const ranges = findMatchedLineRanges(splitTextToNumberedLines(part.text), session.checkText);
-      for (const range of ranges) {
-        findings.push(`- ${part.label} ${formatLineRangeLabel(range)}`);
+  readonly cwd: string;
+  readonly env: Readonly<Record<string, string | undefined>>;
+  readonly targetRepo: string | undefined;
+}): Promise<readonly string[]> {
+  return scanWithOptionalPublicMainSession({
+    roots: params.roots,
+    cacheDir: params.cacheDir,
+    excludeFile: params.excludeFile,
+    hasQuoteHit: (checkText) => hasAnyGhPartQuoteHit(params.parts, checkText),
+    openPublicMain: () => openGhPublicMainSessionIfNeeded(params),
+    collectFindings: (checkText) => {
+      const findings: string[] = [];
+      for (const part of params.parts) {
+        for (const range of findMatchedLineRanges(splitTextToNumberedLines(part.text), checkText)) {
+          findings.push(`- ${part.label} ${formatLineRangeLabel(range)}`);
+        }
       }
-    }
-    if (findings.length === 0 && params.parts.length > 1) {
-      const combined = params.parts.map((p) => p.text).join("\n");
-      if (session.checkText(combined).matched) {
-        findings.push("- 合并后的外发内容");
+      if (findings.length === 0 && params.parts.length > 1) {
+        if (checkText(params.parts.map((p) => p.text).join("\n")).matched) {
+          findings.push("- 合并后的外发内容");
+        }
       }
-    }
-    return findings;
-  } finally {
-    session.close();
-  }
+      return findings;
+    },
+  });
 }
 
 /**
  * 在 gh 替身外发前检查本次命令要发出去的全部文字是否含交办人原话。
  */
-export function checkGhOutboundOwnerQuotes(params: {
+export async function checkGhOutboundOwnerQuotes(params: {
   readonly args: readonly string[];
   readonly parts: readonly OutboundPassTextPart[];
   readonly boundRepo?: string;
@@ -299,7 +283,7 @@ export function checkGhOutboundOwnerQuotes(params: {
   readonly cwd: string;
   readonly env: Readonly<Record<string, string | undefined>>;
   readonly homeDir?: string;
-}): OwnerQuoteGuardOutcome {
+}): Promise<OwnerQuoteGuardOutcome> {
   const nonEmptyParts = params.parts.filter((p) => p.text.trim().length > 0);
   if (nonEmptyParts.length === 0) return { kind: "clean" };
 
@@ -320,11 +304,14 @@ export function checkGhOutboundOwnerQuotes(params: {
     const passStatus = verifyOwnerQuotePass({ env: effectiveEnv, cacheDir, scope });
     if (passStatus === "valid") return { kind: "bypassed" };
 
-    const findings = scanGhPartsInSession({
+    const findings = await scanGhPartsInSession({
       roots: resolveDefaultOwnerQuoteRoots(effectiveEnv),
       cacheDir,
       excludeFile: resolveDefaultOwnerQuoteExcludeFile(effectiveEnv),
       parts: nonEmptyParts,
+      cwd: params.cwd,
+      env: effectiveEnv,
+      targetRepo: params.targetRepo,
     });
     return finalizeFindingsOutcome({
       findings,
