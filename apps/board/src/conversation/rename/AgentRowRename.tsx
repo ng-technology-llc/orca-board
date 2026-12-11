@@ -57,6 +57,7 @@ export function useAgentRowRename(params: {
   };
 
   const cancel = (): void => {
+    if (submittingRef.current) return;
     setEditing(false);
     restoreFocus();
   };
@@ -153,13 +154,15 @@ function AgentRenameEditor(props: {
         <input
           ref={inputRef} type="text" className="agent-rename-input"
           data-testid={`agent-rename-input-${agent.id}`} maxLength={MAX_AGENT_NAME_LENGTH}
-          value={props.draft} disabled={props.saving}
+          value={props.draft} readOnly={props.saving}
           placeholder={t(locale, "board.rename_input_placeholder")}
           aria-label={t(locale, "board.rename_input_aria", { name: displayName })}
           onClick={(e) => { e.stopPropagation(); }}
           onChange={(e) => { props.onChangeDraft(e.currentTarget.value); }}
           onKeyDown={(e) => {
             e.stopPropagation();
+            // Enter and Escape during composition accept or drop the candidate, not the name.
+            if (e.nativeEvent.isComposing) return;
             if (e.key === "Enter") { e.preventDefault(); props.onSubmit(); }
             else if (e.key === "Escape") { e.preventDefault(); props.onCancel(); }
           }}

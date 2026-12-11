@@ -1,4 +1,11 @@
-import { AgentIdSchema, deriveRemoteProjectId, type ProjectSummary } from "@orca-board/contract";
+import {
+  AgentIdSchema,
+  deriveRemoteProjectId,
+  MachineCodeSchema,
+  ProjectIdSchema,
+  TerminalIdSchema,
+  type ProjectSummary,
+} from "@orca-board/contract";
 import { expect, it } from "vitest";
 import { fakeHcExecResult } from "../adapters/herdr-exec-test-fixture.ts";
 import type {
@@ -9,7 +16,7 @@ import type {
 } from "../adapters/herdr-types.ts";
 import { createNoopLogger } from "../adapters/logger.ts";
 import type { ProjectResolverPort } from "../adapters/project-resolver.ts";
-import { createSqliteStore } from "../adapters/sqlite-store.ts";
+import { createSqliteStore, type StoragePort } from "../adapters/sqlite-store.ts";
 import { ORCA_NAME_LABEL } from "./board-helpers.ts";
 import { createBoardService, type BoardService } from "./board-service.ts";
 import { createBoardEventBus } from "./event-bus.ts";
@@ -62,7 +69,10 @@ function repoResolver(): ProjectResolverPort {
   const repoId = deriveRemoteProjectId("git@github.com:org/demo.git");
   if (repoId === null) throw new Error("invalid repo url");
   return {
-    resolveProject: () => Promise.resolve<ProjectSummary>({ kind: "remote_repo", id: repoId, machineCode: null, name: "demo" }),
+    // A real resolver reads the repository, so it never answers within the same turn.
+    resolveProject: () => new Promise<ProjectSummary>((resolve) => {
+      setImmediate(() => { resolve({ kind: "remote_repo", id: repoId, machineCode: null, name: "demo" }); });
+    }),
     clearCache(): void {
       // no-op
     },
@@ -74,9 +84,10 @@ function rename(svc: BoardService, name: string) {
   return svc.renameAgent(AGENT_ID, name);
 }
 
-async function boot() {
+async function boot(seed?: (store: StoragePort) => void, options = { start: true }) {
   const herdr = new HeldWriteClient();
   const store = createSqliteStore({ dbFile: ":memory:", backupsDir: "" });
+  seed?.(store);
   const svc = createBoardService({
     herdrClient: herdr,
     projectResolver: repoResolver(),
@@ -87,7 +98,7 @@ async function boot() {
     crashedAgentRetentionHours: 24,
     machinePollIntervalMs: 60_000,
   });
-  await svc.start();
+  if (options.start) await svc.start();
   const flush = () => new Promise<void>((resolve) => setImmediate(resolve));
   const stop = async () => { await svc.stop(); store.close(); };
   return { herdr, svc, flush, stop };
@@ -134,4 +145,43 @@ it("an empty name clears orca.name from the board's entry", async () => {
   expect(summary?.defaultFolderName).toBe("demo");
   expect(ORCA_NAME_LABEL).toBe("orca.name");
   await stop();
+});
+
+it("renaming a restored crash record on this computer says the conversation is gone, not that a computer is unreachable", async () => {
+  const crashedId = AgentIdSchema.parse("m1:t7");
+  const { svc, stop } = await boot((store) => {
+    store.upsertAgentRecord({
+      agentId: crashedId,
+      terminalId: TerminalIdSchema.parse("m1:t7"),
+      machineCode: MachineCodeSchema.parse("m1"),
+      provider: "claude_code",
+      crashedAt: new Date().toISOString(),
+      crashExpiresAt: new Date(Date.now() + 3_600_000).toISOString(),
+      lastProjectId: ProjectIdSchema.parse("local:m1:aaaaaaaaaaaaaaaa"),
+      lastProjectKind: "local",
+      lastProjectName: "demo",
+      lastName: null,
+      updatedAt: new Date().toISOString(),
+    });
+  }, { start: false });
+  // After a restart and before herdr-core's first list, the record is all the board has.
+  expect(svc.getAgentRuntime(crashedId)?.hcAddress).toBeNull();
+  const result = await svc.renameAgent?.(crashedId, "修登录页");
+  expect(result).toMatchObject({ ok: false, code: "AGENT_NOT_FOUND" });
+  await stop();
+});
+
+it("stop() returns only after a rename in flight has reached the board", async () => {
+  const { herdr, svc, flush, stop } = await boot();
+  const renamed = rename(svc, "修登录页");
+  await flush();
+  let nameWhenStopped: string | null | undefined;
+  const stopped = stop().then(() => {
+    nameWhenStopped = svc.getAgentRuntime(AGENT_ID)?.summary.customName;
+  });
+  await flush();
+  herdr.release?.();
+  await stopped;
+  expect(nameWhenStopped).toBe("修登录页");
+  await renamed;
 });

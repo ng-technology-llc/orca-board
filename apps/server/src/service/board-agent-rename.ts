@@ -74,11 +74,11 @@ export async function executeRenameAgent(
   if (runtime === null) {
     return { ok: false, code: "AGENT_NOT_FOUND", agentId };
   }
-  if (
-    runtime.hcAddress === null ||
-    (runtime.summary.machineCode !== LOCAL_MACHINE_CODE && !runtime.machineInfo.machineConnected)
-  ) {
+  if (runtime.summary.machineCode !== LOCAL_MACHINE_CODE && !runtime.machineInfo.machineConnected) {
     return { ok: false, code: "MACHINE_UNREACHABLE", machineCode: runtime.summary.machineCode };
+  }
+  if (runtime.hcAddress === null) {
+    return { ok: false, code: "AGENT_NOT_FOUND", agentId };
   }
   if (!state.options.herdrClient.isConnected() || state.options.herdrClient.setTerminalLabels === undefined) {
     return { ok: false, code: "BACKEND_UNAVAILABLE" };
