@@ -80,6 +80,7 @@ async function setupQueryApp() {
           machineCode: input.machineCode,
           name: "app",
         }),
+      lookupRemoteRepo: () => Promise.resolve(null),
       clearCache(): void {
         // no-op
       },
