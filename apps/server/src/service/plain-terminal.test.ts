@@ -59,6 +59,7 @@ it("lists plain terminals owner-only with scrubbed titles, removes on exit, and 
     herdrClient: client,
     projectResolver: {
       resolveProject: () => Promise.resolve({ kind: "remote_repo", id: PROJECT_ID, machineCode: null, name: "demo" }),
+      lookupRemoteRepo: () => Promise.resolve(null),
       clearCache: () => undefined,
     },
     store,

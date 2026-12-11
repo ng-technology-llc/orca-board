@@ -1,33 +1,29 @@
 import { spawn, type ChildProcessByStdio } from "node:child_process";
 import type { Readable } from "node:stream";
-import { parseJson, type GithubUnavailableReason } from "@orca-board/contract";
-import { z } from "zod";
+import {
+  buildGhEnv,
+  buildReadApiArgv,
+  buildReadJsonArgv,
+  classifyGhFailure,
+  parseGhJsonOutput,
+  parseGithubRemote,
+  type GithubReadResult,
+} from "./github-cli-rules.ts";
 
-const GITHUB_HOST = "github.com";
+export {
+  buildGhEnv,
+  buildReadApiArgv,
+  buildReadJsonArgv,
+  classifyGhFailure,
+  parseGhJsonOutput,
+  parseGithubRemote,
+};
+
 const MAX_STDOUT_BYTES = 16 * 1024 * 1024;
 const MAX_STDERR_BYTES = 256 * 1024;
 const SIGKILL_GRACE_MS = 300;
 const POST_KILL_SETTLE_MS = 500;
 const CACHE_PRUNE_THRESHOLD = 128;
-const REPO_SEGMENT_PATTERN = /^[A-Za-z0-9._-]+$/u;
-
-const NOT_LOGGED_IN_PATTERNS: readonly RegExp[] = [
-  /\bgh auth login\b/iu,
-  /\bHTTP 401\b/iu,
-  /\bBad credentials\b/iu,
-  /\bRequires authentication\b/iu,
-  /\bauthentication required\b/iu,
-  /\bnot logged into any GitHub hosts\b/iu,
-];
-
-const NO_ACCESS_PATTERNS: readonly RegExp[] = [
-  /\bHTTP 403\b/iu,
-  /\bHTTP 404\b/iu,
-  /Could not resolve to a Repository\b/iu,
-  /\bRepository not found\b/iu,
-  /\bResource not accessible\b/iu,
-  /\bneeds the "[^"]+" scope\b/iu,
-];
 
 export interface GithubCliAdapterOptions {
   readonly ghCommand?: string;
@@ -36,19 +32,10 @@ export interface GithubCliAdapterOptions {
   readonly now?: () => number;
 }
 
-export type GithubReadResult =
-  | { readonly ok: true; readonly data: unknown }
-  | { readonly ok: false; readonly reason: GithubUnavailableReason };
-
 export interface GithubCliAdapter {
   readJson(remote: string, args: readonly string[]): Promise<GithubReadResult>;
   readApi(remote: string, path: string): Promise<GithubReadResult>;
-}
-
-export interface GithubRepoTarget {
-  readonly owner: string;
-  readonly repo: string;
-  readonly slug: string;
+  dispose(): void;
 }
 
 interface CacheEntry {
@@ -63,93 +50,7 @@ interface GhRunState {
   stderrBytes: number;
   stdoutOverflow: boolean;
   timedOut: boolean;
-}
-
-function isValidRepoSegment(segment: string): boolean {
-  return (
-    segment.length > 0 &&
-    segment !== "." &&
-    segment !== ".." &&
-    !segment.startsWith("-") &&
-    REPO_SEGMENT_PATTERN.test(segment)
-  );
-}
-
-export function parseGithubRemote(remote: string): GithubRepoTarget | null {
-  const trimmed = remote.trim();
-  const parts = trimmed.split("/");
-  if (parts.length !== 3) return null;
-  const [host, rawOwner, rawRepo] = parts;
-  if (host === undefined || rawOwner === undefined || rawRepo === undefined) return null;
-  if (host.toLowerCase() !== GITHUB_HOST) return null;
-  if (!isValidRepoSegment(rawOwner) || !isValidRepoSegment(rawRepo)) return null;
-  const owner = rawOwner.toLowerCase();
-  const repo = rawRepo.toLowerCase();
-  return { owner, repo, slug: `${owner}/${repo}` };
-}
-
-export function buildReadJsonArgv(
-  args: readonly string[],
-  slug: string,
-): readonly string[] {
-  const sepIndex = args.indexOf("--");
-  if (sepIndex === -1) return [...args, "--repo", slug];
-  return [...args.slice(0, sepIndex), "--repo", slug, ...args.slice(sepIndex)];
-}
-
-export function buildReadApiArgv(
-  path: string,
-  target: GithubRepoTarget,
-): readonly string[] | null {
-  const resolved = path
-    .replaceAll("{owner}", target.owner)
-    .replaceAll("{repo}", target.repo);
-  if (resolved.length === 0 || resolved.startsWith("-") || /[\s\0]/u.test(resolved)) {
-    return null;
-  }
-  return ["api", "--method", "GET", resolved];
-}
-
-export function classifyGhFailure(
-  exitCode: number | null,
-  stderrText: string,
-): GithubUnavailableReason {
-  if (exitCode === 4) return "not_logged_in";
-  if (NOT_LOGGED_IN_PATTERNS.some((pattern) => pattern.test(stderrText))) {
-    return "not_logged_in";
-  }
-  if (NO_ACCESS_PATTERNS.some((pattern) => pattern.test(stderrText))) {
-    return "no_access";
-  }
-  return "failed";
-}
-
-export function parseGhJsonOutput(stdoutText: string): GithubReadResult {
-  try {
-    return { ok: true, data: parseJson(stdoutText, z.unknown()) };
-  } catch (err: unknown) {
-    if (err instanceof SyntaxError || err instanceof z.ZodError) {
-      return { ok: false, reason: "failed" };
-    }
-    throw err;
-  }
-}
-
-function buildGhEnv(): NodeJS.ProcessEnv {
-  const env: NodeJS.ProcessEnv = {};
-  for (const [key, value] of Object.entries(process.env)) {
-    if (key !== "GH_REPO" && value !== undefined) env[key] = value;
-  }
-  return {
-    ...env,
-    GH_PROMPT_DISABLED: "1",
-    GH_NO_UPDATE_NOTIFIER: "1",
-    GH_NO_EXTENSION_UPDATE_NOTIFIER: "1",
-    GH_SPINNER_DISABLED: "1",
-    NO_COLOR: "1",
-    CLICOLOR: "0",
-    LC_ALL: "C",
-  };
+  disposed: boolean;
 }
 
 function signalPid(targetPid: number, signal: NodeJS.Signals): boolean {
@@ -192,6 +93,7 @@ function attachCollectors(
 }
 
 function resolveGhClose(state: GhRunState, code: number | null): GithubReadResult {
+  if (state.disposed) return { ok: false, reason: "failed" };
   if (state.timedOut) return { ok: false, reason: "timeout" };
   if (state.stdoutOverflow) return { ok: false, reason: "failed" };
   if (code !== 0) {
@@ -201,10 +103,16 @@ function resolveGhClose(state: GhRunState, code: number | null): GithubReadResul
   return parseGhJsonOutput(Buffer.concat(state.stdoutChunks).toString("utf8"));
 }
 
+function cloneReadResult(result: GithubReadResult): GithubReadResult {
+  if (!result.ok) return result;
+  return { ok: true, data: structuredClone(result.data) };
+}
+
 function runGhProcess(params: {
   readonly ghCommand: string;
   readonly argv: readonly string[];
   readonly timeoutMs: number;
+  readonly activeCancels: Set<() => void>;
 }): Promise<GithubReadResult> {
   return new Promise((resolveResult) => {
     const child = spawn(params.ghCommand, [...params.argv], {
@@ -215,28 +123,40 @@ function runGhProcess(params: {
     });
     const state: GhRunState = {
       stdoutChunks: [], stderrChunks: [], stdoutBytes: 0, stderrBytes: 0,
-      stdoutOverflow: false, timedOut: false,
+      stdoutOverflow: false, timedOut: false, disposed: false,
     };
     const timers: NodeJS.Timeout[] = [];
     let settled = false;
-    const finish = (result: GithubReadResult): void => {
-      if (settled) return;
-      settled = true;
-      for (const t of timers) clearTimeout(t);
-      resolveResult(result);
-    };
+    let killing = false;
     const scheduleTimer = (fn: () => void, ms: number): void => {
       const t = setTimeout(fn, ms);
       t.unref();
       timers.push(t);
     };
-    scheduleTimer(() => {
-      state.timedOut = true;
+    const finish = (result: GithubReadResult): void => {
+      if (settled) return;
+      settled = true;
+      params.activeCancels.delete(cancelOnDispose);
+      for (const t of timers) clearTimeout(t);
+      resolveResult(result);
+    };
+    const killWithEscalation = (fallbackResult: GithubReadResult): void => {
+      if (killing || settled) return;
+      killing = true;
       terminateChildGroup(child.pid, "SIGTERM");
       scheduleTimer(() => {
         terminateChildGroup(child.pid, "SIGKILL");
-        scheduleTimer(() => { finish({ ok: false, reason: "timeout" }); }, POST_KILL_SETTLE_MS);
+        scheduleTimer(() => { finish(fallbackResult); }, POST_KILL_SETTLE_MS);
       }, SIGKILL_GRACE_MS);
+    };
+    const cancelOnDispose = (): void => {
+      state.disposed = true;
+      killWithEscalation({ ok: false, reason: "failed" });
+    };
+    params.activeCancels.add(cancelOnDispose);
+    scheduleTimer(() => {
+      state.timedOut = true;
+      killWithEscalation({ ok: false, reason: "timeout" });
     }, Math.max(1, params.timeoutMs));
 
     attachCollectors(child, state);
@@ -254,6 +174,8 @@ class GithubCliAdapterImpl implements GithubCliAdapter {
   private readonly now: () => number;
   private readonly cache = new Map<string, CacheEntry>();
   private readonly inflight = new Map<string, Promise<GithubReadResult>>();
+  private readonly activeCancels = new Set<() => void>();
+  private disposed = false;
 
   constructor(options: GithubCliAdapterOptions) {
     this.ghCommand = options.ghCommand ?? "gh";
@@ -270,20 +192,28 @@ class GithubCliAdapterImpl implements GithubCliAdapter {
   }
 
   private readCached(cacheKey: string, argv: readonly string[]): Promise<GithubReadResult> {
+    if (this.disposed) return Promise.resolve({ ok: false, reason: "failed" });
     const nowMs = this.now();
     if (this.cacheTtlMs > 0) {
       const cached = this.cache.get(cacheKey);
       if (cached !== undefined) {
-        if (nowMs < cached.expiresAtMs) return Promise.resolve({ ok: true, data: cached.data });
+        if (nowMs < cached.expiresAtMs) {
+          return Promise.resolve({ ok: true, data: structuredClone(cached.data) });
+        }
         this.cache.delete(cacheKey);
       }
     }
     const pending = this.inflight.get(cacheKey);
-    if (pending !== undefined) return pending;
+    if (pending !== undefined) return pending.then(cloneReadResult);
 
-    const promise = runGhProcess({ ghCommand: this.ghCommand, argv, timeoutMs: this.timeoutMs })
+    const promise = runGhProcess({
+      ghCommand: this.ghCommand,
+      argv,
+      timeoutMs: this.timeoutMs,
+      activeCancels: this.activeCancels,
+    })
       .then((result) => {
-        if (result.ok && this.cacheTtlMs > 0) {
+        if (result.ok && this.cacheTtlMs > 0 && !this.disposed) {
           const completedAt = this.now();
           this.pruneExpired(completedAt);
           this.cache.set(cacheKey, { data: result.data, expiresAtMs: completedAt + this.cacheTtlMs });
@@ -294,24 +224,35 @@ class GithubCliAdapterImpl implements GithubCliAdapter {
         this.inflight.delete(cacheKey);
       });
     this.inflight.set(cacheKey, promise);
-    return promise;
+    return promise.then(cloneReadResult);
   }
 
   readJson(remote: string, args: readonly string[]): Promise<GithubReadResult> {
+    if (this.disposed) return Promise.resolve({ ok: false, reason: "failed" });
     const target = parseGithubRemote(remote);
     if (target === null) return Promise.resolve({ ok: false, reason: "not_on_github" });
     const argv = buildReadJsonArgv(args, target.slug);
+    if (argv === null) return Promise.resolve({ ok: false, reason: "failed" });
     const cacheKey = JSON.stringify(["json", target.slug, [...args]]);
     return this.readCached(cacheKey, argv);
   }
 
   readApi(remote: string, path: string): Promise<GithubReadResult> {
+    if (this.disposed) return Promise.resolve({ ok: false, reason: "failed" });
     const target = parseGithubRemote(remote);
     if (target === null) return Promise.resolve({ ok: false, reason: "not_on_github" });
     const argv = buildReadApiArgv(path, target);
     if (argv === null) return Promise.resolve({ ok: false, reason: "failed" });
     const cacheKey = JSON.stringify(["api", target.slug, argv[3]]);
     return this.readCached(cacheKey, argv);
+  }
+
+  dispose(): void {
+    this.disposed = true;
+    this.cache.clear();
+    for (const cancel of [...this.activeCancels]) {
+      cancel();
+    }
   }
 }
 

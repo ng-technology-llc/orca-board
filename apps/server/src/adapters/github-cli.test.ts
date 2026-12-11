@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  buildGhEnv,
   buildReadApiArgv,
   buildReadJsonArgv,
   classifyGhFailure,
@@ -38,16 +39,40 @@ describe("parseGithubRemote", () => {
   });
 });
 
-describe("buildReadJsonArgv and buildReadApiArgv", () => {
-  it("appends --repo slug or inserts it before -- separator", () => {
-    expect(buildReadJsonArgv(["issue", "list", "--json", "number"], "acme/widgets")).toEqual([
-      "issue",
-      "list",
-      "--json",
-      "number",
-      "--repo",
-      "acme/widgets",
-    ]);
+describe("buildGhEnv", () => {
+  it("pins GH_HOST=github.com and strips GH_REPO, parent GH_HOST, and enterprise tokens", () => {
+    const env = buildGhEnv({
+      PATH: "/usr/bin",
+      GH_TOKEN: "keep-token",
+      GH_HOST: "ghe.internal.example",
+      GH_REPO: "other/repo",
+      GH_ENTERPRISE_TOKEN: "ent-secret",
+      GITHUB_ENTERPRISE_TOKEN: "ent-secret-2",
+    });
+
+    expect(env["GH_HOST"]).toBe("github.com");
+    expect(env["GH_REPO"]).toBeUndefined();
+    expect(env["GH_ENTERPRISE_TOKEN"]).toBeUndefined();
+    expect(env["GITHUB_ENTERPRISE_TOKEN"]).toBeUndefined();
+    expect(env["GH_TOKEN"]).toBe("keep-token");
+    expect(env["GH_PROMPT_DISABLED"]).toBe("1");
+  });
+});
+
+describe("buildReadJsonArgv", () => {
+  it("allows only the documented read-only subcommands and appends --repo", () => {
+    const allowed: readonly (readonly string[])[] = [
+      ["issue", "list", "--json", "number"],
+      ["issue", "view", "1", "--json", "title"],
+      ["pr", "list", "--json", "number"],
+      ["pr", "view", "2", "--json", "title"],
+      ["run", "list", "--json", "databaseId"],
+      ["run", "view", "3", "--json", "status"],
+      ["workflow", "list", "--json", "name"],
+    ];
+    for (const args of allowed) {
+      expect(buildReadJsonArgv(args, "acme/widgets")).toEqual([...args, "--repo", "acme/widgets"]);
+    }
     expect(buildReadJsonArgv(["issue", "list", "--", "extra"], "acme/widgets")).toEqual([
       "issue",
       "list",
@@ -58,26 +83,75 @@ describe("buildReadJsonArgv and buildReadApiArgv", () => {
     ]);
   });
 
-  it("substitutes {owner}/{repo} for readApi with explicit GET and rejects flag-like paths", () => {
-    const target = { owner: "acme", repo: "widgets", slug: "acme/widgets" };
+  it("rejects non-allowlisted subcommands and caller-supplied repo override flags", () => {
+    const disallowed: readonly (readonly string[])[] = [
+      [],
+      ["issue"],
+      ["issue", "create", "--title", "x"],
+      ["issue", "close", "1"],
+      ["pr", "merge", "1"],
+      ["run", "rerun", "1"],
+      ["workflow", "run", "ci.yml"],
+      ["workflow", "view", "ci.yml"],
+      ["auth", "token"],
+      ["api", "repos/acme/widgets"],
+      ["issue", "list", "--repo", "other/repo"],
+      ["issue", "list", "-R", "other/repo"],
+      ["issue", "list", "--repo=other/repo"],
+    ];
+    for (const args of disallowed) {
+      expect(buildReadJsonArgv(args, "acme/widgets")).toBeNull();
+    }
+  });
+});
+
+describe("buildReadApiArgv", () => {
+  const target = { owner: "acme", repo: "widgets", slug: "acme/widgets" };
+
+  it("accepts exact repos/<owner>/<repo> or repos/<owner>/<repo>/... with explicit GET", () => {
+    expect(buildReadApiArgv("repos/{owner}/{repo}", target)).toEqual([
+      "api",
+      "--method",
+      "GET",
+      "repos/acme/widgets",
+    ]);
     expect(buildReadApiArgv("repos/{owner}/{repo}/actions/runs?per_page=10", target)).toEqual([
       "api",
       "--method",
       "GET",
       "repos/acme/widgets/actions/runs?per_page=10",
     ]);
-    expect(buildReadApiArgv("-XPOST", target)).toBeNull();
-    expect(buildReadApiArgv("", target)).toBeNull();
-    expect(buildReadApiArgv("repos/{owner}/{repo}/issues --method POST", target)).toBeNull();
+  });
+
+  it("rejects traversal, protocol prefixes, double slashes, encoded dots, and foreign paths", () => {
+    for (const badPath of [
+      "",
+      "-XPOST",
+      "repos/{owner}/{repo}/../other/issues",
+      "repos/{owner}/{repo}/./issues",
+      "repos/{owner}/{repo}/%2e%2e/other/issues",
+      "repos/{owner}/{repo}/%2E%2E/other",
+      "repos/{owner}/{repo}/%252e%252e/other",
+      "repos/{owner}/{repo}/issues%2f..%2f..",
+      "repos/{owner}/{repo}//issues",
+      "//evil.example/repos/{owner}/{repo}/issues",
+      "https://evil.example/repos/{owner}/{repo}/issues",
+      "repos/{owner}/{repo}/https://evil.example",
+      "repos/other/repo/issues",
+      "repos/{owner}/{repo}2/issues",
+      "/repos/{owner}/{repo}/issues",
+      "users/{owner}",
+      "repos/{owner}/{repo}/issues --method POST",
+    ]) {
+      expect(buildReadApiArgv(badPath, target)).toBeNull();
+    }
   });
 });
 
 describe("classifyGhFailure", () => {
   it("maps exit code 4 and 401/auth prompts to not_logged_in", () => {
     expect(classifyGhFailure(4, "")).toBe("not_logged_in");
-    expect(
-      classifyGhFailure(1, "gh: Bad credentials (HTTP 401)\n"),
-    ).toBe("not_logged_in");
+    expect(classifyGhFailure(1, "gh: Bad credentials (HTTP 401)\n")).toBe("not_logged_in");
     expect(
       classifyGhFailure(
         1,
@@ -86,7 +160,22 @@ describe("classifyGhFailure", () => {
     ).toBe("not_logged_in");
   });
 
-  it("maps HTTP 403/404, missing scope, and GraphQL unresolved repository to no_access", () => {
+  it("maps HTTP 403 rate limits to failed instead of no_access", () => {
+    expect(
+      classifyGhFailure(1, "gh: API rate limit exceeded for user ID 123 (HTTP 403)\n"),
+    ).toBe("failed");
+    expect(
+      classifyGhFailure(
+        1,
+        "gh: You have exceeded a secondary rate limit. Please wait a few minutes before you try again. (HTTP 403)\n",
+      ),
+    ).toBe("failed");
+    expect(
+      classifyGhFailure(1, "gh: Request triggered an abuse detection mechanism (HTTP 403)\n"),
+    ).toBe("failed");
+  });
+
+  it("maps HTTP 403/404 access failures, missing scope, and GraphQL unresolved repository to no_access", () => {
     expect(classifyGhFailure(1, "gh: Not Found (HTTP 404)\n")).toBe("no_access");
     expect(
       classifyGhFailure(1, "gh: Resource not accessible by integration (HTTP 403)\n"),

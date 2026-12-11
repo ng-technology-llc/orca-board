@@ -67,6 +67,7 @@ function makeRepoResolver(): ProjectResolverPort {
   if (repoId === null) throw new Error("invalid repo url");
   return {
     resolveProject: () => Promise.resolve({ kind: "remote_repo", id: repoId, machineCode: null, name: "demo" }),
+    lookupRemoteRepo: (projectId) => Promise.resolve(projectId === repoId ? "github.com/org/demo" : null),
     clearCache(): void {
       // no-op
     },
