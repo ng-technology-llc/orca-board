@@ -8,6 +8,8 @@ import {
   type ZhCnMessages,
 } from "@orca-board/i18n";
 import { useId, useMemo, useRef, type ChangeEvent, type KeyboardEvent, type ReactElement } from "react";
+import { SidebarCiPage } from "../gh/SidebarCiPage.tsx";
+import type { BoardApiClientBundle } from "../shared/api-client.ts";
 
 export type SidebarTabId = "conversations" | "issues" | "ci";
 
@@ -103,6 +105,10 @@ interface SidebarTabPageContext {
   readonly projects: readonly ProjectGroup[];
   readonly selectedProjectId: ProjectId | null;
   readonly onSelectProjectId: (projectId: ProjectId | null) => void;
+  readonly apiBundle: BoardApiClientBundle;
+  readonly referenceNowMs: number;
+  readonly onUnauthorized: () => void;
+  readonly onVersionMismatch: () => void;
   readonly renderConversations: () => ReactElement;
 }
 
@@ -157,6 +163,28 @@ const SIDEBAR_TABS: readonly SidebarTabSpec[] = [
         projects={context.projects}
         selectedProjectId={context.selectedProjectId}
         onSelectProjectId={context.onSelectProjectId}
+      />
+    ),
+  },
+  {
+    id: "ci",
+    labelKey: "board.sidebar_tab_ci",
+    renderPage: (context) => (
+      <SidebarCiPage
+        locale={context.locale}
+        selectedProjectId={context.selectedProjectId}
+        projectFilter={(
+          <SidebarProjectFilter
+            locale={context.locale}
+            projects={context.projects}
+            selectedProjectId={context.selectedProjectId}
+            onSelectProjectId={context.onSelectProjectId}
+          />
+        )}
+        apiBundle={context.apiBundle}
+        referenceNowMs={context.referenceNowMs}
+        onUnauthorized={context.onUnauthorized}
+        onVersionMismatch={context.onVersionMismatch}
       />
     ),
   },

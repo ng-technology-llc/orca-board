@@ -63,8 +63,11 @@ const OLD_WORDS: Readonly<Record<"zh-CN" | "en", RegExp>> = {
   en: /\bworking\b|\bnew[ _]reply\b|\bidle\b|\bunreported\b|\bnot reporting status\b/iu,
 };
 
-// 用到同一个英文词、但说的不是 AI 状态的条目（AI 的工作目录）。
-const NOT_ABOUT_STATUS: ReadonlySet<string> = new Set(["cli.help.option_run_cwd"]);
+// 用到同一个英文词、但说的不是 AI 状态的条目（AI 的工作目录、CI 自托管机器的闲置状态）。
+const NOT_ABOUT_STATUS: ReadonlySet<string> = new Set([
+  "cli.help.option_run_cwd",
+  "board.ci_runner_idle",
+]);
 
 function textsOf(value: unknown): readonly string[] {
   if (typeof value === "string") return [value];

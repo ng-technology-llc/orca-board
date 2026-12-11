@@ -57,12 +57,12 @@ async function readDefaultTabs(locale: Locale): Promise<TabsSeen> {
   return seen;
 }
 
-it("#532 第 1 条：左栏标签条有「对话」「工单」两个标签（英文界面为词典里的英文），默认选中「对话」，下面照旧是对话列表", async () => {
+it("#532 第 1 条（按 #546 第 1 条更新）：左栏标签条有「对话」「工单」「CI」三个标签（英文界面为词典里的英文），默认选中「对话」，下面照旧是对话列表", async () => {
   const zh = await readDefaultTabs("zh-CN");
   const en = await readDefaultTabs("en");
-  const defaults = { selected: ["true", "false"], listShown: true, issuesShown: false };
-  expect(zh, "中文：依次是对话、工单；默认选中对话，下面是对话列表、没有工单页").toEqual({ labels: ["对话", "工单"], ...defaults });
-  expect({ ...en, labels: en.labels.length }, "英文：两个标签，默认同上").toEqual({ labels: 2, ...defaults });
+  const defaults = { selected: ["true", "false", "false"], listShown: true, issuesShown: false };
+  expect(zh, "中文：依次是对话、工单、CI；默认选中对话，下面是对话列表、没有工单页").toEqual({ labels: ["对话", "工单", "CI"], ...defaults });
+  expect({ ...en, labels: en.labels.length }, "英文：三个标签，默认同上").toEqual({ labels: 3, ...defaults });
   expect(en.labels[0], "英文「对话」标签照旧").toBe(enMessages["board.sidebar_tab_conversations"]);
   const enIssues = en.labels[1] ?? "";
   expect(enIssues, "英文界面的「工单」标签是英文词").toMatch(/^[A-Za-z][A-Za-z -]*$/u);
@@ -88,7 +88,7 @@ it("#532 第 2 条：点「工单」后它 aria-selected=true、「对话」为 
   await user.click(tabNamed(sidebar, "对话"));
   await waitFor(() => { expect(conversationListShown(sidebar), "点回「对话」后对话列表回来").toBe(true); });
   expect(issuesPage(sidebar), "点回「对话」后工单页不显示").toBeNull();
-  expect(tabsOf(sidebar).map((el) => el.getAttribute("aria-selected"))).toEqual(["true", "false"]);
+  expect(tabsOf(sidebar).map((el) => el.getAttribute("aria-selected"))).toEqual(["true", "false", "false"]);
   expect(readTree(), "切回来后项目展开状态、选中的对话和切之前一样").toEqual(before);
 });
 
