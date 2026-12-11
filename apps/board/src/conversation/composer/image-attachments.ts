@@ -19,6 +19,24 @@ export interface ComposerImageItem {
   readonly errorCode: BoardApiErrorCode | null;
 }
 
+export function createPendingImageItem(
+  localId: string,
+  file: File,
+  mimeType: string,
+): ComposerImageItem {
+  return {
+    localId,
+    file,
+    name: file.name.length > 0 ? file.name : `${localId}.png`,
+    mimeType,
+    sizeBytes: file.size,
+    previewDataUrl: null,
+    status: "uploading",
+    imageId: null,
+    errorCode: null,
+  };
+}
+
 export type ImageValidationResult =
   | { readonly ok: true; readonly mimeType: AllowedImageMimeType }
   | {

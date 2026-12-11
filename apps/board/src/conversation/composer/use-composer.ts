@@ -13,17 +13,24 @@ import {
   type BoardApiErrorCode,
 } from "../../shared/api-client.ts";
 import {
+  createPendingImageItem,
   readImageAsDataUrl,
   validateImageFileForUpload,
   type ComposerImageItem,
 } from "./image-attachments.ts";
 import type { OwnerSendClient } from "./owner-send-client.ts";
+import {
+  formatQuotedMessage,
+  type ComposerQuote,
+} from "./composer-quote-format.ts";
 
 export interface UseComposerControllerParams {
   readonly apiBundle: BoardApiClientBundle;
   readonly ownerSendClient: OwnerSendClient;
   readonly agent: AgentSummary | null;
   readonly isLocked: boolean;
+  readonly quotes: readonly ComposerQuote[];
+  readonly onQuotesSent: () => void;
   readonly onMessageSent: (
     output: SendAgentMessageOutput,
     sentText: string,
@@ -53,24 +60,6 @@ interface UploadImageRequest {
   readonly expectedStatus: SendableAgentStatus;
   readonly file: File;
   readonly isRetry: boolean;
-}
-
-function createPendingImageItem(
-  localId: string,
-  file: File,
-  mimeType: string,
-): ComposerImageItem {
-  return {
-    localId,
-    file,
-    name: file.name.length > 0 ? file.name : `${localId}.png`,
-    mimeType,
-    sizeBytes: file.size,
-    previewDataUrl: null,
-    status: "uploading",
-    imageId: null,
-    errorCode: null,
-  };
 }
 
 function useImageUploadMutation(params: {
@@ -214,7 +203,7 @@ function useImageUploadQueue(params: {
 
 function useSendMessageMutation(params: {
   readonly ownerSendClient: OwnerSendClient;
-  readonly onSuccess: (output: SendAgentMessageOutput, sentText: string) => void;
+  readonly onSuccess: (output: SendAgentMessageOutput, sentText: string, hadQuotes: boolean) => void;
   readonly onUnauthorized: () => void;
   readonly onVersionMismatch: () => void;
   readonly onError: (code: BoardApiErrorCode) => void;
@@ -225,17 +214,16 @@ function useSendMessageMutation(params: {
       readonly expectedStatus: SendableAgentStatus;
       readonly text: string;
       readonly imageIds: readonly NonNullable<ComposerImageItem["imageId"]>[];
+      readonly hadQuotes: boolean;
     }) => {
       const output = await params.ownerSendClient.sendMessage({
-        agentId: input.agentId,
-        expectedStatus: input.expectedStatus,
-        text: input.text,
+        agentId: input.agentId, expectedStatus: input.expectedStatus, text: input.text,
         ...(input.imageIds.length > 0 ? { imageIds: [...input.imageIds] } : {}),
       });
-      return { output, sentText: input.text };
+      return { output, sentText: input.text, hadQuotes: input.hadQuotes };
     },
-    onSuccess: ({ output, sentText }) => {
-      params.onSuccess(output, sentText);
+    onSuccess: ({ output, sentText, hadQuotes }) => {
+      params.onSuccess(output, sentText, hadQuotes);
     },
     onError: (err: unknown) => {
       const code = classifyApiError(err);
@@ -246,64 +234,68 @@ function useSendMessageMutation(params: {
   });
 }
 
+function deriveSubmitState(params: {
+  readonly agent: AgentSummary | null;
+  readonly isLocked: boolean;
+  readonly images: readonly ComposerImageItem[];
+  readonly text: string;
+  readonly quotes: readonly ComposerQuote[];
+  readonly isSending: boolean;
+}) {
+  const sendableStatus: SendableAgentStatus | null =
+    !params.isLocked && params.agent !== null && isAgentStatusSendable(params.agent.status)
+      ? params.agent.status
+      : null;
+  const hasUploading = params.images.some((item) => item.status === "uploading");
+  const hasFailedImage = params.images.some((item) => item.status === "error");
+  const readyImageIds = params.images
+    .map((item) => item.imageId)
+    .filter((id): id is NonNullable<typeof id> => id !== null);
+  const hasPayload = params.text.trim().length > 0 || readyImageIds.length > 0 || params.quotes.length > 0;
+  const canSubmit = sendableStatus !== null && !params.isSending && !hasUploading && !hasFailedImage && hasPayload;
+  return { sendableStatus, hasFailedImage, readyImageIds, canSubmit };
+}
+
 export function useComposerController(
   params: UseComposerControllerParams,
 ): ComposerController {
-  const { apiBundle, ownerSendClient, agent, isLocked, onUnauthorized, onVersionMismatch } = params;
+  const { apiBundle, ownerSendClient, agent, isLocked, quotes, onQuotesSent, onUnauthorized, onVersionMismatch } = params;
   const [text, setText] = useState<string>("");
   const [errorCode, setErrorCode] = useState<BoardApiErrorCode | null>(null);
-  const uploadQueue = useImageUploadQueue({
-    apiBundle, onUnauthorized, onVersionMismatch, onError: setErrorCode,
-  });
+  const uploadQueue = useImageUploadQueue({ apiBundle, onUnauthorized, onVersionMismatch, onError: setErrorCode });
   const sendMutation = useSendMessageMutation({
     ownerSendClient,
-    onSuccess: (output, sentText) => {
+    onSuccess: (output, sentText, hadQuotes) => {
       setText("");
       uploadQueue.clearImages();
       setErrorCode(null);
+      if (hadQuotes) onQuotesSent();
       params.onMessageSent(output, sentText);
     },
     onUnauthorized, onVersionMismatch, onError: setErrorCode,
   });
-
-  const sendableStatus: SendableAgentStatus | null =
-    !isLocked && agent !== null && isAgentStatusSendable(agent.status) ? agent.status : null;
-  const hasUploading = uploadQueue.images.some((item) => item.status === "uploading");
-  const hasFailedImage = uploadQueue.images.some((item) => item.status === "error");
-  const readyImageIds = uploadQueue.images
-    .map((item) => item.imageId)
-    .filter((id): id is NonNullable<typeof id> => id !== null);
-  const canSubmit =
-    sendableStatus !== null &&
-    !sendMutation.isPending &&
-    !hasUploading &&
-    !hasFailedImage &&
-    (text.trim().length > 0 || readyImageIds.length > 0);
+  const { sendableStatus, hasFailedImage, readyImageIds, canSubmit } = deriveSubmitState({
+    agent, isLocked, images: uploadQueue.images, text, quotes, isSending: sendMutation.isPending,
+  });
 
   return {
     text, setText, images: uploadQueue.images, hasFailedImage, sending: sendMutation.isPending,
-    errorCode, canSubmit,
+    errorCode, canSubmit, removeImage: uploadQueue.removeImage,
     addFiles: (files) => {
-      if (agent !== null && sendableStatus !== null) {
-        uploadQueue.enqueueFiles(files, agent.id, sendableStatus);
-      }
+      if (agent !== null && sendableStatus !== null) uploadQueue.enqueueFiles(files, agent.id, sendableStatus);
     },
     retryImage: (localId) => {
-      if (agent !== null && sendableStatus !== null && !sendMutation.isPending) {
-        uploadQueue.retryImage(localId, agent.id, sendableStatus);
-      }
+      if (agent !== null && sendableStatus !== null && !sendMutation.isPending) uploadQueue.retryImage(localId, agent.id, sendableStatus);
     },
     retryFailedImages: () => {
-      if (agent !== null && sendableStatus !== null && !sendMutation.isPending) {
-        uploadQueue.retryAllFailed(agent.id, sendableStatus);
-      }
+      if (agent !== null && sendableStatus !== null && !sendMutation.isPending) uploadQueue.retryAllFailed(agent.id, sendableStatus);
     },
-    removeImage: uploadQueue.removeImage,
     send: () => {
-      if (!canSubmit || agent === null) return;
+      if (!canSubmit || agent === null || sendableStatus === null) return;
       setErrorCode(null);
       sendMutation.mutate({
-        agentId: agent.id, expectedStatus: sendableStatus, text, imageIds: readyImageIds,
+        agentId: agent.id, expectedStatus: sendableStatus,
+        text: formatQuotedMessage(quotes, text), imageIds: readyImageIds, hadQuotes: quotes.length > 0,
       });
     },
   };

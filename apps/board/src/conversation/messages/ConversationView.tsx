@@ -238,6 +238,9 @@ export function ConversationView(props: ConversationViewProps): ReactElement {
         ownerSendClient={props.ownerSendClient}
         agent={agent}
         viewingPreviousSession={conv.viewingSessionId !== null}
+        quotes={[]}
+        onRemoveQuote={() => undefined}
+        onQuotesSent={() => undefined}
         onBackToCurrentSession={backToCurrent}
         onOpenTerminalFallback={openTerminal}
         onMessageSent={(output, sentText) => {
