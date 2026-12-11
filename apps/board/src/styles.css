@@ -11,6 +11,7 @@
 @import "./conversation/messages/messages.css";
 @import "./terminals/terminal-screen.css";
 @import "./conversation/composer/composer.css";
+@import "./conversation/picker/composer-picker.css";
 @import "./shared/narrow-tablet.css";
 @import "./questions/questions.css";
 @import "./shared/narrow-mobile.css";
