@@ -61,33 +61,41 @@ function addAll(target: Set<string>, items: Iterable<string>): void {
 }
 
 // 旧版 gh（<= 2.103.x）沿用 pflag.UnquoteUsage，会把布尔标志描述里反引号括起的
-// 另一个长选项名（如 `--hostname`、`--all`）误抽成值占位符印在选项后。
+// 另一个长选项名（如 `--hostname`、`--all`）误抽成值占位符印在选项后；
+// 新版 gh（>= 2.105.0）布尔开关一律显式印成 `[=true|false]`，此时若出现 `--bar --foo`，
+// 属于带值选项描述里反引号误抽（如 `--value --field`），必须按带值处理，避免误记为布尔。
 const GH_FLAG_REF_METAVAR_RE = /^--[a-z0-9][a-z0-9-]*$/u;
 
-function isGhBoolFlagRest(rest: string): boolean {
-  return (
-    rest.length === 0 ||
-    rest.startsWith("[=true|false]") ||
-    GH_FLAG_REF_METAVAR_RE.test(rest)
-  );
+interface ParsedGhFlagSpec {
+  readonly shortName: string | undefined;
+  readonly longName: string;
+  readonly rest: string;
 }
 
-function parseGhFlagSpecLine(
-  trimmed: string,
-  sets: { readonly bl: Set<string>; readonly vl: Set<string>; readonly bs: Set<string>; readonly vs: Set<string> },
-): void {
+function isGhBoolFlagRest(rest: string, hasExplicitBoolSyntax: boolean): boolean {
+  if (rest.length === 0 || rest.startsWith("[=true|false]")) return true;
+  return !hasExplicitBoolSyntax && GH_FLAG_REF_METAVAR_RE.test(rest);
+}
+
+function parseGhFlagSpecLine(trimmed: string): ParsedGhFlagSpec | null {
   const spec = trimmed.split(/\s{2,}/u)[0] ?? "";
   const m = /^(?:-([A-Za-z0-9]),\s*)?(--[a-z0-9][a-z0-9-]*)(.*)$/u.exec(spec.trim());
-  if (m?.[2] === undefined) return;
-  const rest = (m[3] ?? "").trim();
-  const isBool = isGhBoolFlagRest(rest);
-  if (isBool) {
-    sets.bl.add(m[2]);
-    if (m[1] !== undefined) sets.bs.add(m[1]);
-  } else {
-    sets.vl.add(m[2]);
-    if (m[1] !== undefined) sets.vs.add(m[1]);
+  if (m?.[2] === undefined) return null;
+  return { shortName: m[1], longName: m[2], rest: (m[3] ?? "").trim() };
+}
+
+function collectGhFlagSpecs(text: string): readonly ParsedGhFlagSpec[] {
+  const specs: ParsedGhFlagSpec[] = [];
+  let inFlags = false;
+  for (const line of text.split("\n")) {
+    const trimmed = line.trim();
+    if (trimmed === "FLAGS" || trimmed === "INHERITED FLAGS") { inFlags = true; continue; }
+    if (inFlags && line.length > 0 && !line.startsWith(" ")) { inFlags = false; continue; }
+    if (!inFlags || !trimmed.startsWith("-")) continue;
+    const parsed = parseGhFlagSpecLine(trimmed);
+    if (parsed !== null) specs.push(parsed);
   }
+  return specs;
 }
 
 export function assertValidGhHelpOutput(key: string, text: string): void {
@@ -113,12 +121,16 @@ export function parseGhHelpFlags(
   const sets = {
     bl: new Set<string>(["--help"]), vl: new Set<string>(), bs: new Set<string>(["h"]), vs: new Set<string>(),
   };
-  let inFlags = false;
-  for (const line of text.split("\n")) {
-    const trimmed = line.trim();
-    if (trimmed === "FLAGS" || trimmed === "INHERITED FLAGS") { inFlags = true; continue; }
-    if (inFlags && line.length > 0 && !line.startsWith(" ")) { inFlags = false; continue; }
-    if (inFlags && trimmed.startsWith("-")) parseGhFlagSpecLine(trimmed, sets);
+  const specs = collectGhFlagSpecs(text);
+  const hasExplicitBoolSyntax = specs.some((s) => s.rest.startsWith("[=true|false]"));
+  for (const spec of specs) {
+    if (isGhBoolFlagRest(spec.rest, hasExplicitBoolSyntax)) {
+      sets.bl.add(spec.longName);
+      if (spec.shortName !== undefined) sets.bs.add(spec.shortName);
+    } else {
+      sets.vl.add(spec.longName);
+      if (spec.shortName !== undefined) sets.vs.add(spec.shortName);
+    }
   }
   const extra = extraFlagsMap[key];
   if (extra !== undefined) {
