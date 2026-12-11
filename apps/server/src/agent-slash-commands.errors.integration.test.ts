@@ -1,7 +1,7 @@
 // 验收测试：#449 第 5 条，探测出错。错误码的名字由工人定：这里只断言「不是 200、是 #449 新加的、在
 // packages/contract 登记过的错误码，中英文词典里都有它的文字」（见夹具 expectNewRegisteredErrorCode）。
 // 时限经配置文件注入：[agents] slash_commands_probe_timeout_seconds；默认值写在自带的 defaults.toml 里。
-import { existsSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { DEFAULTS_TOML_PATH } from "@orca-board/host-runtime";
 import { parse as parseToml } from "smol-toml";
 import { expect, it, vi } from "vitest";
@@ -38,7 +38,7 @@ it.each<{ readonly mode: FakeClaudeMode; readonly what: string }>([
 });
 
 it("第 5 条：假 claude 到时限还不回：在时限内返回新错误码，假 claude 进程被结束（时限经配置注入为 1 秒）", async () => {
-  expect(existsSync("/proc/self/stat"), "process checks read /proc").toBe(true);
+  expect(isProcessRunning(process.pid), "process liveness check reports the current process as alive").toBe(true);
   await withSlashEnv({
     terminals: [CLAUDE_HERE], behavior: { mode: "hang" }, probeTimeoutSeconds: SHORT_TIMEOUT_SECONDS,
   }, async (env) => {

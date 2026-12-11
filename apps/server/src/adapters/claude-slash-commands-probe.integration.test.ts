@@ -14,17 +14,10 @@ import { parseJson } from "@orca-board/contract";
 import { expect, it, vi } from "vitest";
 import { z } from "zod";
 import { writeFakeHc } from "../agent-slash-commands-fakes-test-fixture.ts";
+import { isProcessAlive } from "../testing/host-process-inspection-test-fixture.ts";
 import { probeClaudeSlashCommands } from "./claude-slash-commands-probe.ts";
 import { createHerdrClient } from "./herdr-client.ts";
 import { createNoopLogger } from "./logger.ts";
-
-function isLiveProcess(pid: number): boolean {
-  const statFile = `/proc/${String(pid)}/stat`;
-  if (!existsSync(statFile)) return false;
-  const stat = readFileSync(statFile, "utf8");
-  const state = stat.slice(stat.lastIndexOf(")") + 2, stat.lastIndexOf(")") + 3);
-  return state !== "Z" && state !== "X";
-}
 
 function setupFakeClaudeWithChild(root: string): {
   readonly binDir: string;
@@ -61,7 +54,7 @@ function setupFakeClaudeWithChild(root: string): {
 }
 
 it("terminates claude AND any child processes it spawned when the slash-commands probe times out", async () => {
-  expect(existsSync("/proc/self/stat")).toBe(true);
+  expect(isProcessAlive(process.pid)).toBe(true);
   const root = realpathSync(mkdtempSync(join(tmpdir(), "orca-probe-child-kill-")));
   try {
     const { binDir, workDir, childPidFile, hcBin } = setupFakeClaudeWithChild(root);
@@ -91,7 +84,7 @@ it("terminates claude AND any child processes it spawned when the slash-commands
       const grandchildPid = Number.parseInt(readFileSync(childPidFile, "utf8").trim(), 10);
       expect(Number.isInteger(grandchildPid) && grandchildPid > 0).toBe(true);
       await vi.waitFor(() => {
-        expect(isLiveProcess(grandchildPid)).toBe(false);
+        expect(isProcessAlive(grandchildPid)).toBe(false);
       }, { timeout: 1_500, interval: 25 });
     } finally {
       await client.close();
