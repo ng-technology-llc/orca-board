@@ -12,6 +12,7 @@ import { getErrorMessageKey, type BoardApiErrorCode } from "../shared/api-client
 import {
   formatSidebarRowAriaLabel,
   formatSidebarRowTitle,
+  formatTerminalFamilyLabel,
   formatTerminalLabelSummary,
   resolveTreeRowLabels,
 } from "../terminals/TerminalTreeParts.tsx";
@@ -236,17 +237,20 @@ export function resolveAgentRowText(
 ): AgentRowText {
   const displayName = formatAgentDisplayName(locale, agent);
   const statusText = formatAgentStatusLabel(locale, agent);
-  const rowLabels = resolveTreeRowLabels(locale, agent.roleLabel, agent.groupLabel, suppressGroupLabel);
+  const familyText = formatTerminalFamilyLabel(locale, agent.provider);
+  // The left column never tags rows with their group: the tree already shows it.
+  const hidesGroup = suppressGroupLabel || isSidebar;
+  const rowLabels = resolveTreeRowLabels(locale, agent.roleLabel, agent.groupLabel, hidesGroup);
   const { roleLabel, groupLabel } = rowLabels;
   const summary = formatTerminalLabelSummary(locale, roleLabel, groupLabel);
   return {
     displayName,
     rowLabels,
     rowTitle: isSidebar
-      ? formatSidebarRowTitle(locale, statusText, roleLabel, groupLabel)
+      ? formatSidebarRowTitle(locale, familyText, statusText, roleLabel, groupLabel)
       : (summary ?? undefined),
     rowAriaLabel: isSidebar
-      ? formatSidebarRowAriaLabel(locale, displayName, statusText, roleLabel, groupLabel)
+      ? formatSidebarRowAriaLabel(locale, displayName, familyText, statusText, roleLabel, groupLabel)
       : undefined,
     openAriaLabel: summary === null
       ? t(locale, "board.open_conversation_aria", { name: displayName })
