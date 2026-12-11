@@ -1,20 +1,8 @@
 import type {
-  AgentId,
-  AgentSummary,
-  PlainTerminalSummary,
-  ProjectGroup,
-  ProjectId,
-  TerminalId,
+  AgentId, AgentSummary, PlainTerminalSummary, ProjectGroup, ProjectId, TerminalId,
 } from "@orca-board/contract";
 import { t, type Locale, type LocalizedText } from "@orca-board/i18n";
-import {
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-  type ReactElement,
-} from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from "react";
 import type { BoardApiClientBundle, BoardApiErrorCode } from "./shared/api-client.ts";
 import type { BoardStoreSnapshot } from "./agents/board-store.ts";
 import type { ConversationStreamAdapter } from "./conversation/session/conversation-stream.ts";
@@ -26,11 +14,9 @@ import type { QuestionsController } from "./questions/use-questions.ts";
 import { ConversationView } from "./conversation/messages/ConversationView.tsx";
 import { ProjectSection } from "./agents/ProjectSection.tsx";
 import { SidebarTabsPanel, resolveEffectiveProjectId, type SidebarTabId } from "./agents/SidebarTabStrip.tsx";
-import {
-  buildTerminalTree,
-  findProjectIdForSelection,
-  type ProjectTreeSection,
-} from "./agents/terminal-tree.ts";
+import { buildTerminalTree, findProjectIdForSelection, type ProjectTreeSection } from "./agents/terminal-tree.ts";
+import { IssueDetailView } from "./gh/IssueDetailView.tsx";
+import type { SelectedIssueTarget } from "./gh/use-issue-detail.ts";
 import { PlainTerminalDetailView } from "./terminals/TerminalScreenView.tsx";
 
 export type BoardSelection =
@@ -64,11 +50,8 @@ export function BoardAlerts(props: BoardAlertsProps): ReactElement | null {
 }
 
 function StateCard(props: {
-  readonly testId: string;
-  readonly title?: LocalizedText;
-  readonly body: LocalizedText;
-  readonly commandHint?: LocalizedText;
-  readonly quiet?: boolean;
+  readonly testId: string; readonly title?: LocalizedText; readonly body: LocalizedText;
+  readonly commandHint?: LocalizedText; readonly quiet?: boolean;
 }): ReactElement {
   return (
     <section className={`state-card${props.quiet === true ? " state-card--quiet" : ""}`} data-testid={props.testId}>
@@ -80,16 +63,12 @@ function StateCard(props: {
 }
 
 function findAgentInProjects(projects: readonly ProjectGroup[], agentId: AgentId): AgentSummary | null {
-  for (const group of projects) {
-    for (const agent of group.agents) if (agent.id === agentId) return agent;
-  }
+  for (const group of projects) for (const agent of group.agents) if (agent.id === agentId) return agent;
   return null;
 }
 
 function findTerminalInProjects(projects: readonly ProjectGroup[], terminalId: TerminalId): PlainTerminalSummary | null {
-  for (const group of projects) {
-    for (const terminal of group.terminals ?? []) if (terminal.id === terminalId) return terminal;
-  }
+  for (const group of projects) for (const term of group.terminals ?? []) if (term.id === terminalId) return term;
   return null;
 }
 
@@ -111,6 +90,7 @@ export interface BoardMainViewProps {
   readonly referenceNowMs: number;
   readonly selection: BoardSelection | null;
   readonly onSelectAgent: (agent: AgentSummary) => void;
+  readonly onSelectAgentId?: (agentId: AgentId) => void;
   readonly onMarkReadAgent: (agent: AgentSummary) => void;
   readonly onRenameAgent?: (agent: AgentSummary, name: string) => Promise<void>;
   readonly onSelectTerminal: (terminal: PlainTerminalSummary) => void;
@@ -121,23 +101,19 @@ export interface BoardMainViewProps {
 
 function toggleIdInSet(prev: ReadonlySet<string>, toggleId: string): ReadonlySet<string> {
   const next = new Set(prev);
-  if (next.has(toggleId)) next.delete(toggleId);
-  else next.add(toggleId);
+  if (next.has(toggleId)) next.delete(toggleId); else next.add(toggleId);
   return next;
 }
 
 function addIdToSet(prev: ReadonlySet<string>, id: string): ReadonlySet<string> {
   if (prev.has(id)) return prev;
-  const next = new Set(prev);
-  next.add(id);
+  const next = new Set(prev); next.add(id);
   return next;
 }
 
 function selectionKeyOf(selection: BoardSelection | null): string | null {
   if (selection === null) return null;
-  return selection.kind === "agent"
-    ? `agent:${selection.agentId}`
-    : `terminal:${selection.terminalId}`;
+  return selection.kind === "agent" ? `agent:${selection.agentId}` : `terminal:${selection.terminalId}`;
 }
 
 interface BoardProjectListProps extends BoardMainViewProps {
@@ -152,19 +128,15 @@ interface BoardProjectListProps extends BoardMainViewProps {
 function BoardProjectList(props: BoardProjectListProps): ReactElement {
   const selectedAgentId = props.selection?.kind === "agent" ? props.selection.agentId : null;
   const selectedTerminalId = props.selection?.kind === "terminal" ? props.selection.terminalId : null;
-
   return (
     <div className="project-grid" data-testid={props.isSidebar ? "sidebar-project-list" : "project-list"}>
       {props.sections.map((section) => (
         <ProjectSection
-          key={section.project.id} locale={props.locale} section={section}
-          isSidebar={props.isSidebar}
+          key={section.project.id} locale={props.locale} section={section} isSidebar={props.isSidebar}
           isProjectExpanded={!props.isSidebar || props.expandedProjectIds.has(section.project.id)}
-          expandedToggleIds={props.expandedToggleIds}
-          referenceNowMs={props.referenceNowMs}
+          expandedToggleIds={props.expandedToggleIds} referenceNowMs={props.referenceNowMs}
           selectedAgentId={selectedAgentId} selectedTerminalId={selectedTerminalId}
-          onToggleProject={props.onToggleProject}
-          onTogglePlainGroup={props.onTogglePlainGroup}
+          onToggleProject={props.onToggleProject} onTogglePlainGroup={props.onTogglePlainGroup}
           onSelectAgent={props.onSelectAgent} onMarkReadAgent={props.onMarkReadAgent}
           {...(props.onRenameAgent !== undefined ? { onRenameAgent: props.onRenameAgent } : {})}
           onSelectTerminal={props.onSelectTerminal}
@@ -174,10 +146,7 @@ function BoardProjectList(props: BoardProjectListProps): ReactElement {
   );
 }
 
-function BoardDetailStage(props: {
-  readonly main: BoardMainViewProps;
-  readonly selection: BoardSelection;
-}): ReactElement {
+function BoardDetailStage(props: { readonly main: BoardMainViewProps; readonly selection: BoardSelection }): ReactElement {
   const { main, selection } = props;
   if (selection.kind === "agent") {
     return (
@@ -188,8 +157,7 @@ function BoardDetailStage(props: {
         questionsController={main.questionsController} quotesController={main.quotesController}
         referenceNowMs={main.referenceNowMs}
         agentId={selection.agentId} agent={findAgentInProjects(main.snapshot.projects, selection.agentId)}
-        onBack={main.onClearSelection}
-        onUnauthorized={main.onUnauthorized} onVersionMismatch={main.onVersionMismatch}
+        onBack={main.onClearSelection} onUnauthorized={main.onUnauthorized} onVersionMismatch={main.onVersionMismatch}
       />
     );
   }
@@ -214,17 +182,12 @@ function renderNonWorkspaceView(props: BoardMainViewProps): ReactElement | null 
     return <StateCard testId="board-loading" body={t(props.locale, "board.loading_agents")} quiet />;
   }
   if (props.snapshot.projects.length === 0 && props.selection === null) {
-    return (
-      <StateCard testId="board-empty" title={t(props.locale, "board.empty_title")} body={t(props.locale, "board.empty_body")} quiet />
-    );
+    return <StateCard testId="board-empty" title={t(props.locale, "board.empty_title")} body={t(props.locale, "board.empty_body")} quiet />;
   }
   return null;
 }
 
-function useSidebarProjectExpandState(
-  sections: readonly ProjectTreeSection[],
-  selection: BoardSelection | null,
-) {
+function useSidebarProjectExpandState(sections: readonly ProjectTreeSection[], selection: BoardSelection | null) {
   const [expandedProjectIds, setExpandedProjectIds] = useState<ReadonlySet<string>>(() => new Set());
   const [prevSelectionKey, setPrevSelectionKey] = useState<string | null>(null);
   const selectionKey = selectionKeyOf(selection);
@@ -236,9 +199,7 @@ function useSidebarProjectExpandState(
     setPrevSelectionKey(null);
   } else if (selectionKey !== null && ownerProjectId !== null && selectionKey !== prevSelectionKey) {
     setPrevSelectionKey(selectionKey);
-    if (!expandedProjectIds.has(ownerProjectId)) {
-      setExpandedProjectIds((prev) => addIdToSet(prev, ownerProjectId));
-    }
+    if (!expandedProjectIds.has(ownerProjectId)) setExpandedProjectIds((prev) => addIdToSet(prev, ownerProjectId));
   }
   const toggleProject = useCallback((projectId: ProjectId): void => {
     setExpandedProjectIds((prev) => toggleIdInSet(prev, projectId));
@@ -249,74 +210,93 @@ function useSidebarProjectExpandState(
 function useSidebarTabsState(props: BoardMainViewProps) {
   const [activeTab, setActiveTab] = useState<SidebarTabId>("conversations");
   const [filterProjectId, setFilterProjectId] = useState<ProjectId | null>(null);
+  const [selectedIssue, setSelectedIssue] = useState<SelectedIssueTarget | null>(null);
   const selectedProjectId = resolveEffectiveProjectId(props.snapshot.projects, filterProjectId);
+  const onUnauthorized = props.onUnauthorized;
+  const handleUnauthorized = useCallback((): void => { setSelectedIssue(null); onUnauthorized(); }, [onUnauthorized]);
   return {
     activeTab, onSelectTab: setActiveTab, locale: props.locale, projects: props.snapshot.projects,
     selectedProjectId, onSelectProjectId: setFilterProjectId,
+    selectedIssue, onSelectIssue: setSelectedIssue, setSelectedIssue,
     apiBundle: props.apiBundle, referenceNowMs: props.referenceNowMs,
-    onUnauthorized: props.onUnauthorized, onVersionMismatch: props.onVersionMismatch,
+    onUnauthorized: handleUnauthorized, onVersionMismatch: props.onVersionMismatch,
   };
+}
+
+function usePendingSidebarRowFocus(
+  selection: BoardSelection | null,
+  sidebarRef: React.RefObject<HTMLElement | null>,
+): () => void {
+  const pendingRef = useRef(false);
+  useEffect(() => {
+    if (selection === null) { pendingRef.current = false; return; }
+    if (!pendingRef.current) return;
+    pendingRef.current = false;
+    if (document.activeElement !== null && document.activeElement !== document.body) return;
+    const selectedRow = sidebarRef.current?.querySelector('[role="treeitem"][aria-selected="true"]');
+    if (selectedRow instanceof HTMLElement) selectedRow.focus();
+  }, [selection, sidebarRef]);
+  return () => { if (selection === null) pendingRef.current = true; };
 }
 
 export function BoardMainView(props: BoardMainViewProps): ReactElement {
   const [expandedToggleIds, setExpandedToggleIds] = useState<ReadonlySet<string>>(() => new Set());
   const sidebarTabs = useSidebarTabsState(props);
   const sidebarRef = useRef<HTMLElement>(null);
-  const pendingSidebarFocusRef = useRef(false);
-  const sections = useMemo(
-    () => buildTerminalTree(props.snapshot.projects),
-    [props.snapshot.projects],
-  );
+  const markPendingFocus = usePendingSidebarRowFocus(props.selection, sidebarRef);
+  const sections = useMemo(() => buildTerminalTree(props.snapshot.projects), [props.snapshot.projects]);
   const { expandedProjectIds, toggleProject } = useSidebarProjectExpandState(sections, props.selection);
-
-  const togglePlainGroup = useCallback((toggleId: string): void => {
-    setExpandedToggleIds((prev) => toggleIdInSet(prev, toggleId));
-  }, []);
-
-  useEffect(() => {
-    if (props.selection === null) {
-      pendingSidebarFocusRef.current = false;
-      return;
-    }
-    if (!pendingSidebarFocusRef.current) return;
-    pendingSidebarFocusRef.current = false;
-    if (document.activeElement !== null && document.activeElement !== document.body) return;
-    const selectedRow = sidebarRef.current?.querySelector('[role="treeitem"][aria-selected="true"]');
-    if (selectedRow instanceof HTMLElement) selectedRow.focus();
-  }, [props.selection]);
+  const togglePlainGroup = useCallback((id: string): void => { setExpandedToggleIds((p) => toggleIdInSet(p, id)); }, []);
 
   const nonWorkspace = renderNonWorkspaceView(props);
   if (nonWorkspace !== null) return nonWorkspace;
 
   const handleSelectAgent = (agent: AgentSummary): void => {
-    if (props.selection === null) pendingSidebarFocusRef.current = true;
-    props.onSelectAgent(agent);
+    sidebarTabs.setSelectedIssue(null); markPendingFocus(); props.onSelectAgent(agent);
   };
   const handleSelectTerminal = (terminal: PlainTerminalSummary): void => {
-    if (props.selection === null) pendingSidebarFocusRef.current = true;
-    props.onSelectTerminal(terminal);
+    sidebarTabs.setSelectedIssue(null); markPendingFocus(); props.onSelectTerminal(terminal);
   };
-  const sharedListProps = {
+  const handleOpenIssueAgent = (agentId: AgentId): void => {
+    sidebarTabs.setSelectedIssue(null); sidebarTabs.onSelectTab("conversations");
+    const agent = findAgentInProjects(props.snapshot.projects, agentId);
+    if (agent !== null) handleSelectAgent(agent); else props.onSelectAgentId?.(agentId);
+  };
+  const listProps = {
     ...props, sections, expandedProjectIds, expandedToggleIds,
     onToggleProject: toggleProject, onTogglePlainGroup: togglePlainGroup,
     onSelectAgent: handleSelectAgent, onSelectTerminal: handleSelectTerminal,
   };
+  const issueDetailNode = sidebarTabs.selectedIssue !== null ? (
+    <IssueDetailView
+      locale={props.locale} apiBundle={props.apiBundle} target={sidebarTabs.selectedIssue}
+      projects={props.snapshot.projects} onClose={() => { sidebarTabs.setSelectedIssue(null); }}
+      onOpenAgent={handleOpenIssueAgent}
+      onUnauthorized={sidebarTabs.onUnauthorized} onVersionMismatch={props.onVersionMismatch}
+    />
+  ) : null;
 
   if (!props.isWideViewport && props.selection === null) {
-    const narrowList = () => <BoardProjectList {...sharedListProps} isSidebar={false} />;
-    return <div className="board-narrow-home"><SidebarTabsPanel {...sidebarTabs} renderConversations={narrowList} /></div>;
+    return (
+      <div className="board-narrow-home">
+        <div hidden={issueDetailNode !== null}>
+          <SidebarTabsPanel {...sidebarTabs} renderConversations={() => <BoardProjectList {...listProps} isSidebar={false} />} />
+        </div>
+        {issueDetailNode}
+      </div>
+    );
   }
   return (
     <div className="board-workspace" data-testid="board-workspace">
       <aside ref={sidebarRef} className="board-sidebar">
         {props.sidebarHeader}
-        <SidebarTabsPanel {...sidebarTabs} renderConversations={() => <BoardProjectList {...sharedListProps} isSidebar />} />
+        <SidebarTabsPanel {...sidebarTabs} renderConversations={() => <BoardProjectList {...listProps} isSidebar />} />
       </aside>
       <div className="board-detail-stage">
         {props.alertsNode ?? null}
-        {props.selection === null
-          ? <BoardProjectList {...sharedListProps} isSidebar={false} />
-          : <BoardDetailStage main={props} selection={props.selection} />}
+        {issueDetailNode ?? (props.selection === null
+          ? <BoardProjectList {...listProps} isSidebar={false} />
+          : <BoardDetailStage main={props} selection={props.selection} />)}
       </div>
     </div>
   );

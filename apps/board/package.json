@@ -17,7 +17,9 @@
     "@xterm/addon-unicode11": "catalog:",
     "@xterm/headless": "catalog:",
     "react": "catalog:",
-    "react-dom": "catalog:"
+    "react-dom": "catalog:",
+    "react-markdown": "catalog:",
+    "remark-gfm": "catalog:"
   },
   "devDependencies": {
     "@testing-library/dom": "catalog:",

@@ -1,5 +1,10 @@
-import type { IssueGroupKey } from "@orca-board/contract";
+import type { AgentStatus, AgentSummary, IssueGroupKey } from "@orca-board/contract";
 import { t, type Locale, type LocalizedText } from "@orca-board/i18n";
+import {
+  formatAgentStatusLabel,
+  formatNonWaitingAgentStatusLabel,
+} from "../agents/labels.ts";
+import { formatCiTextValue } from "./ci-labels.ts";
 
 /** Maps one of the five fixed issue progress buckets to its localized heading label. */
 export function formatIssueGroupLabel(
@@ -34,4 +39,43 @@ export function formatIssueNumber(
   issueNumber: number,
 ): LocalizedText {
   return t(locale, "board.issues_number", { number: issueNumber });
+}
+
+/** Formats a linked pull request number using the localized PR prefix. */
+export function formatIssuePrNumber(
+  locale: Locale,
+  prNumber: number,
+): LocalizedText {
+  return t(locale, "board.issues_pr_number", { number: prNumber });
+}
+
+/** Formats an ISO timestamp for an issue comment using built-in locale date/time formatting. */
+export function formatIssueTimestamp(
+  locale: Locale,
+  isoTimestamp: string,
+): LocalizedText {
+  const parsedMs = Date.parse(isoTimestamp);
+  if (!Number.isFinite(parsedMs)) {
+    return formatCiTextValue(locale, isoTimestamp);
+  }
+  const formatted = new Intl.DateTimeFormat(locale, {
+    dateStyle: "medium",
+    timeStyle: "short",
+  }).format(parsedMs);
+  return formatCiTextValue(locale, formatted);
+}
+
+/** Formats a work-group member status, preferring live waiting sub-kind when available. */
+export function formatWorkGroupAgentStatus(
+  locale: Locale,
+  status: AgentStatus,
+  agentSummary: AgentSummary | null,
+): LocalizedText {
+  if (status === "waiting") {
+    if (agentSummary !== null && agentSummary.status === "waiting") {
+      return formatAgentStatusLabel(locale, agentSummary);
+    }
+    return t(locale, "board.agent_waiting_mark");
+  }
+  return formatNonWaitingAgentStatusLabel(locale, status);
 }

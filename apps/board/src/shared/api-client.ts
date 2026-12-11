@@ -238,7 +238,7 @@ export function extractGithubUnavailableReason(
 
 export function getErrorMessageKey(
   code: BoardApiErrorCode,
-): ErrorMessageI18nKey {
+): ErrorMessageI18nKey | "board.issues_not_found" {
   switch (code) {
     case "NETWORK_ERROR":
     case "TERMINAL_NOT_READY":
@@ -250,13 +250,14 @@ export function getErrorMessageKey(
       return ERROR_MESSAGE_I18N_KEYS.BACKEND_UNAVAILABLE;
     case "UNKNOWN_ERROR":
       return ERROR_MESSAGE_I18N_KEYS.INTERNAL_ERROR;
+    case "ISSUE_NOT_FOUND":
+      return "board.issues_not_found";
     case "TERMINAL_NOT_FOUND":
     case "CONVERSATION_SESSION_NOT_FOUND":
     case "CONVERSATION_OUTPUT_NOT_FOUND":
     case "IMAGE_ATTACHMENT_NOT_FOUND":
     case "QUESTION_NOT_FOUND":
     case "MACHINE_NOT_FOUND":
-    case "ISSUE_NOT_FOUND":
       return ERROR_MESSAGE_I18N_KEYS.AGENT_NOT_FOUND;
     case "INVALID_CURSOR":
     case "IMAGE_TOO_LARGE":

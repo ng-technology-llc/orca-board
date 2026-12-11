@@ -25,7 +25,7 @@ export interface IssuesProjectOption {
   readonly name: string;
 }
 
-type IssuesFetchFailure =
+export type IssuesFetchFailure =
   | { readonly kind: "github"; readonly reason: GithubUnavailableReason }
   | { readonly kind: "api"; readonly code: BoardApiErrorCode };
 
@@ -48,9 +48,25 @@ interface ScopedIssuesState {
   readonly byProjectId: Readonly<Record<string, IssuesProjectEntryState>>;
 }
 
-interface AuthCallbacks {
+export interface IssuesAuthCallbacks {
   readonly onUnauthorized: () => void;
   readonly onVersionMismatch: () => void;
+}
+
+export function dispatchIssuesAuthFailure(
+  failure: IssuesFetchFailure,
+  auth: IssuesAuthCallbacks,
+): boolean {
+  if (failure.kind !== "api") return false;
+  if (failure.code === "UNAUTHORIZED") {
+    auth.onUnauthorized();
+    return true;
+  }
+  if (failure.code === "CONTRACT_VERSION_MISMATCH") {
+    auth.onVersionMismatch();
+    return true;
+  }
+  return false;
 }
 
 type ProjectFetchOutcome =
@@ -63,7 +79,7 @@ type ProjectFetchOutcome =
 
 const LOADING_ENTRY: IssuesProjectEntryState = { status: "loading" };
 
-function classifyIssuesError(err: unknown): IssuesFetchFailure {
+export function classifyIssuesError(err: unknown): IssuesFetchFailure {
   const ghReason = extractGithubUnavailableReason(err);
   if (ghReason !== null) {
     return { kind: "github", reason: ghReason };
@@ -137,7 +153,7 @@ function applyProjectFetchOutcome(
   outcome: ProjectFetchOutcome,
   forScopeKey: string,
   projectId: ProjectId,
-  auth: AuthCallbacks,
+  auth: IssuesAuthCallbacks,
   setScopedState: Dispatch<SetStateAction<ScopedIssuesState>>,
 ): void {
   if (outcome.ok) {
@@ -151,15 +167,7 @@ function applyProjectFetchOutcome(
     );
     return;
   }
-  if (outcome.failure.kind === "api" && outcome.failure.code === "UNAUTHORIZED") {
-    auth.onUnauthorized();
-    return;
-  }
-  if (
-    outcome.failure.kind === "api" &&
-    outcome.failure.code === "CONTRACT_VERSION_MISMATCH"
-  ) {
-    auth.onVersionMismatch();
+  if (dispatchIssuesAuthFailure(outcome.failure, auth)) {
     return;
   }
   setScopedState((prev) =>
@@ -176,7 +184,7 @@ interface FetchTracker {
   activeScope: string;
   readonly seqByProject: Map<ProjectId, number>;
   targetIds: readonly ProjectId[];
-  auth: AuthCallbacks;
+  auth: IssuesAuthCallbacks;
 }
 
 function startTrackedProjectFetch(

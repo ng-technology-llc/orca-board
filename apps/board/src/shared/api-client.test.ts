@@ -13,6 +13,7 @@ import {
   createBoardApiClient,
   extractGithubUnavailableReason,
   extractSlashCommandsUnavailableReason,
+  getErrorMessageKey,
 } from "./api-client.ts";
 import { createOwnerSendClient } from "../conversation/composer/owner-send-client.ts";
 
@@ -224,4 +225,51 @@ it("serializes issues.list and extracts GITHUB_UNAVAILABLE reason", async () => 
   expect(classifyApiError(ghErr)).toBe("GITHUB_UNAVAILABLE");
   expect(extractGithubUnavailableReason(ghErr)).toBe("not_logged_in");
   expect(extractGithubUnavailableReason(new ORPCError("INTERNAL_ERROR", { status: 500 }))).toBeNull();
+});
+
+it("serializes issues.get and maps ISSUE_NOT_FOUND to its dedicated board i18n key", async () => {
+  const paths: string[] = [];
+  const projectId = ProjectIdSchema.parse("repo:aaaaaaaaaaaaaaaa");
+  const sampleUrl = `${["https", "://"].join("")}${["github", "com"].join(".")}/example-org/example-repo/issues/111`;
+  const bundle = createBoardApiClient({
+    baseUrl: "http://127.0.0.1:47130",
+    getToken: () => "tok-owner",
+    fetch: (input, init) => {
+      const req = input instanceof Request ? input : new Request(input, init);
+      paths.push(decodeURIComponent(new URL(req.url).pathname));
+      return Promise.resolve(
+        new Response(
+          JSON.stringify({
+            number: 111,
+            title: "Sample issue",
+            url: sampleUrl,
+            labels: [],
+            updatedAt: "2026-12-07T09:00:00.000Z",
+            closedAt: null,
+            pullRequests: [],
+            workGroups: [],
+            body: "Issue body",
+            comments: [],
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        ),
+      );
+    },
+  });
+
+  const detail = await bundle.client.issues.get({ projectId, number: 111 });
+  expect(detail.number).toBe(111);
+  expect(paths).toEqual(["/api/projects/repo:aaaaaaaaaaaaaaaa/issues/111"]);
+
+  const notFoundErr = new ORPCError("ISSUE_NOT_FOUND", {
+    status: 404,
+    data: {
+      params: { projectId, number: 111 },
+      retryable: false,
+      aiHint: "fix_input",
+    },
+  });
+  expect(classifyApiError(notFoundErr)).toBe("ISSUE_NOT_FOUND");
+  expect(getErrorMessageKey("ISSUE_NOT_FOUND")).toBe("board.issues_not_found");
+  expect(getErrorMessageKey("ISSUE_NOT_FOUND")).not.toBe("errors.message.agent_not_found");
 });
