@@ -17,6 +17,7 @@ import { PerMachineSerialQueue } from "./adapters/remote-file-slice-reader.ts";
 import { createSessionLocator } from "./adapters/session-locator.ts";
 import { createSqliteStore, type StoragePort } from "./adapters/sqlite-store.ts";
 import { API_PREFIX, createHttpApp } from "./api/http-app.ts";
+import { createOwnerAgentFilesRouteHandler } from "./api/owner-agent-files-route.ts";
 import { createOwnerLaunchRouteHandler } from "./api/owner-launch-route.ts";
 import { createOwnerSendRouteHandler } from "./api/owner-send-route.ts";
 import { createOwnerSlashCommandsRouteHandler } from "./api/owner-slash-commands-route.ts";
@@ -24,6 +25,7 @@ import { attachPreStartupErrorHandlers, attachProcessLifecycleHandlers, closeHtt
 import { assertServerRuntimeNotOwnerCopy, assertServerStartupEnvNotOwnerCopy } from "./server-owner-copy-guard.ts";
 import { createDefaultLoggerAndLock, resolveBoardStaticReader, resolveEffectiveHomeDir, resolveHerdrEnv } from "./server-bootstrap.ts";
 import { createAgentActionService, type AgentActionService } from "./service/agent-action-service.ts";
+import { createAgentFilesService, type AgentFilesService } from "./service/agent-files-service.ts";
 import { createAgentLaunchService, type AgentLaunchService } from "./service/agent-launch-service.ts";
 import { createAgentSlashCommandsService, type AgentSlashCommandsService } from "./service/agent-slash-commands-service.ts";
 import { createAuthService, type AuthService } from "./service/auth-service.ts";
@@ -36,7 +38,7 @@ import { StagedImageStore } from "./service/staged-image-store.ts";
 
 export {
   API_PREFIX, ConfigValidationError, ServerAlreadyRunningError, loadServerConfig,
-  type AgentActionService, type AgentLaunchService, type AgentSlashCommandsService, type AuthService, type BoardEventBus,
+  type AgentActionService, type AgentFilesService, type AgentLaunchService, type AgentSlashCommandsService, type AuthService, type BoardEventBus,
   type BoardService, type ConversationService,
   type FileSliceReaderPort, type HerdrClientPort, type HerdrDispatchPort,
   type LoadConfigOptions,
@@ -59,6 +61,7 @@ export interface RunningServer {
   readonly authService: AuthService; readonly boardService: BoardService;
   readonly conversationService: ConversationService; readonly agentActionService: AgentActionService;
   readonly agentSlashCommandsService: AgentSlashCommandsService;
+  readonly agentFilesService: AgentFilesService;
   readonly ownerSendService: OwnerSendService; readonly questionService: QuestionService;
   readonly agentLaunchService: AgentLaunchService;
   readonly store: StoragePort; readonly logger: ServerLogger;
@@ -72,6 +75,7 @@ interface AssembledRuntime {
   readonly ownerToken: string; readonly boardService: BoardService;
   readonly conversationService: ConversationService; readonly agentActionService: AgentActionService;
   readonly agentSlashCommandsService: AgentSlashCommandsService;
+  readonly agentFilesService: AgentFilesService;
   readonly ownerSendService: OwnerSendService; readonly questionService: QuestionService;
   readonly agentLaunchService: AgentLaunchService;
   readonly boundPortRef: { port: number };
@@ -136,6 +140,11 @@ function assembleRuntime(config: ServerConfig, logger: ServerLogger, options?: S
     probeTimeoutSeconds: config.agents.slash_commands_probe_timeout_seconds,
     ...homeOpt, ...nowOpt,
   });
+  const agentFilesService = createAgentFilesService({
+    boardService, herdrClient, logger,
+    gitTimeoutSeconds: config.herdr.remote_exec_timeout_seconds,
+    ...nowOpt,
+  });
   const ownerSendService = createOwnerSendService({
     boardService, conversationService, stagedImages, herdrClient, herdrDispatch, logger, remoteQueue,
     remoteExecTimeoutSeconds: config.herdr.remote_exec_timeout_seconds, ...nowOpt,
@@ -152,7 +161,7 @@ function assembleRuntime(config: ServerConfig, logger: ServerLogger, options?: S
     ...(options?.claudeBin !== undefined ? { claudeBin: options.claudeBin } : {}),
     ...(options?.agyBin !== undefined ? { agyBin: options.agyBin } : {}), ...nowOpt,
   });
-  return { herdrScope, store, authService, ownerToken: authService.ensureOwnerToken(), boardService, conversationService, agentActionService, agentSlashCommandsService, ownerSendService, questionService, agentLaunchService, boundPortRef };
+  return { herdrScope, store, authService, ownerToken: authService.ensureOwnerToken(), boardService, conversationService, agentActionService, agentSlashCommandsService, agentFilesService, ownerSendService, questionService, agentLaunchService, boundPortRef };
 }
 
 async function stopRuntimeServices(runtime: AssembledRuntime): Promise<void> {
@@ -185,6 +194,7 @@ function createRunningServerHandle(params: {
     authService: params.runtime.authService, boardService: params.runtime.boardService,
     conversationService: params.runtime.conversationService, agentActionService: params.runtime.agentActionService,
     agentSlashCommandsService: params.runtime.agentSlashCommandsService,
+    agentFilesService: params.runtime.agentFilesService,
     ownerSendService: params.runtime.ownerSendService, questionService: params.runtime.questionService,
     agentLaunchService: params.runtime.agentLaunchService,
     store: params.runtime.store, logger: params.logger,
@@ -216,6 +226,11 @@ export async function startServer(options?: StartServerOptions): Promise<Running
         createOwnerSlashCommandsRouteHandler({
           authService: runtime.authService,
           agentSlashCommandsService: runtime.agentSlashCommandsService,
+          logger,
+        }),
+        createOwnerAgentFilesRouteHandler({
+          authService: runtime.authService,
+          agentFilesService: runtime.agentFilesService,
           logger,
         }),
       ],

@@ -24,9 +24,8 @@ export const SEGMENT2_ERROR_CODES = [
   "RATE_LIMITED",
 ] as const;
 
-export const SLASH_COMMANDS_ERROR_CODES = [
-  "SLASH_COMMANDS_UNAVAILABLE",
-] as const;
+export const SLASH_COMMANDS_ERROR_CODES = ["SLASH_COMMANDS_UNAVAILABLE"] as const;
+export const AGENT_FILES_ERROR_CODES = ["AGENT_FILES_UNAVAILABLE"] as const;
 
 export const ALL_ERROR_CODES = [
   ...ERROR_CODES,
@@ -34,6 +33,7 @@ export const ALL_ERROR_CODES = [
   ...SEGMENT3_ERROR_CODES,
   ...SEGMENT5_ERROR_CODES,
   ...SLASH_COMMANDS_ERROR_CODES,
+  ...AGENT_FILES_ERROR_CODES,
 ] as const;
 
 export const AllErrorCodeSchema = z.enum(ALL_ERROR_CODES);
@@ -87,9 +87,11 @@ export const SEGMENT2_ERROR_MESSAGE_I18N_KEYS = {
 
 export const SLASH_COMMANDS_ERROR_MESSAGE_I18N_KEYS = {
   SLASH_COMMANDS_UNAVAILABLE: "errors.message.slash_commands_unavailable",
-} as const satisfies Readonly<
-  Record<(typeof SLASH_COMMANDS_ERROR_CODES)[number], `errors.message.${string}`>
->;
+} as const satisfies Readonly<Record<(typeof SLASH_COMMANDS_ERROR_CODES)[number], `errors.message.${string}`>>;
+
+export const AGENT_FILES_ERROR_MESSAGE_I18N_KEYS = {
+  AGENT_FILES_UNAVAILABLE: "errors.message.agent_files_unavailable",
+} as const satisfies Readonly<Record<(typeof AGENT_FILES_ERROR_CODES)[number], `errors.message.${string}`>>;
 
 export const ALL_ERROR_MESSAGE_I18N_KEYS = {
   ...ERROR_MESSAGE_I18N_KEYS,
@@ -97,6 +99,7 @@ export const ALL_ERROR_MESSAGE_I18N_KEYS = {
   ...SEGMENT3_ERROR_MESSAGE_I18N_KEYS,
   ...SEGMENT5_ERROR_MESSAGE_I18N_KEYS,
   ...SLASH_COMMANDS_ERROR_MESSAGE_I18N_KEYS,
+  ...AGENT_FILES_ERROR_MESSAGE_I18N_KEYS,
 } as const satisfies Readonly<Record<AllErrorCode, `errors.message.${string}`>>;
 
 export type AllErrorMessageI18nKey =
@@ -149,9 +152,8 @@ export type ErrorExitCategory = (typeof ERROR_EXIT_CATEGORY_VALUES)[number];
  * Coarse-grained CLI exit-code category mapping (ADR 0010) owned by the
  * contract so adding error codes in future segments does not break CLI builds.
  */
-export const SLASH_COMMANDS_ERROR_EXIT_CATEGORIES = {
-  SLASH_COMMANDS_UNAVAILABLE: "backend_unavailable",
-} as const;
+export const SLASH_COMMANDS_ERROR_EXIT_CATEGORIES = { SLASH_COMMANDS_UNAVAILABLE: "backend_unavailable" } as const;
+export const AGENT_FILES_ERROR_EXIT_CATEGORIES = { AGENT_FILES_UNAVAILABLE: "backend_unavailable" } as const;
 
 export const ERROR_EXIT_CATEGORIES = {
   UNAUTHORIZED: "auth",
@@ -167,6 +169,7 @@ export const ERROR_EXIT_CATEGORIES = {
   ...SEGMENT3_ERROR_EXIT_CATEGORIES,
   ...SEGMENT5_ERROR_EXIT_CATEGORIES,
   ...SLASH_COMMANDS_ERROR_EXIT_CATEGORIES,
+  ...AGENT_FILES_ERROR_EXIT_CATEGORIES,
 } as const satisfies Readonly<Record<AllErrorCode, ErrorExitCategory>>;
 
 export const ErrorParamValueSchema = z.union([
