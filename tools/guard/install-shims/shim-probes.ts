@@ -151,22 +151,22 @@ export function evaluateStatTrust(params: {
     return `${params.kindLabel}存在 other 写权限（${params.targetPath}，mode=${modeOctal}），请执行 chmod o-w 收紧权限`;
   }
   if ((params.mode & 0o020) !== 0) {
+    if (params.policy.lookupGroupMembers !== undefined) {
+      return evaluateGroupMembersTrust({
+        targetPath: params.targetPath,
+        gid: params.gid,
+        modeOctal,
+        kindLabel: params.kindLabel,
+        currentUid: params.policy.currentUid,
+        lookup: params.policy.lookupGroupMembers(params.gid),
+      });
+    }
     const isRootPrivateGroup = params.uid === 0 && params.gid === 0;
     const isUserPrivateGroup =
       params.uid === params.policy.currentUid &&
       params.gid === params.policy.currentGid &&
       params.policy.isExclusiveUserPrivateGroup(params.gid);
     if (!isRootPrivateGroup && !isUserPrivateGroup) {
-      if (params.policy.lookupGroupMembers !== undefined) {
-        return evaluateGroupMembersTrust({
-          targetPath: params.targetPath,
-          gid: params.gid,
-          modeOctal,
-          kindLabel: params.kindLabel,
-          currentUid: params.policy.currentUid,
-          lookup: params.policy.lookupGroupMembers(params.gid),
-        });
-      }
       return `${params.kindLabel}存在共享用户组写权限（${params.targetPath}，mode=${modeOctal}，gid=${String(params.gid)}），请执行 chmod g-w 收紧权限`;
     }
   }

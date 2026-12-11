@@ -33,7 +33,7 @@ node tools/install-shims.ts
 
 macOS 上按同一条 `node tools/install-shims.ts` 命令安装即可，无需手工指定 `--real-gh` 或 `--real-git`（先确认 `~/.local/bin` 在 `PATH` 中排在 `/opt/homebrew/bin` 与 `/usr/bin` 前面）。
 
-Apple Silicon 上 Homebrew 的 `/opt/homebrew/bin` 默认权限为 `0775`、属组 `admin`。安装脚本保持「只放行只有 `root` 和当前账号能写的路径」这一边界，会经本机 `/usr/bin/dscl` 核对目标组的全部成员（含直接成员、`GroupMembers` UUID、主组与嵌套组，且要求 `CSPSearchPath` 仅为 `/Local/Default`、不含系统动态计算组）：
+Apple Silicon 上 Homebrew 的 `/opt/homebrew/bin` 默认权限为 `0775`、属组 `admin`。安装脚本保持「只放行只有 `root` 和当前账号能写的路径」这一边界，会经本机 `/usr/bin/dscl` 与 `/usr/bin/plutil` 核对目标组（含 `admin` 与 `gid=0` 的 `wheel`）的全部成员（含直接成员、`GroupMembers` UUID、主组与嵌套组，且校验实际生效的 `SearchPath` 与 `SearchPolicy` 仅为 `/Local/Default`、不含系统动态计算组）：
 
 - `admin` 组内仅含 `root` 与当前账号时，自动放行 `/opt/homebrew/bin/gh`；
 - 组内存在其他账号（多管理员共用机器等）或无法查清组成员时，照旧拒绝并在报错中标明具体目录与组名（需用 `chmod g-w` 收紧权限，或改用 `--real-gh <绝对路径>` 显式指定可信路径）。详细说明见 [push-guard.md](push-guard.md#macos-安装说明与-homebrew-目录放行条件)。
