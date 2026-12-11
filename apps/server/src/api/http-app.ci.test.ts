@@ -116,6 +116,7 @@ async function setup(withService: boolean) {
     projectResolver: {
       resolveProject: (input) =>
         Promise.resolve({ kind: "local", id: deriveLocalProjectId(input.machineCode, input.cwd), machineCode: input.machineCode, name: "app" }),
+      lookupRemoteRepo: () => Promise.resolve(null),
       clearCache(): void {
         // no-op
       },
