@@ -1,7 +1,7 @@
 // 验收测试：#327 验收标准第 7 条（订阅方停着不读时后台压着的数据有上限、后台不卡、恢复后追得上）。
 // 量法：订阅方停读、终端狂打输出直到后台不再要数据；然后让假 herdr-core 停发，订阅方恢复读、把管道里剩下的全读完。
 // 这时读到的 = 后台压着的 + 已经离开后台的（停发那一刻这条 HTTP 连接两端内核里排着的，加上订阅方已读进来没交出的）。
-// 后者当场从 /proc/net/tcp 量出来扣掉；那是 SSE 文本，output 是 base64，至少放大 4/3，所以按原始字节最多算它的 3/4。
+// 后者当场按平台量出来扣掉（Linux 读 /proc/net/tcp*，macOS 用 lsof）；那是 SSE 文本，output 是 base64，至少放大 4/3，所以按原始字节最多算它的 3/4。
 import { expect, it } from "vitest";
 import type { FakeHerdrCore } from "./terminal-screen-stream-core-test-fixture.ts";
 import { ScreenStreamClient, loopbackQueuedBytes, ownerHeaders, waitUntil, withScreenStreamEnv } from "./terminal-screen-stream-test-fixture.ts";

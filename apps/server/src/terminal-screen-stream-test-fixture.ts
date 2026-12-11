@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { request, type ClientRequest, type IncomingMessage } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -6,6 +6,7 @@ import { CONTRACT_VERSION, CONTRACT_VERSION_HEADER, parseJson } from "@orca-boar
 import { z } from "zod";
 import { startServer, type RunningServer } from "./index.ts";
 import { FakeHerdrCore, type FakeTerminalSpec } from "./terminal-screen-stream-core-test-fixture.ts";
+import { measureLoopbackTcpQueuedBytes } from "./testing/host-process-inspection-test-fixture.ts";
 
 export interface ScreenStreamEnv { readonly core: FakeHerdrCore; readonly server: RunningServer }
 
@@ -244,26 +245,10 @@ export class ScreenStreamClient {
   private notify(): void { for (const listener of [...this.listeners]) listener(); }
 }
 
-function portOf(address: string | undefined): number {
-  return Number.parseInt(address?.split(":").pop() ?? "", 16);
-}
-
 /**
  * Bytes the kernel holds for one loopback TCP connection right now: the server end's unsent queue plus the
- * client end's unread queue (Linux /proc/net/tcp and tcp6). Data there has already left the backend.
+ * client end's unread queue (Linux `/proc/net/tcp*`, macOS `lsof`). Data there has already left the backend.
  */
 export function loopbackQueuedBytes(clientPort: number, serverPort: number): number {
-  const rows = ["/proc/net/tcp", "/proc/net/tcp6"].filter((file) => existsSync(file))
-    .flatMap((file) => readFileSync(file, "utf8").split("\n").slice(1))
-    .map((line) => {
-      const fields = line.trim().split(/\s+/u);
-      const [tx = 0, rx = 0] = (fields[4] ?? "").split(":").map((hex) => Number.parseInt(hex, 16));
-      return { local: portOf(fields[1]), remote: portOf(fields[2]), tx, rx };
-    });
-  const serverEnd = rows.filter((r) => r.local === serverPort && r.remote === clientPort);
-  const clientEnd = rows.filter((r) => r.local === clientPort && r.remote === serverPort);
-  if (serverEnd.length !== 1 || clientEnd.length !== 1) {
-    throw new Error(`127.0.0.1:${String(clientPort)} <-> :${String(serverPort)} not found once per end in /proc/net/tcp (this measurement needs Linux)`);
-  }
-  return serverEnd.reduce((sum, r) => sum + r.tx, 0) + clientEnd.reduce((sum, r) => sum + r.rx, 0);
+  return measureLoopbackTcpQueuedBytes(clientPort, serverPort);
 }

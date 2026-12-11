@@ -21,6 +21,7 @@ import {
   type ProbeCommand,
 } from "./agent-slash-commands-fakes-test-fixture.ts";
 import { API_PREFIX, loadServerConfig, startServer, type RunningServer } from "./index.ts";
+import { isProcessAlive } from "./testing/host-process-inspection-test-fixture.ts";
 
 // #449 acceptance fixture: one isolated backend (ORCA_HOME, HC_SESSION and XDG paths in a temporary folder) over the
 // fake herdr-core, with the fake `claude` / `agy` first on PATH and every PATH folder that holds a real `claude` or
@@ -308,13 +309,9 @@ export async function expectNewRegisteredErrorCode(reply: SlashReply): Promise<s
   return code;
 }
 
-/** True while `pid` is a live (not zombie) process; reads /proc, so only meaningful on Linux. */
+/** True while `pid` is a live (not zombie) process on Linux or macOS. */
 export function isProcessRunning(pid: number): boolean {
-  const statFile = `/proc/${String(pid)}/stat`;
-  if (!existsSync(statFile)) return false;
-  const stat = readFileSync(statFile, "utf8");
-  const state = stat.slice(stat.lastIndexOf(")") + 2, stat.lastIndexOf(")") + 3);
-  return state !== "Z" && state !== "X";
+  return isProcessAlive(pid);
 }
 
 const InitializeRequestSchema = z.object({

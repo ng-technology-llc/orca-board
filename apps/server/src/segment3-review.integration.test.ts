@@ -1,5 +1,5 @@
 import { execFileSync, spawn } from "node:child_process";
-import { chmodSync, mkdtempSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -19,6 +19,7 @@ import { REMOTE_PROCESS_CHECK_SH, parseRemoteProcessCheckBuffer } from "./adapte
 import { REMOTE_LOCATE_PY } from "./adapters/session-locator-remote.ts";
 import { isInteractiveBareShell } from "./service/agent-recognition.ts";
 import { startServer } from "./index.ts";
+import { readLinuxProcessStartTicks } from "./testing/host-process-inspection-test-fixture.ts";
 
 const tempDirs: string[] = [];
 
@@ -155,11 +156,14 @@ it("Review #1/#7: REMOTE_LOCATE_PY locates real Claude & agy child processes and
   });
   const childPid = child.pid ?? 0;
   try {
-    const statRaw = readFileSync(`/proc/${String(childPid)}/stat`, "utf8");
-    const startTicks = Number.parseInt(statRaw.slice(statRaw.lastIndexOf(")") + 1).trim().split(/\s+/u)[19] ?? "0", 10);
+    const startTicks = readLinuxProcessStartTicks(childPid);
     writeFileSync(
       join(sessionsDir, `${String(childPid)}.json`),
-      JSON.stringify({ sessionId: "cl-real-1", procStart: startTicks, cwd: dir }),
+      JSON.stringify({
+        sessionId: "cl-real-1",
+        ...(startTicks !== null ? { procStart: startTicks } : {}),
+        cwd: dir,
+      }),
       "utf8",
     );
 

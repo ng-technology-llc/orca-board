@@ -1,4 +1,4 @@
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, watch, writeFileSync, type FSWatcher } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, watch, writeFileSync, type FSWatcher } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { CONTRACT_VERSION, CONTRACT_VERSION_HEADER, ConversationSessionIdSchema } from "@orca-board/contract";
@@ -6,6 +6,7 @@ import { afterEach, expect, it } from "vitest";
 import type { SessionLocatorPort } from "./adapters/conversation-types.ts";
 import { createLocalFileSliceReader, type FileSliceReaderPort } from "./adapters/local-file-slice-reader.ts";
 import { startServer, type RunningServer } from "./index.ts";
+import { findRunningProcessesByCmdline } from "./testing/host-process-inspection-test-fixture.ts";
 
 // #480 验收标准 1、2：后台已经接下交办人的操作（发消息、叫停、传图），这些操作要另起一个 `hc connect` 进程去找
 // herdr-core 办；herdr-core 还没回话时后台被停（测试收尾、服务重启都会这样）。server.stop() 返回以后，
@@ -37,20 +38,7 @@ function errorCode(err: unknown): string | undefined {
 
 /** 这台机器上命令行里带着 `fakeHcBin` 的进程（pid + 命令行）。 */
 function runningProcessesOf(fakeHcBin: string): string[] {
-  const found: string[] = [];
-  for (const entry of readdirSync("/proc")) {
-    if (!/^\d+$/u.test(entry)) continue;
-    let cmdline: string;
-    try {
-      cmdline = readFileSync(`/proc/${entry}/cmdline`, "utf8");
-    } catch (err: unknown) {
-      // 列目录和读文件之间进程退出了。
-      if (errorCode(err) === "ENOENT" || errorCode(err) === "ESRCH") continue;
-      throw err;
-    }
-    if (cmdline.includes(fakeHcBin)) found.push(`${entry} ${cmdline.split("\0").join(" ").trim()}`);
-  }
-  return found;
+  return findRunningProcessesByCmdline(fakeHcBin);
 }
 
 function readLines(file: string): string[] {
