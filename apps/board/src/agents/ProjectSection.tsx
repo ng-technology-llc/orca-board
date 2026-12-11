@@ -12,6 +12,7 @@ import {
   useRef,
   useState,
   type KeyboardEvent,
+  type RefObject,
   type ReactElement,
 } from "react";
 import { TreeRowItem } from "../terminals/ProjectTreeRows.tsx";
@@ -25,6 +26,7 @@ import {
   flattenProjectTreeRows,
   resolveActiveRowKey,
   resolveTreeKeyAction,
+  type FlatTreeRow,
   type TreeKeyAction,
 } from "./terminal-tree-rows.ts";
 import type { ProjectTreeSection } from "./terminal-tree.ts";
@@ -94,6 +96,42 @@ function dispatchTreeAction(
   }
 }
 
+function handleTreeKeyDown(
+  event: KeyboardEvent<HTMLLIElement>,
+  tree: {
+    readonly rows: readonly FlatTreeRow[];
+    readonly index: number;
+    readonly treeRef: RefObject<HTMLUListElement | null>;
+    readonly setFocusedRowKey: (rowKey: string) => void;
+    readonly handlers: {
+      readonly isSidebar: boolean;
+      readonly onTogglePlainGroup: (toggleId: string) => void;
+      readonly onSelectAgent: (agent: AgentSummary) => void;
+      readonly onMarkReadAgent: (agent: AgentSummary) => void;
+      readonly onSelectTerminal: (terminal: PlainTerminalSummary) => void;
+    };
+  },
+): void {
+  const { rows, index, handlers } = tree;
+  const action = resolveTreeKeyAction(rows, index, event.key, { allowMarkRead: handlers.isSidebar });
+  if (action === null) {
+    if (event.key === " " && event.target === event.currentTarget) event.preventDefault();
+    return;
+  }
+  if ((action.type === "activate" || action.type === "mark_read") && event.target !== event.currentTarget) return;
+  event.preventDefault();
+  dispatchTreeAction(action, {
+    focusIndex: (rowKey, targetIndex) => {
+      tree.setFocusedRowKey(rowKey);
+      focusTreeChild(tree.treeRef.current, targetIndex);
+    },
+    togglePlainGroup: handlers.onTogglePlainGroup,
+    onSelectAgent: handlers.onSelectAgent,
+    onMarkReadAgent: handlers.onMarkReadAgent,
+    onSelectTerminal: handlers.onSelectTerminal,
+  });
+}
+
 function ProjectTreeBlock(props: {
   readonly locale: Locale;
   readonly displayName: string;
@@ -115,24 +153,6 @@ function ProjectTreeBlock(props: {
   const selectedIndex = findSelectedRowIndex(rows, props.selectedAgentId, props.selectedTerminalId);
   const activeRowKey = resolveActiveRowKey(rows, focusedRowKey, selectedIndex);
 
-  const handleKeyDown = (index: number, event: KeyboardEvent<HTMLLIElement>): void => {
-    const action = resolveTreeKeyAction(rows, index, event.key, { allowMarkRead: props.isSidebar });
-    if (action === null) {
-      if (event.key === " " && event.target === event.currentTarget) event.preventDefault();
-      return;
-    }
-    if ((action.type === "activate" || action.type === "mark_read") && event.target !== event.currentTarget) return;
-    event.preventDefault();
-    dispatchTreeAction(action, {
-      focusIndex: (rowKey, targetIndex) => {
-        setFocusedRowKey(rowKey);
-        focusTreeChild(treeRef.current, targetIndex);
-      },
-      togglePlainGroup: props.onTogglePlainGroup,
-      onSelectAgent: props.onSelectAgent, onMarkReadAgent: props.onMarkReadAgent, onSelectTerminal: props.onSelectTerminal,
-    });
-  };
-
   return (
     <div className="project-table-scroll">
       <ProjectTableHeader locale={props.locale} hasAgents={props.section.agentCount > 0} />
@@ -147,7 +167,9 @@ function ProjectTreeBlock(props: {
             selectedAgentId={props.selectedAgentId} selectedTerminalId={props.selectedTerminalId}
             tabIndex={row.key === activeRowKey ? 0 : -1}
             onFocusRow={() => { setFocusedRowKey(row.key); }}
-            onKeyDownRow={(event) => { handleKeyDown(index, event); }}
+            onKeyDownRow={(event) => {
+              handleTreeKeyDown(event, { rows, index, treeRef, setFocusedRowKey, handlers: props });
+            }}
             onSelectAgent={props.onSelectAgent} onMarkReadAgent={props.onMarkReadAgent}
             onSelectTerminal={props.onSelectTerminal} onTogglePlainGroup={props.onTogglePlainGroup}
             {...(props.onRenameAgent !== undefined ? { onRenameAgent: props.onRenameAgent } : {})}

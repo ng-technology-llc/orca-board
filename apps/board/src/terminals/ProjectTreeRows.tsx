@@ -107,6 +107,41 @@ function TeamGroupRow(props: {
   );
 }
 
+function ConversationTreeRow(props: {
+  readonly locale: Locale;
+  readonly agent: AgentSummary;
+  readonly row: Extract<FlatTreeRow, { readonly kind: "terminal" }>;
+  readonly isSidebar: boolean;
+  readonly referenceNowMs: number;
+  readonly selectedAgentId: AgentId | null;
+  readonly tabIndex: number;
+  readonly onFocusRow: () => void;
+  readonly onKeyDownRow: (event: KeyboardEvent<HTMLLIElement>) => void;
+  readonly onSelectAgent: (agent: AgentSummary) => void;
+  readonly onMarkReadAgent: (agent: AgentSummary) => void;
+  readonly onRenameAgent?: (agent: AgentSummary, name: string) => Promise<void>;
+}): ReactElement {
+  const { agent, row } = props;
+  return (
+    <AgentRow
+      locale={props.locale}
+      agent={agent}
+      isSidebar={props.isSidebar}
+      depth={row.depth}
+      guides={row.guides}
+      suppressGroupLabel={row.suppressGroupLabel}
+      referenceNowMs={props.referenceNowMs}
+      isSelected={props.selectedAgentId === agent.id}
+      tabIndex={props.tabIndex}
+      onFocusRow={props.onFocusRow}
+      onKeyDownRow={props.onKeyDownRow}
+      onSelectAgent={props.onSelectAgent}
+      onMarkReadAgent={props.onMarkReadAgent}
+      {...(props.onRenameAgent !== undefined ? { onRenameAgent: props.onRenameAgent } : {})}
+    />
+  );
+}
+
 export function TreeRowItem(props: {
   readonly locale: Locale;
   readonly row: FlatTreeRow;
@@ -145,17 +180,7 @@ export function TreeRowItem(props: {
     );
   }
   if (row.node.item.kind === "agent") {
-    const { agent } = row.node.item;
-    return (
-      <AgentRow
-        locale={locale} agent={agent} isSidebar={props.isSidebar} depth={row.depth} guides={row.guides}
-        suppressGroupLabel={row.suppressGroupLabel} referenceNowMs={props.referenceNowMs}
-        isSelected={props.selectedAgentId === agent.id}
-        tabIndex={props.tabIndex} onFocusRow={props.onFocusRow} onKeyDownRow={props.onKeyDownRow}
-        onSelectAgent={props.onSelectAgent} onMarkReadAgent={props.onMarkReadAgent}
-        {...(props.onRenameAgent !== undefined ? { onRenameAgent: props.onRenameAgent } : {})}
-      />
-    );
+    return <ConversationTreeRow {...props} agent={row.node.item.agent} row={row} />;
   }
   return (
     <PlainTerminalRow

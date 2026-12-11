@@ -9,6 +9,12 @@ import type {
 } from "@orca-board/contract";
 import { t, type Locale, type LocalizedText } from "@orca-board/i18n";
 import { getErrorMessageKey, type BoardApiErrorCode } from "../shared/api-client.ts";
+import {
+  formatSidebarRowAriaLabel,
+  formatSidebarRowTitle,
+  formatTerminalLabelSummary,
+  resolveTreeRowLabels,
+} from "../terminals/TerminalTreeParts.tsx";
 import type { BoardConnectionState } from "./board-store.ts";
 
 /** The parts any place that shows a conversation's name needs; the dictionary joins them. */
@@ -211,4 +217,39 @@ export function formatByteSizeText(locale: Locale, bytes: number): LocalizedText
         ? `${(bytes / 1024).toFixed(1)} KB`
         : `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
   return t(locale, "conversation.tool_output_bytes", { size });
+}
+
+export interface AgentRowText {
+  readonly displayName: string;
+  readonly rowLabels: ReturnType<typeof resolveTreeRowLabels>;
+  readonly rowTitle: LocalizedText | undefined;
+  readonly rowAriaLabel: LocalizedText | undefined;
+  readonly openAriaLabel: LocalizedText;
+}
+
+/** Everything a conversation row says about itself, all under the one displayed name. */
+export function resolveAgentRowText(
+  locale: Locale,
+  agent: AgentSummary,
+  isSidebar: boolean,
+  suppressGroupLabel: boolean,
+): AgentRowText {
+  const displayName = formatAgentDisplayName(locale, agent);
+  const statusText = formatAgentStatusLabel(locale, agent);
+  const rowLabels = resolveTreeRowLabels(locale, agent.roleLabel, agent.groupLabel, suppressGroupLabel);
+  const { roleLabel, groupLabel } = rowLabels;
+  const summary = formatTerminalLabelSummary(locale, roleLabel, groupLabel);
+  return {
+    displayName,
+    rowLabels,
+    rowTitle: isSidebar
+      ? formatSidebarRowTitle(locale, statusText, roleLabel, groupLabel)
+      : (summary ?? undefined),
+    rowAriaLabel: isSidebar
+      ? formatSidebarRowAriaLabel(locale, displayName, statusText, roleLabel, groupLabel)
+      : undefined,
+    openAriaLabel: summary === null
+      ? t(locale, "board.open_conversation_aria", { name: displayName })
+      : t(locale, "board.open_conversation_with_labels_aria", { name: displayName, labels: summary }),
+  };
 }
