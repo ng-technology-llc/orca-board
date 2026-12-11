@@ -1,12 +1,21 @@
 import type { ProjectGroup, ProjectId } from "@orca-board/contract";
-import { t, type Locale } from "@orca-board/i18n";
+import {
+  t,
+  type EnMessages,
+  type Locale,
+  type MessageKey,
+  type MessageParamsForEntry,
+  type ZhCnMessages,
+} from "@orca-board/i18n";
 import { useId, useMemo, useRef, type ChangeEvent, type KeyboardEvent, type ReactElement } from "react";
 
 export type SidebarTabId = "conversations" | "issues" | "ci";
 
-type SidebarTabLabelKey =
-  | "board.sidebar_tab_conversations"
-  | "board.sidebar_tab_issues";
+type ParameterlessMessageKey = {
+  [K in MessageKey]: MessageParamsForEntry<ZhCnMessages[K], EnMessages[K]> extends undefined
+    ? K
+    : never;
+}[MessageKey];
 
 const ALL_PROJECTS_VALUE = "";
 
@@ -38,13 +47,24 @@ export function listRemoteRepoProjects(
     .sort(compareRepoOptions);
 }
 
+/** Returns `selectedProjectId` when it still matches a `remote_repo` project in `projects`, otherwise `null`. */
+export function resolveEffectiveProjectId(
+  projects: readonly ProjectGroup[],
+  selectedProjectId: ProjectId | null,
+): ProjectId | null {
+  if (selectedProjectId === null) return null;
+  return projects.some(
+    (project) => project.kind === "remote_repo" && project.id === selectedProjectId,
+  )
+    ? selectedProjectId
+    : null;
+}
+
 /** Shared project filter dropdown reused by sidebar views such as Issues and CI. */
 export function SidebarProjectFilter(props: SidebarProjectFilterProps): ReactElement {
   const options = useMemo(() => listRemoteRepoProjects(props.projects), [props.projects]);
   const selectedValue =
-    props.selectedProjectId !== null && options.some((opt) => opt.id === props.selectedProjectId)
-      ? props.selectedProjectId
-      : ALL_PROJECTS_VALUE;
+    resolveEffectiveProjectId(props.projects, props.selectedProjectId) ?? ALL_PROJECTS_VALUE;
 
   const handleChange = (event: ChangeEvent<HTMLSelectElement>): void => {
     const rawValue = event.currentTarget.value;
@@ -78,7 +98,7 @@ export function SidebarProjectFilter(props: SidebarProjectFilterProps): ReactEle
   );
 }
 
-export interface SidebarTabPageContext {
+interface SidebarTabPageContext {
   readonly locale: Locale;
   readonly projects: readonly ProjectGroup[];
   readonly selectedProjectId: ProjectId | null;
@@ -86,9 +106,14 @@ export interface SidebarTabPageContext {
   readonly renderConversations: () => ReactElement;
 }
 
+export interface SidebarTabsPanelProps extends SidebarTabPageContext {
+  readonly activeTab: SidebarTabId;
+  readonly onSelectTab: (tabId: SidebarTabId) => void;
+}
+
 interface SidebarTabSpec {
   readonly id: SidebarTabId;
-  readonly labelKey: SidebarTabLabelKey;
+  readonly labelKey: ParameterlessMessageKey;
   readonly renderPage: (context: SidebarTabPageContext) => ReactElement;
 }
 
@@ -99,7 +124,11 @@ function SidebarIssuesPage(props: {
   readonly onSelectProjectId: (projectId: ProjectId | null) => void;
 }): ReactElement {
   return (
-    <section className="sidebar-issues-page" data-testid="sidebar-issues-page">
+    <section
+      className="sidebar-issues-page"
+      data-testid="sidebar-issues-page"
+      data-selected-project-id={props.selectedProjectId ?? ""}
+    >
       <SidebarProjectFilter
         locale={props.locale}
         projects={props.projects}
@@ -205,16 +234,12 @@ function SidebarTabStrip(props: {
 }
 
 /** Table-driven sidebar tab strip and associated WAI-ARIA tabpanels. */
-export function SidebarTabsPanel(props: {
-  readonly activeTab: SidebarTabId;
-  readonly onSelectTab: (tabId: SidebarTabId) => void;
-  readonly pageContext: SidebarTabPageContext;
-}): ReactElement {
+export function SidebarTabsPanel(props: SidebarTabsPanelProps): ReactElement {
   const baseId = useId();
   return (
     <>
       <SidebarTabStrip
-        locale={props.pageContext.locale}
+        locale={props.locale}
         idPrefix={baseId}
         activeTab={props.activeTab}
         onSelectTab={props.onSelectTab}
@@ -230,7 +255,7 @@ export function SidebarTabsPanel(props: {
             aria-labelledby={tabDomId(baseId, tab.id)}
             hidden={!isSelected}
           >
-            {isSelected ? tab.renderPage(props.pageContext) : null}
+            {isSelected ? tab.renderPage(props) : null}
           </div>
         );
       })}

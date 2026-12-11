@@ -3,7 +3,11 @@ import { OTHER_PROJECT_ID, type ProjectGroup } from "@orca-board/contract";
 import { cleanup, render, screen } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
-import { SidebarProjectFilter, listRemoteRepoProjects } from "./SidebarTabStrip.tsx";
+import {
+  SidebarProjectFilter,
+  listRemoteRepoProjects,
+  resolveEffectiveProjectId,
+} from "./SidebarTabStrip.tsx";
 
 const ALPHA_ID = "repo:aaaaaaaaaaaaaaaa" as const;
 const BETA_ID = "repo:bbbbbbbbbbbbbbbb" as const;
@@ -25,6 +29,19 @@ it("lists only remote_repo projects sorted by name", () => {
     { id: ALPHA_ID, name: "alpha-repo" },
     { id: BETA_ID, name: "beta-repo" },
   ]);
+});
+
+it("resolves effective project id only when present as a remote_repo project", () => {
+  expect(resolveEffectiveProjectId(SAMPLE_PROJECTS, null)).toBeNull();
+  expect(resolveEffectiveProjectId(SAMPLE_PROJECTS, BETA_ID)).toBe(BETA_ID);
+  expect(resolveEffectiveProjectId(SAMPLE_PROJECTS, LOCAL_ID)).toBeNull();
+  expect(resolveEffectiveProjectId(SAMPLE_PROJECTS, OTHER_PROJECT_ID)).toBeNull();
+  expect(
+    resolveEffectiveProjectId(
+      SAMPLE_PROJECTS.filter((project) => project.id !== BETA_ID),
+      BETA_ID,
+    ),
+  ).toBeNull();
 });
 
 it("notifies selected project id and falls back to all when selection disappears", async () => {
