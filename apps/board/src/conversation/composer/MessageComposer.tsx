@@ -31,7 +31,7 @@ export interface MessageComposerProps {
   readonly viewingPreviousSession: boolean;
   readonly quotes: readonly ComposerQuote[];
   readonly onRemoveQuote: (index: number) => void;
-  readonly onQuotesSent: () => void;
+  readonly onQuotesSent: (sentQuotes: readonly ComposerQuote[]) => void;
   readonly onBackToCurrentSession: () => void;
   readonly onOpenTerminalFallback: () => void;
   readonly onMessageSent: (

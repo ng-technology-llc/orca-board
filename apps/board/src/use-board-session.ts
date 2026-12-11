@@ -1,6 +1,6 @@
 import type { AgentId, AgentSummary } from "@orca-board/contract";
 import { QueryClient, useMutation } from "@tanstack/react-query";
-import { useRef } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import {
   classifyApiError,
   createBoardApiClient,
@@ -31,6 +31,14 @@ import {
   createOwnerSendClient,
   type OwnerSendClient,
 } from "./conversation/composer/owner-send-client.ts";
+import {
+  appendComposerQuote,
+  removeComposerQuoteAt,
+  removeSentComposerQuotes,
+  updateQuoteListForKey,
+  type ComposerQuote,
+  type QuoteDraftsController,
+} from "./conversation/composer/composer-quote-format.ts";
 
 export interface BoardSessionOptions {
   readonly baseUrl?: string;
@@ -246,4 +254,43 @@ export function useRenameAgentAction(
         handleBoardActionError(params, err);
       });
   };
+}
+
+const EMPTY_QUOTES: readonly ComposerQuote[] = [];
+
+export function useQuoteDrafts(): QuoteDraftsController {
+  const [byAgent, setByAgent] = useState<ReadonlyMap<AgentId, readonly ComposerQuote[]>>(
+    () => new Map(),
+  );
+  const addQuote = useCallback((agentId: AgentId, quote: ComposerQuote): void => {
+    setByAgent((prev) =>
+      updateQuoteListForKey(prev, agentId, (list) => appendComposerQuote(list, quote)),
+    );
+  }, []);
+  const removeQuote = useCallback((agentId: AgentId, index: number): void => {
+    setByAgent((prev) =>
+      updateQuoteListForKey(prev, agentId, (list) => removeComposerQuoteAt(list, index)),
+    );
+  }, []);
+  const markQuotesSent = useCallback(
+    (agentId: AgentId, sentQuotes: readonly ComposerQuote[]): void => {
+      setByAgent((prev) =>
+        updateQuoteListForKey(prev, agentId, (list) =>
+          removeSentComposerQuotes(list, sentQuotes),
+        ),
+      );
+    },
+    [],
+  );
+  const clearAll = useCallback((): void => {
+    setByAgent((prev) => (prev.size === 0 ? prev : new Map()));
+  }, []);
+  const getQuotes = useCallback(
+    (agentId: AgentId): readonly ComposerQuote[] => byAgent.get(agentId) ?? EMPTY_QUOTES,
+    [byAgent],
+  );
+  return useMemo(
+    () => ({ getQuotes, addQuote, removeQuote, markQuotesSent, clearAll }),
+    [getQuotes, addQuote, removeQuote, markQuotesSent, clearAll],
+  );
 }

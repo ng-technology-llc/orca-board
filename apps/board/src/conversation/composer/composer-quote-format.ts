@@ -3,6 +3,60 @@ export interface ComposerQuote {
   readonly fromCode: boolean;
 }
 
+export interface QuoteDraftsController {
+  readonly getQuotes: (agentId: string) => readonly ComposerQuote[];
+  readonly addQuote: (agentId: string, quote: ComposerQuote) => void;
+  readonly removeQuote: (agentId: string, index: number) => void;
+  readonly markQuotesSent: (agentId: string, sentQuotes: readonly ComposerQuote[]) => void;
+  readonly clearAll: () => void;
+}
+
+export function appendComposerQuote(
+  quotes: readonly ComposerQuote[],
+  quote: ComposerQuote,
+): readonly ComposerQuote[] {
+  return [...quotes, { text: quote.text, fromCode: quote.fromCode }];
+}
+
+export function removeComposerQuoteAt(
+  quotes: readonly ComposerQuote[],
+  index: number,
+): readonly ComposerQuote[] {
+  if (index < 0 || index >= quotes.length) return quotes;
+  return [...quotes.slice(0, index), ...quotes.slice(index + 1)];
+}
+
+export function removeSentComposerQuotes(
+  current: readonly ComposerQuote[],
+  sent: readonly ComposerQuote[],
+): readonly ComposerQuote[] {
+  if (sent.length === 0 || current.length === 0) return current;
+  const remaining = new Map<ComposerQuote, number>();
+  for (const item of sent) {
+    remaining.set(item, (remaining.get(item) ?? 0) + 1);
+  }
+  return current.filter((item) => {
+    const count = remaining.get(item) ?? 0;
+    if (count <= 0) return true;
+    remaining.set(item, count - 1);
+    return false;
+  });
+}
+
+export function updateQuoteListForKey<TKey>(
+  byKey: ReadonlyMap<TKey, readonly ComposerQuote[]>,
+  key: TKey,
+  updater: (prev: readonly ComposerQuote[]) => readonly ComposerQuote[],
+): ReadonlyMap<TKey, readonly ComposerQuote[]> {
+  const prev = byKey.get(key) ?? [];
+  const nextList = updater(prev);
+  if (nextList === prev) return byKey;
+  const next = new Map(byKey);
+  if (nextList.length === 0) next.delete(key);
+  else next.set(key, nextList);
+  return next;
+}
+
 function stripEdgeBlankLines(raw: string): readonly string[] {
   const lines = raw.replace(/\r\n/gu, "\n").split("\n");
   let start = 0;
