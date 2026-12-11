@@ -260,3 +260,47 @@ it("resets tracked caret when switching agents so existing @ text does not auto-
   await waitFor(() => { expect(screen.queryByRole("listbox")).toBeNull(); });
   expect(textarea instanceof HTMLTextAreaElement ? textarea.value : "").toBe("@comp");
 });
+
+it("disables composer synchronously on Enter without waiting for async mutation notifications", async () => {
+  const user = userEvent.setup();
+  let resolveSend: () => void = () => undefined;
+  const sendGate = new Promise<void>((resolve) => { resolveSend = resolve; });
+  const apiBundle = createBoardApiClient({
+    baseUrl: "http://127.0.0.1:47130",
+    getToken: () => "tok-owner",
+    fetch: createFakeFetch(() => ({ unavailable: "not_in_git_repo" }), []),
+  });
+  const ownerSendClient: OwnerSendClient = {
+    sendMessage: async (input) => {
+      await sendGate;
+      return {
+        messageId: "msg:001122334455", agentId: input.agentId,
+        deliveryState: "delivered", sentAt: "2026-12-11T09:00:01.000Z", imageCount: 0,
+      };
+    },
+  };
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+  });
+  render(
+    <QueryClientProvider client={queryClient}>
+      <MessageComposer
+        locale="zh-CN" apiBundle={apiBundle} ownerSendClient={ownerSendClient}
+        agent={makeAgent("agy")} viewingPreviousSession={false} quotes={[]}
+        onRemoveQuote={() => undefined} onQuotesSent={() => undefined}
+        onBackToCurrentSession={() => undefined} onOpenTerminalFallback={() => undefined}
+        onMessageSent={() => undefined} onUnauthorized={() => undefined} onVersionMismatch={() => undefined}
+      />
+    </QueryClientProvider>,
+  );
+  const textarea = screen.getByTestId("composer-textarea");
+  await user.type(textarea, "@x");
+  await waitFor(() => { expect(screen.getByText("当前工作目录不在 git 仓库里")).toBeTruthy(); });
+
+  fireEvent.keyDown(textarea, { key: "Enter" });
+  expect(textarea instanceof HTMLTextAreaElement ? textarea.disabled : false).toBe(true);
+  resolveSend();
+  await waitFor(() => {
+    expect(textarea instanceof HTMLTextAreaElement ? textarea.disabled : true).toBe(false);
+  });
+});
