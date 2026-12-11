@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import {
@@ -111,7 +111,7 @@ function terminalRecords(workDir: string): readonly Record<string, unknown>[] {
 }
 
 // 假 herdr-core：只认 `hc connect`，按行读 JSON-RPC，答列表、读屏和发话；不认识的方法不答（和别的看板测试一样）。
-function fakeHcSource(terminals: readonly Record<string, unknown>[]): string {
+export function fakeHcSource(terminals: readonly Record<string, unknown>[]): string {
   const table = {
     "hello": { core: { id: "slash-450-core", name: "slash-450-host" } },
     "events.subscribe": { seq: 1, terminals },
@@ -146,13 +146,27 @@ async function bootServer(rootDir: string): Promise<RunningServer> {
     { type: "user", timestamp: "2026-12-10T09:00:01.000Z", message: { content: "SLASH_450_OWNER_LINE" } },
     { type: "assistant", timestamp: "2026-12-10T09:00:02.000Z", message: { content: [{ type: "text", text: AI_LINE }] } },
   ].map((line) => `${JSON.stringify(line)}\n`).join(""), "utf8");
+  return startBoardServer(rootDir, { hcBin, convFile, sessionId: "sess-slash-450", hcSession: "isolated-board-slash-picker-e2e-450" });
+}
+
+export interface BoardServerSpec {
+  /** The fake herdr-core client. */
+  readonly hcBin: string;
+  /** Conversation file every Claude AI is located at; other AIs have no conversation. */
+  readonly convFile: string;
+  readonly sessionId: string;
+  readonly hcSession: string;
+}
+
+/** Builds the board into `rootDir/board-dist` and starts a real backend whose home, session and XDG paths are all in `rootDir`. */
+export async function startBoardServer(rootDir: string, spec: BoardServerSpec): Promise<RunningServer> {
   const sessionLocator: SessionLocatorPort = {
     locate: (target) => Promise.resolve(target.provider === "claude_code"
       ? {
         kind: "located" as const,
         session: {
-          provider: "claude_code" as const, sessionId: ConversationSessionIdSchema.parse("sess-slash-450"),
-          filePath: convFile, fullFilePath: null, fileExists: true,
+          provider: "claude_code" as const, sessionId: ConversationSessionIdSchema.parse(spec.sessionId),
+          filePath: spec.convFile, fullFilePath: null, fileExists: true,
         },
       }
       : { kind: "empty" as const }),
@@ -164,7 +178,7 @@ async function bootServer(rootDir: string): Promise<RunningServer> {
     sessionLocator,
     configOptions: {
       env: {
-        ORCA_HOME: join(rootDir, "orca-home"), ORCA_PORT: "0", ORCA_HC_BIN: hcBin, HC_SESSION: "isolated-board-slash-picker-e2e-450",
+        ORCA_HOME: join(rootDir, "orca-home"), ORCA_PORT: "0", ORCA_HC_BIN: spec.hcBin, HC_SESSION: spec.hcSession,
         XDG_RUNTIME_DIR: join(rootDir, "xdg-runtime"), XDG_DATA_HOME: join(rootDir, "xdg-data"),
       },
     },
@@ -188,7 +202,7 @@ function fulfillSlash(route: Route, answer: SlashAnswer): Promise<void> {
 
 const SendBodySchema = z.object({ text: z.string() });
 
-async function freshLoginUrl(server: RunningServer): Promise<string> {
+export async function freshLoginUrl(server: RunningServer): Promise<string> {
   const res = await fetch(`${server.baseUrl}/api/auth/one-time-code`, {
     method: "POST", headers: { authorization: `Bearer ${server.ownerToken}`, [CONTRACT_VERSION_HEADER]: CONTRACT_VERSION },
   });
@@ -238,20 +252,22 @@ async function openWindow(
   return { context, page, calls, sent };
 }
 
-async function closeWindow(win: BoardWindow): Promise<void> {
+/** Removes the window's routes and closes it. */
+export async function closeBoardWindow(win: { readonly context: BrowserContext }): Promise<void> {
   await win.context.unrouteAll({ behavior: "ignoreErrors" });
   await win.context.close();
 }
 
-/** 起一次后台和浏览器，然后每种语言开一个窗口，打开 Claude（或 startAgent 指定的）AI 的对话，交给 run。 */
-export async function withPickerBoard(
-  options: PickerBoardOptions,
-  run: (board: PickerBoard, locale: PickerLocale) => Promise<void>,
+/** Makes a temporary folder (real path), boots the backend there, launches the browser, hands both to body, then cleans up. */
+export async function withServerAndBrowser(
+  prefix: string,
+  boot: (rootDir: string) => Promise<RunningServer>,
+  body: (server: RunningServer, browser: Browser, rootDir: string) => Promise<void>,
 ): Promise<void> {
-  const rootDir = mkdtempSync(join(tmpdir(), "orca-board-slash-450-"));
+  const rootDir = realpathSync(mkdtempSync(join(tmpdir(), prefix)));
   const cleanups: (() => Promise<void>)[] = [];
   try {
-    const server = await bootServer(rootDir);
+    const server = await boot(rootDir);
     cleanups.unshift(() => server.stop());
     const browser = await chromium.launch({
       executablePath: resolveBoardBrowserExecutable({ bundledExecutablePath: chromium.executablePath() }),
@@ -259,6 +275,19 @@ export async function withPickerBoard(
       args: [...CHROMIUM_LAUNCH_ARGS],
     });
     cleanups.unshift(() => browser.close());
+    await body(server, browser, rootDir);
+  } finally {
+    for (const cleanup of cleanups) await cleanup();
+    rmSync(rootDir, { recursive: true, force: true });
+  }
+}
+
+/** 起一次后台和浏览器，然后每种语言开一个窗口，打开 Claude（或 startAgent 指定的）AI 的对话，交给 run。 */
+export async function withPickerBoard(
+  options: PickerBoardOptions,
+  run: (board: PickerBoard, locale: PickerLocale) => Promise<void>,
+): Promise<void> {
+  await withServerAndBrowser("orca-board-slash-450-", bootServer, async (server, browser) => {
     for (const locale of options.locales ?? ["zh-CN"]) {
       let win = await openWindow(browser, server, options, locale);
       const board: PickerBoard = {
@@ -267,18 +296,15 @@ export async function withPickerBoard(
         sentTexts: () => [...win.sent],
         openAgent: (agent) => openAgentConversation(win.page, agent),
         reopen: async () => {
-          await closeWindow(win);
+          await closeBoardWindow(win);
           win = await openWindow(browser, server, options, locale);
         },
       };
       try {
         await run(board, locale);
       } finally {
-        await closeWindow(win);
+        await closeBoardWindow(win);
       }
     }
-  } finally {
-    for (const cleanup of cleanups) await cleanup();
-    rmSync(rootDir, { recursive: true, force: true });
-  }
+  });
 }
