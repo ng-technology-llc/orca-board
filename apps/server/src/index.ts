@@ -6,6 +6,7 @@ import { ConfigValidationError, loadServerConfig, type LoadConfigOptions, type S
 import type { SessionLocatorPort } from "./adapters/conversation-types.ts";
 import { createOwnerCredentialFileStore } from "./adapters/credential-file.ts";
 import { createHerdrClient } from "./adapters/herdr-client.ts";
+import { createHerdrProcessScope, type HerdrProcessScope } from "./adapters/herdr-connection.ts";
 import { createDeniedHerdrDispatch, createHerdrDispatch, type HerdrDispatchPort } from "./adapters/herdr-dispatch.ts";
 import type { HerdrClientPort } from "./adapters/herdr-types.ts";
 import type { FileSliceReaderPort } from "./adapters/local-file-slice-reader.ts";
@@ -62,6 +63,7 @@ export interface RunningServer {
 }
 
 interface AssembledRuntime {
+  readonly herdrScope: HerdrProcessScope;
   readonly store: StoragePort;
   readonly authService: AuthService;
   readonly ownerToken: string; readonly boardService: BoardService;
@@ -71,17 +73,26 @@ interface AssembledRuntime {
   readonly boundPortRef: { port: number };
 }
 
-function resolveHerdrAdapters(config: ServerConfig, logger: ServerLogger, options?: StartServerOptions): { readonly herdrClient: HerdrClientPort; readonly herdrDispatch: HerdrDispatchPort } {
+function resolveHerdrAdapters(
+  config: ServerConfig,
+  logger: ServerLogger,
+  options?: StartServerOptions,
+): { readonly herdrScope: HerdrProcessScope; readonly herdrClient: HerdrClientPort; readonly herdrDispatch: HerdrDispatchPort } {
   const herdrEnv = resolveHerdrEnv(options?.configOptions?.env);
   const envOpt = herdrEnv !== undefined ? { env: herdrEnv } : {};
+  const herdrScope = createHerdrProcessScope();
   const herdrClient = options?.herdrClient ?? createHerdrClient({
     bin: config.herdr.bin, ...envOpt, reconnectInitialMs: config.herdr.reconnect_initial_ms,
-    reconnectMaxMs: config.herdr.reconnect_max_ms, heartbeatTimeoutMs: config.herdr.heartbeat_timeout_ms, logger,
+    reconnectMaxMs: config.herdr.reconnect_max_ms, heartbeatTimeoutMs: config.herdr.heartbeat_timeout_ms,
+    logger, processScope: herdrScope,
   });
   const herdrDispatch = options?.herdrDispatch ?? (options?.herdrClient !== undefined
     ? createDeniedHerdrDispatch("herdrDispatch not provided with custom herdrClient")
-    : createHerdrDispatch({ bin: config.herdr.bin, ...envOpt, logger }));
-  return { herdrClient, herdrDispatch };
+    : createHerdrDispatch({
+        bin: config.herdr.bin, ...envOpt, logger,
+        openConnection: (opts) => herdrScope.openDispatchConnection(opts),
+      }));
+  return { herdrScope, herdrClient, herdrDispatch };
 }
 
 function assembleRuntime(config: ServerConfig, logger: ServerLogger, options?: StartServerOptions): AssembledRuntime {
@@ -93,7 +104,7 @@ function assembleRuntime(config: ServerConfig, logger: ServerLogger, options?: S
     store, logger, credentialFileStore: createOwnerCredentialFileStore(config.paths.credentialsFile),
     ownerTokenOverride: config.ownerTokenOverride, oneTimeCodeTtlSeconds: config.server.one_time_code_ttl_seconds, ...nowOpt,
   });
-  const { herdrClient, herdrDispatch } = resolveHerdrAdapters(config, logger, options);
+  const { herdrScope, herdrClient, herdrDispatch } = resolveHerdrAdapters(config, logger, options);
   const projectResolver = options?.projectResolver ?? createProjectResolver({
     herdrClient, cacheTtlMs: config.herdr.project_cache_ttl_ms, remoteExecTimeoutSeconds: config.herdr.remote_exec_timeout_seconds, logger,
   });
@@ -132,13 +143,15 @@ function assembleRuntime(config: ServerConfig, logger: ServerLogger, options?: S
     ...(options?.claudeBin !== undefined ? { claudeBin: options.claudeBin } : {}),
     ...(options?.agyBin !== undefined ? { agyBin: options.agyBin } : {}), ...nowOpt,
   });
-  return { store, authService, ownerToken: authService.ensureOwnerToken(), boardService, conversationService, agentActionService, ownerSendService, questionService, agentLaunchService, boundPortRef };
+  return { herdrScope, store, authService, ownerToken: authService.ensureOwnerToken(), boardService, conversationService, agentActionService, ownerSendService, questionService, agentLaunchService, boundPortRef };
 }
 
-function stopRuntimeServices(runtime: AssembledRuntime): Promise<void> {
+async function stopRuntimeServices(runtime: AssembledRuntime): Promise<void> {
+  const herdrClosePromise = runtime.herdrScope.close();
   runtime.agentLaunchService.close();
   runtime.questionService.close(); runtime.agentActionService.close(); runtime.conversationService.close();
-  return runtime.boardService.stop();
+  await runtime.boardService.stop();
+  await herdrClosePromise;
 }
 
 function createRunningServerHandle(params: {
