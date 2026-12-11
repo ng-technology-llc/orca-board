@@ -27,7 +27,7 @@ function isErrorCode(err: unknown, code: string): boolean {
 }
 
 export type RuntimeDirSafetyCheck =
-  | { readonly ok: true; readonly exists: boolean }
+  | { readonly ok: true; readonly exists: boolean; readonly mode?: number }
   | { readonly ok: false; readonly reason: string };
 
 async function readSymlinkLabel(linkPath: string): Promise<string> {
@@ -39,19 +39,27 @@ async function readSymlinkLabel(linkPath: string): Promise<string> {
   }
 }
 
-export async function assertSafeOwnedRuntimeDir(
-  runtimeDir: string,
-  expectedRoot: string = REAL_VERIFY_RUNTIME_DIR_ROOT,
-): Promise<RuntimeDirSafetyCheck> {
+function readCurrentUid(): number | null {
+  return typeof process.getuid === "function" ? process.getuid() : null;
+}
+
+function checkRuntimeDirLocation(runtimeDir: string, expectedRoot: string): string | null {
   if (
     dirname(runtimeDir) !== expectedRoot ||
     !basename(runtimeDir).startsWith(REAL_VERIFY_RUNTIME_DIR_PREFIX)
   ) {
-    return {
-      ok: false,
-      reason: `Refused runtime dir "${runtimeDir}": outside ${expectedRoot}/${REAL_VERIFY_RUNTIME_DIR_PREFIX}*.`,
-    };
+    return `Refused runtime dir "${runtimeDir}": outside ${expectedRoot}/${REAL_VERIFY_RUNTIME_DIR_PREFIX}*.`;
   }
+  return null;
+}
+
+export async function assertSafeOwnedRuntimeDir(
+  runtimeDir: string,
+  expectedRoot: string = REAL_VERIFY_RUNTIME_DIR_ROOT,
+  expectedUid: number | null = readCurrentUid(),
+): Promise<RuntimeDirSafetyCheck> {
+  const locationErr = checkRuntimeDirLocation(runtimeDir, expectedRoot);
+  if (locationErr !== null) return { ok: false, reason: locationErr };
   const realRoot = await realpath(expectedRoot);
   let dirStat;
   try {
@@ -70,7 +78,7 @@ export async function assertSafeOwnedRuntimeDir(
   if (!dirStat.isDirectory()) {
     return { ok: false, reason: `Refused runtime dir "${runtimeDir}": not a directory.` };
   }
-  if (typeof process.getuid === "function" && dirStat.uid !== process.getuid()) {
+  if (expectedUid !== null && dirStat.uid !== expectedUid) {
     return {
       ok: false,
       reason: `Refused runtime dir "${runtimeDir}": owned by another user (uid ${String(dirStat.uid)}).`,
@@ -83,28 +91,46 @@ export async function assertSafeOwnedRuntimeDir(
       reason: `Refused runtime dir "${runtimeDir}": resolved path "${realTarget}" is outside "${realRoot}".`,
     };
   }
-  return { ok: true, exists: true };
+  return { ok: true, exists: true, mode: dirStat.mode & 0o777 };
 }
 
 export async function ensureSafeOwnedRuntimeDir(
   runtimeDir: string,
   expectedRoot: string = REAL_VERIFY_RUNTIME_DIR_ROOT,
+  expectedUid: number | null = readCurrentUid(),
 ): Promise<{ readonly ok: true } | { readonly ok: false; readonly reason: string }> {
-  const before = await assertSafeOwnedRuntimeDir(runtimeDir, expectedRoot);
-  if (!before.ok) return before;
-  if (!before.exists) {
-    await mkdir(runtimeDir, { recursive: true, mode: 0o700 });
+  const locationErr = checkRuntimeDirLocation(runtimeDir, expectedRoot);
+  if (locationErr !== null) return { ok: false, reason: locationErr };
+  try {
+    await mkdir(runtimeDir, { mode: 0o700 });
+  } catch (err: unknown) {
+    if (!isErrorCode(err, "EEXIST")) throw err;
+  }
+  const verified = await assertSafeOwnedRuntimeDir(runtimeDir, expectedRoot, expectedUid);
+  if (!verified.ok) return verified;
+  if (!verified.exists) {
+    return { ok: false, reason: `Refused runtime dir "${runtimeDir}": disappeared after creation.` };
+  }
+  if (verified.mode !== 0o700) {
     await chmod(runtimeDir, 0o700);
   }
-  const after = await assertSafeOwnedRuntimeDir(runtimeDir, expectedRoot);
-  return after.ok ? { ok: true } : after;
+  const tightened = await assertSafeOwnedRuntimeDir(runtimeDir, expectedRoot, expectedUid);
+  if (!tightened.ok) return tightened;
+  if (!tightened.exists || tightened.mode !== 0o700) {
+    return {
+      ok: false,
+      reason: `Refused runtime dir "${runtimeDir}": permissions could not be tightened to 0700.`,
+    };
+  }
+  return { ok: true };
 }
 
 export async function cleanSafeOwnedRuntimeDir(
   runtimeDir: string,
   expectedRoot: string = REAL_VERIFY_RUNTIME_DIR_ROOT,
+  expectedUid: number | null = readCurrentUid(),
 ): Promise<{ readonly ok: true } | { readonly ok: false; readonly reason: string }> {
-  const check = await assertSafeOwnedRuntimeDir(runtimeDir, expectedRoot);
+  const check = await assertSafeOwnedRuntimeDir(runtimeDir, expectedRoot, expectedUid);
   if (!check.ok) return check;
   if (check.exists) {
     await rm(runtimeDir, { recursive: true, force: true });

@@ -14,12 +14,16 @@ import {
   ORCA_STATE_DIR_ENV,
   ORCA_URL_ENV,
   REAL_VERIFY_HC_STATE_SUBDIR,
+  REAL_VERIFY_RUNTIME_DIR_PREFIX,
+  REAL_VERIFY_RUNTIME_DIR_ROOT,
   XDG_CACHE_HOME_ENV,
   XDG_CONFIG_HOME_ENV,
+  XDG_RUNTIME_DIR_ENV,
   XDG_STATE_HOME_ENV,
   deriveIsolatedPort,
   deriveIsolatedServiceIdentity,
   deriveRealVerifyHcSession,
+  deriveRealVerifyRuntimeDir,
 } from "@orca-board/host-runtime";
 import { expect, it } from "vitest";
 import {
@@ -145,6 +149,35 @@ it("plans default and custom-port verification runs with isolated env", () => {
     "--name",
     "worker-1",
   ]);
+});
+
+it("assigns owned XDG_RUNTIME_DIR when unset or inherited from /tmp/ov-* and preserves external dirs", () => {
+  const defaultPlan = unwrapPlan(planRealVerifyRun(["serve"], SAFE_ENV));
+  const expectedDir = "/virtual/cache/orca-board-verify/default";
+  const expectedOwnedRuntime = deriveRealVerifyRuntimeDir(expectedDir);
+  expect(defaultPlan.ownedRuntimeDir).toBe(expectedOwnedRuntime);
+  expect(defaultPlan.verifyEnv[XDG_RUNTIME_DIR_ENV]).toBe(expectedOwnedRuntime);
+
+  const preservedRuntimePlan = unwrapPlan(
+    planRealVerifyRun(["serve"], {
+      ...SAFE_ENV,
+      [XDG_RUNTIME_DIR_ENV]: "/run/user/1000",
+    }),
+  );
+  expect(preservedRuntimePlan.ownedRuntimeDir).toBeNull();
+  expect(preservedRuntimePlan.verifyEnv[XDG_RUNTIME_DIR_ENV]).toBe("/run/user/1000");
+
+  const inheritedOvDir = `${REAL_VERIFY_RUNTIME_DIR_ROOT}/${REAL_VERIFY_RUNTIME_DIR_PREFIX}501-deadbeef`;
+  const isolatedFromOtherInstance = unwrapPlan(
+    planRealVerifyRun(["--instance", "qa-2", "serve"], {
+      ...SAFE_ENV,
+      [XDG_RUNTIME_DIR_ENV]: inheritedOvDir,
+    }),
+  );
+  const expectedQa2Runtime = deriveRealVerifyRuntimeDir("/virtual/cache/orca-board-verify/qa-2");
+  expect(isolatedFromOtherInstance.ownedRuntimeDir).toBe(expectedQa2Runtime);
+  expect(isolatedFromOtherInstance.ownedRuntimeDir).not.toBe(inheritedOvDir);
+  expect(isolatedFromOtherInstance.verifyEnv[XDG_RUNTIME_DIR_ENV]).toBe(expectedQa2Runtime);
 });
 
 it("records non-empty external HC_SESSION as ignored and strips redirecting socket vars", () => {

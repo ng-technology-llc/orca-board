@@ -86,7 +86,7 @@ it("rejects blank orcaHome directory", () => {
   expect(() => buildRealVerifyEnv("   ", {})).toThrow(ORCA_HOME_ENV);
 });
 
-it("assigns a short per-instance XDG_RUNTIME_DIR when unset so macOS herdr-core sockets stay within 103 bytes", () => {
+it("assigns a short per-instance XDG_RUNTIME_DIR when unset or inherited from another /tmp/ov-* instance", () => {
   const longInstanceDir =
     "/Users/example-developer/.cache/orca-board-verify/long-verification-instance-name";
   const resolved = resolveRealVerifyRuntimeDir(longInstanceDir, {}, 501);
@@ -94,13 +94,33 @@ it("assigns a short per-instance XDG_RUNTIME_DIR when unset so macOS herdr-core 
   expect(resolved.dir).toBe(deriveRealVerifyRuntimeDir(longInstanceDir, 501));
   expect(resolved.dir.startsWith(`${REAL_VERIFY_RUNTIME_DIR_ROOT}/${REAL_VERIFY_RUNTIME_DIR_PREFIX}501-`)).toBe(true);
 
+  const expectedForProcess = deriveRealVerifyRuntimeDir(longInstanceDir);
   const env = buildRealVerifyEnv(longInstanceDir, {});
-  const runtimeDir = env[XDG_RUNTIME_DIR_ENV] ?? "";
+  expect(env[XDG_RUNTIME_DIR_ENV]).toBe(expectedForProcess);
   const session = env[HC_SESSION_ENV] ?? "";
-  const realMacSocketPath = `/private${runtimeDir}/herdr-core/${session}.sock`;
+  const realMacSocketPath = `/private${expectedForProcess}/herdr-core/${session}.sock`;
   expect(Buffer.byteLength(realMacSocketPath, "utf8")).toBeLessThanOrEqual(
     MAX_HERDR_SOCKET_PATH_BYTES,
   );
+
+  for (const inherited of [
+    `${REAL_VERIFY_RUNTIME_DIR_ROOT}/${REAL_VERIFY_RUNTIME_DIR_PREFIX}501-deadbeef`,
+    `/private${REAL_VERIFY_RUNTIME_DIR_ROOT}/${REAL_VERIFY_RUNTIME_DIR_PREFIX}501-deadbeef`,
+    `${REAL_VERIFY_RUNTIME_DIR_ROOT}/${REAL_VERIFY_RUNTIME_DIR_PREFIX}501-deadbeef/sub`,
+  ]) {
+    const rederived = resolveRealVerifyRuntimeDir(
+      longInstanceDir,
+      { [XDG_RUNTIME_DIR_ENV]: inherited },
+      501,
+    );
+    expect(rederived).toEqual({
+      dir: deriveRealVerifyRuntimeDir(longInstanceDir, 501),
+      owned: true,
+    });
+    expect(buildRealVerifyEnv(longInstanceDir, { [XDG_RUNTIME_DIR_ENV]: inherited })[XDG_RUNTIME_DIR_ENV]).toBe(
+      expectedForProcess,
+    );
+  }
 
   const preserved = resolveRealVerifyRuntimeDir(
     longInstanceDir,

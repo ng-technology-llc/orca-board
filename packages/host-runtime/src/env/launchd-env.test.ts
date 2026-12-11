@@ -1,8 +1,5 @@
 import { expect, it } from "vitest";
-import {
-  buildFakeLaunchctlScript,
-  parseLaunchdPlistEnvironment,
-} from "./launchd-env.ts";
+import { parseLaunchdPlistEnvironment } from "./launchd-env.ts";
 
 it("parses XML-escaped EnvironmentVariables from a launchd plist", () => {
   const plist = [
@@ -30,21 +27,4 @@ it("parses XML-escaped EnvironmentVariables from a launchd plist", () => {
     ORCA_ISOLATED_RUN: "1",
   });
   expect(parseLaunchdPlistEnvironment("<plist><dict></dict></plist>")).toEqual({});
-});
-
-it("generates stateful fake launchctl scripts with optional owner-default guard", () => {
-  const openScript = buildFakeLaunchctlScript({
-    logFile: "/tmp/s/managers.log",
-    stateDir: "/tmp/s/launchd-state",
-  });
-  expect(openScript).toContain("#!/bin/sh");
-  expect(openScript).toContain("exit 113");
-  expect(openScript).not.toContain("io.orca-board.server");
-
-  const guardedScript = buildFakeLaunchctlScript({
-    logFile: "/tmp/s/managers.log",
-    stateDir: "/tmp/s/launchd-state",
-    rejectOwnerDefault: true,
-  });
-  expect(guardedScript).toContain("io.orca-board.server");
 });

@@ -11,7 +11,7 @@ import { tmpdir, userInfo } from "node:os";
 import { join, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 import { parseJson } from "@orca-board/contract";
-import { buildFakeLaunchctlScript } from "@orca-board/host-runtime";
+import { DEFAULT_DARWIN_LABEL, DEFAULT_SERVICE_NAME } from "@orca-board/host-runtime";
 import { z } from "zod";
 import { seatbeltSelfTestSource, seatbeltSource } from "./owner-copy-seatbelt.e2e-helper.ts";
 
@@ -168,6 +168,23 @@ function shQuote(value: string): string {
   return `'${value.replaceAll("'", "'\\''")}'`;
 }
 
+/** Stateful POSIX sh stand-in for `launchctl` (tracks loaded `<domain>/<label>` jobs in `stateDir`). */
+export function buildFakeLaunchctl(logFile: string, stateDir: string, rejectDefault = false): string {
+  const guard = rejectDefault
+    ? `for a in "$@"; do case "$a" in ${DEFAULT_SERVICE_NAME}.service|*${DEFAULT_DARWIN_LABEL}*) exit 1 ;; esac; done\n`
+    : "";
+  return `#!/bin/sh
+printf '%s %s\\n' "$(basename "$0")" "$*" >> ${shQuote(logFile)}
+${guard}sd=${shQuote(stateDir)}
+case "$1" in
+  print) case "$2" in */*/*) k=$(printf '%s' "$2" | tr '/' '_'); [ -f "$sd/$k" ] && { printf '\\tstate = running\\n'; exit 0; }; exit 113 ;; *) printf 'domain ok\\n'; exit 0 ;; esac ;;
+  bootstrap) k=$(printf '%s/%s' "$2" "$(basename "$3" .plist)" | tr '/' '_'); mkdir -p "$sd"; : > "$sd/$k"; exit 0 ;;
+  bootout) rm -f "$sd/$(printf '%s' "$2" | tr '/' '_')"; exit 0 ;;
+esac
+exit 0
+`;
+}
+
 export async function writeExecutable(path: string, text: string): Promise<string> {
   await writeFile(path, text, { encoding: "utf8", mode: 0o755 });
   await chmod(path, 0o755);
@@ -219,10 +236,7 @@ async function populateSandbox(root: string, canary: RecordingServer, cleanup: (
   }));
   const managerScript = `#!/bin/sh\nprintf '%s %s\\n' "$(basename "$0")" "$*" >> ${shQuote(d("managers.log"))}\nexit 0\n`;
   for (const name of ["systemctl", "loginctl"]) await writeExecutable(d("fakebin", name), managerScript);
-  await writeExecutable(
-    d("fakebin", "launchctl"),
-    buildFakeLaunchctlScript({ logFile: d("managers.log"), stateDir: d("launchd-state") }),
-  );
+  await writeExecutable(d("fakebin", "launchctl"), buildFakeLaunchctl(d("managers.log"), d("launchd-state")));
   await writeExecutable(d("fakebin", "hc"), FAKE_HC);
   const env: Record<string, string> = {
     PATH: `${d("fakebin")}:${process.env["PATH"] ?? "/usr/bin:/bin"}`,

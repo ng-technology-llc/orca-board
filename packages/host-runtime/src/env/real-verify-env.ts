@@ -1,4 +1,4 @@
-import { join, resolve } from "node:path";
+import { join, resolve, sep } from "node:path";
 import {
   ORCA_DATA_DIR_ENV,
   ORCA_HOME_ENV,
@@ -58,10 +58,19 @@ export function deriveRealVerifyRuntimeDir(
   return join(REAL_VERIFY_RUNTIME_DIR_ROOT, dirName);
 }
 
+function isOwnedRealVerifyRuntimeDirPath(dirPath: string): boolean {
+  const normalized = resolve(dirPath);
+  const roots = [REAL_VERIFY_RUNTIME_DIR_ROOT, `/private${REAL_VERIFY_RUNTIME_DIR_ROOT}`];
+  return roots.some((root) =>
+    normalized.startsWith(`${root}${sep}${REAL_VERIFY_RUNTIME_DIR_PREFIX}`),
+  );
+}
+
 /**
  * Keeps an existing absolute XDG_RUNTIME_DIR (e.g. Linux `/run/user/<uid>` for
  * `systemctl --user`, or a test sandbox's runtime dir), and falls back to a
- * short owned per-instance directory under `/tmp` when unset (e.g. macOS).
+ * short owned per-instance directory under `/tmp` when unset or when inherited
+ * from another verify:real instance's `/tmp/ov-*` directory.
  */
 export function resolveRealVerifyRuntimeDir(
   orcaHome: string,
@@ -69,7 +78,7 @@ export function resolveRealVerifyRuntimeDir(
   uid: number | null = readCurrentUid(),
 ): ResolvedRealVerifyRuntimeDir {
   const existing = readAbsoluteEnvPath(env, XDG_RUNTIME_DIR_ENV);
-  if (existing !== undefined) {
+  if (existing !== undefined && !isOwnedRealVerifyRuntimeDirPath(existing)) {
     return { dir: existing, owned: false };
   }
   return { dir: deriveRealVerifyRuntimeDir(orcaHome, uid), owned: true };
