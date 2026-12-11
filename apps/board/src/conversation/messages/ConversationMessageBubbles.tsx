@@ -9,6 +9,7 @@ import type {
 import { t, type Locale } from "@orca-board/i18n";
 import type { ReactElement } from "react";
 import type { BoardApiClientBundle } from "../../shared/api-client.ts";
+import type { ComposerQuote } from "../composer/composer-quote-format.ts";
 import type { TrackedOutboundMessage } from "../session/conversation-store.ts";
 import { formatDeliveryStateLabel } from "../../agents/labels.ts";
 import { TruncatedOutputLoader } from "./TruncatedOutputLoader.tsx";
@@ -177,13 +178,17 @@ export function TrackedOutboundBubble(props: {
 }
 
 export function AssistantReplyView(
-  props: BlockLoaderContext & { readonly block: AssistantReplyBlock },
+  props: BlockLoaderContext & {
+    readonly block: AssistantReplyBlock;
+    readonly onQuote?: (quote: ComposerQuote) => void;
+  },
 ): ReactElement {
-  const { locale, block } = props;
+  const { locale, block, onQuote } = props;
   return (
     <article
       className={`chat-message chat-message--assistant${block.isError ? " chat-message--error" : ""}`}
       data-testid={`block-assistant-${block.id}`}
+      data-quote-reply={onQuote !== undefined ? "true" : undefined}
     >
       <span className="chat-role-label sr-only">{t(locale, "conversation.role_assistant")}</span>
       <div className="chat-assistant-body">

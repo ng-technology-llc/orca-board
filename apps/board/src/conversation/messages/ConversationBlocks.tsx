@@ -10,6 +10,7 @@ import type {
 import { t, type Locale } from "@orca-board/i18n";
 import { memo, useState, type ReactElement } from "react";
 import type { BoardApiClientBundle } from "../../shared/api-client.ts";
+import type { ComposerQuote } from "../composer/composer-quote-format.ts";
 import {
   AssistantReplyView,
   OptionalTruncatedLoader,
@@ -24,6 +25,7 @@ function ThinkingBlockView(props: {
   readonly block: ThinkingBlock;
   readonly onUnauthorized: () => void;
   readonly onVersionMismatch: () => void;
+  readonly onQuote?: (quote: ComposerQuote) => void;
 }): ReactElement {
   const [expanded, setExpanded] = useState<boolean>(false);
   const { locale, block } = props;
@@ -135,6 +137,7 @@ export interface ConversationBlockItemProps {
   readonly onOpenTerminalFallback: () => void;
   readonly onUnauthorized: () => void;
   readonly onVersionMismatch: () => void;
+  readonly onQuote?: (quote: ComposerQuote) => void;
 }
 
 function ConversationBlockItemView(
@@ -154,7 +157,13 @@ function ConversationBlockItemView(
         />
       );
     case "assistant_reply":
-      return <AssistantReplyView {...common} block={block} />;
+      return (
+        <AssistantReplyView
+          {...common}
+          block={block}
+          {...(props.onQuote !== undefined ? { onQuote: props.onQuote } : {})}
+        />
+      );
     case "thinking":
       return <ThinkingBlockView {...common} block={block} />;
     case "tool_call":

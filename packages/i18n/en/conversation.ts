@@ -10,6 +10,8 @@ export const enConversation = defineTranslation<typeof zhCnConversation>()({
   "conversation.load_older": "Load earlier messages",
   "conversation.loading_older": "Loading earlier messages...",
   "conversation.jump_to_latest": "New messages",
+  "conversation.quote_selection": "Quote",
+  "conversation.quote_selection_aria": "Quote selection",
   "conversation.view_terminal_screen": "Terminal screen",
   "conversation.back_to_chat": "Back to conversation",
   "conversation.previous_sessions": "Previous sessions",
