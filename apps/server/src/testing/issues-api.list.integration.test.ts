@@ -37,7 +37,7 @@ const MEMBERS: readonly GroupMember[] = [
   { address: "t7", kind: "claude", group: "o-7", waiting: true, where: "other_repo" },
   { address: "t10", kind: "shell", group: "sh-10" },
   { address: "t426", kind: "claude", group: "x-426" },
-  { address: "t427", kind: "claude", group: "x-426", waiting: true, where: "other_repo" },
+  { address: "t427", kind: "claude", group: "x-426", waiting: true, where: "other_repo", machine: "box2" },
 ];
 
 const DATA: FakeGhData = { mode: "ok", issues: ISSUES, prs: PRS };

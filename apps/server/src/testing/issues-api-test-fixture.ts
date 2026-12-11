@@ -24,6 +24,8 @@ export interface GroupMember {
   readonly waiting?: boolean;
   /** Which repository the terminal works in: the GitHub repo under test (default), another GitHub repo, a local repo, or a loose folder. */
   readonly where?: "repo" | "other_repo" | "local_repo" | "loose";
+  /** Remote herdr-core machine name when the terminal runs on another machine (default: local m1). */
+  readonly machine?: string;
 }
 
 export interface IssuesEnv {
@@ -61,8 +63,9 @@ export interface IssuesEnvOptions {
 }
 
 function specOf(dirs: Record<NonNullable<GroupMember["where"]>, string>, member: GroupMember): CoreTerminalSpec {
+  const address = member.machine !== undefined ? `${member.machine}/${member.address}` : member.address;
   const base = {
-    address: member.address, name: `${member.kind}-${member.address}`, kind: member.kind,
+    address, name: `${member.kind}-${member.address}`, kind: member.kind,
     cwd: dirs[member.where ?? "repo"], parent: null, labels: { group: member.group },
   };
   return member.waiting === true ? { ...base, reportedState: "blocked" } : base;
@@ -103,8 +106,11 @@ export async function withIssuesEnv(options: IssuesEnvOptions, body: (ctx: Issue
     { address: "t93", kind: "claude", group: "", where: "loose" },
   ];
   const all = [...anchors, ...options.members];
+  const machines: Record<string, "connected"> = {};
+  for (const m of all) if (m.machine !== undefined) machines[m.machine] = "connected";
   let gh: FakeGhBin | null = null;
   await withOtherGroupEnv({
+    machines,
     ...(options.configToml !== undefined ? { configToml: options.configToml } : {}),
     layout: (root) => {
       const dirs = {
