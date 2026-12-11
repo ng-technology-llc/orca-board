@@ -14,6 +14,7 @@ import {
   Segment5BoardEventSchema,
   SubscribeEventsInputSchema,
   agentFilesContract,
+  ciContract,
   contract,
   defineProcedure,
   renameAgentProcedure,
@@ -64,6 +65,7 @@ export const boardClientContract = {
     list: segment5Contract.questions.list,
     answer: segment5Contract.questions.answer,
   },
+  ci: ciContract.ci,
   events: {
     subscribe: boardEventsSubscribeProcedure,
   },

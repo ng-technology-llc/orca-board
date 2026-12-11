@@ -246,19 +246,21 @@ function useSidebarProjectExpandState(
   return { expandedProjectIds, toggleProject };
 }
 
-function useSidebarTabsState(locale: Locale, projects: readonly ProjectGroup[]) {
+function useSidebarTabsState(props: BoardMainViewProps) {
   const [activeTab, setActiveTab] = useState<SidebarTabId>("conversations");
   const [filterProjectId, setFilterProjectId] = useState<ProjectId | null>(null);
-  const selectedProjectId = resolveEffectiveProjectId(projects, filterProjectId);
+  const selectedProjectId = resolveEffectiveProjectId(props.snapshot.projects, filterProjectId);
   return {
-    activeTab, onSelectTab: setActiveTab, locale, projects,
+    activeTab, onSelectTab: setActiveTab, locale: props.locale, projects: props.snapshot.projects,
     selectedProjectId, onSelectProjectId: setFilterProjectId,
+    apiBundle: props.apiBundle, referenceNowMs: props.referenceNowMs,
+    onUnauthorized: props.onUnauthorized, onVersionMismatch: props.onVersionMismatch,
   };
 }
 
 export function BoardMainView(props: BoardMainViewProps): ReactElement {
   const [expandedToggleIds, setExpandedToggleIds] = useState<ReadonlySet<string>>(() => new Set());
-  const sidebarTabs = useSidebarTabsState(props.locale, props.snapshot.projects);
+  const sidebarTabs = useSidebarTabsState(props);
   const sidebarRef = useRef<HTMLElement>(null);
   const pendingSidebarFocusRef = useRef(false);
   const sections = useMemo(

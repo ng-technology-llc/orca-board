@@ -16,8 +16,8 @@ import {
   makeSeg3BoardSnapshot,
 } from "../conversation/board-conversation-test-fixture.ts";
 
-// #457 验收标准 7（按 #532 第 1 条更新，组件测试，宽屏 1280px）：宽屏打开一个 AI 的对话后，左栏 `aside.board-sidebar` 顶上有一排标签
-// （role=tablist），里面有「对话」「工单」两个 role=tab，默认「对话」aria-selected=true、「工单」为 false；中文、英文界面的文字分别是两份词典里
+// #457 验收标准 7（按 #532 第 1 条、#546 第 1 条更新，组件测试，宽屏 1280px）：宽屏打开一个 AI 的对话后，左栏 `aside.board-sidebar` 顶上有一排标签
+// （role=tablist），里面有「对话」「工单」「CI」三个 role=tab，默认「对话」aria-selected=true、其余为 false；中文、英文界面的文字分别是两份词典里
 // 同一个键的值。真浏览器里的位置和可见性见 apps/server/src/board-project-rows.e2e.test.ts。
 
 const OPEN_AGENT = "m1:t2";
@@ -109,13 +109,13 @@ afterEach(() => {
   setViewportWidth(1024);
 });
 
-it("#457 标准 7 标签排（按 #532 第 1 条更新）：左栏顶上一排标签有「对话」「工单」（英文界面是对应的英文词），默认选中「对话」，文字来自两份词典的同一个键", async () => {
+it("#457 标准 7 标签排（按 #532、#546 第 1 条更新）：左栏顶上一排标签有「对话」「工单」「CI」（英文界面是对应的英文词），默认选中「对话」，文字来自两份词典的同一个键", async () => {
   const zh = await openConversationAndReadTabs("zh-CN");
   const en = await openConversationAndReadTabs("en");
-  const shape = { tabLists: 1, tabs: 2, selected: ["true", "false"], disabled: false, otherFocusables: 0, onlyTabTexts: true, beforeProjects: true };
-  expect({ ...zh, texts: undefined }, "中文界面：一个 tablist、两个 tab，默认选中第一个、没禁用、没有别的能点的东西，排在项目前面").toEqual({ ...shape, texts: undefined });
+  const shape = { tabLists: 1, tabs: 3, selected: ["true", "false", "false"], disabled: false, otherFocusables: 0, onlyTabTexts: true, beforeProjects: true };
+  expect({ ...zh, texts: undefined }, "中文界面：一个 tablist、三个 tab，默认选中第一个、没禁用、没有别的能点的东西，排在项目前面").toEqual({ ...shape, texts: undefined });
   expect({ ...en, texts: undefined }, "英文界面：同上").toEqual({ ...shape, texts: undefined });
-  expect(zh.texts, "中文界面的标签叫「对话」「工单」").toEqual(["对话", "工单"]);
+  expect(zh.texts, "中文界面的标签叫「对话」「工单」「CI」").toEqual(["对话", "工单", "CI"]);
   for (const enText of en.texts) {
     expect(enText, "英文界面的标签是英文词，不是中文").toMatch(/^[A-Za-z][A-Za-z -]*$/u);
   }
