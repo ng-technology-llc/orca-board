@@ -140,7 +140,9 @@
   --size-sidebar-row-height: 34px;
   --size-sidebar-tree-guide-width: 16px;
   --size-sidebar-family-icon: 16px;
+  --size-sidebar-label-tag-min-width: 24px;
   --size-sidebar-status-dot-slot: 20px;
+  --size-sidebar-status-dot: 16px;
 
   /* Conversation reading column, note cards, and composer */
   --size-reading-col: 720px;

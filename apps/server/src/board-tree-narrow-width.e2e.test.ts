@@ -249,6 +249,13 @@ async function verifyLocaleLayout(page: Page, locale: "zh-CN" | "en"): Promise<v
 
   await setSidebarWidth(page, 300);
   const baseRow = await measureRow(page, "m1:t3");
+  const oneTagSidebarWidth = Math.round(300 - (baseRow.slotWidth - 80));
+  await setSidebarWidth(page, oneTagSidebarWidth);
+  const oneTagRow = await measureRow(page, "m1:t3");
+  assertCommonRowRules(oneTagRow, `${locale} 80px 窄槽保 role`, "debugger");
+  expect(oneTagRow.nameWidth, `${locale} 80px 窄槽时名字 >= 48px`).toBeGreaterThanOrEqual(MIN_LONG_NAME_WIDTH_PX);
+  expect(oneTagRow.role.width, `${locale} 80px 窄槽时保留 role 缩略`).toBeGreaterThan(0);
+
   const noTagSidebarWidth = Math.round(300 - (baseRow.slotWidth - 60));
   await setSidebarWidth(page, noTagSidebarWidth);
   const noTagRow = await measureRow(page, "m1:t3");

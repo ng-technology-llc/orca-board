@@ -196,7 +196,7 @@
 
 .board-sidebar .terminal-label-tag {
   flex: 0 1000 auto;
-  min-width: var(--size-label-tag-min-width);
+  min-width: var(--size-sidebar-label-tag-min-width);
   font-size: var(--font-size-sm);
   padding: var(--space-2xs) var(--space-xs);
 }
@@ -206,13 +206,7 @@
   padding: var(--space-2xs) var(--space-xs);
 }
 
-@container terminal-name-slot (max-width: 91px) {
-  .terminal-label-tag--role ~ .terminal-label-tag--group {
-    display: none;
-  }
-}
-
-@container terminal-name-slot (max-width: 69px) {
+@container terminal-name-slot (max-width: 75px) {
   .terminal-label-tag {
     display: none;
   }
@@ -241,6 +235,11 @@
 .board-sidebar .status-dot {
   width: var(--size-sidebar-status-dot-slot);
   height: var(--size-sidebar-status-dot-slot);
+}
+
+.board-sidebar .status-dot-icon {
+  width: var(--size-sidebar-status-dot);
+  height: var(--size-sidebar-status-dot);
 }
 
 .status-dot {
