@@ -9,6 +9,7 @@ import { Hono, type MiddlewareHandler } from "hono";
 import type { AgentActionService } from "../service/agent-action-service.ts";
 import type { AuthService } from "../service/auth-service.ts";
 import type { BoardService } from "../service/board-service.ts";
+import type { CiService } from "../service/ci-service.ts";
 import type { ConversationService } from "../service/conversation-service.ts";
 import type { QuestionService } from "../service/question-service.ts";
 import { createOrpcRouter } from "./orpc-router.ts";
@@ -34,6 +35,7 @@ type ReadBoardStaticAsset = (
 export interface CreateHttpAppOptions {
   readonly authService: AuthService;
   readonly boardService: BoardService;
+  readonly ciService?: CiService;
   readonly conversationService?: ConversationService;
   readonly agentActionService?: AgentActionService;
   readonly questionService?: QuestionService;
@@ -134,6 +136,9 @@ function createPrimaryOpenApiHandler(
   const router = createOrpcRouter({
     authService: options.authService,
     boardService: options.boardService,
+    ...(options.ciService !== undefined
+      ? { ciService: options.ciService }
+      : {}),
     ...(options.conversationService !== undefined
       ? { conversationService: options.conversationService }
       : {}),
