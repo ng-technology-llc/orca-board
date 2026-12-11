@@ -128,10 +128,15 @@ function isSameRepoReference(
   );
 }
 
+export interface ParsedGhOpenPrs {
+  readonly prsByIssue: Map<number, IssuePullRequest[]>;
+  readonly totalCount: number;
+}
+
 export function parseGhOpenPrsByIssue(
   raw: unknown,
   target: GithubRepoTarget,
-): Map<number, IssuePullRequest[]> | null {
+): ParsedGhOpenPrs | null {
   const parsed = z.array(GhOpenPrSchema).safeParse(raw);
   if (!parsed.success) return null;
   const byIssue = new Map<number, Map<number, IssuePullRequest>>();
@@ -144,11 +149,11 @@ export function parseGhOpenPrsByIssue(
       prMap.set(pr.number, summary);
     }
   }
-  const result = new Map<number, IssuePullRequest[]>();
+  const prsByIssue = new Map<number, IssuePullRequest[]>();
   for (const [issueNumber, prMap] of byIssue.entries()) {
-    result.set(issueNumber, [...prMap.values()].sort((a, b) => a.number - b.number));
+    prsByIssue.set(issueNumber, [...prMap.values()].sort((a, b) => a.number - b.number));
   }
-  return result;
+  return { prsByIssue, totalCount: parsed.data.length };
 }
 
 export function extractIssueNumberFromGroupLabel(groupLabel: string): number | null {

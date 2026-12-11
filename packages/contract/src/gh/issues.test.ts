@@ -82,12 +82,33 @@ it("enforces fixed five-group order and uniqueness in ListIssuesOutputSchema", (
     issues: idx === 0 ? [makeIssue(1)] : [],
   }));
   expect(
-    ListIssuesOutputSchema.safeParse({ projectId: REPO_PROJECT_ID, groups: validGroups }).success,
+    ListIssuesOutputSchema.safeParse({
+      projectId: REPO_PROJECT_ID,
+      groups: validGroups,
+      truncated: false,
+    }).success,
   ).toBe(true);
+  expect(
+    ListIssuesOutputSchema.safeParse({
+      projectId: REPO_PROJECT_ID,
+      groups: validGroups,
+      truncated: true,
+    }).success,
+  ).toBe(true);
+  expect(
+    ListIssuesOutputSchema.safeParse({
+      projectId: REPO_PROJECT_ID,
+      groups: validGroups,
+    }).success,
+  ).toBe(false);
 
   const swappedGroups = [validGroups[1], validGroups[0], validGroups[2], validGroups[3], validGroups[4]];
   expect(
-    ListIssuesOutputSchema.safeParse({ projectId: REPO_PROJECT_ID, groups: swappedGroups }).success,
+    ListIssuesOutputSchema.safeParse({
+      projectId: REPO_PROJECT_ID,
+      groups: swappedGroups,
+      truncated: false,
+    }).success,
   ).toBe(false);
 
   const duplicatedIssueGroups = ISSUE_GROUP_KEYS.map((key, idx) => ({
@@ -98,6 +119,7 @@ it("enforces fixed five-group order and uniqueness in ListIssuesOutputSchema", (
     ListIssuesOutputSchema.safeParse({
       projectId: REPO_PROJECT_ID,
       groups: duplicatedIssueGroups,
+      truncated: false,
     }).success,
   ).toBe(false);
 });
