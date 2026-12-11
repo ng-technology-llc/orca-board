@@ -28,7 +28,6 @@ export interface ProbeClaudeSlashCommandsOptions {
   readonly timeoutSeconds: number;
   readonly homeDir?: string;
   readonly logger: ServerLogger;
-  readonly requestId?: string;
 }
 
 export type ProbeClaudeSlashCommandsResult =
@@ -199,7 +198,7 @@ function mapExecThrowToProbeError(
 export async function probeClaudeSlashCommands(
   options: ProbeClaudeSlashCommandsOptions,
 ): Promise<ProbeClaudeSlashCommandsResult> {
-  const requestId = options.requestId ?? randomUUID();
+  const requestId = randomUUID();
   const initializeLine = `${JSON.stringify({
     type: "control_request",
     request_id: requestId,
@@ -213,6 +212,7 @@ export async function probeClaudeSlashCommands(
       machineName: options.machineName ?? options.machineCode,
       ...(options.machineName === null ? { onLocalCore: true } : {}),
       machineCode: options.machineCode,
+      dedicated: true,
       argv: ["claude", ...CLAUDE_SLASH_COMMANDS_PROBE_ARGS],
       cwd: options.cwd,
       inputBase64,

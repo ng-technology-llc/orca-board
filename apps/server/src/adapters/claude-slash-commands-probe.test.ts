@@ -177,6 +177,7 @@ it("routes both local and remote calls through herdrClient.execOnMachine", async
   expect(recorded[0]).toMatchObject({
     machineName: "m1",
     onLocalCore: true,
+    dedicated: true,
     machineCode: "m1",
     argv: ["claude", ...CLAUDE_SLASH_COMMANDS_PROBE_ARGS],
     cwd: "/work/local",
@@ -184,6 +185,7 @@ it("routes both local and remote calls through herdrClient.execOnMachine", async
   });
   expect(recorded[1]).toMatchObject({
     machineName: "box2",
+    dedicated: true,
     machineCode: "m2",
     argv: ["claude", ...CLAUDE_SLASH_COMMANDS_PROBE_ARGS],
     cwd: "/work/remote",

@@ -18,6 +18,7 @@ export interface HerdrRemoteExecPoolDeps {
 export class HerdrRemoteExecPool {
   private readonly deps: HerdrRemoteExecPoolDeps;
   private readonly conns = new Map<string, HerdrConnection>();
+  private readonly dedicatedConns = new Set<HerdrConnection>();
 
   constructor(deps: HerdrRemoteExecPoolDeps) {
     this.deps = deps;
@@ -29,7 +30,7 @@ export class HerdrRemoteExecPool {
   ): HerdrConnection {
     const existing = this.conns.get(connKey);
     if (existing !== undefined && !existing.isClosed()) return existing;
-    const logLabel = machineCode ?? (connKey.length === 0 ? "m1" : "remote");
+    const logLabel = machineCode ?? "remote";
     const created = this.deps.openConnection(`exec:${logLabel}`, (reason) => {
       if (this.conns.get(connKey) === created) {
         this.conns.delete(connKey);
@@ -45,8 +46,31 @@ export class HerdrRemoteExecPool {
     return created;
   }
 
+  private async execDedicated(params: RemoteExecParams): Promise<HerdrExecResult> {
+    const logLabel = params.machineCode ?? "remote";
+    const conn = this.deps.openConnection(`exec:${logLabel}`, (reason) => {
+      this.dedicatedConns.delete(conn);
+      if (!this.deps.isStopped()) {
+        this.deps.logger.debug("herdr_exec_connection_closed", {
+          machineCode: logLabel,
+          reason,
+        });
+      }
+    });
+    this.dedicatedConns.add(conn);
+    try {
+      return await callExecOnMachine(conn, params);
+    } finally {
+      this.dedicatedConns.delete(conn);
+      await conn.close();
+    }
+  }
+
   async exec(params: RemoteExecParams): Promise<HerdrExecResult> {
     assertRemoteExecCommandAllowed(params.argv);
+    if (params.dedicated === true) {
+      return this.execDedicated(params);
+    }
     const connKey = params.onLocalCore === true ? "" : params.machineName;
     const conn = this.ensureConnection(connKey, params.machineCode);
     try {
@@ -61,8 +85,12 @@ export class HerdrRemoteExecPool {
   }
 
   closeAll(): Promise<void>[] {
-    const closings = [...this.conns.values()].map((c) => c.close());
+    const closings = [
+      ...[...this.conns.values()].map((c) => c.close()),
+      ...[...this.dedicatedConns.values()].map((c) => c.close()),
+    ];
     this.conns.clear();
+    this.dedicatedConns.clear();
     return closings;
   }
 }

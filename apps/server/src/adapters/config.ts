@@ -238,9 +238,9 @@ export function loadServerConfig(options?: LoadConfigOptions): ServerConfig {
     models: validated.data.models ?? [],
     providers: validated.data.providers ?? {},
     agents: {
-      known_commands: validated.data.agents?.known_commands ?? [],
+      known_commands: validated.data.agents.known_commands ?? [],
       slash_commands_probe_timeout_seconds:
-        validated.data.agents?.slash_commands_probe_timeout_seconds ?? 15,
+        validated.data.agents.slash_commands_probe_timeout_seconds,
     },
     ownerTokenOverride,
   };
