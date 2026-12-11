@@ -77,13 +77,11 @@ function formatWaitingStatusLabel(
   }
 }
 
-export function formatAgentStatusLabel(
+export function formatNonWaitingAgentStatusLabel(
   locale: Locale,
-  agent: AgentSummary,
+  status: Exclude<AgentSummary["status"], "waiting">,
 ): LocalizedText {
-  switch (agent.status) {
-    case "waiting":
-      return formatWaitingStatusLabel(locale, agent.waitingKind);
+  switch (status) {
     case "working":
       return t(locale, "board.status_working");
     case "new_reply":
@@ -95,6 +93,16 @@ export function formatAgentStatusLabel(
     case "unreported":
       return t(locale, "board.status_unreported");
   }
+}
+
+export function formatAgentStatusLabel(
+  locale: Locale,
+  agent: AgentSummary,
+): LocalizedText {
+  if (agent.status === "waiting") {
+    return formatWaitingStatusLabel(locale, agent.waitingKind);
+  }
+  return formatNonWaitingAgentStatusLabel(locale, agent.status);
 }
 
 export function formatConnectionLabel(

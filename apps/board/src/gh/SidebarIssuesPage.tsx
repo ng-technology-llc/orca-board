@@ -9,6 +9,7 @@ import {
   formatIssueGroupLabel,
   formatIssueNumber,
 } from "./issues-labels.ts";
+import type { SelectedIssueTarget } from "./use-issue-detail.ts";
 import {
   useIssuesList,
   type IssuesProjectEntryState,
@@ -21,6 +22,8 @@ export interface SidebarIssuesPageProps {
   readonly selectedProjectId: ProjectId | null;
   readonly projectFilter: ReactElement;
   readonly apiBundle: BoardApiClientBundle;
+  readonly selectedIssue?: SelectedIssueTarget | null;
+  readonly onSelectIssue?: (target: SelectedIssueTarget) => void;
   readonly onUnauthorized: () => void;
   readonly onVersionMismatch: () => void;
 }
@@ -29,12 +32,22 @@ const DEFAULT_LOADING_STATE: IssuesProjectEntryState = { status: "loading" };
 
 function IssueSummaryRow(props: {
   readonly locale: Locale;
+  readonly projectId: ProjectId;
   readonly issue: IssueSummary;
+  readonly isSelected: boolean;
+  readonly onSelectIssue: ((target: SelectedIssueTarget) => void) | undefined;
 }): ReactElement {
-  const { locale, issue } = props;
+  const { locale, projectId, issue, isSelected, onSelectIssue } = props;
   return (
     <li className="issues-item">
-      <button type="button" className="issues-row-button">
+      <button
+        type="button"
+        className={`issues-row-button${isSelected ? " issues-row-button--selected" : ""}`}
+        aria-current={isSelected ? "true" : undefined}
+        onClick={() => {
+          onSelectIssue?.({ projectId, number: issue.number });
+        }}
+      >
         <span className="issues-row-number">
           {formatIssueNumber(locale, issue.number)}
         </span>
@@ -48,9 +61,12 @@ function IssueSummaryRow(props: {
 
 function IssueGroupSection(props: {
   readonly locale: Locale;
+  readonly projectId: ProjectId;
   readonly group: IssueGroup;
+  readonly selectedIssue: SelectedIssueTarget | null;
+  readonly onSelectIssue: ((target: SelectedIssueTarget) => void) | undefined;
 }): ReactElement {
-  const { locale, group } = props;
+  const { locale, projectId, group, selectedIssue, onSelectIssue } = props;
   const headingId = useId();
   const count = group.issues.length;
 
@@ -67,7 +83,18 @@ function IssueGroupSection(props: {
       {count > 0 ? (
         <ul className="issues-list">
           {group.issues.map((issue) => (
-            <IssueSummaryRow key={issue.number} locale={locale} issue={issue} />
+            <IssueSummaryRow
+              key={issue.number}
+              locale={locale}
+              projectId={projectId}
+              issue={issue}
+              isSelected={
+                selectedIssue !== null &&
+                selectedIssue.projectId === projectId &&
+                selectedIssue.number === issue.number
+              }
+              onSelectIssue={onSelectIssue}
+            />
           ))}
         </ul>
       ) : null}
@@ -77,10 +104,13 @@ function IssueGroupSection(props: {
 
 function IssuesProjectBody(props: {
   readonly locale: Locale;
+  readonly projectId: ProjectId;
   readonly entry: IssuesProjectEntryState;
+  readonly selectedIssue: SelectedIssueTarget | null;
+  readonly onSelectIssue: ((target: SelectedIssueTarget) => void) | undefined;
   readonly onRetry: () => void;
 }): ReactElement {
-  const { locale, entry, onRetry } = props;
+  const { locale, projectId, entry, selectedIssue, onSelectIssue, onRetry } = props;
 
   if (entry.status === "loading") {
     return (
@@ -119,7 +149,14 @@ function IssuesProjectBody(props: {
         </p>
       ) : null}
       {entry.groups.map((group) => (
-        <IssueGroupSection key={group.key} locale={locale} group={group} />
+        <IssueGroupSection
+          key={group.key}
+          locale={locale}
+          projectId={projectId}
+          group={group}
+          selectedIssue={selectedIssue}
+          onSelectIssue={onSelectIssue}
+        />
       ))}
     </div>
   );
@@ -129,9 +166,11 @@ function IssuesProjectCard(props: {
   readonly locale: Locale;
   readonly project: IssuesProjectOption;
   readonly entry: IssuesProjectEntryState;
+  readonly selectedIssue: SelectedIssueTarget | null;
+  readonly onSelectIssue: ((target: SelectedIssueTarget) => void) | undefined;
   readonly onRetry: () => void;
 }): ReactElement {
-  const { locale, project, entry, onRetry } = props;
+  const { locale, project, entry, selectedIssue, onSelectIssue, onRetry } = props;
   const headingId = useId();
 
   return (
@@ -145,7 +184,14 @@ function IssuesProjectCard(props: {
           {t(locale, "board.project_title", { name: project.name })}
         </h3>
       </header>
-      <IssuesProjectBody locale={locale} entry={entry} onRetry={onRetry} />
+      <IssuesProjectBody
+        locale={locale}
+        projectId={project.id}
+        entry={entry}
+        selectedIssue={selectedIssue}
+        onSelectIssue={onSelectIssue}
+        onRetry={onRetry}
+      />
     </section>
   );
 }
@@ -155,9 +201,19 @@ function IssuesPageContent(props: {
   readonly showProjectSections: boolean;
   readonly targetProjects: readonly IssuesProjectOption[];
   readonly entriesById: Readonly<Record<string, IssuesProjectEntryState>>;
+  readonly selectedIssue: SelectedIssueTarget | null;
+  readonly onSelectIssue: ((target: SelectedIssueTarget) => void) | undefined;
   readonly onRetryProject: (projectId: ProjectId) => void;
 }): ReactElement {
-  const { locale, showProjectSections, targetProjects, entriesById, onRetryProject } = props;
+  const {
+    locale,
+    showProjectSections,
+    targetProjects,
+    entriesById,
+    selectedIssue,
+    onSelectIssue,
+    onRetryProject,
+  } = props;
 
   if (targetProjects.length === 0) {
     return (
@@ -174,6 +230,8 @@ function IssuesPageContent(props: {
             locale={locale}
             project={project}
             entry={entriesById[project.id] ?? DEFAULT_LOADING_STATE}
+            selectedIssue={selectedIssue}
+            onSelectIssue={onSelectIssue}
             onRetry={() => {
               onRetryProject(project.id);
             }}
@@ -189,7 +247,10 @@ function IssuesPageContent(props: {
         <IssuesProjectBody
           key={project.id}
           locale={locale}
+          projectId={project.id}
           entry={entriesById[project.id] ?? DEFAULT_LOADING_STATE}
+          selectedIssue={selectedIssue}
+          onSelectIssue={onSelectIssue}
           onRetry={() => {
             onRetryProject(project.id);
           }}
@@ -228,6 +289,8 @@ export function SidebarIssuesPage(props: SidebarIssuesPageProps): ReactElement {
         showProjectSections={props.selectedProjectId === null}
         targetProjects={targetProjects}
         entriesById={entriesById}
+        selectedIssue={props.selectedIssue ?? null}
+        onSelectIssue={props.onSelectIssue}
         onRetryProject={retryProject}
       />
     </section>

@@ -126,6 +126,9 @@ function createSelectionHandlers(params: {
       params.setSelection({ kind: "agent", agentId: agent.id });
       if (agent.status === "new_reply") params.markRead(agent);
     },
+    selectAgentById: (agentId: AgentSummary["id"]): void => {
+      params.setSelection({ kind: "agent", agentId });
+    },
     selectTerminal: (terminal: PlainTerminalSummary): void => {
       params.setSelection({ kind: "terminal", terminalId: terminal.id });
     },
@@ -234,7 +237,8 @@ function BoardRuntime(props: BoardRuntimeProps): ReactElement {
           alertsNode={isSidebarHeader ? alertsNode : null}
           snapshot={state.snapshot} referenceNowMs={state.nowMs + state.snapshot.serverTimeOffsetMs}
           selection={state.selection}
-          onSelectAgent={state.selectAgent} onMarkReadAgent={state.markRead}
+          onSelectAgent={state.selectAgent} onSelectAgentId={state.selectAgentById}
+          onMarkReadAgent={state.markRead}
           onRenameAgent={(agent, name) => state.renameAgent(agent.id, name)}
           onSelectTerminal={state.selectTerminal}
           onClearSelection={() => { state.setSelection(null); }}

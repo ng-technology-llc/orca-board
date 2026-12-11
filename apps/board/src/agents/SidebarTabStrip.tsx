@@ -10,6 +10,7 @@ import {
 import { useId, useMemo, useRef, type ChangeEvent, type KeyboardEvent, type ReactElement } from "react";
 import { SidebarCiPage } from "../gh/SidebarCiPage.tsx";
 import { SidebarIssuesPage } from "../gh/SidebarIssuesPage.tsx";
+import type { SelectedIssueTarget } from "../gh/use-issue-detail.ts";
 import type { BoardApiClientBundle } from "../shared/api-client.ts";
 
 export type SidebarTabId = "conversations" | "issues" | "ci";
@@ -106,6 +107,8 @@ interface SidebarTabPageContext {
   readonly projects: readonly ProjectGroup[];
   readonly selectedProjectId: ProjectId | null;
   readonly onSelectProjectId: (projectId: ProjectId | null) => void;
+  readonly selectedIssue?: SelectedIssueTarget | null;
+  readonly onSelectIssue?: (target: SelectedIssueTarget) => void;
   readonly apiBundle: BoardApiClientBundle;
   readonly referenceNowMs: number;
   readonly onUnauthorized: () => void;
@@ -151,6 +154,8 @@ const SIDEBAR_TABS: readonly SidebarTabSpec[] = [
         selectedProjectId={context.selectedProjectId}
         projectFilter={renderProjectFilter(context)}
         apiBundle={context.apiBundle}
+        selectedIssue={context.selectedIssue ?? null}
+        {...(context.onSelectIssue !== undefined ? { onSelectIssue: context.onSelectIssue } : {})}
         onUnauthorized={context.onUnauthorized}
         onVersionMismatch={context.onVersionMismatch}
       />
