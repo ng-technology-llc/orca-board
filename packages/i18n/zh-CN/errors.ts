@@ -58,4 +58,10 @@ export const zhCnErrors = {
   "errors.hint.answer_in_terminal": "该 AI 未挂载单次钩子或需要登录，请回到对应终端或电脑直接处理。",
   "errors.hint.use_paired_board_device": "请在已配对设备的看板上提交答案，命令工具和 AI 终端不能代答。",
   "errors.hint.verify_machine_target": "请先检查 herdr-core 已登记的电脑名称或代号是否有效。",
+  "errors.github.gh_not_found": "本机没装 gh，装上后刷新。",
+  "errors.github.not_logged_in": "本机 gh 还没登录，运行 gh auth login 登录后刷新。",
+  "errors.github.no_access": "找不到这个 GitHub 仓库或当前账号没有权限，请确认仓库地址和 gh 登录账号后刷新。",
+  "errors.github.not_on_github": "这个项目的远端仓库不在 github.com 上，无法从 GitHub 读取。",
+  "errors.github.timeout": "读取 GitHub 超时，请检查网络后重试。",
+  "errors.github.failed": "读取 GitHub 失败，请稍后重试。",
 } as const;

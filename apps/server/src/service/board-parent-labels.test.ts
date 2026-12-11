@@ -127,6 +127,7 @@ function createHarness(
           machineCode: input.machineCode,
           name: "demo",
         }),
+      lookupRemoteRepo: () => Promise.resolve(null),
       clearCache: () => undefined,
     },
     store,

@@ -56,4 +56,10 @@ export const enErrors = defineTranslation<typeof zhCnErrors>()({
   "errors.hint.answer_in_terminal": "This AI has no active hook or requires login; handle it directly in its terminal or machine.",
   "errors.hint.use_paired_board_device": "Submit answers from a paired board device; CLI disk credentials and AI terminals cannot answer.",
   "errors.hint.verify_machine_target": "Verify the target machine code or herdr-core machine name first.",
+  "errors.github.gh_not_found": "GitHub CLI (gh) is not installed on this machine; install it and refresh.",
+  "errors.github.not_logged_in": "GitHub CLI (gh) is not logged in on this machine; run gh auth login and refresh.",
+  "errors.github.no_access": "GitHub repository was not found or the current account lacks access; verify the repository and your gh account, then refresh.",
+  "errors.github.not_on_github": "This project's remote repository is not hosted on github.com and cannot be read from GitHub.",
+  "errors.github.timeout": "Reading from GitHub timed out; check your network and try again.",
+  "errors.github.failed": "Failed to read from GitHub; try again later.",
 });

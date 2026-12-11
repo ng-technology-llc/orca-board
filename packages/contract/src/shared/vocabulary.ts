@@ -130,3 +130,29 @@ export type SnapshotReason = z.infer<typeof SnapshotReasonSchema>;
 export const PROJECT_KINDS = ["remote_repo", "local", "other"] as const;
 export const ProjectKindSchema = z.enum(PROJECT_KINDS);
 export type ProjectKind = z.infer<typeof ProjectKindSchema>;
+
+export const GITHUB_UNAVAILABLE_REASONS = [
+  "gh_not_found",
+  "not_logged_in",
+  "no_access",
+  "not_on_github",
+  "timeout",
+  "failed",
+] as const;
+export const GithubUnavailableReasonSchema = z.enum(GITHUB_UNAVAILABLE_REASONS);
+export type GithubUnavailableReason = z.infer<typeof GithubUnavailableReasonSchema>;
+
+/**
+ * Explicit mapping from GithubUnavailableReason to bilingual dictionary keys
+ * (`errors.github.<reason>`), allowing `check:i18n` to verify usage statically.
+ */
+export const GITHUB_UNAVAILABLE_REASON_I18N_KEYS = {
+  gh_not_found: "errors.github.gh_not_found",
+  not_logged_in: "errors.github.not_logged_in",
+  no_access: "errors.github.no_access",
+  not_on_github: "errors.github.not_on_github",
+  timeout: "errors.github.timeout",
+  failed: "errors.github.failed",
+} as const satisfies Readonly<Record<GithubUnavailableReason, `errors.github.${string}`>>;
+export type GithubUnavailableReasonI18nKey =
+  (typeof GITHUB_UNAVAILABLE_REASON_I18N_KEYS)[GithubUnavailableReason];

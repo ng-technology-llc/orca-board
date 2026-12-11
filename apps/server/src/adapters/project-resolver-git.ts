@@ -2,6 +2,7 @@ import { basename, dirname, posix } from "node:path";
 import {
   deriveLocalProjectId,
   deriveRemoteProjectId,
+  normalizeGitRemoteUrl,
   type MachineCode,
   type ProjectSummary,
 } from "@orca-board/contract";
@@ -19,6 +20,7 @@ export type GitRunner = (
 export interface UncachedProjectOutcome {
   readonly project: ProjectSummary;
   readonly cacheable: boolean;
+  readonly normalizedRemote?: string;
 }
 
 export const COMMON_DIR_ARGS: readonly string[] = [
@@ -216,8 +218,9 @@ interface StepContext {
 }
 
 async function resolveOriginStep(ctx: StepContext, originUrl: string): Promise<StepResult> {
+  const normalizedRemote = normalizeGitRemoteUrl(originUrl);
   const remoteId = deriveRemoteProjectId(originUrl);
-  if (remoteId !== null) {
+  if (remoteId !== null && normalizedRemote !== null) {
     return {
       done: true,
       outcome: {
@@ -228,6 +231,7 @@ async function resolveOriginStep(ctx: StepContext, originUrl: string): Promise<S
           name: extractRemoteProjectName(originUrl),
         },
         cacheable: true,
+        normalizedRemote,
       },
     };
   }
