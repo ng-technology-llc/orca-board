@@ -21,12 +21,14 @@ function execFolder(call: ExecCall): string | null {
 
 it("第 5 条：别的机器上的 AI：git 经 herdr-core 的 exec 在那台机器上、那个目录里跑，返回格式跟第 1 条一样", async () => {
   await withFilesEnv({ repos: { "remote-app": REPO }, terminals: [AI_ON_BOX2] }, async (env) => {
+    // 只看本次请求新增的 exec：服务启动时解析项目会在父目录探测外层仓库，跟 /files 无关。
+    const before = env.execCalls().length;
     const reply = okReply(await env.listFiles(env.agentId(AI_ON_BOX2.name), { limit: 200 }));
     expect(reply.root).toBe(env.dirOf("remote-app"));
     expect(sortedPaths(reply)).toEqual(EXPECTED);
     expect(reply.truncated).toBe(false);
 
-    const gitCalls = env.execCalls().filter(runsGit);
+    const gitCalls = env.execCalls().slice(before).filter(runsGit);
     expect(gitCalls.length).toBeGreaterThan(0);
     expect(new Set(gitCalls.map((call) => call.on))).toEqual(new Set([BOX2]));
     for (const call of gitCalls) {
