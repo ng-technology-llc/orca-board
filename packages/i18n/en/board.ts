@@ -32,6 +32,10 @@ export const enBoard = defineTranslation<typeof zhCnBoard>()({
   "board.project_toggle_aria": "Toggle project {name}",
   "board.sidebar_tabs_aria": "Sidebar views",
   "board.sidebar_tab_conversations": "Conversations",
+  "board.sidebar_tab_issues": "Issues",
+  "board.sidebar_project_filter_aria": "Filter by project",
+  "board.sidebar_project_filter_all": "All projects",
+  "board.sidebar_issues_empty": "Nothing here yet",
   "board.project_agent_count": { one: "{count} AI", other: "{count} AIs" },
   "board.project_terminal_count": {
     one: "{count} plain terminal",

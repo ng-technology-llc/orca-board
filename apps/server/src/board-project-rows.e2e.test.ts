@@ -104,38 +104,45 @@ it("#457 标准 3 选中的看得见：打开乙里 beta-two 的对话后，乙�
 interface TabStripSummary {
   readonly tabLists: number;
   readonly tabs: readonly { readonly text: string; readonly selected: string | null; readonly shown: boolean; readonly disabled: boolean }[];
-  readonly onlyTheTab: boolean | string;
+  readonly onlyTheTabs: boolean | string;
   readonly aboveProjectRows: boolean;
 }
 
 function summarizeTabs(state: SidebarState, locale: BoardLocale): TabStripSummary {
   const list = state.tabLists[0];
-  if (state.tabLists.length !== 1 || list === undefined) return { tabLists: state.tabLists.length, tabs: [], onlyTheTab: "-", aboveProjectRows: false };
+  if (state.tabLists.length !== 1 || list === undefined) return { tabLists: state.tabLists.length, tabs: [], onlyTheTabs: "-", aboveProjectRows: false };
   const firstRowTop = Math.min(...state.projectRows.map((row) => row.top));
-  const tabText = list.tabs[0]?.text ?? "";
+  const joinedTexts = list.tabs.map((tab) => tab.text).join(" ");
   return {
     tabLists: 1,
-    tabs: list.tabs.map((tab) => ({ ...tab, text: wordOk(locale, tab.text) ? "(对话的词)" : tab.text })),
-    onlyTheTab: list.focusables === 1 && list.text === tabText ? true : `标签排里有 ${String(list.focusables)} 个能点的东西，文字「${list.text}」`,
+    tabs: list.tabs.map((tab, index) => ({
+      ...tab,
+      text: tabLabelOk(locale, index, tab.text) ? (index === 0 ? "(对话的词)" : "(工单的词)") : tab.text,
+    })),
+    onlyTheTabs: list.focusables === 2 && list.text === joinedTexts ? true : `标签排里有 ${String(list.focusables)} 个能点的东西，文字「${list.text}」`,
     aboveProjectRows: state.projectRows.length > 0 && list.shown && list.bottom <= firstRowTop + 0.5,
   };
 }
 
-function wordOk(locale: BoardLocale, text: string): boolean {
-  return locale === "zh-CN" ? text === "对话" : text !== "对话" && /^[A-Za-z][A-Za-z -]*$/u.test(text);
+function tabLabelOk(locale: BoardLocale, index: number, text: string): boolean {
+  if (locale === "zh-CN") return index === 0 ? text === "对话" : index === 1 && text === "工单";
+  return text !== "对话" && text !== "工单" && /^[A-Za-z][A-Za-z -]*$/u.test(text);
 }
 
-it("#457 标准 7 标签排（真浏览器）：左栏顶上、项目行上面有一排标签，只有一个「对话」（英文界面是英文词），选中状态，没有别的标签或点不了的按钮", async () => {
+it("#457 标准 7 标签排（按 #532 第 1 条更新，真浏览器）：左栏顶上、项目行上面有一排标签，有「对话」「工单」（英文界面是英文词），默认「对话」选中，没有别的点不了的按钮", async () => {
   const checked: BoardLocale[] = [];
   for (const locale of ["zh-CN", "en"] as const) {
     await withRowsBoard({ locale, openByName: "alpha-lead" }, async ({ page }: RowsBoard) => {
       await expect.poll(async () => summarizeTabs(await readSidebar(page), locale), {
-        message: `${locale}：左栏里一个 role=tablist，里面只有一个 role=tab（${locale === "zh-CN" ? "「对话」" : "英文词"}，aria-selected=true，看得见、没禁用），在所有项目行上面`,
+        message: `${locale}：左栏里一个 role=tablist，里面有「对话」「工单」两个 role=tab（默认第一个 aria-selected=true、第二个 false，看得见、没禁用），在所有项目行上面`,
         timeout: 5_000,
       }).toEqual({
         tabLists: 1,
-        tabs: [{ text: "(对话的词)", selected: "true", shown: true, disabled: false }],
-        onlyTheTab: true,
+        tabs: [
+          { text: "(对话的词)", selected: "true", shown: true, disabled: false },
+          { text: "(工单的词)", selected: "false", shown: true, disabled: false },
+        ],
+        onlyTheTabs: true,
         aboveProjectRows: true,
       });
     });
