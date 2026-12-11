@@ -206,6 +206,8 @@ it("机械对照本机 git help -a 与全部子命令 -h：所有取命令/程�
   expect(syntheticFound.some((d) => d.shortChar === "J")).toBe(true);
 });
 
+const GH_FLAG_REF_METAVAR_RE = /^--[a-z0-9][a-z0-9-]*$/u;
+
 function parseRealGhFlags(helpText: string): { readonly valLong: readonly string[]; readonly boolLong: readonly string[] } {
   const valLong: string[] = [];
   const boolLong: string[] = [];
@@ -219,7 +221,7 @@ function parseRealGhFlags(helpText: string): { readonly valLong: readonly string
     const m = /^(?:-[A-Za-z0-9],\s*)?(--[a-z0-9][a-z0-9-]*)(.*)$/u.exec(spec.trim());
     if (m?.[1] === undefined) continue;
     const rest = (m[2] ?? "").trim();
-    if (rest.length === 0 || rest.startsWith("[=true|false]")) boolLong.push(m[1]);
+    if (rest.length === 0 || rest.startsWith("[=true|false]") || GH_FLAG_REF_METAVAR_RE.test(rest)) boolLong.push(m[1]);
     else valLong.push(m[1]);
   }
   return { valLong, boolLong };
@@ -301,4 +303,26 @@ it("机械对照本机真 gh 读子命令与无文字写子命令 --help：选�
       kind: "passthrough",
     });
   }
+});
+
+it("parseRealGhFlags 兼容 gh 2.103 反引号误抽 --选项 的布尔写法与 gh 2.105 写法", () => {
+  const gh2103 = [
+    "FLAGS",
+    "  -f, --force --hostname             Force setup with --hostname",
+    "      --succeed-on-no-caches --all   Must be used with --all",
+    "  -h, --hostname string              Hostname",
+    "INHERITED FLAGS",
+    "      --help                         Show help",
+  ].join("\n");
+  const gh2105 = [
+    "FLAGS",
+    "  -f, --force[=true|false]                  Force setup with --hostname",
+    "      --succeed-on-no-caches[=true|false]   Must be used with --all",
+    "  -h, --hostname string                     Hostname",
+    "INHERITED FLAGS",
+    "      --help[=true|false]                   Show help",
+  ].join("\n");
+  const expected = { boolLong: ["--force", "--succeed-on-no-caches", "--help"], valLong: ["--hostname"] };
+  expect(parseRealGhFlags(gh2103)).toEqual(expected);
+  expect(parseRealGhFlags(gh2105)).toEqual(expected);
 });
