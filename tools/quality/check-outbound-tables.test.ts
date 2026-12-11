@@ -47,6 +47,63 @@ it("parseGhHelpFlags 准确解析真实 gh --help 的布尔与带值长短参数
   });
 });
 
+it("parseGhHelpFlags 将旧版 gh（pflag.UnquoteUsage 反引号误抽 --选项）的布尔开关与其他同类写法均判为布尔", () => {
+  const gh2103CacheDelete = [
+    "USAGE",
+    "  gh cache delete [<cache-id> | <cache-key> | --all] [flags]",
+    "",
+    "FLAGS",
+    "  -a, --all                          Delete all caches",
+    "  -r, --ref string                   Delete by cache key and ref",
+    "      --succeed-on-no-caches --all   Return exit code 0 if no caches found. Must be used in conjunction with --all",
+    "",
+    "INHERITED FLAGS",
+    "      --help                     Show help for command",
+    "  -R, --repo [HOST/]OWNER/REPO   Select another repository",
+  ].join("\n");
+
+  const gh2105CacheDelete = [
+    "USAGE",
+    "  gh cache delete [<cache-id> | <cache-key> | --all] [flags]",
+    "",
+    "FLAGS",
+    "  -a, --all[=true|false]                    Delete all caches",
+    "  -r, --ref string                          Delete by cache key and ref",
+    "      --succeed-on-no-caches[=true|false]   Return exit code 0 if no caches found. Must be used in conjunction with --all",
+    "",
+    "INHERITED FLAGS",
+    "      --help[=true|false]        Show help for command",
+    "  -R, --repo [HOST/]OWNER/REPO   Select another repository",
+  ].join("\n");
+
+  const expected = {
+    boolLong: ["--all", "--help", "--succeed-on-no-caches"],
+    valLong: ["--ref", "--repo"],
+    boolShort: "ah",
+    valShort: "Rr",
+  };
+  expect(parseGhHelpFlags("cache:delete", gh2103CacheDelete, {})).toEqual(expected);
+  expect(parseGhHelpFlags("cache:delete", gh2105CacheDelete, {})).toEqual(expected);
+
+  const syntheticHelp = [
+    "USAGE",
+    "  gh demo run [flags]",
+    "",
+    "FLAGS",
+    "  -x, --toggle-a --other-flag   Must be used with --other-flag",
+    "      --toggle-b --ref-2        Must be used with --ref-2",
+    "  -n, --limit int               Max items",
+    "  -t, --target OWNER/REPO       Target repo",
+  ].join("\n");
+
+  expect(parseGhHelpFlags("demo:run", syntheticHelp, {})).toEqual({
+    boolLong: ["--help", "--toggle-a", "--toggle-b"],
+    valLong: ["--limit", "--target"],
+    boolShort: "hx",
+    valShort: "nt",
+  });
+});
+
 it("只读表与无文字写表的配置互不相交且无重复项", () => {
   const readKeys = GH_READ_SUBCOMMANDS.map(([g, a]) => `${g}:${a}`);
   const noTextWriteKeys = GH_NO_TEXT_WRITE_SUBCOMMANDS.map(([g, a]) => `${g}:${a}`);

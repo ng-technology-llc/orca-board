@@ -60,6 +60,18 @@ function addAll(target: Set<string>, items: Iterable<string>): void {
   for (const item of items) target.add(item);
 }
 
+// 旧版 gh（<= 2.103.x）沿用 pflag.UnquoteUsage，会把布尔标志描述里反引号括起的
+// 另一个长选项名（如 `--hostname`、`--all`）误抽成值占位符印在选项后。
+const GH_FLAG_REF_METAVAR_RE = /^--[a-z0-9][a-z0-9-]*$/u;
+
+function isGhBoolFlagRest(rest: string): boolean {
+  return (
+    rest.length === 0 ||
+    rest.startsWith("[=true|false]") ||
+    GH_FLAG_REF_METAVAR_RE.test(rest)
+  );
+}
+
 function parseGhFlagSpecLine(
   trimmed: string,
   sets: { readonly bl: Set<string>; readonly vl: Set<string>; readonly bs: Set<string>; readonly vs: Set<string> },
@@ -68,7 +80,7 @@ function parseGhFlagSpecLine(
   const m = /^(?:-([A-Za-z0-9]),\s*)?(--[a-z0-9][a-z0-9-]*)(.*)$/u.exec(spec.trim());
   if (m?.[2] === undefined) return;
   const rest = (m[3] ?? "").trim();
-  const isBool = rest.length === 0 || rest.startsWith("[=true|false]");
+  const isBool = isGhBoolFlagRest(rest);
   if (isBool) {
     sets.bl.add(m[2]);
     if (m[1] !== undefined) sets.bs.add(m[1]);
