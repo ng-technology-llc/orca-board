@@ -104,6 +104,48 @@ it("parseGhHelpFlags 将旧版 gh（pflag.UnquoteUsage 反引号误抽 --选项�
   });
 });
 
+it("parseGhHelpFlags 在新格式（含 [=true|false]）中将 --bar --foo 仍判为带值，防止带值选项被误记成布尔", () => {
+  const newFormatHelp = [
+    "USAGE",
+    "  gh demo edit [flags]",
+    "",
+    "FLAGS",
+    "  -b, --bar --foo            Value bound to the target named by --foo",
+    "      --value --field        Value to set on the field named by --field",
+    "  -f, --force[=true|false]   Force edit",
+    "",
+    "INHERITED FLAGS",
+    "      --help[=true|false]    Show help for command",
+  ].join("\n");
+
+  expect(parseGhHelpFlags("demo:edit", newFormatHelp, {})).toEqual({
+    boolLong: ["--force", "--help"],
+    valLong: ["--bar", "--value"],
+    boolShort: "fh",
+    valShort: "b",
+  });
+
+  // 旧格式描述文字里偶现 [=true|false] 不应误触发新格式判定
+  const oldFormatWithTextHint = [
+    "USAGE",
+    "  gh auth setup-git [flags]",
+    "",
+    "FLAGS",
+    "  -f, --force --hostname   Force setup (accepts [=true|false] syntax) with --hostname",
+    "  -h, --hostname string    The hostname to configure git for",
+    "",
+    "INHERITED FLAGS",
+    "      --help               Show help for command",
+  ].join("\n");
+
+  expect(parseGhHelpFlags("auth:setup-git", oldFormatWithTextHint, {})).toEqual({
+    boolLong: ["--force", "--help"],
+    valLong: ["--hostname"],
+    boolShort: "f",
+    valShort: "h",
+  });
+});
+
 it("只读表与无文字写表的配置互不相交且无重复项", () => {
   const readKeys = GH_READ_SUBCOMMANDS.map(([g, a]) => `${g}:${a}`);
   const noTextWriteKeys = GH_NO_TEXT_WRITE_SUBCOMMANDS.map(([g, a]) => `${g}:${a}`);
