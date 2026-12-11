@@ -23,6 +23,8 @@ export interface CoreTerminalSpec {
   readonly labels?: Readonly<Record<string, string>>;
   /** Set for an AI whose process died (non-zero exit): the backend keeps it as a crashed AI. */
   readonly crashedAtMs?: number;
+  /** What a live AI reports (`blocked` = waiting on the owner); `idle` when left out. */
+  readonly reportedState?: "idle" | "working" | "blocked";
 }
 
 export type CoreMachineState = "connected" | "unreachable";
@@ -80,7 +82,7 @@ function toRecord(held: HeldTerminal): Record<string, unknown> {
   }
   return {
     ...base, state: "live", argv: ["claude"], turn: 1, reported: true,
-    status: { state: "idle", app: "claude-code" }, status_ms: CREATED_MS + held.index * 1_000 + 60_000,
+    status: { state: spec.reportedState ?? "idle", app: "claude-code" }, status_ms: CREATED_MS + held.index * 1_000 + 60_000,
   };
 }
 
