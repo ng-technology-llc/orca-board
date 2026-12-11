@@ -5,12 +5,15 @@ import { DatabaseSync } from "node:sqlite";
 import { afterEach, expect, it } from "vitest";
 import {
   OwnerQuoteCacheError,
+  buildShingleKey,
   checkTextAgainstOwnerQuoteCache,
   loadOwnerQuoteExcludeList,
   parseOwnerQuoteExcludeListText,
   resolveDefaultOwnerQuoteExcludeFile,
+  tokenizeMixedUnits,
   updateOwnerQuoteCache,
 } from "../index.ts";
+import { createShingleHashSeed, hashShingleToInt64 } from "./shingle-hash.ts";
 
 const tempDirs: string[] = [];
 
@@ -118,4 +121,50 @@ it("skips a conversation whose first real owner message arrives later with [orca
   );
   updateOwnerQuoteCache({ roots: [claudeRoot], cacheDir });
   expect(checkTextAgainstOwnerQuoteCache({ roots: [claudeRoot], cacheDir, text: roleQuote }).matched).toBe(false);
+});
+
+it("resets v3 cache automatically so previously indexed <hc> wrapper text stops matching", () => {
+  const dir = makeTempDir("oq-v3-reset-");
+  const claudeRoot = join(dir, "claude");
+  const cacheDir = join(dir, "cache");
+  const relayedQuote = "这条是从旧版本原话库里误收进来的协调通道转发内容，升级版本后必须自动清空";
+  const typedQuote = "这条是交办人自己打在对话里的需求说明，重建缓存以后应该照常命中";
+
+  const sessionFile = join(claudeRoot, "projects", "-repo", "sess-v3.jsonl");
+  mkdirSync(dirname(sessionFile), { recursive: true });
+  writeFileSync(
+    sessionFile,
+    [
+      JSON.stringify({ type: "user", message: { role: "user", content: `<hc from="t3 lead">${relayedQuote}</hc>` } }),
+      JSON.stringify({ type: "user", message: { role: "user", content: typedQuote } }),
+    ].join("\n") + "\n",
+  );
+
+  updateOwnerQuoteCache({ roots: [claudeRoot], cacheDir });
+
+  // Simulate an existing schema_version=3 database that still holds postings for the <hc> sentence.
+  const db = new DatabaseSync(join(cacheDir, "owner-quote.sqlite"));
+  try {
+    const keyRow = db.prepare("SELECT value FROM meta WHERE key = 'hash_key'").get();
+    const fileRow = db.prepare("SELECT file_id FROM files LIMIT 1").get();
+    const keyVal = keyRow?.["value"];
+    const fileId = fileRow?.["file_id"];
+    if (!(keyVal instanceof Uint8Array) || (typeof fileId !== "number" && typeof fileId !== "bigint")) {
+      throw new Error("unexpected test db state");
+    }
+    const seed = createShingleHashSeed(Buffer.from(keyVal));
+    const docId = db.prepare("INSERT INTO docs (file_id, at_ms, has_ts) VALUES (?, ?, 0)").run(fileId, Date.now()).lastInsertRowid;
+    const tokens = tokenizeMixedUnits(relayedQuote);
+    const insertPosting = db.prepare("INSERT OR IGNORE INTO postings (hash, pass, doc_id, pos) VALUES (?, 0, ?, ?)");
+    for (let pos = 0; pos <= tokens.length - 6; pos += 1) {
+      insertPosting.run(hashShingleToInt64(buildShingleKey(tokens, pos, 6), seed), docId, pos);
+    }
+    db.prepare("DELETE FROM meta WHERE key IN ('bloom', 'bloom_sha256')").run();
+    db.prepare("UPDATE meta SET value = X'33' WHERE key = 'schema_version'").run();
+  } finally {
+    db.close();
+  }
+
+  expect(checkTextAgainstOwnerQuoteCache({ roots: [claudeRoot], cacheDir, text: relayedQuote }).matched).toBe(false);
+  expect(checkTextAgainstOwnerQuoteCache({ roots: [claudeRoot], cacheDir, text: typedQuote }).matched).toBe(true);
 });

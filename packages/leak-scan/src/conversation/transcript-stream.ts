@@ -146,11 +146,12 @@ function updateExcludeMetadata(
 
 function recordOwnerMessage(
   ctx: ScanParseContext,
-  ownerMessage: string,
+  rawOwnerMessage: string,
+  ownerMessage: string | null,
   timestampMs: number | null,
 ): void {
   if (ctx.roleState === ROLE_STATE_UNKNOWN) {
-    if (isRoleMarkerOwnerMessage(ownerMessage)) {
+    if (isRoleMarkerOwnerMessage(rawOwnerMessage)) {
       ctx.roleState = ROLE_STATE_MARKED;
       return;
     }
@@ -158,6 +159,7 @@ function recordOwnerMessage(
   } else if (ctx.roleState === ROLE_STATE_MARKED) {
     return;
   }
+  if (ownerMessage === null) return;
   ctx.messages.push({
     text: ownerMessage,
     atMs: timestampMs ?? ctx.fallbackAtMs,
@@ -177,8 +179,8 @@ function processCandidateLine(ctx: ScanParseContext, line: Buffer): void {
   if (details === null) return;
 
   const excluded = updateExcludeMetadata(ctx, details.sessionId, details.cwd);
-  if (!excluded && checkOwner && details.ownerMessage !== null) {
-    recordOwnerMessage(ctx, details.ownerMessage, details.timestampMs);
+  if (!excluded && checkOwner && details.rawOwnerMessage !== null) {
+    recordOwnerMessage(ctx, details.rawOwnerMessage, details.ownerMessage, details.timestampMs);
   }
 }
 

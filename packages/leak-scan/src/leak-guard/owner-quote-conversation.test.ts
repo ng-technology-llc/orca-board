@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { extractOwnerMessagesFromConversation } from "./owner-quote-conversation.ts";
+import {
+  extractConversationLineDetails,
+  extractOwnerMessagesFromConversation,
+  isRoleMarkerOwnerMessage,
+} from "./owner-quote-conversation.ts";
 
 describe("extractOwnerMessagesFromConversation", () => {
   it("extracts owner messages from Claude Code transcripts and ignores non-owner entries", () => {
@@ -43,5 +47,60 @@ describe("extractOwnerMessagesFromConversation", () => {
       "ship the fix",
       "plain follow-up",
     ]);
+  });
+});
+
+describe("paired <hc> wrapper handling in owner-quote-conversation", () => {
+  it("strips paired <hc ...>...</hc> wrappers while keeping outside text and unclosed <hc> tags", () => {
+    const claudeLines = [
+      JSON.stringify({ type: "user", message: { role: "user", content: '<hc from="t3 lead">relayed only</hc>' } }),
+      JSON.stringify({
+        type: "user",
+        message: {
+          role: "user",
+          content: 'before<hc from="t7" reach="a > b">inner <hc from="t8">nested</hc> tail</hc>after',
+        },
+      }),
+      JSON.stringify({ type: "user", message: { role: "user", content: '<hc from="t9">unclosed relayed' } }),
+      JSON.stringify({ type: "user", message: { role: "user", content: "<hcx>not hc</hcx> and </hc> stray" } }),
+      JSON.stringify({
+        type: "user",
+        message: { role: "user", content: '<hc from="t10">outer unclosed <hc from="t11">paired inner</hc> kept tail' },
+      }),
+    ].join("\n");
+
+    expect(extractOwnerMessagesFromConversation("claude_code", claudeLines)).toEqual([
+      "before after",
+      '<hc from="t9">unclosed relayed',
+      "<hcx>not hc</hcx> and </hc> stray",
+      '<hc from="t10">outer unclosed  kept tail',
+    ]);
+
+    const agyLines = [
+      JSON.stringify({
+        type: "USER_INPUT",
+        content: '<USER_REQUEST>\n<hc from="t3 lead">\nrelayed agy\n</hc>\n</USER_REQUEST>',
+      }),
+      JSON.stringify({
+        type: "USER_INPUT",
+        content: '<USER_REQUEST>owner before\n<hc from="t4">hidden</hc>\nowner after</USER_REQUEST>',
+      }),
+    ].join("\n");
+
+    expect(extractOwnerMessagesFromConversation("agy", agyLines)).toEqual([
+      "owner before\n\nowner after",
+    ]);
+  });
+
+  it("preserves rawOwnerMessage for role-marker detection even when paired <hc> strips the entire text", () => {
+    const line = JSON.stringify({
+      type: "user",
+      message: { role: "user", content: '<hc from="t1" reach="a > b">[orca-board:role] worker\ntask body\n</hc>' },
+    });
+    const details = extractConversationLineDetails("claude_code", line);
+    expect(details?.ownerMessage).toBeNull();
+    expect(details?.rawOwnerMessage).not.toBeNull();
+    expect(isRoleMarkerOwnerMessage(details?.rawOwnerMessage ?? "")).toBe(true);
+    expect(isRoleMarkerOwnerMessage('plain prefix <hc from="t1">[orca-board:role] worker</hc>')).toBe(false);
   });
 });

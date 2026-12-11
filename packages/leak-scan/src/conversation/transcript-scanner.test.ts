@@ -139,7 +139,7 @@ it("finding 3: timestamp-less messages refresh their effective time when file mt
   expect({ incRes, coldRes }).toEqual({ incRes: [true, true], coldRes: [true, true] });
 });
 
-it("finding 4: recognizes [orca-board:role] wrapped in <hc from=...> without skipping normal <hc> messages", () => {
+it("finding 4: recognizes [orca-board:role] wrapped in <hc from=...> and excludes paired <hc> wrapper content", () => {
   const dir = makeTempDir("oq-reg4-");
   const agyRoot = join(dir, "agy");
   const claudeRoot = join(dir, "claude");
@@ -149,7 +149,7 @@ it("finding 4: recognizes [orca-board:role] wrapped in <hc from=...> without ski
   const agyRoleQ1 = "实机真样式的角色派单：你负责把配置文件校验器的全部边界错误码补充完整并且写进测试";
   const agyRoleQ2 = "角色对话里后面追加的第二句提示：顺便检查一下默认路径回退逻辑有没有漏掉相对路径";
   const claudeRoleQ = "这是从另一家助手经发信标签包进来的角色任务：把旧版缓存迁移说明写进操作手册";
-  const normalHcQ = "这是一条没有角色记号的普通消息：经由协调通道转发过来的需求说明必须照常留在原话库里";
+  const normalHcQ = "这是一条没有角色记号的普通消息：经由协调通道转发过来的需求说明必须照常排除出原话库";
 
   const agyRoleFile = join(agyRoot, "brain", "agy-hc-role", ".system_generated", "logs", "transcript.jsonl");
   writeJsonl(agyRoleFile, [
@@ -188,7 +188,7 @@ it("finding 4: recognizes [orca-board:role] wrapped in <hc from=...> without ski
   const incRes = checkBatch({ roots: [agyRoot, claudeRoot], cacheDir: incCache, texts });
   const coldRes = checkBatch({ roots: [agyRoot, claudeRoot], cacheDir: coldCache, texts });
   expect({ incRes, coldRes }).toEqual({
-    incRes: [false, false, false, true],
-    coldRes: [false, false, false, true],
+    incRes: [false, false, false, false],
+    coldRes: [false, false, false, false],
   });
 });
