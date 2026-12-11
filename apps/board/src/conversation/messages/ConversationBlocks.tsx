@@ -25,7 +25,6 @@ function ThinkingBlockView(props: {
   readonly block: ThinkingBlock;
   readonly onUnauthorized: () => void;
   readonly onVersionMismatch: () => void;
-  readonly onQuote?: (quote: ComposerQuote) => void;
 }): ReactElement {
   const [expanded, setExpanded] = useState<boolean>(false);
   const { locale, block } = props;
