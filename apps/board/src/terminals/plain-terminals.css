@@ -116,7 +116,7 @@
   min-height: var(--size-sidebar-row-height);
   padding: 0 var(--space-md) 0 var(--space-xl);
   gap: 0;
-  font-size: var(--font-size-md);
+  font-size: var(--font-size-2xl);
   line-height: var(--line-height-tight);
   border-radius: var(--radius-sm);
 }
@@ -136,7 +136,7 @@
 }
 
 .board-sidebar .tree-plain-toggle {
-  font-size: var(--font-size-md);
+  font-size: var(--font-size-2xl);
   line-height: var(--line-height-tight);
 }
 

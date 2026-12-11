@@ -85,15 +85,29 @@ function differingPixels(a: IconPicture, b: IconPicture, ox: number, oy: number)
   return differ;
 }
 
-/** Share of differing pixels between two pictures, centered on each other and nudged up to 1px for the best fit. */
+function scalePicture(p: IconPicture, width: number, height: number): IconPicture {
+  if (p.width === width && p.height === height) return p;
+  const ink = new Array<boolean>(width * height).fill(false);
+  for (let y = 0; y < height; y += 1) {
+    const sy = Math.min(p.height - 1, Math.floor(((y + 0.5) * p.height) / height));
+    for (let x = 0; x < width; x += 1) {
+      const sx = Math.min(p.width - 1, Math.floor(((x + 0.5) * p.width) / width));
+      ink[y * width + x] = inkOf(p, sx, sy);
+    }
+  }
+  return { width, height, ink };
+}
+
+/** Share of differing pixels between two pictures normalized to a shared bounding box, nudged up to 1px for the best fit. */
 function shapeDistance(a: IconPicture, b: IconPicture): number {
   if (a.width === 0 || b.width === 0) return Number.POSITIVE_INFINITY;
-  const meanInk = (a.ink.filter(Boolean).length + b.ink.filter(Boolean).length) / 2;
+  const [width, height] = [Math.max(a.width, b.width), Math.max(a.height, b.height)];
+  const [sa, sb] = [scalePicture(a, width, height), scalePicture(b, width, height)];
+  const meanInk = (sa.ink.filter(Boolean).length + sb.ink.filter(Boolean).length) / 2;
   let best = Number.POSITIVE_INFINITY;
   for (let dy = -ALIGN_PX; dy <= ALIGN_PX; dy += 1) {
     for (let dx = -ALIGN_PX; dx <= ALIGN_PX; dx += 1) {
-      const differ = differingPixels(a, b, Math.round((a.width - b.width) / 2) + dx, Math.round((a.height - b.height) / 2) + dy);
-      best = Math.min(best, differ / meanInk);
+      best = Math.min(best, differingPixels(sa, sb, dx, dy) / meanInk);
     }
   }
   return best;
