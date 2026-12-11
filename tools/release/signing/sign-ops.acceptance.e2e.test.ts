@@ -2,11 +2,14 @@
 // 做法：在期望位置先放一个占位文件，再真跑 `node tools/release-sign.ts keygen`（不给 --private-key）：
 // 默认位置算对了，命令会因为「私钥文件已存在」拒绝并报出这个路径；算错了就会去要密码，报错里没有这个路径。
 // 子进程脱离控制终端运行，读不到密码就退出；HOME / XDG / ORCA_HOME 全在临时目录里，公钥也指到临时目录。
-import { spawn } from "node:child_process";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { afterEach, expect, it } from "vitest";
+import {
+  runDetachedNode,
+  type DetachedNodeResult,
+} from "../../testing/fixtures/detached-node.integration-helper.ts";
 
 const RELEASE_SIGN_SCRIPT = resolve(import.meta.dirname, "..", "release-sign.ts");
 const KEY_SUFFIX = "orca-board/release-keys/release-signing.key.pem";
@@ -37,22 +40,11 @@ function runKeygenWithoutTerminal(params: {
   readonly cwd: string;
   readonly env: Readonly<Record<string, string>>;
   readonly publicKeyPath: string;
-}): Promise<{ readonly code: number | null; readonly stdout: string; readonly stderr: string }> {
-  return new Promise((resolvePromise, rejectPromise) => {
-    const child = spawn(process.execPath, [RELEASE_SIGN_SCRIPT, "keygen", "--public-key", params.publicKeyPath], {
-      cwd: params.cwd,
-      env: { PATH: process.env["PATH"] ?? "/usr/bin:/bin", ...params.env },
-      stdio: ["ignore", "pipe", "pipe"],
-      detached: true,
-    });
-    const out: Buffer[] = [];
-    const err: Buffer[] = [];
-    child.stdout.on("data", (chunk: Buffer) => out.push(chunk));
-    child.stderr.on("data", (chunk: Buffer) => err.push(chunk));
-    child.on("error", rejectPromise);
-    child.on("close", (code) => {
-      resolvePromise({ code, stdout: Buffer.concat(out).toString("utf8"), stderr: Buffer.concat(err).toString("utf8") });
-    });
+}): Promise<DetachedNodeResult> {
+  return runDetachedNode({
+    args: [RELEASE_SIGN_SCRIPT, "keygen", "--public-key", params.publicKeyPath],
+    cwd: params.cwd,
+    env: { PATH: process.env["PATH"] ?? "/usr/bin:/bin", ...params.env },
   });
 }
 
