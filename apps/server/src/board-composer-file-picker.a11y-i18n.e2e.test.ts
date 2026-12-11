@@ -1,4 +1,4 @@
-import type { Page } from "playwright-core";
+import type { Page, Response } from "playwright-core";
 import { expect, it } from "vitest";
 import {
   clearComposer,
@@ -57,11 +57,34 @@ const isFileData = (s: string, repoRoot: string): boolean =>
   s.includes(repoRoot) || REPO_FILES.some((path) => path.includes(s) || s.includes(path)) || s.startsWith("@");
 const minus = (after: readonly string[], before: readonly string[]): readonly string[] => after.filter((s) => !before.includes(s));
 
-/** 等 ready 把页面带到某个状态，返回跟 before 相比新多出来的看得见的文字（不含文件路径）。 */
-async function newFixedStrings(page: Page, repoRoot: string, before: readonly string[], ready: () => Promise<void>): Promise<readonly string[]> {
+const sameSet = (a: readonly string[], b: readonly string[]): boolean => a.length === b.length && a.every((s) => b.includes(s));
+
+/** 等某个 AI 的文件清单请求回包（放行给真后台时也是等到真的回包，不是只等发出）；query 不给就不看 query。要在打字之前调用。 */
+function filesResponse(page: Page, agentId: string, query?: string): Promise<Response> {
+  return page.waitForResponse((response) => {
+    const url = new URL(response.url());
+    return decodeURIComponent(url.pathname) === `/api/agents/${agentId}/files` && (query === undefined || (url.searchParams.get("query") ?? "") === query);
+  }, { timeout: 5_000 });
+}
+
+/**
+ * 等 ready 把页面带到某个状态，返回跟 before 相比新多出来的看得见的文字（不含文件路径）。
+ * 给了 loading（读取中那时新多出来的固定文字）时，还要等页面离开读取中（新文字跟 loading 不再是同一组）才采样。
+ */
+async function newFixedStrings(
+  page: Page, repoRoot: string, before: readonly string[], ready: () => Promise<void>, loading?: readonly string[],
+): Promise<readonly string[]> {
   await ready();
   await expect.poll(async () => minus(await visibleStrings(page), before).length, { message: "页面上出现了新文字", timeout: 3_000 }).toBeGreaterThan(0);
-  return minus(await visibleStrings(page), before).filter((s) => !isFileData(s, repoRoot));
+  const fixed = async (): Promise<readonly string[]> => minus(await visibleStrings(page), before).filter((s) => !isFileData(s, repoRoot));
+  if (loading !== undefined) {
+    let last: readonly string[] = [];
+    await expect.poll(async () => {
+      last = await fixed();
+      return last.length > 0 && !sameSet(last, loading);
+    }, { message: `回包后页面离开读取中 (last seen: ${JSON.stringify(last)})`, timeout: 3_000 }).toBe(true);
+  }
+  return fixed();
 }
 
 function expectLocale(locale: PickerLocale, strings: readonly string[], state: string, zhWord: string | null): void {
@@ -82,15 +105,18 @@ it("验收 11 中英文：两种语言下读取中、没有匹配、出错和重
     const { page, repoRoot } = board;
     // 读取中：清单请求压着不回。
     const baseline = await visibleStrings(page);
-    expectLocale(locale, await newFixedStrings(page, repoRoot, baseline, () => typeInComposer(page, "@")), "读取中", "读取中");
+    const loading = await newFixedStrings(page, repoRoot, baseline, () => typeInComposer(page, "@"));
+    expectLocale(locale, loading, "读取中", "读取中");
 
     // 没有匹配：放行给真后台。
     held.open("pass");
     await clearComposer(page);
     const noMatch = await newFixedStrings(page, repoRoot, baseline, async () => {
+      const answered = filesResponse(page, board.agentId("claude"), "zzqx");
       await typeInComposer(page, "@zzqx");
+      await answered;
       await expect.poll(async () => (await readFileOptions(page)).options.length, { message: "没有匹配时一条都不列", timeout: 5_000 }).toBe(0);
-    });
+    }, loading);
     expectLocale(locale, noMatch, "没有匹配", "没有匹配的文件");
 
     // 出错：词典里的报错和「重试」。
@@ -113,9 +139,11 @@ it("验收 11 中英文：两种语言下读取中、没有匹配、出错和重
     await board.openAgent("plain");
     const plainBase = await visibleStrings(board.page);
     expectLocale(locale, await newFixedStrings(board.page, repoRoot, plainBase, async () => {
+      const answered = filesResponse(board.page, board.agentId("plain"));
       await typeInComposer(board.page, "@");
       await expect.poll(() => board.filesCalls().some((c) => c.agentId === board.agentId("plain")), { message: "问了 file-plain 的文件", timeout: 3_000 }).toBe(true);
-    }), "不在仓库里", null);
+      await answered;
+    }, loading), "不在仓库里", null);
     phase = "loading";
     held = gate<FilesAnswer>();
   });
