@@ -141,8 +141,8 @@ async function chooseProject(issuesPage: Locator, name: string): Promise<void> {
 async function selectedProject(issuesPage: Locator): Promise<string | null> {
   const select = issuesPage.locator("select");
   if ((await select.count()) > 0) {
-    const text = await select.first().evaluate("(el) => (el.selectedOptions[0]?.textContent ?? '').trim()");
-    return z.string().parse(text);
+    const text = await select.first().locator("option:checked").textContent();
+    return z.string().parse((text ?? "").trim());
   }
   const chosen = issuesPage.locator('[role="option"][aria-selected="true"], [role="radio"][aria-checked="true"]');
   if ((await chosen.count()) > 0) return ((await chosen.first().textContent()) ?? "").trim();
