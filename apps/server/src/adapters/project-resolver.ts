@@ -31,8 +31,12 @@ interface ResolveProjectInput {
 
 export interface ProjectResolverPort {
   resolveProject(input: ResolveProjectInput): Promise<ProjectSummary>;
-  lookupRemoteRepo(projectId: ProjectId): Promise<string | null>;
+  lookupRemoteRepo?(projectId: ProjectId): Promise<string | null>;
   clearCache(): void;
+}
+
+export interface ProjectResolver extends ProjectResolverPort {
+  lookupRemoteRepo(projectId: ProjectId): Promise<string | null>;
 }
 
 export interface ProjectResolverOptions {
@@ -82,7 +86,7 @@ async function defaultResolveLocalRealpath(cwd: string): Promise<string> {
   }
 }
 
-class ProjectResolverImpl implements ProjectResolverPort {
+class ProjectResolverImpl implements ProjectResolver {
   private readonly options: ProjectResolverOptions;
   private readonly now: () => number;
   private readonly runLocalGit: (cwd: string, args: readonly string[]) => Promise<GitCommandOutcome>;
@@ -253,6 +257,6 @@ class ProjectResolverImpl implements ProjectResolverPort {
 
 export function createProjectResolver(
   options: ProjectResolverOptions,
-): ProjectResolverPort {
+): ProjectResolver {
   return new ProjectResolverImpl(options);
 }

@@ -73,7 +73,6 @@ function repoResolver(): ProjectResolverPort {
     resolveProject: () => new Promise<ProjectSummary>((resolve) => {
       setImmediate(() => { resolve({ kind: "remote_repo", id: repoId, machineCode: null, name: "demo" }); });
     }),
-    lookupRemoteRepo: (projectId) => Promise.resolve(projectId === repoId ? "github.com/org/demo" : null),
     clearCache(): void {
       // no-op
     },
