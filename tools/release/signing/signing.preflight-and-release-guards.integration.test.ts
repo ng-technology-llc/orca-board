@@ -1,10 +1,5 @@
-import { execFile } from "node:child_process";
-import {
-  createHash,
-  generateKeyPairSync,
-  sign,
-  type KeyObject,
-} from "node:crypto";
+import { execFile, spawn } from "node:child_process";
+import { createHash, generateKeyPairSync, sign, type KeyObject } from "node:crypto";
 import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -112,19 +107,9 @@ async function initTaggedRepoWithKey(version = "0.1.0") {
 
 function buildPaginatedReleasesFetch(kp: Ed25519Pair): typeof fetch {
   const signedPage2 = signManifest(makeManifest(7, "0.7.0"), kp);
-  const page1Drafts: {
-    readonly tag_name: string;
-    readonly draft: boolean;
-    readonly prerelease: boolean;
-    readonly assets: readonly [];
-  }[] = [];
+  const page1Drafts: { tag_name: string; draft: boolean; prerelease: boolean; assets: [] }[] = [];
   for (let i = 1; i <= 100; i += 1) {
-    page1Drafts.push({
-      tag_name: `v0.0.${String(i)}`,
-      draft: true,
-      prerelease: false,
-      assets: [],
-    });
+    page1Drafts.push({ tag_name: `v0.0.${String(i)}`, draft: true, prerelease: false, assets: [] });
   }
   const assets = new Map([
     ["https://example.test/m7.json", signedPage2.manifestText],
@@ -266,22 +251,42 @@ it("Audit #3: preflight reads public key and .node-version from target tag commi
   expect(res.publicKeyFingerprint).toBe(kp1Fp);
 });
 
+function runDetachedNodeEval(script: string): Promise<{
+  readonly code: number | null;
+  readonly stdout: string;
+  readonly stderr: string;
+}> {
+  return new Promise((resolvePromise, rejectPromise) => {
+    const child = spawn(process.execPath, ["--input-type=module", "-e", script], {
+      stdio: ["ignore", "pipe", "pipe"],
+      detached: true,
+    });
+    const out: Buffer[] = [];
+    const err: Buffer[] = [];
+    child.stdout.on("data", (chunk: Buffer) => out.push(chunk));
+    child.stderr.on("data", (chunk: Buffer) => err.push(chunk));
+    child.on("error", rejectPromise);
+    child.on("close", (code) => {
+      resolvePromise({ code, stdout: Buffer.concat(out).toString("utf8"), stderr: Buffer.concat(err).toString("utf8") });
+    });
+  });
+}
+
 it("Audit #4 & #5: tty-prompt catches ENXIO cleanly, and dangling symlinks are refused", async () => {
   const script = `import { promptHiddenPassphrase } from ${JSON.stringify(join(REPO_ROOT, "tools/release/signing/tty-prompt.ts"))};
 try {
   await promptHiddenPassphrase("pass: ");
   process.exit(2);
 } catch (err) {
-  process.stdout.write("CAUGHT:" + (err instanceof Error ? err.message : String(err)) + "\\n");
+  const causeCode = err instanceof Error && err.cause instanceof Error && "code" in err.cause ? String(err.cause.code) : "";
+  process.stdout.write("CAUGHT:" + (err instanceof Error ? err.message : String(err)) + "\\nCAUSE:" + causeCode + "\\n");
   setImmediate(() => process.exit(0));
 }`;
-  const { stdout } = await execFileAsync("setsid", [
-    process.execPath,
-    "--input-type=module",
-    "-e",
-    script,
-  ]);
-  expect(stdout).toContain("CAUGHT:");
+  const { code, stdout, stderr } = await runDetachedNodeEval(script);
+  expect(code).toBe(0);
+  expect(stderr).toBe("");
+  expect(stdout).toContain("CAUGHT:无法打开交互式控制终端（/dev/tty）");
+  expect(stdout).toContain("CAUSE:ENXIO");
 
   const repoDir = await makeTempDir("orca-audit5-repo-");
   const outsideDir = await makeTempDir("orca-audit5-outside-");
