@@ -89,20 +89,25 @@ it("#472 审查：中英文左栏角色标签（「审查」「负责人」「ma
 
     await setSidebarWidth(page, 300);
     const baseline = await measureRoleTag(page, "t5");
-    await setSidebarWidth(page, Math.ceil(300 - (baseline.slotWidth - 80)));
+    for (const [label, sidebarWidth] of [
+      ["80px", Math.ceil(300 - (baseline.slotWidth - 80))],
+      ["79.5px", 300 - (baseline.slotWidth - 79.5)],
+    ] as const) {
+      await setSidebarWidth(page, sidebarWidth);
 
-    for (const target of TARGETS) {
-      const m = await measureRoleTag(page, target.address);
-      const ctx = `${locale} 80px ${target.address}(${m.text})`;
-      expect(m.nameWidth, `${ctx} 名字宽度 >= 48px`).toBeGreaterThanOrEqual(48);
-      expect(m.tagWidth, `${ctx} 80px 槽下角色标签可见`).toBeGreaterThan(0);
-      expect(m.contentWidth, `${ctx} 内容区足以容纳省略号`).toBeGreaterThanOrEqual(m.ellipsisWidth - 0.5);
-      const fitsFull = m.scrollWidth <= m.clientWidth;
-      const fitsFirstPlusEllipsis = m.contentWidth >= m.firstPlusEllipsisWidth - 0.5;
-      expect(
-        fitsFull || fitsFirstPlusEllipsis,
-        `${ctx} 最窄时须完整显示全字或「首字＋…」（contentWidth=${String(m.contentWidth)}, full=${String(m.fullWidth)}, first+…=${String(m.firstPlusEllipsisWidth)}）`,
-      ).toBe(true);
+      for (const target of TARGETS) {
+        const m = await measureRoleTag(page, target.address);
+        const ctx = `${locale} ${label} ${target.address}(${m.text})`;
+        expect(m.nameWidth, `${ctx} 名字宽度 >= 48px`).toBeGreaterThanOrEqual(48);
+        expect(m.tagWidth, `${ctx} ${label} 槽下角色标签可见`).toBeGreaterThan(0);
+        expect(m.contentWidth, `${ctx} 内容区足以容纳省略号`).toBeGreaterThanOrEqual(m.ellipsisWidth - 0.5);
+        const fitsFull = m.scrollWidth <= m.clientWidth;
+        const fitsFirstPlusEllipsis = m.contentWidth >= m.firstPlusEllipsisWidth - 0.5;
+        expect(
+          fitsFull || fitsFirstPlusEllipsis,
+          `${ctx} 最窄时须完整显示全字或「首字＋…」（contentWidth=${String(m.contentWidth)}, full=${String(m.fullWidth)}, first+…=${String(m.firstPlusEllipsisWidth)}）`,
+        ).toBe(true);
+      }
     }
 
     await setSidebarWidth(page, Math.floor(300 - (baseline.slotWidth - 78)));

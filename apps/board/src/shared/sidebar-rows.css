@@ -206,6 +206,12 @@
   padding: var(--space-2xs) var(--space-xs);
 }
 
+@container terminal-name-slot (max-width: 81px) {
+  .terminal-label-tag {
+    margin-left: calc(-1 * var(--space-2xs));
+  }
+}
+
 @container terminal-name-slot (max-width: 79px) {
   .terminal-label-tag {
     display: none;
