@@ -126,6 +126,7 @@ async function startTestServer(stub: StubHerdr = createStubHerdr()): Promise<Run
     projectResolver: {
       resolveProject: (input) =>
         Promise.resolve({ kind: "local", id: deriveLocalProjectId(input.machineCode, input.cwd), machineCode: input.machineCode, name: "alpha" }),
+      lookupRemoteRepo: () => Promise.resolve(null),
       clearCache: () => undefined,
     },
   });

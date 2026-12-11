@@ -85,6 +85,8 @@ it("normalizes cross-machine git origin ids, preserves raw remote name case, and
     machineCode: "m2", hcMachineName: "box", cwd: "/srv/scratch", machineConnected: true,
   });
   expect(nonRepo).toEqual(OTHER_PROJECT_SUMMARY);
+  expect(await resolver.lookupRemoteRepo(ssh.id)).toBe("github.com/org/orca-board");
+  expect(await resolver.lookupRemoteRepo(OTHER_PROJECT_SUMMARY.id)).toBeNull();
 });
 
 it("skips remote machine.exec when machine is disconnected and caches successful remote resolutions", async () => {

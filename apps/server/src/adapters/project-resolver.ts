@@ -6,6 +6,7 @@ import {
   LOCAL_MACHINE_CODE,
   OTHER_PROJECT_SUMMARY,
   type MachineCode,
+  type ProjectId,
   type ProjectSummary,
 } from "@orca-board/contract";
 import { extractHerdrRpcErrorKind } from "./herdr-actions.ts";
@@ -30,6 +31,7 @@ interface ResolveProjectInput {
 
 export interface ProjectResolverPort {
   resolveProject(input: ResolveProjectInput): Promise<ProjectSummary>;
+  lookupRemoteRepo(projectId: ProjectId): Promise<string | null>;
   clearCache(): void;
 }
 
@@ -87,6 +89,7 @@ class ProjectResolverImpl implements ProjectResolverPort {
   private readonly resolveLocalRealpath: (cwd: string) => Promise<string>;
   private readonly cache = new Map<string, CacheEntry>();
   private readonly lastKnownProjects = new Map<string, ProjectSummary>();
+  private readonly remoteReposByProjectId = new Map<ProjectId, string>();
   private readonly inflight = new Map<string, Promise<ProjectSummary>>();
 
   constructor(options: ProjectResolverOptions) {
@@ -215,6 +218,9 @@ class ProjectResolverImpl implements ProjectResolverPort {
         : this.resolveRemote(input, input.hcMachineName, key);
     const promise = run
       .then((outcome) => {
+        if (outcome.project.kind === "remote_repo" && outcome.normalizedRemote !== undefined) {
+          this.remoteReposByProjectId.set(outcome.project.id, outcome.normalizedRemote);
+        }
         if (outcome.cacheable) {
           this.cache.set(key, {
             project: outcome.project,
@@ -233,6 +239,10 @@ class ProjectResolverImpl implements ProjectResolverPort {
       });
     this.inflight.set(key, promise);
     return promise;
+  }
+
+  lookupRemoteRepo(projectId: ProjectId): Promise<string | null> {
+    return Promise.resolve(this.remoteReposByProjectId.get(projectId) ?? null);
   }
 
   clearCache(): void {
