@@ -20,7 +20,7 @@ import { createWiredCiService } from "./service/ci-wiring.ts";
 import { createIssuesService, type IssuesService } from "./service/issues-service.ts";
 
 const DEFAULT_BOARD_DIST_DIR = resolve(import.meta.dirname, "../../board/dist");
-const DEFAULT_GITHUB_CLI_TIMEOUT_MS = 10_000;
+const DEFAULT_GITHUB_CLI_TIMEOUT_MS = 15_000;
 const DEFAULT_GITHUB_CLI_CACHE_TTL_MS = 30_000;
 
 export type GithubCliAdapterFactory = (
