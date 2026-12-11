@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { copyFile, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, readdir, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { dirname, join, relative, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import type { ICruiseOptions } from "dependency-cruiser";
@@ -269,9 +269,10 @@ async function runInProcessDepcruise(
   base: ICruiseOptions,
 ): Promise<{ readonly exitCode: number; readonly output: string }> {
   const { dc } = await loadDepcruiseModules();
-  const targets = (["apps", "packages", "tools"] as const).filter((dir) => existsSync(join(baseDir, dir)));
+  const canonicalBaseDir = await realpath(baseDir);
+  const targets = (["apps", "packages", "tools"] as const).filter((dir) => existsSync(join(canonicalBaseDir, dir)));
   const cruised = await dc.cruise([...targets], {
-    ...base, baseDir, tsConfig: { fileName: join(baseDir, "tsconfig.json") }, validate: true,
+    ...base, baseDir: canonicalBaseDir, tsConfig: { fileName: join(canonicalBaseDir, "tsconfig.json") }, validate: true,
   });
   if (typeof cruised.output === "string") throw new Error("预期 cruise 返回结构化结果对象，实际返回了字符串");
   const formatted = await dc.format(cruised.output, { outputType: "err-long" });
